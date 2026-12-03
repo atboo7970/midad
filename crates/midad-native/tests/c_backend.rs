@@ -41,6 +41,110 @@ fn run_c(body: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&run.stdout).to_string())
 }
 
+/// Compile and run without asserting success: the safety tests need the exit
+/// code and the message the program refused with.
+fn run_c_raw(body: &str) -> Option<(i32, String, String)> {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return None;
+    }
+    let program = analyze(src_of(body));
+    let dir = std::env::temp_dir().join(format!("mdx-c-safe-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+    let run = Command::new(&out).output().expect("run built program");
+    Some((
+        run.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&run.stdout).to_string(),
+        String::from_utf8_lossy(&run.stderr).to_string(),
+    ))
+}
+
+/// A compiled program must refuse bad arithmetic the way the interpreter does:
+/// a message and a non-zero exit, never a signal and never a wrong number.
+#[test]
+fn division_by_zero_refuses_instead_of_crashing() {
+    let body = r#"```exec
+let a = 10;
+let b = 0;
+print(a / b);
+```"#;
+    let Some((code, out, err)) = run_c_raw(body) else { return };
+    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert!(err.contains("division by zero"), "stderr: {err}");
+    assert!(out.is_empty(), "printed before refusing: {out}");
+}
+
+#[test]
+fn modulo_by_zero_refuses_instead_of_crashing() {
+    let body = r#"```exec
+let a = 10;
+let b = 0;
+print(a % b);
+```"#;
+    let Some((code, _out, err)) = run_c_raw(body) else { return };
+    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert!(err.contains("division by zero"), "stderr: {err}");
+}
+
+#[test]
+fn integer_overflow_refuses_instead_of_wrapping() {
+    let body = r#"```exec
+let m = 9223372036854775807;
+print(m + 1);
+```"#;
+    let Some((code, out, err)) = run_c_raw(body) else { return };
+    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert!(err.contains("integer overflow"), "stderr: {err}");
+    assert!(out.is_empty(), "printed a wrapped number: {out}");
+}
+
+#[test]
+fn int_of_a_non_number_refuses_instead_of_returning_zero() {
+    let body = r#"```exec
+print(int("abc"));
+```"#;
+    let Some((code, out, err)) = run_c_raw(body) else { return };
+    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert!(err.contains("not an integer"), "stderr: {err}");
+    assert!(!out.contains('0'), "returned a value instead of refusing: {out}");
+}
+
+#[test]
+fn int_of_an_out_of_range_float_refuses_instead_of_saturating() {
+    let body = r#"```exec
+print(int(9007199254740993.0 * 100000.0));
+```"#;
+    let Some((code, out, err)) = run_c_raw(body) else { return };
+    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert!(err.contains("out of range"), "stderr: {err}");
+    assert!(!out.contains("9223372036854775807"), "saturated to the maximum: {out}");
+}
+
+/// The option-returning parse forms are the documented way to handle user
+/// input, so they have to exist and behave in the compiled backend too.
+#[test]
+fn parse_forms_return_options_in_c() {
+    let body = r#"```exec
+let ok = int.parse("42");
+if let Some(v) = ok {
+  print(v);
+}
+print(int_or("7x", 5));
+let bad = int.parse("abc");
+if let Some(v) = bad {
+  print(v);
+} else {
+  print("none");
+}
+print(float.parse("1.5"));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "42\n5\nnone\nSome(1.5)\n");
+}
+
 #[test]
 fn strings_concat_len_split_join() {
     let body = r#"```exec

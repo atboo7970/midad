@@ -21,6 +21,27 @@ fn fib_and_loops() {
     assert_eq!(out, Ok("10 610\n".to_string()));
 }
 
+/// A number too large for `number` must be refused, not quietly turned into the
+/// biggest possible number: a wrong id or amount is worse than an error.
+#[test]
+fn int_of_an_out_of_range_float_is_an_error() {
+    let out = run("```exec\nprint(str(int(9007199254740993.0 * 100000.0)));\n```\n", "");
+    let msg = out.expect_err("expected an error");
+    assert!(msg.contains("out of range"), "message: {msg}");
+}
+
+#[test]
+fn int_of_a_non_number_is_an_error() {
+    let out = run("```exec\nprint(str(int(\"abc\")));\n```\n", "");
+    assert!(out.is_err(), "expected an error, got {out:?}");
+}
+
+#[test]
+fn division_by_zero_is_an_error() {
+    let out = run("```exec\nlet a = 1;\nlet b = 0;\nprint(str(a / b));\n```\n", "");
+    assert!(out.is_err(), "expected an error, got {out:?}");
+}
+
 #[test]
 fn const_binding_works() {
     let out = run("```exec\nconst a = 2;\nconst b = a + 3;\nprint(str(b));\n```\n", "");

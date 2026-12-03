@@ -1,3 +1,4 @@
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -184,8 +185,10 @@ static int mx_streq(MxStr *a, MxStr *b) {
   return a->len == b->len && memcmp(a->p, b->p, (size_t)a->len) == 0;
 }
 
-static long mx_parse_long(MxStr *s) { return strtol(s->p, NULL, 10); }
-static double mx_parse_double(MxStr *s) { return strtod(s->p, NULL); }
+static int mx_try_parse_long(MxStr *s, long *out);
+static long mx_parse_long(MxStr *s);
+static double mx_parse_double(MxStr *s);
+static long mx_double_to_long(double d);
 
 static MxVal mx_some(MxVal payload) {
   MxVal v;
@@ -194,6 +197,93 @@ static MxVal mx_some(MxVal payload) {
   v.inner = mx_alloc(sizeof(MxVal));
   *v.inner = payload;
   return v;
+}
+
+/* Strict numeric parsing: the whole string must be a number, with surrounding
+   spaces allowed, exactly like the interpreter's trim + parse. A partial match
+   ("7x") is not a number, and out-of-range is not a number either. */
+static int mx_is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+
+static int mx_try_parse_long(MxStr *s, long *out) {
+  const char *p = s->p;
+  char *end = NULL;
+  long v;
+  while (mx_is_space(*p)) p++;
+  errno = 0;
+  v = strtol(p, &end, 10);
+  if (end == p) return 0;
+  while (mx_is_space(*end)) end++;
+  if (*end != '\0') return 0;
+  if (errno == ERANGE) return 0;
+  *out = v;
+  return 1;
+}
+
+static int mx_try_parse_double(MxStr *s, double *out) {
+  const char *p = s->p;
+  char *end = NULL;
+  double v;
+  while (mx_is_space(*p)) p++;
+  errno = 0;
+  v = strtod(p, &end);
+  if (end == p) return 0;
+  while (mx_is_space(*end)) end++;
+  if (*end != '\0') return 0;
+  if (errno == ERANGE) return 0;
+  *out = v;
+  return 1;
+}
+
+static long mx_parse_long(MxStr *s) {
+  long v;
+  if (!mx_try_parse_long(s, &v)) mx_trap("int: not an integer");
+  return v;
+}
+
+static double mx_parse_double(MxStr *s) {
+  double v;
+  if (!mx_try_parse_double(s, &v)) mx_trap("float: not a number");
+  return v;
+}
+
+/* A float too large for i64 used to saturate silently. Refuse it instead, so a
+   bad number cannot become a plausible-looking id or amount. */
+static long mx_double_to_long(double d) {
+  if (!(d == d) || d >= 9223372036854775808.0 || d < -9223372036854775808.0)
+    mx_trap("int: out of range");
+  return (long)d;
+}
+
+static MxVal mx_some_of(MxVal v) { return mx_some(v); }
+
+static MxVal mx_parse_long_opt(MxStr *s) {
+  long v;
+  MxVal out;
+  if (!mx_try_parse_long(s, &v)) return mx_none();
+  memset(&out, 0, sizeof out);
+  out.tag = MX_INT;
+  out.i = v;
+  return mx_some(out);
+}
+
+static MxVal mx_parse_double_opt(MxStr *s) {
+  double v;
+  MxVal out;
+  if (!mx_try_parse_double(s, &v)) return mx_none();
+  memset(&out, 0, sizeof out);
+  out.tag = MX_FLOAT;
+  out.f = v;
+  return mx_some(out);
+}
+
+static long mx_parse_long_or(MxStr *s, long fallback) {
+  long v;
+  return mx_try_parse_long(s, &v) ? v : fallback;
+}
+
+static double mx_parse_double_or(MxStr *s, double fallback) {
+  double v;
+  return mx_try_parse_double(s, &v) ? v : fallback;
 }
 
 static MxVal mx_some_payload(MxVal v) {
@@ -233,7 +323,7 @@ static long mx_as_long(MxVal v) {
   if (v.tag == MX_SOME) v = mx_some_payload(v);
   switch (v.tag) {
     case MX_INT: case MX_BOOL: return v.i;
-    case MX_FLOAT: return (long)v.f;
+    case MX_FLOAT: return mx_double_to_long(v.f);
     case MX_STR: return mx_parse_long(v.s);
     default: return 0;
   }

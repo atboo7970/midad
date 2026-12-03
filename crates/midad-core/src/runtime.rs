@@ -843,7 +843,14 @@ impl<'a> Runtime<'a> {
                 need(1)?;
                 match &a[0] {
                     Value::Int(i) => Ok(Value::Int(*i)),
-                    Value::Float(f) if f.is_finite() => Ok(Value::Int(*f as i64)),
+                    Value::Float(f) if f.is_finite() => {
+                        let t = f.trunc();
+                        if t >= 9_223_372_036_854_775_808.0 || t < -9_223_372_036_854_775_808.0 {
+                            bad("out of range")
+                        } else {
+                            Ok(Value::Int(t as i64))
+                        }
+                    }
                     Value::Str(s) => match s.trim().parse::<i64>() {
                         Ok(i) => Ok(Value::Int(i)),
                         Err(_) => bad("not an integer"),

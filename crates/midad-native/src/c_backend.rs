@@ -185,6 +185,9 @@ impl<'a> Emitter<'a> {
             ("len", 1) => Cty::Int,
             ("str", 1) => Cty::Str,
             ("int", 1) => Cty::Int,
+            ("int.parse", 1) | ("float.parse", 1) => Cty::Val,
+            ("int_or", 2) => Cty::Int,
+            ("float_or", 2) => Cty::Float,
             ("float", 1) => Cty::Float,
             ("split", 2) => Cty::List,
             ("join", 2) => Cty::Str,
@@ -361,13 +364,32 @@ impl<'a> Emitter<'a> {
                     _ => format!("mx_to_str({v})"),
                 }
             }
+            "int.parse" | "int_or" | "float.parse" | "float_or" => {
+                let want_str = self.ty(&args[0])?;
+                if want_str != Cty::Str {
+                    return Err(refuse(&format!("{name}() needs a string first")));
+                }
+                let v = self.expr(&args[0])?;
+                match name {
+                    "int.parse" => format!("mx_parse_long_opt({v})"),
+                    "float.parse" => format!("mx_parse_double_opt({v})"),
+                    "int_or" => {
+                        let f = self.expr(&args[1])?;
+                        format!("mx_parse_long_or({v}, {f})")
+                    }
+                    _ => {
+                        let f = self.expr(&args[1])?;
+                        format!("mx_parse_double_or({v}, {f})")
+                    }
+                }
+            }
             "int" => {
                 let t = self.ty(&args[0])?;
                 let v = self.expr(&args[0])?;
                 match t {
                     Cty::Str => format!("mx_parse_long({v})"),
                     Cty::Int | Cty::Bool => v,
-                    Cty::Float => format!("((long)({v}))"),
+                    Cty::Float => format!("mx_double_to_long({v})"),
                     _ => format!("mx_as_long({v})"),
                 }
             }
@@ -1011,7 +1033,7 @@ fn c_escape(s: &str) -> String {
 /// executable at `out`. Refuses (rather than miscompiles) anything outside the
 /// covered subset.
 pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeError> {
-    let checks = std::env::var_os("MIDAD_C_CHECKS").is_some();
+    let checks = std::env::var_os("MIDAD_C_UNCHECKED").is_none();
     build_program_c_with(program, out, checks)
 }
 
