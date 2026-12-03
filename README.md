@@ -160,6 +160,13 @@ a project without a package manager vendors anything.
 [examples/links-app](examples/links-app) is the second app on the same framework,
 with a different shape: it redirects, it generates codes, and it counts visits.
 
+**Known limit:** each app carries its own copy of the four framework files
+(`lib/web/`), because midad has no package manager and an import that climbs out
+of a project directory does not travel (`W002`). That is three copies of the same
+files today. `python3 bench/framework_copies.py` runs in CI and fails if they
+drift apart, so they cannot silently disagree. A package manager, with a lock
+file and a way to vendor from it, is on the roadmap.
+
 Full guide: [docs/getting-started.md](docs/getting-started.md).
 
 ## Performance

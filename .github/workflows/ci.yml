@@ -21,6 +21,11 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      - name: framework copies stay identical
+        # midad-web is vendored into the two apps that use it, because there is
+        # no package manager. Three copies of one file drift the first time
+        # somebody edits one of them, so the build checks them.
+        run: python3 bench/framework_copies.py
       - name: examples parity across backends
         # Every example through the interpreter and both native backends, with
         # the outputs compared. Fails on a disagreement; examples a backend
