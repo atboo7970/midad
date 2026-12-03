@@ -1,7 +1,7 @@
 {
   "examples": 7,
   "buildable": 3,
-  "covered": 2,
+  "covered": 3,
   "servers_interpreter_only": [
     "http_routes.md",
     "static_files.md",
@@ -22,8 +22,10 @@
         "output": "hello 55 neutral\n"
       },
       "cranelift": {
-        "built": false,
-        "error": "native build failed: unsupported in native subset: a whole-program native build does not support `state` blocks yet"
+        "built": true,
+        "exit": 0,
+        "stdout": "hello 55 neutral\n",
+        "stderr": ""
       },
       "c": {
         "built": true,
@@ -31,7 +33,7 @@
         "stdout": "hello 55 neutral\n",
         "stderr": ""
       },
-      "match": false,
+      "match": true,
       "agree": true
     },
     {
@@ -68,7 +70,7 @@
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a whole-program native build does not support `state` blocks yet"
+        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
       },
       "c": {
         "built": false,
@@ -150,7 +152,7 @@
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a whole-program native build does not support `state` blocks yet"
+        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
       },
       "c": {
         "built": false,

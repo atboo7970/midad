@@ -791,13 +791,35 @@ fn whole_program_renders_an_html_template() {
     );
 }
 
+/// A `state` block compiles to a shared cell: a function and `exec` see the
+/// same value, and the binary prints what the interpreter prints.
 #[test]
-fn whole_program_refuses_state_and_routes_clearly() {
-    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```state\nn: number = 0;\n```\n```exec\nprint(n);\n```\n";
+fn whole_program_runs_a_state_block() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```state\nn: number = 0;\nlabel: string = \"n=\";\ntags: list = [\"a\", \"b\"];\n```\n```fn\nfunction bump() {\n  n = n + 2;\n}\n```\n```exec\nbump();\nbump();\nprint(label + str(n) + \" \" + at(tags, 1));\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    if !runtime_archive_ready() {
+        eprintln!("skipping: build the runtime archive with cargo build --release first");
+        return;
+    }
+    let out = std::env::temp_dir().join("mdx_whole_program_state");
+    let out_s = out.to_string_lossy().to_string();
+    midad_native::build_program_executable(&p, &out_s).expect("whole-program build");
+    let got = std::process::Command::new(&out_s).output().expect("run built program");
+    assert_eq!(String::from_utf8_lossy(&got.stdout), "n=4 b\n");
+}
+
+/// Routes are still refused by name: a native binary cannot serve HTTP, and a
+/// build that silently ignored them would be worse than one that refuses.
+#[test]
+fn whole_program_refuses_routes_clearly() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  listen: [\"127.0.0.1:8080\"]\n---\n```route:GET /\nreturn respond(200, \"ok\");\n```\n```exec\nprint(\"x\");\n```\n";
     let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
     let (p, d) = midad_core::analyze(leaked);
     assert!(d.is_empty(), "{d:?}");
     let p = p.expect("program");
     let err = format!("{:?}", midad_native::build_program_executable(&p, "/tmp/mdx_should_not_build").expect_err("must refuse"));
-    assert!(err.contains("state"), "{err}");
+    assert!(err.contains("route"), "{err}");
 }

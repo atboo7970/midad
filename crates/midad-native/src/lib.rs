@@ -2008,6 +2008,23 @@ fn compile_into<M: Module>(
         ));
     }
 
+    // State cells: one mutable 8-byte data slot each. A block pointer keeps its
+    // reference for the life of the program, so nothing releases it; a scalar
+    // is stored by value.
+    let mut states: HashMap<String, (cranelift_module::DataId, Ty)> = HashMap::new();
+    for st in &program.states {
+        let ty = state_ty(st)?;
+        let id = module
+            .declare_data(&format!("mdx_state_{}", st.name), Linkage::Local, true, false)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let mut desc = cranelift_module::DataDescription::new();
+        desc.define(vec![0u8; 8].into_boxed_slice());
+        module
+            .define_data(id, &desc)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        states.insert(st.name.to_string(), (id, ty));
+    }
+
     // Pass 2: build bodies.
     let mut ctx = module.make_context();
     let mut fb_ctx = FunctionBuilderContext::new();
@@ -2032,7 +2049,7 @@ fn compile_into<M: Module>(
         );
         {
             let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
-            build_body(&mut b, f, &funcs, &helpers, &program.html, &mut *module)?;
+            build_body(&mut b, f, &funcs, &helpers, &program.html, &states, &program.intents, &mut *module)?;
             b.finalize();
         }
         module
@@ -2041,6 +2058,28 @@ fn compile_into<M: Module>(
         module.clear_context(&mut ctx);
     }
     Ok(funcs)
+}
+
+/// The native type of a `state` variable. A declared `list` is not enough to
+/// pick a representation: the element kind comes from the initialiser, so
+/// `tags: list = ["a"]` is a list of strings and `at` on it returns a string.
+fn state_ty(st: &midad_core::ast::StateDeclaration<'_>) -> Result<Ty, NativeError> {
+    let declared = Ty::of(st.ty)
+        .ok_or_else(|| NativeError::Unsupported(format!("the type of state `{}`", st.name)))?;
+    if declared != Ty::ListI {
+        return Ok(declared);
+    }
+    let env: HashMap<&str, Ty> = HashMap::new();
+    let rets: HashMap<&str, Option<Ty>> = HashMap::new();
+    let elem = match &st.init.kind {
+        ExprKind::List(items) => items.first().and_then(|e| scalar_ty(e, &env, &rets)),
+        _ => None,
+    };
+    Ok(match elem {
+        Some(Ty::Str) => Ty::ListS,
+        Some(Ty::Float) => Ty::ListF,
+        _ => Ty::ListI,
+    })
 }
 
 fn ctype(t: Ty) -> &'static str {
@@ -2372,11 +2411,6 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
 /// with no parameters, and the generated C `main` calls it.
 pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), NativeError> {
     reject_wildcard_grants(program)?;
-    if !program.states.is_empty() {
-        return Err(NativeError::Unsupported(
-            "a whole-program native build does not support `state` blocks yet".to_string(),
-        ));
-    }
     if !program.routes.is_empty() || !program.commands.is_empty() {
         return Err(NativeError::Unsupported(
             "a whole-program native build covers `exec` and functions, not routes or commands".to_string(),
@@ -2387,7 +2421,13 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
     // The interpreter runs `exec` and then the entry function (`entry:` or
     // `main`). Without the call, a program whose work lives in `function main()`
     // builds into a binary that exits silently.
-    let mut body = program.exec.clone();
+    // state initialisers run once, before `exec`, like the interpreter
+    let mut body: Vec<Stmt> = program
+        .states
+        .iter()
+        .map(|st| Stmt::Set { name: st.name, expr: st.init.clone(), span: st.span })
+        .collect();
+    body.extend(program.exec.iter().cloned());
     let entry = program.front.entry.as_deref().unwrap_or("main");
     if let Some(f) = program.functions.iter().find(|f| f.name == entry) {
         if f.params.is_empty() {
@@ -2443,6 +2483,13 @@ struct BodyCx<'s, 'f, 'b> {
     err_env: HashMap<&'s str, Ty>,
     /// The program's `html:NAME` templates, for `html("NAME")`.
     html: &'s [HtmlTemplate<'s>],
+    /// `state` block cells: a data slot each, shared by every function, the way
+    /// the interpreter shares one global.
+    states: &'s HashMap<String, (cranelift_module::DataId, Ty)>,
+    /// `ai:intent` blocks: a native build has no model, so a call lowers to the
+    /// intent's own fallback, exactly what the interpreter returns with no model
+    /// configured.
+    intents: &'s [midad_core::ast::AiIntent<'s>],
 }
 
 /// A string literal as a data-section block with refcount -1 (never freed).
@@ -2489,6 +2536,50 @@ fn emit_to_str<M: Module>(
     match cx.builder.inst_results(call).first().copied() {
         Some(r) => Ok(V { val: r, ty: Ty::Str, owned: true }),
         None => Err(NativeError::Backend("html hole conversion produced no value".into())),
+    }
+}
+
+/// Load a state cell as a typed value. The slot always holds an i64: a block
+/// pointer for a string/list/map/result, the bits for a float, 0/1 for a bool.
+fn emit_state_load<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    id: cranelift_module::DataId,
+    ty: Ty,
+    module: &mut M,
+) -> cranelift_codegen::ir::Value {
+    let gv = module.declare_data_in_func(id, cx.builder.func);
+    let addr = cx.builder.ins().global_value(types::I64, gv);
+    let raw = cx.builder.ins().load(types::I64, MemFlags::new(), addr, 0);
+    slot_to_ty(cx, raw, ty)
+}
+
+/// Store a typed value into a state cell.
+fn emit_state_store<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    id: cranelift_module::DataId,
+    ty: Ty,
+    val: cranelift_codegen::ir::Value,
+    module: &mut M,
+) {
+    let bits = ty_to_slot(cx, val, ty);
+    let gv = module.declare_data_in_func(id, cx.builder.func);
+    let addr = cx.builder.ins().global_value(types::I64, gv);
+    cx.builder.ins().store(MemFlags::new(), bits, addr, 0);
+}
+
+fn slot_to_ty(cx: &mut BodyCx<'_, '_, '_>, raw: cranelift_codegen::ir::Value, ty: Ty) -> cranelift_codegen::ir::Value {
+    match ty {
+        Ty::Float => cx.builder.ins().bitcast(types::F64, MemFlags::new(), raw),
+        Ty::Bool => cx.builder.ins().ireduce(types::I8, raw),
+        _ => raw,
+    }
+}
+
+fn ty_to_slot(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, ty: Ty) -> cranelift_codegen::ir::Value {
+    match ty {
+        Ty::Float => cx.builder.ins().bitcast(types::I64, MemFlags::new(), val),
+        Ty::Bool => cx.builder.ins().uextend(types::I64, val),
+        _ => val,
     }
 }
 
@@ -2623,12 +2714,15 @@ fn declare_var<'f>(
     vars.insert(name, (v, ty));
 }
 
+#[allow(clippy::too_many_arguments)] // the tables a body needs are passed explicitly
 fn build_body<'s, M: Module>(
     b: &mut FunctionBuilder<'_>,
     f: &FunctionBlock<'s>,
     funcs: &HashMap<String, FuncSig>,
     helpers: &Helpers,
     html: &'s [HtmlTemplate<'s>],
+    states: &'s HashMap<String, (cranelift_module::DataId, Ty)>,
+    intents: &'s [midad_core::ast::AiIntent<'s>],
     module: &mut M,
 ) -> Result<(), NativeError> {
     let entry = b.create_block();
@@ -2665,7 +2759,7 @@ fn build_body<'s, M: Module>(
             }
         }
     }
-    let mut cx = BodyCx { vars, builder: b, fn_ret: fret, expect: None, err_env, html };
+    let mut cx = BodyCx { vars, builder: b, fn_ret: fret, expect: None, err_env, html, states, intents };
     let terminated = build_stmts(&mut cx, &f.body, funcs, helpers, module)?;
     if !terminated {
         // Falling off the end: decref locals, then return a zero value of the
@@ -2792,6 +2886,40 @@ fn build_stmts<'s, M: Module>(
 ) -> Result<bool, NativeError> {
     for (i, s) in stmts.iter().enumerate() {
         match s {
+            // assignment to a `state` variable: write the cell, releasing the
+            // value it held (a string/list/map cell owns one reference)
+            Stmt::Set { name, expr, .. }
+                if !cx.vars.contains_key(*name) && cx.states.contains_key(*name) =>
+            {
+                let (id, ty) = match cx.states.get(*name).copied() {
+                    Some(s) => s,
+                    None => return Err(NativeError::Backend("state cell missing".into())),
+                };
+                let v = build_expr(cx, expr, funcs, helpers, module)?;
+                if v.ty != ty {
+                    return Err(NativeError::Unsupported(format!(
+                        "assigning a {0:?} to state `{name}`, which holds a {1:?}",
+                        v.ty, ty
+                    )));
+                }
+                let stored = own(cx, v, helpers, module);
+                if ty.is_ptr() {
+                    // Release what the cell held. A cell starts as a zeroed data
+                    // slot, so a null pointer means "never written" and must not
+                    // be decref'd; the shared static empty block stands in for it
+                    // because releasing a static block is a no-op.
+                    let gv = module.declare_data_in_func(id, cx.builder.func);
+                    let addr = cx.builder.ins().global_value(types::I64, gv);
+                    let raw = cx.builder.ins().load(types::I64, MemFlags::new(), addr, 0);
+                    let z = cx.builder.ins().iconst(types::I64, 0);
+                    let is_null = cx.builder.ins().icmp(IntCC::Equal, raw, z);
+                    let empty = emit_empty(cx, helpers, module)?;
+                    let safe = cx.builder.ins().select(is_null, empty, raw);
+                    let old = slot_to_ty(cx, safe, ty);
+                    emit_decref_ty(cx, old, ty, helpers, module);
+                }
+                emit_state_store(cx, id, ty, stored, module);
+            }
             Stmt::Let { name, expr, .. } | Stmt::Set { name, expr, .. } => {
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
                 if v.ty.is_res() {
@@ -2963,6 +3091,19 @@ fn build_stmts<'s, M: Module>(
                     let callee = module.declare_func_in_func(helper, cx.builder.func);
                     cx.builder.ins().call(callee, &[arg]);
                     drop_temp(cx, v, helpers, module);
+                } else if let ExprKind::Call(cn, cargs) = &expr.kind {
+                    let void_sig = funcs.get(*cn).filter(|sig| sig.ret.is_none()).map(|sig| sig.id);
+                    match void_sig {
+                        // a void function called as a statement: no value to drop
+                        Some(id) if cargs.is_empty() => {
+                            let callee = module.declare_func_in_func(id, cx.builder.func);
+                            cx.builder.ins().call(callee, &[]);
+                        }
+                        _ => {
+                            let v = build_expr(cx, expr, funcs, helpers, module)?;
+                            drop_temp(cx, v, helpers, module);
+                        }
+                    }
                 } else {
                     let v = build_expr(cx, expr, funcs, helpers, module)?;
                     drop_temp(cx, v, helpers, module);
@@ -3211,15 +3352,16 @@ fn build_expr<'s, M: Module>(
             V::plain(v, Ty::Str)
         }
         ExprKind::Ident(name) => {
-            let (var, ty) = match cx.vars.get(name) {
-                Some(v) => *v,
-                None => {
-                    return Err(NativeError::Unsupported(format!(
-                        "unknown identifier {name} in native subset"
-                    )))
-                }
-            };
-            V::plain(cx.builder.use_var(var), ty)
+            if let Some((var, ty)) = cx.vars.get(name).copied() {
+                V::plain(cx.builder.use_var(var), ty)
+            } else if let Some((id, ty)) = cx.states.get(*name).copied() {
+                // a borrowed read: the cell keeps its reference
+                V::plain(emit_state_load(cx, id, ty, module), ty)
+            } else {
+                return Err(NativeError::Unsupported(format!(
+                    "unknown identifier {name} in native subset"
+                )));
+            }
         }
         ExprKind::Unary(UnOp::Neg, inner) => {
             let v = build_expr(cx, inner, funcs, helpers, module)?;
@@ -4004,6 +4146,16 @@ fn build_expr<'s, M: Module>(
             acc
         }
         ExprKind::Call(name, args) => {
+            if !funcs.contains_key(*name) {
+                if let Some(intent) = cx.intents.iter().find(|i| i.name == *name) {
+                    return match &intent.fallback {
+                        Some(fb) => build_expr(cx, fb, funcs, helpers, module),
+                        None => Err(NativeError::Unsupported(format!(
+                            "`ai:intent {name}`: a native build has no model, and the intent has no fallback to use instead"
+                        ))),
+                    };
+                }
+            }
             let sig = match funcs.get(*name) {
                 Some(s) => s,
                 None => {
