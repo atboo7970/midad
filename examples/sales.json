@@ -1,0 +1,9 @@
+{
+  "product": "Medjool dates",
+  "currency": "EGP",
+  "sales": [
+    {"month": "October", "units": 120, "revenue": 8400},
+    {"month": "November", "units": 95, "revenue": 7125},
+    {"month": "December", "units": 143, "revenue": 10725}
+  ]
+}
