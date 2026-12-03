@@ -37,6 +37,26 @@ pub extern "C" fn mdx_rt_opt_unwrap_or(o: i64, default: i64) -> i64 {
     }
 }
 
+/// Box a scalar as an option payload. The 8 payload bytes are stored as an
+/// ordinary block's byte content (`[refcount][len=8][payload]`), so the
+/// existing incref/decref helpers manage it without special cases.
+#[no_mangle]
+pub extern "C" fn mdx_rt_box_i64(v: i64) -> i64 {
+    alloc_block(&v.to_le_bytes())
+}
+
+/// Read the 8-byte payload of a boxed scalar. Only valid on mdx_rt_box_i64 blocks.
+#[no_mangle]
+pub extern "C" fn mdx_rt_box_value(p: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned((p + 16) as *const i64) }
+}
+
+/// unwrap_or for boxed scalars: payload if Some, else `default`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_opt_unwrap_or_i64(o: i64, default: i64) -> i64 {
+    if mdx_rt_opt_is_some(o) == 1 { mdx_rt_box_value(o) } else { default }
+}
+
 /// Pointer to the shared empty string block.
 #[no_mangle]
 pub extern "C" fn mdx_rt_empty() -> i64 {

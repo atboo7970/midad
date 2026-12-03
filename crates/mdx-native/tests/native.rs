@@ -159,3 +159,48 @@ fn int_division_works_and_zero_guard_compiles() {
     assert_eq!(j.call("div", &[Ret::Int(20), Ret::Int(3)]), Ok(Ret::Int(6)));
     assert_eq!(j.call("rem", &[Ret::Int(20), Ret::Int(3)]), Ok(Ret::Int(2)));
 }
+
+#[test]
+fn int_option_return_and_unwrap() {
+    let p = prog("```fn\nfunction pick(a: number, b: number): number? {\n  if (a > b) {\n    return Some(a);\n  }\n  return None;\n}\nfunction best(a: number, b: number): number {\n  return unwrap_or(pick(a, b), 0);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("pick", &[Ret::Int(7), Ret::Int(3)]), Ok(Ret::OptInt(Some(7))));
+    assert_eq!(j.call("pick", &[Ret::Int(1), Ret::Int(3)]), Ok(Ret::OptInt(None)));
+    assert_eq!(j.call("best", &[Ret::Int(1), Ret::Int(3)]), Ok(Ret::Int(0)));
+    assert_eq!(j.call("best", &[Ret::Int(9), Ret::Int(3)]), Ok(Ret::Int(9)));
+}
+
+#[test]
+fn int_option_if_let_binds_payload() {
+    let p = prog("```fn\nfunction twice_if(a: number, b: number): number {\n  let out = 0;\n  if let Some(v) = pick(a, b) {\n    out = v * 2;\n  }\n  return out;\n}\nfunction pick(a: number, b: number): number? {\n  if (a > b) {\n    return Some(a);\n  }\n  return None;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("twice_if", &[Ret::Int(7), Ret::Int(3)]), Ok(Ret::Int(14)));
+    assert_eq!(j.call("twice_if", &[Ret::Int(1), Ret::Int(3)]), Ok(Ret::Int(0)));
+}
+
+#[test]
+fn int_option_is_some_is_none() {
+    let p = prog("```fn\nfunction pick(a: number): number? {\n  if (a > 0) {\n    return Some(a);\n  }\n  return None;\n}\nfunction has_v(a: number): boolean {\n  return is_some(pick(a));\n}\nfunction lacks(a: number): boolean {\n  return is_none(pick(a));\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("has_v", &[Ret::Int(5)]), Ok(Ret::Bool(true)));
+    assert_eq!(j.call("has_v", &[Ret::Int(-5)]), Ok(Ret::Bool(false)));
+    assert_eq!(j.call("lacks", &[Ret::Int(-5)]), Ok(Ret::Bool(true)));
+}
+
+#[test]
+fn bool_and_float_options() {
+    let p = prog("```fn\nfunction maybe_flag(a: number): boolean? {\n  if (a > 0) {\n    return Some(true);\n  }\n  return None;\n}\nfunction flag_or(a: number): boolean {\n  return unwrap_or(maybe_flag(a), false);\n}\nfunction maybe_half(a: number): float? {\n  if (a > 0) {\n    return Some(3.5);\n  }\n  return None;\n}\nfunction half_or(a: number): float {\n  return unwrap_or(maybe_half(a), 0.0);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("maybe_flag", &[Ret::Int(1)]), Ok(Ret::OptBool(Some(true))));
+    assert_eq!(j.call("maybe_flag", &[Ret::Int(-1)]), Ok(Ret::OptBool(None)));
+    assert_eq!(j.call("flag_or", &[Ret::Int(1)]), Ok(Ret::Bool(true)));
+    match j.call("maybe_half", &[Ret::Int(7)]) {
+        Ok(Ret::OptFloat(Some(v))) => assert!((v - 3.5).abs() < 1e-12, "{v}"),
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(j.call("maybe_half", &[Ret::Int(-7)]), Ok(Ret::OptFloat(None)));
+    match j.call("half_or", &[Ret::Int(7)]) {
+        Ok(Ret::Float(v)) => assert!((v - 3.5).abs() < 1e-12, "{v}"),
+        other => panic!("unexpected {other:?}"),
+    }
+}

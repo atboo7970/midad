@@ -70,6 +70,109 @@ pub enum Ty {
     /// Option with a string payload: the None value is the sentinel from
     /// mdx_rt_opt_none(); Some(s) is the string block pointer itself.
     OptS,
+    /// Option<number>: None is the shared sentinel; Some(n) is an
+    /// mdx_rt_box_i64 block holding the value.
+    OptI,
+    /// Option<float>: boxed f64 bits, same block layout as OptI.
+    OptF,
+    /// Option<boolean>: boxed 0/1, same block layout as OptI.
+    OptB,
+}
+
+impl Ty {
+    /// Pointer-with-refcount types managed by incref/decref.
+    fn is_ptr(self) -> bool {
+        matches!(self, Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB)
+    }
+    /// Option types (None sentinel or payload block).
+    fn is_opt(self) -> bool {
+        matches!(self, Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB)
+    }
+}
+
+/// The option Ty carrying payload `p`.
+fn opt_ty_of(p: Ty) -> Option<Ty> {
+    Some(match p {
+        Ty::Int => Ty::OptI,
+        Ty::Float => Ty::OptF,
+        Ty::Bool => Ty::OptB,
+        Ty::Str => Ty::OptS,
+        _ => return None,
+    })
+}
+
+/// Classify a scalar expression's native type from literals, parameters and
+/// arithmetic. Used to infer option payloads; unknown forms give None.
+fn scalar_ty(e: &Expr<'_>, params: &[(&str, Type)]) -> Option<Ty> {
+    match &e.kind {
+        ExprKind::Int(_) => Some(Ty::Int),
+        ExprKind::Float(_) => Some(Ty::Float),
+        ExprKind::Bool(_) => Some(Ty::Bool),
+        ExprKind::Str(_) => Some(Ty::Str),
+        ExprKind::Ident(n) => params.iter().find(|(pn, _)| pn == n).and_then(|(_, t)| Ty::of(*t)),
+        ExprKind::Unary(UnOp::Neg, i) => scalar_ty(i, params),
+        ExprKind::Binary(op, l, r) => {
+            use BinOp::*;
+            match op {
+                Add | Sub | Mul | Div | Rem => {
+                    let lt = scalar_ty(l, params)?;
+                    let rt_ = scalar_ty(r, params)?;
+                    match (lt, rt_) {
+                        (Ty::Int, Ty::Int) => Some(Ty::Int),
+                        (Ty::Float, Ty::Int | Ty::Float) | (Ty::Int, Ty::Float) => Some(Ty::Float),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Infer the payload type of a flat `option`-returning function from the
+/// `Some(...)` values it returns. None when unknown or mixed.
+fn infer_opt_payload(f: &FunctionBlock<'_>) -> Option<Ty> {
+    fn collect<'s>(stmts: &[Stmt<'s>], out: &mut Vec<Ty>, params: &[(&'s str, Type)]) {
+        for st in stmts {
+            match st {
+                Stmt::Return { expr: Some(e), .. } => {
+                    if let ExprKind::Call("Some", args) = &e.kind {
+                        if args.len() == 1 {
+                            if let Some(t) = scalar_ty(&args[0], params) {
+                                out.push(t);
+                            }
+                        }
+                    }
+                }
+                Stmt::If { then, els, .. } | Stmt::IfLet { then, els, .. } => {
+                    collect(then, out, params);
+                    collect(els, out, params);
+                }
+                Stmt::While { body, .. } => collect(body, out, params),
+                _ => {}
+            }
+        }
+    }
+    let mut found = Vec::new();
+    collect(&f.body, &mut found, &f.params);
+    let first = *found.first()?;
+    if found.iter().all(|t| *t == first) {
+        Some(first)
+    } else {
+        None
+    }
+}
+
+/// The native return type of a function, inferring option payloads.
+fn fn_ret_ty(f: &FunctionBlock<'_>) -> Option<Option<Ty>> {
+    if f.ret == Type::Void {
+        return Some(None);
+    }
+    if f.ret == Type::Opt {
+        return infer_opt_payload(f).and_then(opt_ty_of).map(Some);
+    }
+    Ty::of(f.ret).map(Some)
 }
 
 impl Ty {
@@ -87,7 +190,7 @@ impl Ty {
             Ty::Int => types::I64,
             Ty::Float => types::F64,
             Ty::Bool => types::I8,
-            Ty::Str | Ty::OptS => types::I64, // block pointer / option sentinel
+            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => types::I64, // block pointer / option sentinel
         }
     }
 }
@@ -109,8 +212,7 @@ impl V {
 
 /// True when a function is inside the statically typed scalar subset.
 pub fn is_native_subset(f: &FunctionBlock<'_>) -> bool {
-    (f.ret == Type::Void || Ty::of(f.ret).is_some())
-        && f.params.iter().all(|(_, t)| Ty::of(*t).is_some())
+    fn_ret_ty(f).is_some() && f.params.iter().all(|(_, t)| Ty::of(*t).is_some())
 }
 
 pub struct FuncSig {
@@ -142,6 +244,9 @@ struct Helpers {
     opt_none: FuncId,
     opt_is_some: FuncId,
     opt_unwrap_or: FuncId,
+    box_i64: FuncId,
+    box_value: FuncId,
+    opt_unwrap_or_i64: FuncId,
 }
 
 /// Return value from a native call.
@@ -151,6 +256,9 @@ pub enum Ret {
     Float(f64),
     Bool(bool),
     Str(String),
+    OptInt(Option<i64>),
+    OptFloat(Option<f64>),
+    OptBool(Option<bool>),
     Void,
 }
 
@@ -193,6 +301,8 @@ impl Jit {
                 Ret::Bool(v) => i64::from(*v),
                 Ret::Str(v) => mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64),
                 Ret::Void => 0,
+                // rejected by the argument type check above
+                Ret::OptInt(_) | Ret::OptFloat(_) | Ret::OptBool(_) => 0,
             })
             .collect();
         if sig.params.iter().any(|t| *t == Ty::Float) {
@@ -232,11 +342,32 @@ impl Jit {
             (Some(Ty::Str), _) => Ret::Str(unsafe { let f: fn(i64, i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1], ints[2])) }).into_owned() }),
             (Some(Ty::OptS), _) => {
                 return Err(NativeError::Unsupported(
-                    "option-returning functions are not callable through the JIT shim yet".into(),
+                    "string-option-returning functions are not callable through the JIT shim yet".into(),
                 ))
             }
+            (Some(Ty::OptI), 0) => Ret::OptInt(opt_i64(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); f() })),
+            (Some(Ty::OptI), 1) => Ret::OptInt(opt_i64(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); f(ints[0]) })),
+            (Some(Ty::OptI), _) => Ret::OptInt(opt_i64(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); f(ints[0], ints[1]) })),
+            (Some(Ty::OptF), 0) => Ret::OptFloat(opt_f64(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); f() })),
+            (Some(Ty::OptF), 1) => Ret::OptFloat(opt_f64(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); f(ints[0]) })),
+            (Some(Ty::OptF), _) => Ret::OptFloat(opt_f64(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); f(ints[0], ints[1]) })),
+            (Some(Ty::OptB), 0) => Ret::OptBool(opt_i64(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); f() }).map(|v| v != 0)),
+            (Some(Ty::OptB), 1) => Ret::OptBool(opt_i64(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); f(ints[0]) }).map(|v| v != 0)),
+            (Some(Ty::OptB), _) => Ret::OptBool(opt_i64(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); f(ints[0], ints[1]) }).map(|v| v != 0)),
         })
     }
+}
+
+fn opt_i64(raw: i64) -> Option<i64> {
+    if raw == mdx_rt::mdx_rt_opt_none() {
+        None
+    } else {
+        Some(mdx_rt::mdx_rt_box_value(raw))
+    }
+}
+
+fn opt_f64(raw: i64) -> Option<f64> {
+    opt_i64(raw).map(|b| f64::from_bits(b as u64))
 }
 
 fn native_isa(pic: bool) -> Result<std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>, NativeError> {
@@ -272,6 +403,9 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_opt_none", mdx_rt::mdx_rt_opt_none as *const u8);
     jb.symbol("mdx_rt_opt_is_some", mdx_rt::mdx_rt_opt_is_some as *const u8);
     jb.symbol("mdx_rt_opt_unwrap_or", mdx_rt::mdx_rt_opt_unwrap_or as *const u8);
+    jb.symbol("mdx_rt_box_i64", mdx_rt::mdx_rt_box_i64 as *const u8);
+    jb.symbol("mdx_rt_box_value", mdx_rt::mdx_rt_box_value as *const u8);
+    jb.symbol("mdx_rt_opt_unwrap_or_i64", mdx_rt::mdx_rt_opt_unwrap_or_i64 as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -381,7 +515,16 @@ fn compile_into<M: Module>(
         let opt_unwrap_or = module
             .declare_function("mdx_rt_opt_unwrap_or", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or }
+        let box_i64 = module
+            .declare_function("mdx_rt_box_i64", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let box_value = module
+            .declare_function("mdx_rt_box_value", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let opt_unwrap_or_i64 = module
+            .declare_function("mdx_rt_opt_unwrap_or_i64", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64 }
     };
 
     // Pass 1: declare every scalar-subset function.
@@ -399,7 +542,10 @@ fn compile_into<M: Module>(
         for t in &params {
             sig.params.push(AbiParam::new(t.cl()));
         }
-        let ret = Ty::of(f.ret);
+        let ret = match fn_ret_ty(f) {
+            Some(r) => r,
+            None => continue,
+        };
         if let Some(t) = ret {
             sig.returns.push(AbiParam::new(t.cl()));
         }
@@ -465,7 +611,7 @@ fn ctype(t: Ty) -> &'static str {
         Ty::Int => "long",
         Ty::Float => "double",
         Ty::Bool => "signed char",
-        Ty::Str | Ty::OptS => "long", // block pointer / option sentinel
+        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => "long", // block pointer / option sentinel
     }
 }
 
@@ -478,6 +624,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
     c.push_str("extern long mdx_rt_opt_is_some(long);\n");
     c.push_str("extern long mdx_rt_opt_is_some(long);\n");
     c.push_str("extern long mdx_rt_opt_unwrap_or(long, long);\n");
+    c.push_str("extern long mdx_rt_box_value(long);\n");
     let sig_params: Vec<String> = params
         .iter()
         .enumerate()
@@ -498,7 +645,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
             Ty::Int => c.push_str(&format!("  long {v} = atol(argv[{}]);\n", i + 1)),
             Ty::Float => c.push_str(&format!("  double {v} = atof(argv[{}]);\n", i + 1)),
             Ty::Bool => c.push_str(&format!("  signed char {v} = atol(argv[{}]) != 0;\n", i + 1)),
-            Ty::Str | Ty::OptS => c.push_str(&format!(
+            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => c.push_str(&format!(
                 "  long {v} = mdx_rt_str_new((const unsigned char*)argv[{i}], (long)strlen(argv[{i}]));\n",
                 i = i + 1
             )),
@@ -521,6 +668,31 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
             c.push_str("  if (mdx_rt_opt_is_some(r)) {\n");
             c.push_str("    fwrite(mdx_rt_str_data(r), 1, (size_t)mdx_rt_strlen(r), stdout);\n");
             c.push_str("    putchar('\\n');\n");
+            c.push_str("  } else {\n");
+            c.push_str("    puts(\"None\");\n");
+            c.push_str("  }\n");
+        }
+        Some(Ty::OptI) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  if (mdx_rt_opt_is_some(r)) {\n");
+            c.push_str("    printf(\"%ld\\n\", mdx_rt_box_value(r));\n");
+            c.push_str("  } else {\n");
+            c.push_str("    puts(\"None\");\n");
+            c.push_str("  }\n");
+        }
+        Some(Ty::OptF) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  if (mdx_rt_opt_is_some(r)) {\n");
+            c.push_str("    union { long l; double d; } u; u.l = mdx_rt_box_value(r);\n");
+            c.push_str("    printf(\"%.17g\\n\", u.d);\n");
+            c.push_str("  } else {\n");
+            c.push_str("    puts(\"None\");\n");
+            c.push_str("  }\n");
+        }
+        Some(Ty::OptB) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  if (mdx_rt_opt_is_some(r)) {\n");
+            c.push_str("    printf(\"%s\\n\", mdx_rt_box_value(r) ? \"true\" : \"false\");\n");
             c.push_str("  } else {\n");
             c.push_str("    puts(\"None\");\n");
             c.push_str("  }\n");
@@ -597,7 +769,7 @@ fn emit_opt_none<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, modu
 /// Take ownership of a value for storage/passing/return: incref a borrowed
 /// string so the new reference is owned.
 fn own<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: &mut M) -> cranelift_codegen::ir::Value {
-    if matches!(v.ty, Ty::Str | Ty::OptS) && !v.owned {
+    if v.ty.is_ptr() && !v.owned {
         emit_incref(cx, v.val, helpers, module);
     }
     v.val
@@ -610,7 +782,7 @@ fn decref_all<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module:
     let str_vars: Vec<Variable> = cx
         .vars
         .values()
-        .filter(|(_, t)| matches!(t, Ty::Str | Ty::OptS))
+        .filter(|(_, t)| t.is_ptr())
         .map(|(v, _)| *v)
         .collect();
     for var in str_vars {
@@ -621,7 +793,7 @@ fn decref_all<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module:
 
 /// Decref an owned temporary that was consumed but not stored.
 fn drop_temp<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: &mut M) {
-    if matches!(v.ty, Ty::Str | Ty::OptS) && v.owned {
+    if v.ty.is_ptr() && v.owned {
         emit_decref(cx, v.val, helpers, module);
     }
 }
@@ -667,7 +839,7 @@ fn build_body<'s, M: Module>(
     if !terminated {
         // Falling off the end: decref locals, then return a zero value of the
         // declared type.
-        let ret = Ty::of(f.ret);
+        let ret = fn_ret_ty(f).flatten();
         let z = match ret {
             None => None,
             Some(t) => Some(zero(&mut cx, t, helpers, module)?),
@@ -696,7 +868,7 @@ fn zero<M: Module>(
         Ty::Float => Ok(cx.builder.ins().f64const(0.0)),
         // the shared static empty string (refcount -1, never freed)
         Ty::Str => emit_empty(cx, helpers, module),
-        Ty::OptS => emit_opt_none(cx, helpers, module),
+        Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => emit_opt_none(cx, helpers, module),
     }
 }
 
@@ -738,7 +910,7 @@ fn build_stmts<'s, M: Module>(
                     var
                 };
                 let stored = own(cx, v, helpers, module);
-                if matches!(v.ty, Ty::Str | Ty::OptS) {
+                if v.ty.is_ptr() {
                     let old = cx.builder.use_var(var);
                     emit_decref(cx, old, helpers, module);
                 }
@@ -840,7 +1012,7 @@ fn build_stmts<'s, M: Module>(
                     ));
                 }
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
-                if v.ty != Ty::OptS {
+                if !v.ty.is_opt() {
                     return Err(NativeError::Unsupported(
                         "if let needs an option in native subset".into(),
                     ));
@@ -863,18 +1035,50 @@ fn build_stmts<'s, M: Module>(
                 let pre_if: Vec<&str> = cx.vars.keys().copied().collect();
                 cx.builder.switch_to_block(then_b);
                 cx.builder.seal_block(then_b);
-                // bind name to the payload (the option's string value itself)
-                declare_var(cx.builder, name, Ty::Str, &mut cx.vars);
+                // bind name to the payload
+                let payload_ty = match v.ty {
+                    Ty::OptS => Ty::Str,
+                    Ty::OptI => Ty::Int,
+                    Ty::OptF => Ty::Float,
+                    Ty::OptB => Ty::Bool,
+                    _ => return Err(NativeError::Backend("unreachable if let option".into())),
+                };
+                declare_var(cx.builder, name, payload_ty, &mut cx.vars);
                 let (var, _) = match cx.vars.get(name) {
                     Some(x) => *x,
                     None => return Err(NativeError::Backend("if let var missing".into())),
                 };
-                let e = emit_empty(cx, helpers, module)?;
-                cx.builder.def_var(var, e);
-                let owned_v = own(cx, v, helpers, module);
-                let old = cx.builder.use_var(var);
-                emit_decref(cx, old, helpers, module);
-                cx.builder.def_var(var, owned_v);
+                if v.ty == Ty::OptS {
+                    // the payload IS the option's string block pointer
+                    let e = emit_empty(cx, helpers, module)?;
+                    cx.builder.def_var(var, e);
+                    let owned_v = own(cx, v, helpers, module);
+                    let old = cx.builder.use_var(var);
+                    emit_decref(cx, old, helpers, module);
+                    cx.builder.def_var(var, owned_v);
+                } else {
+                    // scalar payloads: copy the value out of the box, then
+                    // release the option box reference
+                    let owned_v = own(cx, v, helpers, module);
+                    let callee = module.declare_func_in_func(helpers.box_value, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[owned_v]);
+                    let results = cx.builder.inst_results(call);
+                    let raw = match results.first() {
+                        Some(r) => *r,
+                        None => return Err(NativeError::Backend("box_value produced no value".into())),
+                    };
+                    emit_decref(cx, owned_v, helpers, module);
+                    let pv = match v.ty {
+                        Ty::OptI => raw,
+                        Ty::OptF => cx.builder.ins().bitcast(types::F64, cranelift_codegen::ir::MemFlags::new(), raw),
+                        Ty::OptB => {
+                            let z = cx.builder.ins().iconst(types::I64, 0);
+                            cx.builder.ins().icmp(IntCC::NotEqual, raw, z)
+                        }
+                        _ => return Err(NativeError::Backend("unreachable if let payload".into())),
+                    };
+                    cx.builder.def_var(var, pv);
+                }
                 let t_term = build_stmts(cx, then, funcs, helpers, module)?;
                 if !t_term {
                     cx.builder.ins().jump(merge, &[]);
@@ -952,7 +1156,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
-                Ty::Bool | Ty::Str | Ty::OptS => {
+                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
                     ))
@@ -1015,17 +1219,35 @@ fn build_expr<'s, M: Module>(
         }
         ExprKind::Call("Some", args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
-            if v.ty != Ty::Str {
-                return Err(NativeError::Unsupported(
-                    "native Some() only wraps strings for now".into(),
-                ));
+            match v.ty {
+                // Some(string) IS the string block pointer; ownership carries over.
+                Ty::Str => V { val: v.val, ty: Ty::OptS, owned: v.owned },
+                Ty::Int | Ty::Float | Ty::Bool => {
+                    let (bits, oty) = match v.ty {
+                        Ty::Int => (v.val, Ty::OptI),
+                        Ty::Float => (cx.builder.ins().bitcast(types::I64, cranelift_codegen::ir::MemFlags::new(), v.val), Ty::OptF),
+                        Ty::Bool => (cx.builder.ins().uextend(types::I64, v.val), Ty::OptB),
+                        _ => return Err(NativeError::Backend("unreachable Some payload".into())),
+                    };
+                    let callee = module.declare_func_in_func(helpers.box_i64, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[bits]);
+                    let results = cx.builder.inst_results(call);
+                    let raw = match results.first() {
+                        Some(r) => *r,
+                        None => return Err(NativeError::Backend("box_i64 produced no value".into())),
+                    };
+                    V { val: raw, ty: oty, owned: true }
+                }
+                _ => {
+                    return Err(NativeError::Unsupported(
+                        "native Some() only wraps strings and scalars for now".into(),
+                    ))
+                }
             }
-            // Some(string) IS the string block pointer; ownership carries over.
-            V { val: v.val, ty: Ty::OptS, owned: v.owned }
         }
         ExprKind::Call(name @ ("is_some" | "is_none"), args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
-            if v.ty != Ty::OptS {
+            if !v.ty.is_opt() {
                 return Err(NativeError::Unsupported(format!(
                     "{name} needs an option"
                 )));
@@ -1045,6 +1267,41 @@ fn build_expr<'s, M: Module>(
         ExprKind::Call("unwrap_or", args) if args.len() == 2 => {
             let o = build_expr(cx, &args[0], funcs, helpers, module)?;
             let d = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if matches!(o.ty, Ty::OptI | Ty::OptF | Ty::OptB) {
+                let want_d = match o.ty {
+                    Ty::OptI => Ty::Int,
+                    Ty::OptF => Ty::Float,
+                    _ => Ty::Bool,
+                };
+                if d.ty != want_d {
+                    return Err(NativeError::Unsupported(
+                        "unwrap_or default type must match the option payload".into(),
+                    ));
+                }
+                let d_bits = match d.ty {
+                    Ty::Int => d.val,
+                    Ty::Float => cx.builder.ins().bitcast(types::I64, cranelift_codegen::ir::MemFlags::new(), d.val),
+                    Ty::Bool => cx.builder.ins().uextend(types::I64, d.val),
+                    _ => return Err(NativeError::Backend("unreachable unwrap_or default".into())),
+                };
+                let callee = module.declare_func_in_func(helpers.opt_unwrap_or_i64, &mut cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[o.val, d_bits]);
+                drop_temp(cx, o, helpers, module);
+                let results = cx.builder.inst_results(call);
+                let raw = match results.first() {
+                    Some(r) => *r,
+                    None => return Err(NativeError::Backend("unwrap_or produced no value".into())),
+                };
+                return Ok(match o.ty {
+                    Ty::OptI => V::plain(raw, Ty::Int),
+                    Ty::OptF => V::plain(cx.builder.ins().bitcast(types::F64, cranelift_codegen::ir::MemFlags::new(), raw), Ty::Float),
+                    Ty::OptB => {
+                        let z = cx.builder.ins().iconst(types::I64, 0);
+                        V::plain(cx.builder.ins().icmp(IntCC::NotEqual, raw, z), Ty::Bool)
+                    }
+                    _ => return Err(NativeError::Backend("unreachable unwrap_or option".into())),
+                });
+            }
             if o.ty != Ty::OptS || d.ty != Ty::Str {
                 return Err(NativeError::Unsupported(
                     "unwrap_or needs (option, string default)".into(),

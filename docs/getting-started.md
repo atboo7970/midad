@@ -138,6 +138,17 @@ Destructure with `if let Ok(v)` / `if let Err(e)`, test with `is_ok` /
 `is_err`, default with `unwrap_or`, and propagate with `?` inside a
 `result`-returning function. Results are interpreter-only today.
 
+### Options in native builds
+
+Native-compiled functions support options with scalar payloads: `number?`,
+`float?`, `boolean?` (boxed and reference-counted like strings) alongside
+`string?`. The payload type is inferred from the `Some(...)` values the
+function returns, so every `return Some(x)` in one function must wrap the
+same scalar type. `Some`/`None`, `is_some`/`is_none`, `unwrap_or` and
+`if let Some(v)` all work; the `?` operator and `result` are still
+interpreter-only, and option-typed function parameters are not supported in
+native builds yet.
+
 ### No null in JSON
 
 `json.parse` never produces `null`: JSON `null` becomes `None`, and invalid
