@@ -28,6 +28,21 @@ mdx startup is not sub-millisecond.
 
 The interpreter is about 4.5x slower than CPython and about 110x slower than Go on this test.
 
+## Native backend (Cranelift JIT, typed subset), fib(27), 30 runs
+
+| Runtime | Best | Median |
+| --- | --- | --- |
+| mdx native (JIT, all-`number` function) | 0.795 ms | 0.804 ms |
+| Go (compiled) | 2.12 ms | - |
+| mdx (tree-walking interpreter) | 182 ms wall including startup | 240.31 ms (earlier in-process median) |
+
+Measured with `cargo run --release -p mdx-native --bin native_bench -- bench/fib.md fib 27`
+(JIT compile time 0.4 ms, excluded from the per-call numbers). On this box the
+native path is about 2.6x faster than Go and about 300x faster than the
+interpreter on this one microbenchmark. It only handles functions whose
+parameters and body are all `number`; anything else still runs in the
+interpreter. One benchmark says nothing about general performance.
+
 ## HTTP: GET /health -> {"ok":true}, 8 keep-alive connections, 5 s
 
 | Server | req/s |

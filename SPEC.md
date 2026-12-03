@@ -1,7 +1,8 @@
 # mdx language specification, version 0.1 (draft)
 
 Status: parser, static checker, tree-walking interpreter, HTTP server, formatter
-and bundler are implemented. No bytecode VM or native compiler exists.
+and bundler are implemented. A Cranelift-based native backend for the typed
+subset is in progress (crates/mdx-native). No bytecode VM exists.
 
 ## 1. Principles
 
@@ -9,12 +10,15 @@ and bundler are implemented. No bytecode VM or native compiler exists.
    `mdx:` key. Any other Markdown file is rejected (`E0001`), never executed.
 2. Prose and ordinary code fences (` ```rust `, etc.) are documentation. The
    runtime ignores them.
-3. Only fences whose info string is `state`, `exec`, `fn:NAME`, `native:NAME`
-   or `ai:intent` are code.
+3. Only fences whose info string is `state`, `exec`, `fn`, `types`,
+   `native:NAME`, `ai:intent`, `route:METHOD PATH` or `command:NAME` are code.
 4. Everything is deny-by-default. Capabilities must be declared in the
    frontmatter and are checked statically.
 5. Every diagnostic carries a byte span into the original `.md` file, so
    line and column refer to the Markdown source.
+6. The surface syntax is TypeScript-like (`let`/`const`, `function f(x:
+   number): number`, braces, `;`), so both humans and language models can
+   reuse what they already know.
 
 ## 2. Grammar (EBNF)
 
@@ -22,12 +26,12 @@ and bundler are implemented. No bytecode VM or native compiler exists.
 file        = frontmatter , { block | prose } ;
 frontmatter = "---" NL , yaml , "---" NL ;           (* must contain key `mdx` *)
 prose       = (* any Markdown; ignored *) ;
-block       = state | exec | fn | native | intent | route | command ;
+block       = state | exec | fn | types | native | intent | route | command ;
 
-state   = "```state" NL , { ident ":" type "=" const NL } , "```" ;
+state   = "```state" NL , { ident ":" type "=" const ";" NL } , "```" ;
 exec    = "```exec"  NL , { stmt } , "```" ;
-fn      = "```fn:" ident NL , [ "params:" param {"," param} NL ] ,
-          [ "returns:" type NL ] , { stmt } , "```" ;
+fn      = "```fn" NL , { fundecl } , "```" ;
+types   = "```types" NL , { alias | interface } , "```" ;
 native  = "```native:" ident NL , "lib:" text NL , "symbol:" text NL ,
           "sig:" "(" [type {"," type}] ")" "->" type NL , "```" ;
 intent  = "```ai:intent" NL , "name:" ident NL , [ "input:" param {"," param} NL ] ,
@@ -38,25 +42,34 @@ command = "```command:" ident NL , { stmt } , "```" ;      (* `args: list` in sc
 METHOD  = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" ;
 path    = "/" { segment "/" } ;                          (* `:name` segments are captured in req.params *)
 
-param   = ident ":" type ;
-type    = "int" | "float" | "string" | "bool" | "list" | "map" | "any" | "void" ;
-scalar  = "int" | "float" | "string" | "bool" ;
+fundecl   = "function" ident "(" [ param {"," param} ] ")" [ ":" type ] "{" NL , { stmt } , "}" NL ;
+alias     = "type" ident "=" type ";" NL ;                (* recorded; not yet resolved by the checker *)
+interface = "interface" ident "{" NL , { ident ":" type ";" NL } , "}" NL ;
 
-stmt    = "let" ident "=" expr
-        | "set" ident "=" expr
-        | "return" [ expr ]
-        | "if" expr "then" NL , { stmt } , [ "else" NL , { stmt } ] , "end"
-        | "while" expr "do" NL , { stmt } , "end"
-        | call ;
-(* one statement per line; blank lines and lines starting with # are skipped *)
+param   = ident ":" type ;
+type    = "number" | "float" | "string" | "boolean" | "list" | "map" | "any" | "void"
+        | "Result<" type "," type ">"                    (* accepted, treated as `any` for now *)
+        | "Option<" type ">" ;                           (* same *)
+scalar  = "number" | "float" | "string" | "boolean" ;
+        (* `int` and `bool` remain accepted as aliases of `number` / `boolean` *)
+
+stmt    = "let" ident [ ":" type ] "=" expr ";"        (* mutable binding *)
+        | "const" ident [ ":" type ] "=" expr ";"      (* immutable binding; reassignment is E0234 *)
+        | ident "=" expr ";"                           (* assignment to a mutable variable *)
+        | "return" [ expr ] ";"
+        | "if" "(" expr ")" "{" NL , { stmt } , "}" [ "else" ( "{" NL { stmt } "}" | if-stmt ) ] NL
+        | "while" "(" expr ")" "{" NL , { stmt } , "}" NL
+        | call ";" ;
+(* one statement per line; `}` may share a line with `else {`; blank lines are
+   skipped and `//` starts a line comment *)
 
 expr    = or ;
-or      = and { "or" and } ;
-and     = cmp { "and" cmp } ;
+or      = and { ("or" | "||") and } ;
+and     = cmp { ("and" | "&&") cmp } ;
 cmp     = add [ ("=="|"!="|"<"|"<="|">"|">=") add ] ;     (* left-assoc in the parser *)
 add     = mul { ("+"|"-") mul } ;
 mul     = unary { ("*"|"/"|"%") unary } ;
-unary   = ( "-" | "not" ) unary | primary ;
+unary   = ( "-" | "not" | "!" ) unary | primary ;
 primary = INT | FLOAT | STRING | "true" | "false" | "null" | ident | "{" [ expr ":" expr {"," expr ":" expr} ] "}"
         | call | "[" [ expr {"," expr} ] "]" | "(" expr ")" ;
 call    = name "(" [ expr {"," expr} ] ")" ;               (* name may contain dots: fs.read *)
@@ -68,16 +81,37 @@ call    = name "(" [ expr {"," expr} ] ")" ;               (* name may contain d
 | --- | --- | --- |
 | `FrontmatterConfig` | YAML header | `mdx`, `module`, `entry`, `dependencies`, `permissions`. Unknown keys are errors. |
 | `StateDeclaration` | `state` block | typed, constant initializer |
-| `FunctionBlock` | `fn:` block | params, return type, statements |
+| `TypeDecl` | `types` block | alias or interface; recorded for tooling, not yet resolved by the checker |
+| `FunctionBlock` | `fn` block | name, typed params, return type, statements |
 | `ControlFlow` | `if` / `while` inside bodies | `Stmt::If`, `Stmt::While` |
 | `NativeBridge` | `native:` block | foreign symbol and signature |
 | `AiIntent` | `ai:intent` block | schema-constrained LLM call with optional deterministic fallback |
 
-Types: `int` (i64), `float`, `string`, `bool`, `list`, `map` (string keys), `any`, `void`.
+Types: `number` (i64), `float`, `string`, `boolean`, `list`, `map` (string keys), `any`, `void`.
 No implicit conversions (`1` is not a `float`; write `1.0`). `any` is gradual
 typing: it is accepted anywhere and checked at run time. `null` has type `any`.
 
-## 4. Security model
+## 4. Performance rules (for the native backend)
+
+These rules exist so typed code can compile to fast native code. They are
+normative for the language even where only the interpreter exists today:
+
+1. Typed fast paths: when a function's parameters and locals are statically
+   typed (not `any`), operations on them must not go through dynamic dispatch
+   or runtime type lookup.
+2. No implicit dynamic dispatch on typed code. Dynamism is opt-in via `any`
+   and is boxed at the boundary.
+3. Immutable by default: `const` is the recommended binding; `let` is
+   required for mutation. State blocks are mutated only by assignment.
+4. No null in typed code (goal; not yet enforced, `null` still exists and has
+   type `any`).
+5. Explicit errors (goal): `Result<T, E>` will be a real type; today it
+   parses to `any` and runtime errors abort with a span.
+
+Current status: the interpreter does not yet benefit from these rules; the
+native backend (in progress) enforces 1-2 for all-`number` functions.
+
+## 5. Security model
 
 Frontmatter `permissions:` (all default to empty/false):
 
@@ -107,16 +141,17 @@ The runtime enforces fs/env/ffi/ai/listen dynamically as well; the static check
 alone is not a sandbox. Not a security boundary against hostile native libs:
 once `ffi` is granted, the callee runs with the process's full rights.
 
-## 5. Diagnostic codes
+## 6. Diagnostic codes
 
 E0001 not an mdx file, E0002-E0005 frontmatter, E0100 expression syntax,
-E0110 names, E0120-E0164 block syntax, E0200-E0203 duplicates,
-E0210 missing return, E0220-E0222 entry point, E0230-E0233 types,
-E0240-E0243 names/calls, E0300-E0302 permissions.
+E0110-E0111 names/function declarations, E0120-E0182 block syntax,
+E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
+E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
+E0240-E0243 names/calls, E0300-E0304 permissions.
 
-## 6. Runtime semantics (implemented)
+## 7. Runtime semantics (implemented)
 
-- Tree-walking interpreter; values are immutable copies (`set xs = push(xs, 1)`).
+- Tree-walking interpreter; values are immutable copies (`xs = push(xs, 1);`).
 - Integer overflow, division by zero, bad index, wrong dynamic type: runtime
   error with a span, never a panic. Each statement/call spends step budget; HTTP
   requests get 50M steps.
@@ -124,22 +159,25 @@ E0240-E0243 names/calls, E0300-E0302 permissions.
 - `ai:intent` runs only `fallback:` (no LLM provider exists in this build).
 - `mdx build` bundles the interpreter with the source; it is not a compiler.
 
-## 7. Design goals vs current state (honest)
+## 8. Design goals vs current state (honest)
 
 | Goal | State |
 | --- | --- |
 | Static typing | Partial. Typed code is checked; `any` and `null` weaken it. |
 | No null | Not met. `null` exists. Plan: remove it, add option/result values. |
-| Explicit errors | Not met. Runtime errors abort. Plan: `result` type and `try`. |
+| Explicit errors | Not met. Runtime errors abort. `Result<T,E>` parses but is `any`. |
+| Immutable by default | Partial. `const` enforced statically; locals default to `let` in existing code. |
 | Capability model | Met statically and at runtime (fs, env, ffi, ai, listen). |
 | Faster than Go / safer than Rust | Not met and not claimed. See BENCHMARKS.md. |
+| Native code | In progress: Cranelift backend for all-`number` functions (AOT/JIT, no external toolchain). |
 | Small static binary | 3.5 MB static musl x86_64 builds. Other targets untested. |
 
-## 8. Roadmap (not built)
+## 9. Roadmap (not built)
 
-1. Performance: typed fast paths, resolved variable slots, bytecode VM.
-2. Evaluate Cranelift JIT/AOT or transpiling a typed subset to Rust/C.
-3. Result/option types, remove `null`, module imports and dependencies.
+1. Native backend: extend the Cranelift path beyond all-`number` functions
+   (floats, booleans, strings), then AOT to a standalone executable.
+2. Result/option types, remove `null`, module imports and dependencies.
+3. Optional secondary backend: JS/Bun output target. Not a foundation.
 4. Web target and mobile via code generation (Flutter/React Native) from the
    same Markdown definition. Not started.
 5. Lightweight VM for small boards (Raspberry Pi class is plausible with the

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/mdx-core", "crates/mdx-cli", "crates/mdx-bench"]
+members = ["crates/mdx-core", "crates/mdx-cli", "crates/mdx-bench", "crates/mdx-native"]
 
 [workspace.package]
 version = "0.1.0"
