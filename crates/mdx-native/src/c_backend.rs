@@ -913,6 +913,82 @@ fn analyze_block<'a>(stmts: &[Stmt<'a>], state: &mut HashMap<&'a str, bool>, gro
     }
 }
 
+/// Names the C compiler will not accept as identifiers. mdx names are emitted
+/// verbatim, so a program that calls a variable `short` or `int` compiles in
+/// the interpreter and cannot compile here; it is refused by name instead.
+const C_KEYWORDS: &[&str] = &[
+    "auto", "break", "case", "char", "const", "continue", "default", "do", "double", "else", "enum",
+    "extern", "float", "for", "goto", "if", "inline", "int", "long", "register", "restrict", "return",
+    "short", "signed", "sizeof", "static", "struct", "switch", "typedef", "union", "unsigned", "void",
+    "volatile", "while", "free", "malloc", "calloc", "realloc", "printf", "main", "pthread_create",
+    "pthread_join", "pthread_t", "size_t", "NULL",
+];
+
+fn check_c_names<'a>(stmts: &[Stmt<'a>], names: &mut HashSet<&'a str>) {
+    fn expr<'a>(e: &Expr<'a>, names: &mut HashSet<&'a str>) {
+        match &e.kind {
+            ExprKind::Ident(n) => {
+                names.insert(n);
+            }
+            ExprKind::Unary(_, i) | ExprKind::Try(i) => expr(i, names),
+            ExprKind::Binary(_, l, r) => {
+                expr(l, names);
+                expr(r, names);
+            }
+            ExprKind::List(items) => {
+                for i in items {
+                    expr(i, names);
+                }
+            }
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    expr(k, names);
+                    expr(v, names);
+                }
+            }
+            ExprKind::Call(_, args) => {
+                for a in args {
+                    expr(a, names);
+                }
+            }
+            _ => {}
+        }
+    }
+    for s in stmts {
+        match s {
+            Stmt::Let { name, expr: e, .. } | Stmt::Set { name, expr: e, .. } => {
+                names.insert(name);
+                expr(e, names);
+            }
+            Stmt::Return { expr: Some(e), .. } => expr(e, names),
+            Stmt::Call { expr: e, .. } => expr(e, names),
+            Stmt::If { cond, then, els, .. } => {
+                expr(cond, names);
+                check_c_names(then, names);
+                check_c_names(els, names);
+            }
+            Stmt::While { cond, body, .. } => {
+                expr(cond, names);
+                check_c_names(body, names);
+            }
+            Stmt::IfLet { name, expr: e, then, els, .. } => {
+                names.insert(name);
+                expr(e, names);
+                check_c_names(then, names);
+                check_c_names(els, names);
+            }
+            Stmt::Par { var, lo, hi, acc, body, .. } => {
+                names.insert(var);
+                names.insert(acc);
+                expr(lo, names);
+                expr(hi, names);
+                check_c_names(body, names);
+            }
+            _ => {}
+        }
+    }
+}
+
 fn c_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -962,6 +1038,24 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     }
     let mut state: HashMap<&str, bool> = HashMap::new();
     analyze_block(&program.exec, &mut state, &mut grow);
+    // A name C cannot spell is refused here, once, rather than failing later as
+    // a `cc` error the user has to read.
+    let mut names: HashSet<&str> = HashSet::new();
+    for f in &program.functions {
+        names.insert(f.name);
+        for p in &f.params {
+            names.insert(p.0);
+        }
+        check_c_names(&f.body, &mut names);
+    }
+    check_c_names(&program.exec, &mut names);
+    let mut bad: Vec<&&str> = names.iter().filter(|n| C_KEYWORDS.contains(*n)).collect();
+    bad.sort();
+    if let Some(name) = bad.first() {
+        return Err(refuse(&format!(
+            "a variable named `{name}`: it is a C keyword, so the C backend cannot emit it (rename it)"
+        )));
+    }
     let mut lits: HashMap<String, usize> = HashMap::new();
     for f in &program.functions {
         collect_lits_block(&f.body, &mut lits);
