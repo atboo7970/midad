@@ -14,6 +14,8 @@ fn result_blocks_roundtrip_and_free() {
     mdx_rt_res_decref(err); // releases the payload string too
 
     let ok_s = mdx_rt_res_ok_str(mdx_rt::str_new(b"hello"));
+    // unwrap_or_str consumes the Result: it hands out the payload on Ok and
+    // releases the block either way
     let out = mdx_rt_res_unwrap_or_str(ok_s, mdx_rt_empty());
     unsafe { assert_eq!(block_bytes(out), b"hello") };
     mdx_rt_str_decref(out);
@@ -39,7 +41,9 @@ fn result_scalar_err_roundtrip() {
 fn result_block_err_payloads_roundtrip() {
     // list
     let mut l = mdx_rt_list_new();
+    let old = l;
     l = mdx_rt_list_push(l, 10);
+    mdx_rt_str_decref(old);
     // the constructor takes ownership of this one reference
     let r = mdx_rt_res_err_list(l);
     assert_eq!(mdx_rt_res_tag(r), 4);

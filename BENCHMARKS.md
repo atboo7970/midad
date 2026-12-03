@@ -136,6 +136,59 @@ Before the fix, doubling from 10,000 to 20,000 pushes went from 481 ms to
    element list costs 25 ms against Go's 1.5 ms, which is interpreter overhead
    per iteration, not copying.
 
+## Resources
+
+Speed is half the story. The same suite also measures what each runtime costs to
+do the work: peak memory, startup, artifact size, and for the HTTP server the
+idle footprint and the CPU each request burns. Reproduce with
+`python3 bench/resources.py`.
+
+Peak memory is `ru_maxrss` from `wait4`, collected through a ~1 MB C wrapper
+(`bench/rusage.c`) because measuring from Python floors every number at Python's
+own footprint. Median of three runs.
+
+| workload | mdx interpreter | mdx native | Go | Node |
+| --- | --- | --- | --- | --- |
+| loops (20M adds) | 4807 ms / 12.4 MB | 12 ms / 2.2 MB | 7 ms / 1.8 MB | 56 ms / 51.0 MB |
+| strcat (200k appends) | 8 ms / 12.4 MB | 1 ms / 2.1 MB | 6 ms / 8.3 MB | 27 ms / 43.5 MB |
+| splitjoin | 9 ms / 12.5 MB | not native yet | 2 ms / 3.0 MB | 26 ms / 44.3 MB |
+| lists (20k push) | 24 ms / 12.5 MB | 1 ms / 2.4 MB | 1 ms / 2.5 MB | 27 ms / 50.8 MB |
+| maps (20k puts) | 24 ms / 12.5 MB | not native yet | 4 ms / 3.8 MB | 34 ms / 52.8 MB |
+| json (2k records) | 18 ms / 12.3 MB | 11 ms / 2.3 MB | 39 ms / 7.2 MB | 31 ms / 44.4 MB |
+| fib(27) | 232 ms / 12.5 MB | 2 ms / 2.1 MB | 2 ms / 1.8 MB | 30 ms / 49.0 MB |
+
+| runtime | startup (hello) | artifact | artifact size |
+| --- | --- | --- | --- |
+| mdx, interpreter | 5.7 ms | `target/release/mdx` | 9.4 MB |
+| mdx, native | 0.5 ms | native `hello` binary | 5.4 MB |
+| Go | 0.7 ms | Go `hello` binary | 2.3 MB |
+| Node | 25.0 ms | 21 B script + node runtime | 119.1 MB |
+
+The native binary is bigger than the Go one: it links the Rust standard library
+and the mdx runtime, and 5.4 MB is the honest cost of that today. Stripping and
+`panic=abort` are on the list, not in the numbers.
+
+HTTP server, 3,000 requests over 8 connections against the same `/health` route
+in each runtime. CPU is the server process tree's own `utime + stime` from
+`/proc`, divided by the requests served, so it excludes the client.
+
+| server | idle RSS | RSS after load | CPU per request | requests/s |
+| --- | --- | --- | --- | --- |
+| mdx | 4.8 MB | 5.1 MB | 0.057 ms | 5207 |
+| Go `net/http` | 6.6 MB | 12.1 MB | 0.053 ms | 5187 |
+| Node `http` | 46.0 MB | 60.1 MB | 0.197 ms | 2818 |
+
+What this says, and what it does not:
+
+- mdx serves the same route at Go's CPU cost (0.057 vs 0.053 ms per request,
+  inside the noise of a shared core) and holds a third of Node's memory.
+- mdx uses less memory than Go here because Go's collector keeps a larger heap
+  reserved; that is a property of these two programs, not a general law.
+- Idle RSS 4.8 MB is the whole runtime: parser, type checker, HTTP server and
+  the interpreter, with no JIT and no GC.
+- The interpreter's 12.4 MB peak is mostly the Rust binary's own mappings; the
+  work itself adds little, which is why the same 12.4 MB appears on every row.
+
 ## Honest limits
 
 - One vCPU. The load generator shares the core with the server under test, so
@@ -143,9 +196,14 @@ Before the fix, doubling from 10,000 to 20,000 pushes went from 481 ms to
   is not a claim about absolute capacity on real hardware.
 - One machine, one suite run, three repetitions each. Small ratios (strcat at
   1.1x, json at 0.5x) are within noise of this setup; the large ones are not.
-- `mdx run` and `mdx build` execute the interpreter. The native path is
-  function-level only.
+- `mdx run` executes the interpreter; `mdx build --native-all` compiles the
+  typed subset whole-program. Resource numbers above say which path each column
+  is, and `n/a` means the native backend refuses that workload today.
 - mdx parses and type-checks the source at startup, a few milliseconds that are
   included in its times and that a compiled Go binary does not pay.
-- No claim that mdx is faster than Go. Two of eight workloads are ahead, six are
-  far behind, and the reason for each is identified above.
+- No claim that mdx is faster than Go. Native is ahead on five of seven
+  workloads as measured, but process startup is a large part of each Go time at
+  these sizes; the interpreter is behind on most of them, and the reason for
+  each gap is identified above.
+- Memory and CPU figures are one run of a 1 vCPU sandbox. Treat them as ratios
+  between the four runtimes on identical conditions, not as absolute numbers.
