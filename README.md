@@ -157,9 +157,9 @@ with Go; the `interpreter` column is there to show what you give up for not
 compiling.
 
 On the 20-million-addition loop, measured here, min of five runs: C backend
-5.1 ms, Cranelift 5.2 ms, Go 5.7 ms, interpreter 1590 ms. The compiled path is
-level with Go on that loop; the interpreter is not, and no claim here says it
-is.
+5.1 ms, Cranelift 5.2 ms, Go 5.7 ms, interpreter 1590 ms. The claim is exactly
+what that says: level with Go on a numeric loop when compiled, a tree-walking
+interpreter otherwise. Nothing here claims midad is faster than Go.
 
 Measured on a single vCPU sandbox, three runs each, median, whole process,
 against Go 1.26.6 and Node v22.23.5 doing identical work. Full method, raw
@@ -280,4 +280,4 @@ Next:
 
 ## License
 
-Not yet chosen. Until a license file is added, all rights are reserved.
+MIT, copyright 2026 Mohamed Elbayoumi. See [LICENSE](LICENSE).
