@@ -53,6 +53,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "json.stringify" => (vec![ALL], Str),
         "respond" => (vec![&[Int], ALL], Map),
         "respond_html" => (vec![&[Int], &[Str]], Map),
+        "eval_source" => (vec![&[Str]], Map),
         "split" => (vec![&[Str], &[Str]], List),
         "trim" => (vec![&[Str]], Str),
         "contains" => (vec![&[Str, List], ALL], Bool),
@@ -457,6 +458,12 @@ impl<'p, 'a> Ctx<'p, 'a> {
             self.diags.push(Diagnostic::new("E0242", format!("unknown function `{name}`"), e.span.start, e.span.len));
             return None;
         };
+        if name == "eval_source" && !self.prog.front.permissions.eval {
+            self.diags.push(
+                Diagnostic::new("E0300", "`eval_source` requires `eval: true` under `permissions:`", e.span.start, e.span.len)
+                    .help("add `eval: true` in the frontmatter; the evaluated code gets no permissions of its own"),
+            );
+        }
         if let Some(cap) = capability(name) {
             let perms = &self.prog.front.permissions;
             let list = match cap {

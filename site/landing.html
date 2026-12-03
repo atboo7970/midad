@@ -5,228 +5,419 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>mdx - Markdown files that run</title>
 <meta name="description" content="mdx is a language where one Markdown file holds your prose, your functions, your HTTP routes and your CLI. Type-checked, interpreted, or compiled to machine code.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0f14'/%3E%3Cpath d='M9 22V10l7 7 7-7v12' stroke='%235eead4' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-  :root {
-    --bg: #0b0d10;
-    --panel: #12161c;
-    --panel-2: #161b23;
-    --line: #232a35;
-    --text: #e7eaf0;
-    --muted: #98a2b3;
-    --accent: #6ee7a8;
-    --accent-dim: #2f7f5b;
-    --code: #0e1319;
-    --radius: 14px;
-    --maxw: 980px;
+  :root{
+    --bg:#08090c; --panel:#0d0f14; --panel-2:#11141b; --line:rgba(255,255,255,.08);
+    --line-2:rgba(255,255,255,.14); --text:#e9ecf1; --muted:#98a0ad; --dim:#6b7482;
+    --teal:#5eead4; --violet:#a78bfa; --amber:#fbbf24;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    --r:14px; --maxw:1120px;
   }
-  * { box-sizing: border-box; }
-  html { scroll-behavior: smooth; }
-  body {
-    margin: 0;
-    background: var(--bg);
-    color: var(--text);
-    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    -webkit-font-smoothing: antialiased;
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);
+       -webkit-font-smoothing:antialiased;line-height:1.6;font-size:16px;overflow-x:hidden}
+  a{color:inherit;text-decoration:none}
+  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
+  /* ---------- header ---------- */
+  header{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);
+         background:rgba(8,9,12,.72);border-bottom:1px solid var(--line)}
+  .nav{display:flex;align-items:center;gap:14px;height:62px}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:-.02em;font-size:16px}
+  .brand svg{width:26px;height:26px;display:block}
+  .nav .links{display:flex;gap:22px;margin-left:auto;font-size:14px;color:var(--muted)}
+  .nav .links a{transition:color .2s}
+  .nav .links a:hover{color:var(--text)}
+  @media(max-width:640px){.nav .links a:nth-child(2),.nav .links a:nth-child(3){display:none}}
+  /* ---------- hero ---------- */
+  .hero{position:relative;padding:76px 0 44px;overflow:hidden}
+  .glow{position:absolute;inset:-30% -10% auto -10%;height:620px;pointer-events:none;
+        background:radial-gradient(46% 46% at 22% 30%,rgba(94,234,212,.16),transparent 70%),
+                   radial-gradient(44% 44% at 78% 18%,rgba(167,139,250,.16),transparent 70%);
+        filter:blur(12px);animation:drift 18s ease-in-out infinite alternate}
+  @keyframes drift{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,-26px,0)}}
+  .grid-bg{position:absolute;inset:0;pointer-events:none;opacity:.5;
+        background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
+        background-size:64px 64px;mask-image:radial-gradient(60% 50% at 50% 0%,#000,transparent)}
+  .hero-inner{position:relative;display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center}
+  @media(max-width:920px){.hero-inner{grid-template-columns:1fr;gap:36px}}
+  .badge{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;letter-spacing:.06em;
+         text-transform:uppercase;color:var(--teal);border:1px solid rgba(94,234,212,.28);
+         background:rgba(94,234,212,.06);padding:5px 11px;border-radius:999px}
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--teal);box-shadow:0 0 0 0 rgba(94,234,212,.6);animation:pulse 2.6s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(94,234,212,.5)}70%{box-shadow:0 0 0 9px rgba(94,234,212,0)}100%{box-shadow:0 0 0 0 rgba(94,234,212,0)}}
+  h1{font-size:clamp(2.5rem,5.4vw,4.1rem);line-height:1.03;letter-spacing:-.035em;margin:20px 0 0;font-weight:680}
+  h1 .grad{background:linear-gradient(96deg,var(--teal),#8be9d8 38%,var(--violet));
+           -webkit-background-clip:text;background-clip:text;color:transparent}
+  .lede{color:var(--muted);font-size:17.5px;max-width:34em;margin:20px 0 0}
+  .cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}
+  .btn{display:inline-flex;align-items:center;gap:9px;padding:12px 20px;border-radius:11px;
+       font-weight:600;font-size:14.5px;border:1px solid transparent;transition:transform .18s,background .2s,border-color .2s}
+  .btn:hover{transform:translateY(-1px)}
+  .btn-primary{background:linear-gradient(180deg,#6ff0da,#48d6bd);color:#04231f}
+  .btn-ghost{border-color:var(--line-2);color:var(--text);background:rgba(255,255,255,.02)}
+  .btn-ghost:hover{border-color:rgba(255,255,255,.28)}
+  .hero-note{margin-top:16px;font-size:12.5px;color:var(--dim)}
+  /* code card */
+  .card{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));
+        border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
+  .card-top{display:flex;align-items:center;gap:7px;padding:11px 14px;border-bottom:1px solid var(--line);
+            background:rgba(255,255,255,.02)}
+  .tl{width:9px;height:9px;border-radius:50%;background:#2b303a}
+  .card-top .name{margin-left:8px;font-family:var(--mono);font-size:12px;color:var(--dim)}
+  pre{margin:0;padding:16px;font-family:var(--mono);font-size:13px;line-height:1.7;overflow-x:auto;
+      -webkit-overflow-scrolling:touch;tab-size:2}
+  pre code{font-family:inherit}
+  .k{color:#c4b5fd}.s{color:#7dd3c0}.c{color:#5c6572}.n{color:#fbbf24}.f{color:#93c5fd}
+  .caret{display:inline-block;width:7px;height:15px;background:var(--teal);vertical-align:-2px;
+         margin-left:2px;animation:blink 1.05s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  /* ---------- sections ---------- */
+  section{padding:74px 0}
+  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+  h2{font-size:clamp(1.6rem,3vw,2.3rem);letter-spacing:-.03em;margin:10px 0 0;font-weight:660}
+  .sub{color:var(--muted);margin:12px 0 0;max-width:44em}
+  .cards{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:34px}
+  @media(max-width:760px){.cards{grid-template-columns:1fr}}
+  .feat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:22px 22px 20px;
+        transition:border-color .25s,transform .25s,background .25s}
+  .feat:hover{border-color:var(--line-2);transform:translateY(-2px);background:var(--panel-2)}
+  .feat h3{margin:0 0 8px;font-size:16.5px;letter-spacing:-.01em}
+  .feat p{margin:0;color:var(--muted);font-size:14.5px}
+  .ico{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;margin-bottom:14px;
+       border:1px solid rgba(94,234,212,.24);background:rgba(94,234,212,.08);color:var(--teal);font-family:var(--mono);font-size:13px}
+  /* ---------- playground ---------- */
+  .play{margin-top:30px;display:grid;grid-template-columns:1.15fr .85fr;gap:16px}
+  @media(max-width:900px){.play{grid-template-columns:1fr}}
+  .tabs{display:flex;gap:8px;padding:11px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap;background:rgba(255,255,255,.02)}
+  .tab{font-family:var(--mono);font-size:12px;color:var(--muted);padding:6px 11px;border-radius:8px;
+       border:1px solid transparent;background:transparent;cursor:pointer;transition:.18s}
+  .tab:hover{color:var(--text)}
+  .tab[aria-selected="true"]{color:var(--teal);border-color:rgba(94,234,212,.3);background:rgba(94,234,212,.08)}
+  #src{width:100%;min-height:250px;background:transparent;border:0;color:var(--text);font-family:var(--mono);
+       font-size:13px;line-height:1.7;padding:16px;resize:vertical;outline:none;display:block;tab-size:2}
+  .run-bar{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--line);background:rgba(255,255,255,.02)}
+  .run-bar .hint{font-size:12px;color:var(--dim)}
+  #out{min-height:250px;max-height:360px;overflow:auto;background:#07080b;border-left:1px solid var(--line)}
+  #out .out-head{padding:11px 14px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--dim);
+                 display:flex;gap:8px;align-items:center}
+  .pill{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted)}
+  .pill.ok{color:var(--teal);border-color:rgba(94,234,212,.35);background:rgba(94,234,212,.08)}
+  .pill.err{color:#fca5a5;border-color:rgba(248,113,113,.35);background:rgba(248,113,113,.08)}
+  #out pre{font-size:12.5px;color:#cfe9e3}
+  /* ---------- example / get started ---------- */
+  .split{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:30px}
+  @media(max-width:860px){.split{grid-template-columns:1fr}}
+  .steps{counter-reset:s;margin:26px 0 0;padding:0;list-style:none}
+  .steps li{position:relative;padding-left:38px;margin-bottom:18px;color:var(--muted);font-size:14.5px}
+  .steps li:before{counter-increment:s;content:counter(s);position:absolute;left:0;top:-2px;width:24px;height:24px;
+      border-radius:50%;border:1px solid var(--line-2);display:grid;place-items:center;font-size:12px;color:var(--teal);font-family:var(--mono)}
+  .steps code,.inline{font-family:var(--mono);font-size:12.5px;background:rgba(255,255,255,.06);
+      border:1px solid var(--line);padding:1px 6px;border-radius:6px;color:#d7f4ee;white-space:nowrap}
+  /* limits */
+  .limits{margin-top:28px;display:grid;grid-template-columns:1fr 1fr;gap:10px 28px}
+  @media(max-width:760px){.limits{grid-template-columns:1fr}}
+  .limit{display:flex;gap:10px;font-size:14px;color:var(--muted);padding:9px 0;border-bottom:1px solid var(--line)}
+  .limit b{color:var(--text);font-weight:600}
+  .tick{color:var(--amber);font-family:var(--mono)}
+  /* footer */
+  footer{border-top:1px solid var(--line);padding:34px 0 46px;color:var(--dim);font-size:13px}
+  .foot{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+  .foot .right{margin-left:auto;font-family:var(--mono);font-size:12px}
+  /* reveal */
+  .reveal{opacity:0;transform:translateY(16px);transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1)}
+  .reveal.in{opacity:1;transform:none}
+  @media(prefers-reduced-motion:reduce){
+    .reveal{opacity:1;transform:none;transition:none}
+    .glow{animation:none}.caret{animation:none}.dot{animation:none}
+    html{scroll-behavior:auto}
+    *{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important}
   }
-  a { color: var(--accent); text-decoration: none; }
-  a:hover { text-decoration: underline; }
-  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
-  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
-
-  header.site {
-    border-bottom: 1px solid var(--line);
-    background: rgba(11, 13, 16, 0.9);
-    position: sticky; top: 0; z-index: 10;
-    backdrop-filter: blur(8px);
-  }
-  .nav { display: flex; align-items: center; gap: 20px; height: 64px; }
-  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; }
-  .brand svg { display: block; }
-  .nav .spacer { flex: 1; }
-  .nav a.link { color: var(--muted); font-size: 14px; }
-  .nav a.link:hover { color: var(--text); }
-
-  .hero { padding: 84px 0 56px; }
-  .eyebrow {
-    display: inline-flex; align-items: center; gap: 8px;
-    font-size: 12.5px; letter-spacing: 0.08em; text-transform: uppercase;
-    color: var(--accent); background: rgba(110, 231, 168, 0.08);
-    border: 1px solid rgba(110, 231, 168, 0.22);
-    padding: 6px 11px; border-radius: 999px;
-  }
-  h1 {
-    font-size: clamp(34px, 6vw, 58px);
-    line-height: 1.06; letter-spacing: -0.03em;
-    margin: 22px 0 18px; font-weight: 700;
-  }
-  h1 .fade { color: var(--muted); }
-  .lede { font-size: clamp(16px, 2.1vw, 19px); color: #c3cad6; max-width: 680px; }
-  .cta { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
-  .btn {
-    display: inline-block; padding: 12px 18px; border-radius: 10px;
-    font-weight: 600; font-size: 15px; border: 1px solid transparent;
-  }
-  .btn.primary { background: var(--accent); color: #06231a; }
-  .btn.primary:hover { text-decoration: none; filter: brightness(1.06); }
-  .btn.ghost { border-color: var(--line); color: var(--text); background: var(--panel); }
-  .btn.ghost:hover { text-decoration: none; border-color: #33405a; }
-  .note { color: var(--muted); font-size: 13.5px; margin-top: 14px; }
-
-  section { padding: 34px 0; }
-  h2 { font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; font-weight: 600; }
-  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-  .card {
-    background: var(--panel); border: 1px solid var(--line);
-    border-radius: var(--radius); padding: 20px;
-  }
-  .card h3 { margin: 0 0 6px; font-size: 16.5px; letter-spacing: -0.01em; }
-  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
-
-  pre {
-    background: var(--code); border: 1px solid var(--line); border-radius: var(--radius);
-    padding: 18px 20px; overflow-x: auto; margin: 0; font-size: 13.5px; line-height: 1.65;
-  }
-  pre .c { color: #6b7688; }
-  pre .k { color: #c792ea; }
-  pre .s { color: var(--accent); }
-  pre .n { color: #82aaff; }
-  .cols { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; align-items: start; }
-  .out {
-    background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
-    padding: 18px 20px; font-size: 13.5px; color: #cbd3df;
-  }
-  .out .label { color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; display: block; margin-bottom: 8px; }
-  .out pre { background: transparent; border: 0; padding: 0; font-size: 13px; }
-
-  ul.limits { margin: 0; padding-left: 20px; color: var(--muted); font-size: 14.5px; }
-  ul.limits li { margin: 7px 0; }
-  ul.limits strong { color: var(--text); font-weight: 600; }
-
-  footer { border-top: 1px solid var(--line); margin-top: 28px; padding: 26px 0 46px; color: var(--muted); font-size: 13.5px; }
-  footer .row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
-  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
-
-  @media (max-width: 720px) {
-    .hero { padding: 56px 0 36px; }
-    .grid, .cols { grid-template-columns: 1fr; }
-    .nav a.link { display: none; }
-    .wrap { padding: 0 18px; }
-    pre { font-size: 12.5px; padding: 15px 16px; }
+  @media(max-width:640px){
+    pre{font-size:12px}
+    #src{font-size:12.5px}
+    section{padding:54px 0}
+    .hero{padding:44px 0 26px}
+    .lede{font-size:16px}
   }
 </style>
 </head>
 <body>
-<header class="site">
+
+<header>
   <div class="wrap nav">
-    <span class="brand">
-      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-        <rect x="1" y="1" width="26" height="26" rx="7" stroke="#6ee7a8" stroke-width="1.6"/>
-        <path d="M7 18V10l4 5 4-5v8" stroke="#e7eaf0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M18 10l3 4-3 4" stroke="#6ee7a8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+    <a class="brand" href="#top">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0d1117" stroke="rgba(255,255,255,.1)"/><path d="M9 22V10l7 7 7-7v12" stroke="#5eead4" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
       mdx
-    </span>
-    <span class="spacer"></span>
-    <a class="link" href="#start">Get started</a>
-    <a class="link" href="#example">Example</a>
-    <a class="link" href="#status">Status</a>
+    </a>
+    <nav class="links">
+      <a href="#play">Playground</a>
+      <a href="#start">Get started</a>
+      <a href="#limits">Limits</a>
+      <a href="#what">What it is</a>
+    </nav>
   </div>
 </header>
 
-<main class="wrap">
+<main id="top">
   <div class="hero">
-    <span class="eyebrow"><span class="dot"></span> v0.1 · preview</span>
-    <h1>Markdown files<br><span class="fade">that run.</span></h1>
-    <p class="lede">
-      One <code>.md</code> file holds your prose, your functions, your HTTP routes and your CLI.
-      mdx type-checks it, runs it in an interpreter, or compiles the hot functions to machine
-      code with Cranelift. No bundler, no runtime to install, no second language for the docs.
-    </p>
-    <div class="cta">
-      <a class="btn primary" href="#start">Get started</a>
-      <a class="btn ghost" href="#status">Read the honest limits</a>
+    <div class="grid-bg"></div>
+    <div class="glow"></div>
+    <div class="wrap hero-inner">
+      <div>
+        <span class="badge"><span class="dot"></span> v0.1 preview</span>
+        <h1>Markdown files<br><span class="grad">that run.</span></h1>
+        <p class="lede">One <code class="inline">.md</code> file holds your prose, your functions, your HTTP routes and your CLI. mdx type-checks it, runs it in an interpreter, or compiles the hot functions to machine code with Cranelift. No bundler, no runtime to install, no second language for the docs.</p>
+        <div class="cta">
+          <a class="btn btn-primary" href="#play">Try it in the browser <span aria-hidden="true">&rarr;</span></a>
+          <a class="btn btn-ghost" href="#limits">Read the honest limits</a>
+        </div>
+        <p class="hero-note">Source repository is private while this preview is running. The playground runs on this server, not in your browser.</p>
+      </div>
+      <div class="card reveal">
+        <div class="card-top"><span class="tl"></span><span class="tl"></span><span class="tl"></span><span class="name">fib.md</span></div>
+        <pre><code><span class="c">---</span>
+<span class="c">mdx: "0.1"</span>
+<span class="c">module: fib</span>
+<span class="c">---</span>
+
+<span class="c"># Fibonacci, in one file</span>
+
+<span class="k">```fn</span>
+<span class="f">function</span> fib(n: number): number {
+  <span class="f">if</span> (n &lt; <span class="n">2</span>) { <span class="f">return</span> n; }
+  <span class="f">return</span> fib(n - <span class="n">1</span>) + fib(n - <span class="n">2</span>);
+}
+<span class="k">```</span>
+
+<span class="k">```exec</span>
+print(str(fib(<span class="n">20</span>)));<span id="typed"></span><span class="caret"></span>
+<span class="k">```</span></code></pre>
+      </div>
     </div>
-    <p class="note">Source repository is private while this preview is running.</p>
   </div>
 
-  <section>
-    <h2>What it is</h2>
-    <div class="grid">
-      <div class="card">
-        <h3>Prose and code, one file</h3>
-        <p>Markdown is the source of truth. Fenced blocks are the program: functions, routes, commands and state live next to the explanation of why they exist.</p>
+  <section id="what">
+    <div class="wrap">
+      <p class="eyebrow">What it is</p>
+      <h2>Prose and code, one artifact</h2>
+      <p class="sub">A Markdown file with an <code class="inline">mdx:</code> header is a program. A plain note without one never executes.</p>
+      <div class="cards">
+        <div class="feat reveal"><div class="ico">#</div><h3>The Markdown is the source</h3><p>Fenced blocks are the program: functions, routes, commands and state live next to the explanation of why they exist. No generated docs to drift.</p></div>
+        <div class="feat reveal"><div class="ico">!</div><h3>Checked before it runs</h3><p>The checker reads every block and reports errors with codes and spans. Conditions must be booleans; numbers and floats never mix implicitly.</p></div>
+        <div class="feat reveal"><div class="ico">&gt;_</div><h3>Interpreter or machine code</h3><p>The same file runs interpreted, or compiles chosen functions to a standalone binary through Cranelift. Both engines print identical output for everything in the native subset.</p></div>
+        <div class="feat reveal"><div class="ico">[]</div><h3>Batteries, with permissions</h3><p>Files, HTTP, JSON, options and results, lists and maps, an HTTP server with routes, and a CLI with run, check, build and fmt. Every capability is granted in the frontmatter.</p></div>
       </div>
-      <div class="card">
-        <h3>Checked before it runs</h3>
-        <p><code>mdx check</code> type-checks every block and reports errors with codes and spans. Conditions must be booleans, numbers and floats never mix implicitly.</p>
-      </div>
-      <div class="card">
-        <h3>Interpreter or machine code</h3>
-        <p>The same file runs interpreted, or compiles chosen functions to a standalone binary through Cranelift. Both engines print identical output for everything in the native subset.</p>
-      </div>
-      <div class="card">
-        <h3>Batteries in the box</h3>
-        <p>Files, HTTP, JSON, options and results, lists, maps, an HTTP server with routes, and a CLI with run, check, build and fmt.</p>
+    </div>
+  </section>
+
+  <section id="play">
+    <div class="wrap">
+      <p class="eyebrow">Playground</p>
+      <h2>Run a real mdx program here</h2>
+      <p class="sub">This is the same engine the CLI runs, on this server, with no files, no network and a small step budget. Edit the code and press Run.</p>
+      <div class="play">
+        <div class="card">
+          <div class="tabs" role="tablist">
+            <button class="tab" role="tab" aria-selected="true" data-i="0">fib</button>
+            <button class="tab" role="tab" aria-selected="false" data-i="1">strings</button>
+            <button class="tab" role="tab" aria-selected="false" data-i="2">lists &amp; json</button>
+            <button class="tab" role="tab" aria-selected="false" data-i="3">result</button>
+          </div>
+          <textarea id="src" spellcheck="false" aria-label="mdx source"></textarea>
+          <div class="run-bar">
+            <button class="btn btn-primary" id="run">Run <span aria-hidden="true">&#9654;</span></button>
+            <span class="hint">No file or network access. 0.8s budget, 200k steps.</span>
+          </div>
+        </div>
+        <div class="card" id="out">
+          <div class="out-head"><span>output</span><span class="pill" id="status">idle</span></div>
+          <pre id="stdout">Press Run to execute the program.</pre>
+        </div>
       </div>
     </div>
   </section>
 
   <section id="start">
-    <h2>Get started</h2>
-    <pre><span class="c"># check, run, compile</span>
+    <div class="wrap">
+      <p class="eyebrow">Get started</p>
+      <h2>Four commands</h2>
+      <div class="split">
+        <div class="card">
+          <div class="card-top"><span class="name">shell</span></div>
+<pre><code><span class="c"># check, run, compile</span>
 mdx check app.md
 mdx run app.md
 mdx build app.md --native fib -o app
 
 <span class="c"># a file with routes serves them</span>
-mdx run site.md        <span class="c"># -> http://127.0.0.1:8787</span></pre>
-  </section>
-
-  <section id="example">
-    <h2>Example</h2>
-    <div class="cols">
-      <pre><span class="c"># fib.md</span>
-<span class="k">```fn</span>
-function fib(n: number): number {
-  if (n &lt; 2) {
-    return n;
-  }
-  return fib(n - 1) + fib(n - 2);
-}
-<span class="k">```</span>
-
-<span class="k">```exec</span>
-print(str(fib(20)));
-<span class="k">```</span></pre>
-      <div class="out">
-        <span class="label">output</span>
-        <pre>6765</pre>
-        <span class="label" style="margin-top:16px">same file, compiled</span>
-        <pre>mdx build fib.md --native fib -o fib
-./fib</pre>
+mdx run site.md      <span class="c"># -> 127.0.0.1:8787</span></code></pre>
+        </div>
+        <div>
+          <ol class="steps">
+            <li>Write a Markdown file and give it a header: <code>mdx: "0.1"</code> and a <code>module</code> name.</li>
+            <li>Put functions in <code>```fn</code> blocks, top-level code in <code>```exec</code>.</li>
+            <li>Run <code>mdx check</code> for errors, then <code>mdx run</code>.</li>
+            <li>Add a <code>```route:GET /</code> block and the same file becomes a server, if the frontmatter grants <code>listen</code>.</li>
+          </ol>
+        </div>
       </div>
     </div>
   </section>
 
-  <section id="status">
-    <h2>Status and limits</h2>
-    <ul class="limits">
-      <li><strong>Preview, version 0.1.</strong> No package registry, no JavaScript interop, no published binaries yet.</li>
-      <li><strong>Native subset.</strong> Numbers, floats, booleans, strings, options, results (with string, scalar, list, map and option error payloads), lists of numbers and string-to-number maps. Anything else stays in the interpreter.</li>
-      <li><strong>Routes and commands are interpreter-only.</strong> <code>mdx run</code> serves them; they are not compiled to machine code.</li>
-      <li><strong>Benchmarks are measured on a 1-vCPU sandbox.</strong> They are honest for this machine and say nothing about other languages or hardware.</li>
-      <li><strong>No implicit conversions.</strong> <code>number</code> and <code>float</code> never mix; the checker rejects it rather than guessing.</li>
-    </ul>
+  <section>
+    <div class="wrap">
+      <p class="eyebrow">Example</p>
+      <h2>Same file, two engines</h2>
+      <p class="sub">The interpreter runs everything. The native path compiles the scalar subset and produces identical output; that is a test, not a claim about speed.</p>
+      <div class="split">
+        <div class="card">
+          <div class="card-top"><span class="name">fib.md</span></div>
+<pre><code><span class="k">```fn</span>
+<span class="f">function</span> fib(n: number): number {
+  <span class="f">if</span> (n &lt; <span class="n">2</span>) {
+    <span class="f">return</span> n;
+  }
+  <span class="f">return</span> fib(n - <span class="n">1</span>) + fib(n - <span class="n">2</span>);
+}
+<span class="k">```</span>
+
+<span class="k">```exec</span>
+print(str(fib(<span class="n">20</span>)));
+<span class="k">```</span></code></pre>
+        </div>
+        <div class="card">
+          <div class="card-top"><span class="name">output</span></div>
+<pre><code><span class="c">$ mdx run fib.md</span>
+<span class="n">6765</span>
+
+<span class="c">$ mdx build fib.md --native fib -o fib</span>
+<span class="c">$ ./fib</span>
+<span class="n">6765</span></code></pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section id="limits">
+    <div class="wrap">
+      <p class="eyebrow">Status and limits</p>
+      <h2>What it does not do yet</h2>
+      <p class="sub">Version 0.1, a preview. These are the gaps we know about, not a complete list.</p>
+      <div class="limits">
+        <div class="limit"><span class="tick">&#9679;</span><span><b>No package registry.</b> Dependencies are not solved yet.</span></div>
+        <div class="limit"><span class="tick">&#9679;</span><span><b>No JavaScript interop.</b> There is no npm, no Bun and no JS runtime underneath.</span></div>
+        <div class="limit"><span class="tick">&#9679;</span><span><b>No published binaries.</b> You build mdx from source with Cargo.</span></div>
+        <div class="limit"><span class="tick">&#9679;</span><span><b>Native is a subset.</b> Numbers, floats, booleans, strings, options, results, lists and maps; the rest stays interpreted.</span></div>
+        <div class="limit"><span class="tick">&#9679;</span><span><b>No date functions.</b> No <code class="inline">now()</code>, no parse, no format.</span></div>
+        <div class="limit"><span class="tick">&#9679;</span><span><b>Server is minimal.</b> No TLS, no request log, no static files, no timeouts.</span></div>
+        <div class="limit"><span class="tick">&#9679;</span><span><b>No benchmarks claimed here.</b> Numbers live in the repository, measured on one machine.</span></div>
+        <div class="limit"><span class="tick">&#9679;</span><span><b>One reviewer so far.</b> The code review in the repo was done by its authors, not an outside party.</span></div>
+      </div>
+    </div>
   </section>
 </main>
 
 <footer>
-  <div class="wrap row">
-    <span class="dot"></span>
-    <span>Served by an mdx HTTP server: one Markdown file, four routes.</span>
-    <span class="spacer" style="flex:1"></span>
-    <span>requests served since start: <strong id="served">{{served}}</strong></span>
+  <div class="wrap foot">
+    <span>mdx 0.1 preview</span>
+    <span>&middot;</span>
+    <span>served by <code class="inline">mdx run site.md</code></span>
+    <span class="right">{{served}} requests served</span>
   </div>
 </footer>
+
+<script>
+(function(){
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /* scroll reveals */
+  var items = document.querySelectorAll('.reveal');
+  if (reduce || !('IntersectionObserver' in window)) {
+    items.forEach(function(el){ el.classList.add('in'); });
+  } else {
+    var io = new IntersectionObserver(function(entries){
+      entries.forEach(function(e){
+        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
+      });
+    }, {threshold: .12, rootMargin: '0px 0px -40px 0px'});
+    items.forEach(function(el, i){ el.style.transitionDelay = (i % 4) * 70 + 'ms'; io.observe(el); });
+  }
+
+  /* typed code in the hero */
+  var typed = document.getElementById('typed');
+  if (typed && !reduce) {
+    var text = '  // 6765';
+    typed.textContent = '';
+    var i = 0;
+    setTimeout(function step(){
+      if (i <= text.length) { typed.textContent = text.slice(0, i); i++; setTimeout(step, 45); }
+    }, 900);
+  } else if (typed) {
+    typed.textContent = '  // 6765';
+  }
+
+  /* playground */
+  var samples = [
+    '# Fibonacci: recursion, types, print\n```fn\nfunction fib(n: number): number {\n  if (n < 2) {\n    return n;\n  }\n  return fib(n - 1) + fib(n - 2);\n}\n```\n\n```exec\nlet i = 0;\nwhile (i <= 10) {\n  print(str(i) + " -> " + str(fib(i)));\n  i = i + 1;\n}\n```\n',
+    '# Strings are reference counted and immutable\n```exec\nconst name = "markdown";\nprint(upper(name));\nprint(replace(name, "down", "up"));\nprint(str(len(name)));\nprint(str(starts_with(name, "mark")));\nlet parts = split("a,b,c", ",");\nprint(str(len(parts)));\nprint(join(parts, " + "));\n```\n',
+    '# Lists and maps, then JSON\n```state\nitems: list = [1, 2, 3];\n```\n\n```exec\nitems = push(items, 4);\nprint(json.stringify(items));\nconst cfg = {"name": "mdx", "version": 1};\nprint(json.stringify(put(cfg, "preview", true)));\nprint(unwrap_or(json_get("{\\"a\\": {\\"b\\": 7}}", "a.b"), "missing"));\n```\n',
+    '# Results instead of exceptions\n```fn\nfunction parse_int(text: string): result {\n  if (contains("0123456789", text)) {\n    return Ok(int(text));\n  }\n  return Err("not a number: " + text);\n}\n```\n\n```exec\nprint(str(unwrap_or(parse_int("42"), 0)));\nif let Err(msg) = parse_int("nope") {\n  print("error: " + msg);\n}\n```\n'
+  ];
+
+  var src = document.getElementById('src');
+  var out = document.getElementById('stdout');
+  var status = document.getElementById('status');
+  var runBtn = document.getElementById('run');
+  var tabs = document.querySelectorAll('.tab');
+
+  function selectSample(i){
+    src.value = samples[i];
+    tabs.forEach(function(t){ t.setAttribute('aria-selected', String(t.dataset.i === String(i))); });
+  }
+  tabs.forEach(function(t){
+    t.addEventListener('click', function(){ selectSample(t.dataset.i); });
+  });
+  selectSample(0);
+
+  function setStatus(text, cls){
+    status.textContent = text;
+    status.className = 'pill' + (cls ? ' ' + cls : '');
+  }
+
+  function run(){
+    var body = JSON.stringify({source: src.value});
+    runBtn.disabled = true;
+    setStatus('running', '');
+    out.textContent = '';
+    var t0 = performance.now();
+    fetch('/api/run', {method: 'POST', headers: {'content-type': 'application/json'}, body: body})
+      .then(function(r){ return r.json(); })
+      .then(function(res){
+        var ms = Math.round(performance.now() - t0);
+        var text = (res.output || '') + (res.error ? (res.output ? '\n' : '') + res.error : '');
+        out.textContent = text.length ? text : '(no output)';
+        setStatus((res.ok ? 'ok' : 'error') + ' in ' + ms + 'ms', res.ok ? 'ok' : 'err');
+      })
+      .catch(function(err){
+        out.textContent = 'request failed: ' + err;
+        setStatus('failed', 'err');
+      })
+      .then(function(){ runBtn.disabled = false; });
+  }
+  runBtn.addEventListener('click', run);
+  src.addEventListener('keydown', function(e){
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run(); }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      var s = src.selectionStart, en = src.selectionEnd;
+      src.value = src.value.slice(0, s) + '  ' + src.value.slice(en);
+      src.selectionStart = src.selectionEnd = s + 2;
+    }
+  });
+})();
+</script>
 </body>
 </html>

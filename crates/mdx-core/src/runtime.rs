@@ -122,13 +122,29 @@ pub struct Runtime<'a> {
     dirty: bool,
     /// Payload for a `?` propagation in flight (None value or Err value).
     pending: Option<Value>,
+    /// Deepest call stack allowed; a runaway recursion errors instead of
+    /// overflowing the Rust stack.
+    pub max_depth: u32,
+    depth: u32,
+    /// Wall-clock deadline; `None` means no limit.
+    pub deadline: Option<std::time::Instant>,
 }
 
 type Scopes<'a> = Vec<HashMap<&'a str, Value>>;
 
 impl<'a> Runtime<'a> {
     pub fn new(prog: &'a Program<'a>) -> R<Self> {
-        let mut rt_ = Runtime { prog, state: HashMap::new(), fuel: u64::MAX, capture: None, dirty: false, pending: None };
+        let mut rt_ = Runtime {
+            prog,
+            state: HashMap::new(),
+            fuel: u64::MAX,
+            capture: None,
+            dirty: false,
+            pending: None,
+            max_depth: 10_000,
+            depth: 0,
+            deadline: None,
+        };
         for s in &prog.states {
             let v = rt_.eval(&s.init, &mut vec![HashMap::new()])?;
             rt_.state.insert(s.name, v);
@@ -262,6 +278,11 @@ impl<'a> Runtime<'a> {
             return rt(span, "step budget exhausted (possible infinite loop)");
         }
         self.fuel -= 1;
+        if let Some(d) = self.deadline {
+            if self.fuel % 512 == 0 && std::time::Instant::now() > d {
+                return rt(span, "time budget exhausted");
+            }
+        }
         Ok(())
     }
 
@@ -449,6 +470,16 @@ impl<'a> Runtime<'a> {
     }
 
     fn call_user(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Value> {
+        if self.depth >= self.max_depth {
+            return rt(span, format!("call depth limit ({}) exceeded", self.max_depth));
+        }
+        self.depth += 1;
+        let out = self.call_user_inner(name, args, span);
+        self.depth -= 1;
+        out
+    }
+
+    fn call_user_inner(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Value> {
         let prog = self.prog;
         let Some(f) = prog.functions.iter().find(|f| f.name == name) else { return self.call_other(name, args, span) };
         if f.params.len() != args.len() {
@@ -913,6 +944,23 @@ impl<'a> Runtime<'a> {
                 need(0)?;
                 let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
                 Ok(Value::Int(ms))
+            }
+            "eval_source" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(src) => {
+                        if !perms.eval {
+                            return rt(span, "`eval_source` requires `eval: true` in permissions");
+                        }
+                        let r = crate::sandbox::run(src, 200_000, 800, 16 * 1024);
+                        Ok(Value::Map(BTreeMap::from([
+                            ("ok".to_string(), Value::Bool(r.ok)),
+                            ("output".to_string(), Value::Str(r.output)),
+                            ("error".to_string(), Value::Str(r.error)),
+                        ])))
+                    }
+                    _ => bad("expected a source string"),
+                }
             }
             "fs.read" | "fs.write" | "env.get" => {
                 let (list, what) = match name {

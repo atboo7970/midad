@@ -5,6 +5,7 @@ permissions:
   listen: ["127.0.0.1:8787"]
   fs_read: ["landing.html"]
   fs_write: ["index.html"]
+  eval: true
 ---
 
 # mdx landing page
@@ -41,6 +42,18 @@ return respond_html(200, render());
 
 ```route:GET /health
 return respond(200, {"ok": true, "served": served});
+```
+
+```route:POST /api/run
+const raw = get(get(req, "body"), "source");
+if (is_null(raw)) {
+  return respond(200, {"ok": false, "output": "", "error": "no source in the request body"});
+}
+const src = str(raw);
+if (len(src) > 4000) {
+  return respond(200, {"ok": false, "output": "", "error": "source is too long (4000 characters max)"});
+}
+return respond(200, eval_source(src));
 ```
 
 ```route:GET /robots.txt

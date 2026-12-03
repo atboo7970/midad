@@ -119,6 +119,9 @@ pub struct Permissions {
     pub ffi: Vec<String>,
     pub listen: Vec<String>,
     pub ai: bool,
+    /// Allow `eval_source`: run another mdx program in a sandbox with no
+    /// permissions of its own.
+    pub eval: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]

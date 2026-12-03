@@ -8,6 +8,7 @@ pub mod diag;
 pub mod expr;
 pub mod parse;
 pub mod runtime;
+pub mod sandbox;
 pub mod fmt;
 
 pub use diag::Diagnostic;
