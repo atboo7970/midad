@@ -63,7 +63,6 @@ fn main() -> ExitCode {
     let mut best = f64::INFINITY;
     let mut times = Vec::new();
     for _ in 0..30 {
-        mdx_native::clear_arena();
         let t = Instant::now();
         match jit.call(fname, &args) {
             Ok(_) => {}

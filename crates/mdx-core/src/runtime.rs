@@ -430,6 +430,59 @@ impl<'a> Runtime<'a> {
                 need(1)?;
                 Ok(Value::Str(a[0].display()))
             }
+            // stdlib v1 error model: failures return "" / false (Result<T,E> TODO)
+            "read_file" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(p) => Ok(Value::Str(
+                        std::fs::read_to_string(p.as_str()).unwrap_or_default().into(),
+                    )),
+                    _ => bad("expected string path"),
+                }
+            }
+            "write_file" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Str(p), Value::Str(c)) => {
+                        Ok(Value::Bool(std::fs::write(p.as_str(), c.as_str()).is_ok()))
+                    }
+                    _ => bad("expected (string path, string contents)"),
+                }
+            }
+            "http_get" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(u) => {
+                        let out = std::process::Command::new("curl")
+                            .args(["-fsSL", "--max-time", "30", u.as_str()])
+                            .output();
+                        match out {
+                            Ok(o) if o.status.success() => Ok(Value::Str(
+                                String::from_utf8_lossy(&o.stdout).into_owned().into(),
+                            )),
+                            _ => Ok(Value::Str("".into())),
+                        }
+                    }
+                    _ => bad("expected string url"),
+                }
+            }
+            "json_get" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Str(j), Value::Str(k)) => {
+                        let v: serde_json::Value = match serde_json::from_str(j.as_str()) {
+                            Ok(v) => v,
+                            Err(_) => return Ok(Value::Str("".into())),
+                        };
+                        match v.get(k.as_str()) {
+                            Some(serde_json::Value::String(s)) => Ok(Value::Str(s.clone().into())),
+                            Some(other) => Ok(Value::Str(other.to_string().into())),
+                            None => Ok(Value::Str("".into())),
+                        }
+                    }
+                    _ => bad("expected (string json, string key)"),
+                }
+            }
             "int" => {
                 need(1)?;
                 match &a[0] {

@@ -74,15 +74,24 @@ returns its length. Same algorithm in `bench/strcat.go`.
 
 | implementation | best of 30 | median of 30 |
 |---|---|---|
-| mdx native (JIT) | 130.580 ms | 132.166 ms |
+| mdx native (JIT) | 12.531 ms | 12.681 ms |
+| mdx AOT executable | 13.282 ms wall | 13.371 ms wall |
 | Go | 33.339 ms wall | 34.233 ms wall |
 
-Go is ~4x faster here, and the reason is allocation strategy, not code
-generation. mdx's v1 string arena keeps every intermediate string alive for the
-life of the process: this run materializes ~400 MB of short-lived strings, all
-freshly faulted pages. Go's garbage collector reclaims the intermediates, so its
-live heap stays small and its pages get reused. A future arena-reset or managed
-heap should close most of this gap; it is a known v1 limitation, not a
-fundamental one.
+Correctness: `build(20000)` returns `Int(40000)` under all three.
 
-Correctness: `build(20000)` returns `Int(40000)` under both.
+History: the first string version (v3) kept every intermediate string in a
+never-freeing arena and measured 130.580 ms best, ~4x slower than Go, because
+the run materialized ~400 MB of short-lived strings on freshly faulted pages.
+v4 replaced the arena with reference-counted blocks (strings are immutable, so
+refcounting cannot cycle); intermediates are freed as variables are
+overwritten, which is what closed the gap. mdx is ~2.6x faster than Go on this
+allocation-heavy loop on this 1 vCPU sandbox; treat ratios as low-fidelity.
+
+## AOT (Dec 3, v4)
+
+`mdxc <file.md> <fn> -o out` compiles a scalar-subset function to a standalone
+executable (cranelift-object emits an object; a generated C main parses argv
+and prints the result; cc links both against libmdx_rt.a). Measured wall time,
+30 runs: `count_primes(20000)` aot 1.333 ms best vs Go 1.606 ms best (both
+dominated by ~1 ms process startup).

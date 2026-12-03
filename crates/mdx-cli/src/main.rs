@@ -49,6 +49,7 @@ const USAGE: &str = "usage:
   mdx check <file.md>                 type-check, lint and audit permissions
   mdx run   <file.md> [--listen ADDR] [command args...]
   mdx build <file.md> [-o OUT]        bundle interpreter + source into one executable
+  mdx build <file.md> --native FN [-o OUT]   AOT-compile function FN to a native executable
   mdx fmt   <file.md> [--check|--stdout]
   mdx ast   <file.md>                 dump the AST";
 
@@ -136,7 +137,7 @@ fn main() -> ExitCode {
 }
 
 fn build(src: &str, path: &str, flags: &[String]) -> ExitCode {
-    let (_, diags) = mdx_core::analyze(src);
+    let (prog, diags) = mdx_core::analyze(src);
     if !diags.is_empty() {
         for d in &diags {
             report(path, src, d);
@@ -144,6 +145,26 @@ fn build(src: &str, path: &str, flags: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let out = flags.iter().position(|f| f == "-o").and_then(|i| flags.get(i + 1)).cloned().unwrap_or_else(|| path.trim_end_matches(".md").to_string());
+    if let Some(npos) = flags.iter().position(|f| f == "--native") {
+        let Some(entry) = flags.get(npos + 1) else {
+            eprintln!("--native needs a function name");
+            return ExitCode::from(2);
+        };
+        let Some(prog) = prog else {
+            eprintln!("parse failed");
+            return ExitCode::FAILURE;
+        };
+        return match mdx_native::build_executable(&prog, entry, &out) {
+            Ok(()) => {
+                println!("built {out} (native executable)");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("native build failed: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let go = || -> std::io::Result<()> {
         let exe = std::env::current_exe()?;
         let mut bytes = std::fs::read(exe)?;

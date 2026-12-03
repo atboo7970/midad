@@ -23,6 +23,10 @@ const ALL: &[Type] = &[Int, Float, Str, Bool, List, Map, Any];
 pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
     Some(match name {
         "len" => (vec![&[List, Str, Map]], Int),
+        "read_file" => (vec![&[Str]], Str),
+        "write_file" => (vec![&[Str], &[Str]], Bool),
+        "http_get" => (vec![&[Str]], Str),
+        "json_get" => (vec![&[Str], &[Str]], Str),
         "str" => (vec![ALL], Str),
         "int" => (vec![&[Int, Float, Str]], Int),
         "float" => (vec![&[Int, Float, Str]], Float),

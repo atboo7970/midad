@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used)]
 //! Tests for the Cranelift native subset: ints, floats, booleans, early returns.
-use mdx_native::{compile, Ret};
+use mdx_native::{compile, compile_object, Ret};
 
 fn prog(body: &str) -> mdx_core::ast::Program<'static> {
     let src = format!("---\nmdx: \"0.1\"\nmodule: t\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
@@ -101,4 +101,43 @@ fn string_literal_only_function() {
     let p = prog("```fn\nfunction greet(): string {\n  return \"hello\" + \" \" + \"mdx\";\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(j.call("greet", &[]), Ok(Ret::Str("hello mdx".to_string())));
+}
+
+#[test]
+fn aot_object_compiles_and_exports_entry() {
+    let p = prog("```fn\nfunction double_it(n: number): number {\n  return n * 2;\n}\n```\n");
+    let (obj, funcs) = compile_object(&p, "double_it").expect("compile_object");
+    assert!(!obj.is_empty());
+    assert!(funcs.contains_key("double_it"));
+    // object files start with the ELF magic
+    assert_eq!(&obj[0..4], b"\x7fELF");
+}
+
+#[test]
+fn string_memory_is_reclaimed() {
+    // 100k concat iterations: with the old arena this would pin ~10 GB and
+    // get the process OOM-killed; with refcounting it reuses memory.
+    let p = prog("```fn\nfunction build(n: number): number {\n  let s = \"\";\n  let i = 0;\n  while (i < n) {\n    s = s + \"ab\";\n    i = i + 1;\n  }\n  return len(s);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("build", &[Ret::Int(100000)]), Ok(Ret::Int(200000)));
+}
+
+#[test]
+fn stdlib_files_roundtrip() {
+    let p = prog("```fn\nfunction roundtrip(path: string, data: string): string {\n  if (write_file(path, data)) {\n    return read_file(path);\n  }\n  return \"write failed\";\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("roundtrip", &[Ret::Str("/tmp/mdx_stdlib_test.txt".to_string()), Ret::Str("hello mdx".to_string())]),
+        Ok(Ret::Str("hello mdx".to_string()))
+    );
+}
+
+#[test]
+fn stdlib_json_get() {
+    let p = prog("```fn\nfunction name_of(doc: string): string {\n  return json_get(doc, \"name\");\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("name_of", &[Ret::Str("{\"name\": \"mdx\", \"v\": 1}".to_string())]),
+        Ok(Ret::Str("mdx".to_string()))
+    );
 }

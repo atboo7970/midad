@@ -1,4 +1,4 @@
-//! Native (Cranelift JIT) compilation for the statically typed subset of mdx.
+//! Native (Cranelift JIT + AOT) compilation for the statically typed subset of mdx.
 //! The interpreter stays the fallback for everything else.
 //!
 //! Subset v3: functions whose params and return type are `number`, `float`,
@@ -10,9 +10,11 @@
 //! Anything outside the subset is reported as `NativeError::Unsupported` so
 //! the caller can fall back to the interpreter.
 //!
-//! Strings are heap blocks `[len: i64][bytes...]`. Literals live in the JIT
-//! data section; concat results come from a global arena that lives until the
-//! process exits (v1 limitation: no freeing, no GC).
+//! Strings are reference-counted heap blocks (see mdx-rt). Literals live in
+//! compiled data sections with refcount -1 (never freed). Codegen tracks
+//! ownership per value: borrowed uses (idents, literals) are incref'd when
+//! stored or passed on, owned temporaries (concat/call results) are decref'd
+//! by their consumer when not stored.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::HashMap;
@@ -24,80 +26,17 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module};
+use cranelift_object::{ObjectBuilder, ObjectModule};
 
 use mdx_core::ast::{BinOp, Expr, ExprKind, FunctionBlock, Program, Stmt, Type, UnOp};
 
-// --- string arena + runtime helpers -----------------------------------------
-// The JIT can only call plain function pointers, so string helpers live here
-// and share one global arena. Blocks are never freed (documented v1 limit).
+// --- string runtime ---------------------------------------------------------
+// Helpers and the arena live in the mdx-rt crate so AOT executables can link
+// the same code (libmdx_rt.a). Literals also live in compiled data sections.
 
-static ARENA: std::sync::Mutex<Vec<Vec<u8>>> = std::sync::Mutex::new(Vec::new());
+use mdx_rt::block_of;
+
 static DATA_N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-fn arena_push(block: Vec<u8>) -> i64 {
-    let ptr = block.as_ptr() as i64;
-    let mut g = match ARENA.lock() {
-        Ok(g) => g,
-        Err(p) => p.into_inner(),
-    };
-    g.push(block);
-    ptr
-}
-
-/// Allocate a `[len][bytes]` block from raw parts; returns the block pointer.
-extern "C" fn mdx_rt_str_new(src: *const u8, len: i64) -> i64 {
-    let mut block = Vec::with_capacity(8 + len.max(0) as usize);
-    block.extend_from_slice(&len.to_le_bytes());
-    if len > 0 && !src.is_null() {
-        let bytes = unsafe { std::slice::from_raw_parts(src, len as usize) };
-        block.extend_from_slice(bytes);
-    }
-    arena_push(block)
-}
-
-/// Concatenate two blocks; returns a new block pointer.
-extern "C" fn mdx_rt_concat(a: i64, b: i64) -> i64 {
-    let (ab, bb) = unsafe { (block_bytes(a), block_bytes(b)) };
-    let len = (ab.len() + bb.len()) as i64;
-    let mut block = Vec::with_capacity(8 + len as usize);
-    block.extend_from_slice(&len.to_le_bytes());
-    block.extend_from_slice(ab);
-    block.extend_from_slice(bb);
-    arena_push(block)
-}
-
-/// Byte length of a block.
-extern "C" fn mdx_rt_strlen(a: i64) -> i64 {
-    unsafe { block_bytes(a) }.len() as i64
-}
-
-/// Byte equality of two blocks (0/1).
-extern "C" fn mdx_rt_streq(a: i64, b: i64) -> i64 {
-    let eq = unsafe { block_bytes(a) == block_bytes(b) };
-    i64::from(eq)
-}
-
-/// # Safety
-/// `p` must point to a `[len: i64][bytes...]` block produced by this module
-/// (arena or JIT data section).
-/// Free all arena memory. Only safe between calls when no previously returned string is still in use.
-pub fn clear_arena() {
-    if let Ok(mut a) = ARENA.lock() {
-        a.clear();
-    }
-}
-
-unsafe fn block_bytes(p: i64) -> &'static [u8] {
-    let len = unsafe { std::ptr::read_unaligned(p as *const i64) } as usize;
-    unsafe { std::slice::from_raw_parts((p + 8) as *const u8, len) }
-}
-
-fn block_of(s: &str) -> Vec<u8> {
-    let mut block = Vec::with_capacity(8 + s.len());
-    block.extend_from_slice(&(s.len() as i64).to_le_bytes());
-    block.extend_from_slice(s.as_bytes());
-    block
-}
 
 #[derive(Debug, PartialEq)]
 pub enum NativeError {
@@ -123,7 +62,7 @@ impl std::error::Error for NativeError {}
 
 /// Value carried through compilation: a Cranelift value plus its mdx type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Ty {
+pub enum Ty {
     Int,
     Float,
     Bool,
@@ -154,6 +93,15 @@ impl Ty {
 struct V {
     val: cranelift_codegen::ir::Value,
     ty: Ty,
+    /// For Str: true when this value owns a fresh reference (concat/call
+    /// result) that its consumer must store, return, or decref.
+    owned: bool,
+}
+
+impl V {
+    fn plain(val: cranelift_codegen::ir::Value, ty: Ty) -> V {
+        V { val, ty, owned: false }
+    }
 }
 
 /// True when a function is inside the statically typed scalar subset.
@@ -162,10 +110,10 @@ pub fn is_native_subset(f: &FunctionBlock<'_>) -> bool {
         && f.params.iter().all(|(_, t)| Ty::of(*t).is_some())
 }
 
-struct FuncSig {
+pub struct FuncSig {
     id: FuncId,
-    params: Vec<Ty>,
-    ret: Option<Ty>, // None = void
+    pub params: Vec<Ty>,
+    pub ret: Option<Ty>, // None = void
 }
 
 /// A JIT-compiled set of scalar functions from one program.
@@ -180,6 +128,13 @@ struct Helpers {
     concat: FuncId,
     strlen: FuncId,
     streq: FuncId,
+    incref: FuncId,
+    decref: FuncId,
+    empty: FuncId,
+    read_file: FuncId,
+    write_file: FuncId,
+    http_get: FuncId,
+    json_get: FuncId,
 }
 
 /// Return value from a native call.
@@ -229,7 +184,7 @@ impl Jit {
                 Ret::Int(v) => *v,
                 Ret::Float(v) => v.to_bits() as i64,
                 Ret::Bool(v) => i64::from(*v),
-                Ret::Str(v) => arena_push(block_of(v)),
+                Ret::Str(v) => mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64),
                 Ret::Void => 0,
             })
             .collect();
@@ -264,30 +219,86 @@ impl Jit {
             (Some(Ty::Float), 1) => Ret::Float(unsafe { let f: fn(i64) -> f64 = std::mem::transmute(ptr); f(ints[0]) }),
             (Some(Ty::Float), 2) => Ret::Float(unsafe { let f: fn(i64, i64) -> f64 = std::mem::transmute(ptr); f(ints[0], ints[1]) }),
             (Some(Ty::Float), _) => Ret::Float(unsafe { let f: fn(i64, i64, i64) -> f64 = std::mem::transmute(ptr); f(ints[0], ints[1], ints[2]) }),
-            (Some(Ty::Str), 0) => Ret::Str(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(block_bytes(f())).into_owned() }),
-            (Some(Ty::Str), 1) => Ret::Str(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(block_bytes(f(ints[0]))).into_owned() }),
-            (Some(Ty::Str), 2) => Ret::Str(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(block_bytes(f(ints[0], ints[1]))).into_owned() }),
-            (Some(Ty::Str), _) => Ret::Str(unsafe { let f: fn(i64, i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(block_bytes(f(ints[0], ints[1], ints[2]))).into_owned() }),
+            (Some(Ty::Str), 0) => Ret::Str(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f()) }).into_owned() }),
+            (Some(Ty::Str), 1) => Ret::Str(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0])) }).into_owned() }),
+            (Some(Ty::Str), 2) => Ret::Str(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1])) }).into_owned() }),
+            (Some(Ty::Str), _) => Ret::Str(unsafe { let f: fn(i64, i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1], ints[2])) }).into_owned() }),
         })
     }
 }
 
-/// Compile every scalar-subset function in the program into one JIT module.
-pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
+fn native_isa(pic: bool) -> Result<std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>, NativeError> {
     let mut flags = settings::builder();
     flags
         .set("opt_level", "speed")
         .map_err(|e| NativeError::Backend(e.to_string()))?;
-    let isa = cranelift_native::builder()
+    // AOT objects link into PIE executables; cranelift-jit requires is_pic=false
+    flags
+        .set("is_pic", if pic { "true" } else { "false" })
+        .map_err(|e| NativeError::Backend(e.to_string()))?;
+    cranelift_native::builder()
         .map_err(|e| NativeError::Backend(e.to_string()))?
         .finish(settings::Flags::new(flags))
-        .map_err(|e| NativeError::Backend(e.to_string()))?;
-    let mut jb = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
-    jb.symbol("mdx_rt_concat", mdx_rt_concat as *const u8);
-    jb.symbol("mdx_rt_strlen", mdx_rt_strlen as *const u8);
-    jb.symbol("mdx_rt_streq", mdx_rt_streq as *const u8);
-    let mut module = JITModule::new(jb);
+        .map_err(|e| NativeError::Backend(e.to_string()))
+}
 
+/// Compile every scalar-subset function in the program into one JIT module.
+pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
+    let isa = native_isa(false)?;
+    let mut jb = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+    jb.symbol("mdx_rt_concat", mdx_rt::mdx_rt_concat as *const u8);
+    jb.symbol("mdx_rt_strlen", mdx_rt::mdx_rt_strlen as *const u8);
+    jb.symbol("mdx_rt_streq", mdx_rt::mdx_rt_streq as *const u8);
+    jb.symbol("mdx_rt_str_incref", mdx_rt::mdx_rt_str_incref as *const u8);
+    jb.symbol("mdx_rt_str_decref", mdx_rt::mdx_rt_str_decref as *const u8);
+    jb.symbol("mdx_rt_empty", mdx_rt::mdx_rt_empty as *const u8);
+    jb.symbol("mdx_rt_read_file", mdx_rt::mdx_rt_read_file as *const u8);
+    jb.symbol("mdx_rt_write_file", mdx_rt::mdx_rt_write_file as *const u8);
+    jb.symbol("mdx_rt_http_get", mdx_rt::mdx_rt_http_get as *const u8);
+    jb.symbol("mdx_rt_json_get", mdx_rt::mdx_rt_json_get as *const u8);
+    let mut module = JITModule::new(jb);
+    let funcs = compile_into(program, &mut module, None)?;
+    module
+        .finalize_definitions()
+        .map_err(|e| NativeError::Backend(e.to_string()))?;
+    Ok(Jit { module, funcs })
+}
+
+/// Compile to a native object file (AOT). `entry` is exported under its own
+/// name so a small C main can call it; every other function stays local.
+pub fn compile_object(
+    program: &Program<'_>,
+    entry: &str,
+) -> Result<(Vec<u8>, HashMap<String, FuncSig>), NativeError> {
+    if !program.functions.iter().any(|f| f.name == entry && is_native_subset(f)) {
+        return Err(NativeError::UnknownFunction(format!(
+            "no scalar-subset function named {entry}"
+        )));
+    }
+    let isa = native_isa(true)?;
+    let builder = ObjectBuilder::new(
+        isa,
+        "mdx",
+        cranelift_module::default_libcall_names(),
+    )
+    .map_err(|e| NativeError::Backend(e.to_string()))?;
+    let mut module = ObjectModule::new(builder);
+    let funcs = compile_into(program, &mut module, Some(entry))?;
+    let product = module.finish();
+    let bytes = product
+        .emit()
+        .map_err(|e| NativeError::Backend(e.to_string()))?;
+    Ok((bytes, funcs))
+}
+
+/// Shared compilation pipeline: declares helpers, then every scalar-subset
+/// function, then builds bodies. Generic over the module backend (JIT or
+/// object). `export` names the single function to give external linkage.
+fn compile_into<M: Module>(
+    program: &Program<'_>,
+    module: &mut M,
+    export: Option<&str>,
+) -> Result<HashMap<String, FuncSig>, NativeError> {
     let helpers = {
         let mut cat_sig = Signature::new(CallConv::SystemV);
         cat_sig.params.push(AbiParam::new(types::I64));
@@ -309,7 +320,32 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
         let streq = module
             .declare_function("mdx_rt_streq", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq }
+        let mut void_one = Signature::new(CallConv::SystemV);
+        void_one.params.push(AbiParam::new(types::I64));
+        let incref = module
+            .declare_function("mdx_rt_str_incref", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let decref = module
+            .declare_function("mdx_rt_str_decref", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let mut noarg = Signature::new(CallConv::SystemV);
+        noarg.returns.push(AbiParam::new(types::I64));
+        let empty = module
+            .declare_function("mdx_rt_empty", Linkage::Import, &noarg)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let read_file = module
+            .declare_function("mdx_rt_read_file", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let write_file = module
+            .declare_function("mdx_rt_write_file", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let http_get = module
+            .declare_function("mdx_rt_http_get", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_get = module
+            .declare_function("mdx_rt_json_get", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get }
     };
 
     // Pass 1: declare every scalar-subset function.
@@ -331,8 +367,13 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
         if let Some(t) = ret {
             sig.returns.push(AbiParam::new(t.cl()));
         }
+        let linkage = if export == Some(f.name) {
+            Linkage::Export
+        } else {
+            Linkage::Local
+        };
         let id = module
-            .declare_function(f.name, Linkage::Local, &sig)
+            .declare_function(f.name, linkage, &sig)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         funcs.insert(f.name.to_string(), FuncSig { id, params, ret });
     }
@@ -366,7 +407,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
         );
         {
             let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
-            build_body(&mut b, f, &funcs, &helpers, &mut module)?;
+            build_body(&mut b, f, &funcs, &helpers, &mut *module)?;
             b.finalize();
         }
         module
@@ -374,15 +415,152 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         module.clear_context(&mut ctx);
     }
-    module
-        .finalize_definitions()
-        .map_err(|e| NativeError::Backend(e.to_string()))?;
-    Ok(Jit { module, funcs })
+    Ok(funcs)
+}
+
+fn ctype(t: Ty) -> &'static str {
+    match t {
+        Ty::Int => "long",
+        Ty::Float => "double",
+        Ty::Bool => "signed char",
+        Ty::Str => "long", // pointer to a [len][bytes] block
+    }
+}
+
+pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
+    let mut c = String::new();
+    c.push_str("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
+    c.push_str("extern long mdx_rt_str_new(const unsigned char*, long);\n");
+    c.push_str("extern long mdx_rt_strlen(long);\n");
+    c.push_str("extern const unsigned char* mdx_rt_str_data(long);\n");
+    let sig_params: Vec<String> = params
+        .iter()
+        .enumerate()
+        .map(|(i, t)| format!("{} a{i}", ctype(*t)))
+        .collect();
+    let cret = ret.map(ctype).unwrap_or("void");
+    c.push_str(&format!("extern {cret} {fname}({});\n", sig_params.join(", ")));
+    c.push_str("int main(int argc, char** argv) {\n");
+    c.push_str(&format!(
+        "  if (argc < {}) {{ fprintf(stderr, \"usage: expected {} args\\n\"); return 2; }}\n",
+        params.len() + 1,
+        params.len()
+    ));
+    let mut call_args = Vec::new();
+    for (i, t) in params.iter().enumerate() {
+        let v = format!("v{i}");
+        match t {
+            Ty::Int => c.push_str(&format!("  long {v} = atol(argv[{}]);\n", i + 1)),
+            Ty::Float => c.push_str(&format!("  double {v} = atof(argv[{}]);\n", i + 1)),
+            Ty::Bool => c.push_str(&format!("  signed char {v} = atol(argv[{}]) != 0;\n", i + 1)),
+            Ty::Str => c.push_str(&format!(
+                "  long {v} = mdx_rt_str_new((const unsigned char*)argv[{i}], (long)strlen(argv[{i}]));\n",
+                i = i + 1
+            )),
+        }
+        call_args.push(v);
+    }
+    let call = format!("{fname}({})", call_args.join(", "));
+    match ret {
+        None => c.push_str(&format!("  {call};\n")),
+        Some(Ty::Int) => c.push_str(&format!("  printf(\"%ld\\n\", {call});\n")),
+        Some(Ty::Float) => c.push_str(&format!("  printf(\"%.17g\\n\", {call});\n")),
+        Some(Ty::Bool) => c.push_str(&format!("  printf(\"%s\\n\", {call} ? \"true\" : \"false\");\n")),
+        Some(Ty::Str) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  fwrite(mdx_rt_str_data(r), 1, (size_t)mdx_rt_strlen(r), stdout);\n");
+            c.push_str("  putchar('\\n');\n");
+        }
+    }
+    c.push_str("  return 0;\n}\n");
+    c
+}
+
+
+/// Compile `entry` to a standalone executable at `out`: object file via
+/// cranelift-object, generated C main, linked with cc against libmdx_rt.a
+/// (path from MDX_RT_A, default target/release/libmdx_rt.a).
+pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result<(), NativeError> {
+    let (obj, funcs) = compile_object(program, entry)?;
+    let sig = funcs
+        .get(entry)
+        .ok_or_else(|| NativeError::UnknownFunction(entry.to_string()))?;
+    let obj_path = format!("{out}.o");
+    let c_path = format!("{out}.main.c");
+    std::fs::write(&obj_path, &obj).map_err(|e| NativeError::Backend(format!("write {obj_path}: {e}")))?;
+    std::fs::write(&c_path, c_main(entry, &sig.params, sig.ret))
+        .map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
+    let rt = std::env::var("MDX_RT_A").unwrap_or_else(|_| "target/release/libmdx_rt.a".to_string());
+    let status = std::process::Command::new("cc")
+        .args([&c_path, &obj_path, &rt, "-o", out])
+        .status();
+    match status {
+        Ok(s) if s.success() => {
+            let _ = std::fs::remove_file(&obj_path);
+            let _ = std::fs::remove_file(&c_path);
+            Ok(())
+        }
+        Ok(s) => Err(NativeError::Backend(format!(
+            "cc failed with {s}; kept {obj_path} and {c_path}"
+        ))),
+        Err(e) => Err(NativeError::Backend(format!("run cc: {e}"))),
+    }
 }
 
 struct BodyCx<'s, 'f, 'b> {
     vars: HashMap<&'s str, (Variable, Ty)>,
     builder: &'b mut FunctionBuilder<'f>,
+}
+
+fn emit_incref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, helpers: &Helpers, module: &mut M) {
+    let callee = module.declare_func_in_func(helpers.incref, &mut cx.builder.func);
+    cx.builder.ins().call(callee, &[val]);
+}
+
+fn emit_decref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, helpers: &Helpers, module: &mut M) {
+    let callee = module.declare_func_in_func(helpers.decref, &mut cx.builder.func);
+    cx.builder.ins().call(callee, &[val]);
+}
+
+fn emit_empty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
+    let callee = module.declare_func_in_func(helpers.empty, &mut cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[]);
+    match cx.builder.inst_results(call).first() {
+        Some(v) => Ok(*v),
+        None => Err(NativeError::Backend("empty helper produced no value".into())),
+    }
+}
+
+/// Take ownership of a value for storage/passing/return: incref a borrowed
+/// string so the new reference is owned.
+fn own<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: &mut M) -> cranelift_codegen::ir::Value {
+    if v.ty == Ty::Str && !v.owned {
+        emit_incref(cx, v.val, helpers, module);
+    }
+    v.val
+}
+
+/// Decref every string variable currently in the map. Variables are defined
+/// at declaration (empty string) or as params, so every var in the map is
+/// defined on every path that reaches this point.
+fn decref_all<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) {
+    let str_vars: Vec<Variable> = cx
+        .vars
+        .values()
+        .filter(|(_, t)| *t == Ty::Str)
+        .map(|(v, _)| *v)
+        .collect();
+    for var in str_vars {
+        let val = cx.builder.use_var(var);
+        emit_decref(cx, val, helpers, module);
+    }
+}
+
+/// Decref an owned temporary that was consumed but not stored.
+fn drop_temp<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: &mut M) {
+    if v.ty == Ty::Str && v.owned {
+        emit_decref(cx, v.val, helpers, module);
+    }
 }
 
 fn declare_var<'f>(
@@ -398,12 +576,12 @@ fn declare_var<'f>(
     vars.insert(name, (v, ty));
 }
 
-fn build_body<'s>(
+fn build_body<'s, M: Module>(
     b: &mut FunctionBuilder<'_>,
     f: &FunctionBlock<'s>,
     funcs: &HashMap<String, FuncSig>,
     helpers: &Helpers,
-    module: &mut JITModule,
+    module: &mut M,
 ) -> Result<(), NativeError> {
     let entry = b.create_block();
     b.append_block_params_for_function_params(entry);
@@ -424,14 +602,19 @@ fn build_body<'s>(
     let mut cx = BodyCx { vars, builder: b };
     let terminated = build_stmts(&mut cx, &f.body, funcs, helpers, module)?;
     if !terminated {
-        // Falling off the end: return a zero value of the declared type.
+        // Falling off the end: decref locals, then return a zero value of the
+        // declared type.
         let ret = Ty::of(f.ret);
-        match ret {
+        let z = match ret {
+            None => None,
+            Some(t) => Some(zero(&mut cx, t, helpers, module)?),
+        };
+        decref_all(&mut cx, helpers, module);
+        match z {
             None => {
                 cx.builder.ins().return_(&[]);
             }
-            Some(t) => {
-                let z = zero(&mut cx, t);
+            Some(z) => {
                 cx.builder.ins().return_(&[z]);
             }
         }
@@ -439,50 +622,70 @@ fn build_body<'s>(
     Ok(())
 }
 
-fn zero(cx: &mut BodyCx<'_, '_, '_>, t: Ty) -> cranelift_codegen::ir::Value {
+fn zero<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    t: Ty,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<cranelift_codegen::ir::Value, NativeError> {
     match t {
-        Ty::Int | Ty::Bool => cx.builder.ins().iconst(t.cl(), 0),
-        Ty::Float => cx.builder.ins().f64const(0.0),
-        // empty string: a static 8-byte zero block
-        Ty::Str => cx.builder.ins().iconst(types::I64, arena_push(Vec::new())),
+        Ty::Int | Ty::Bool => Ok(cx.builder.ins().iconst(t.cl(), 0)),
+        Ty::Float => Ok(cx.builder.ins().f64const(0.0)),
+        // the shared static empty string (refcount -1, never freed)
+        Ty::Str => emit_empty(cx, helpers, module),
     }
 }
 
 /// Returns true when every path through `stmts` ends in a return.
-fn build_stmts<'s>(
+fn build_stmts<'s, M: Module>(
     cx: &mut BodyCx<'s, '_, '_>,
     stmts: &[Stmt<'s>],
     funcs: &HashMap<String, FuncSig>,
     helpers: &Helpers,
-    module: &mut JITModule,
+    module: &mut M,
 ) -> Result<bool, NativeError> {
     for (i, s) in stmts.iter().enumerate() {
         match s {
             Stmt::Let { name, expr, .. } | Stmt::Set { name, expr, .. } => {
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
-                if let Some((var, ty)) = cx.vars.get(name).copied() {
+                let var = if let Some((var, ty)) = cx.vars.get(name).copied() {
                     if ty != v.ty {
                         return Err(NativeError::Unsupported(format!(
                             "variable {name} changes type in native subset"
                         )));
                     }
-                    cx.builder.def_var(var, v.val);
+                    var
                 } else {
                     declare_var(cx.builder, name, v.ty, &mut cx.vars);
                     let (var, _) = *match cx.vars.get(name) {
                         Some(v) => v,
                         None => return Err(NativeError::Backend("var missing".into())),
                     };
-                    cx.builder.def_var(var, v.val);
+                    // strings are always initialized (to the shared empty) so
+                    // use_var is defined on every path from here on
+                    if v.ty == Ty::Str {
+                        let e = emit_empty(cx, helpers, module)?;
+                        cx.builder.def_var(var, e);
+                    }
+                    var
+                };
+                let stored = own(cx, v, helpers, module);
+                if v.ty == Ty::Str {
+                    let old = cx.builder.use_var(var);
+                    emit_decref(cx, old, helpers, module);
                 }
+                cx.builder.def_var(var, stored);
             }
             Stmt::Return { expr, .. } => {
                 match expr {
                     Some(e) => {
                         let v = build_expr(cx, e, funcs, helpers, module)?;
-                        cx.builder.ins().return_(&[v.val]);
+                        let out = own(cx, v, helpers, module);
+                        decref_all(cx, helpers, module);
+                        cx.builder.ins().return_(&[out]);
                     }
                     None => {
+                        decref_all(cx, helpers, module);
                         cx.builder.ins().return_(&[]);
                     }
                 }
@@ -500,12 +703,14 @@ fn build_stmts<'s>(
                 let merge = cx.builder.create_block();
                 cx.builder.ins().brif(c.val, then_b, &[], else_b, &[]);
 
+                let pre_if: Vec<&str> = cx.vars.keys().copied().collect();
                 cx.builder.switch_to_block(then_b);
                 cx.builder.seal_block(then_b);
                 let t_term = build_stmts(cx, then, funcs, helpers, module)?;
                 if !t_term {
                     cx.builder.ins().jump(merge, &[]);
                 }
+                cx.vars.retain(|k, _| pre_if.contains(k));
 
                 cx.builder.switch_to_block(else_b);
                 cx.builder.seal_block(else_b);
@@ -513,6 +718,7 @@ fn build_stmts<'s>(
                 if !e_term {
                     cx.builder.ins().jump(merge, &[]);
                 }
+                cx.vars.retain(|k, _| pre_if.contains(k));
 
                 cx.builder.switch_to_block(merge);
                 if t_term && e_term {
@@ -542,11 +748,13 @@ fn build_stmts<'s>(
                 // the header is sealed only after the back-edge jump exists:
                 // cranelift requires all predecessors before sealing
 
+                let pre_body: Vec<&str> = cx.vars.keys().copied().collect();
                 cx.builder.switch_to_block(body_b);
                 let body_term = build_stmts(cx, body, funcs, helpers, module)?;
                 if !body_term {
                     cx.builder.ins().jump(head, &[]);
                 }
+                cx.vars.retain(|k, _| pre_body.contains(k));
                 cx.builder.seal_block(body_b);
                 cx.builder.seal_block(head);
 
@@ -554,33 +762,25 @@ fn build_stmts<'s>(
                 cx.builder.seal_block(exit);
             }
             Stmt::Call { expr, .. } => {
-                build_expr(cx, expr, funcs, helpers, module)?;
+                let v = build_expr(cx, expr, funcs, helpers, module)?;
+                drop_temp(cx, v, helpers, module);
             }
         }
     }
     Ok(false)
 }
 
-fn build_expr<'s>(
+fn build_expr<'s, M: Module>(
     cx: &mut BodyCx<'s, '_, '_>,
     e: &Expr<'s>,
     funcs: &HashMap<String, FuncSig>,
     helpers: &Helpers,
-    module: &mut JITModule,
+    module: &mut M,
 ) -> Result<V, NativeError> {
     let v = match &e.kind {
-        ExprKind::Int(n) => V {
-            val: cx.builder.ins().iconst(types::I64, *n),
-            ty: Ty::Int,
-        },
-        ExprKind::Float(x) => V {
-            val: cx.builder.ins().f64const(*x),
-            ty: Ty::Float,
-        },
-        ExprKind::Bool(x) => V {
-            val: cx.builder.ins().iconst(types::I8, i64::from(*x)),
-            ty: Ty::Bool,
-        },
+        ExprKind::Int(n) => V::plain(cx.builder.ins().iconst(types::I64, *n), Ty::Int),
+        ExprKind::Float(x) => V::plain(cx.builder.ins().f64const(*x), Ty::Float),
+        ExprKind::Bool(x) => V::plain(cx.builder.ins().iconst(types::I8, i64::from(*x)), Ty::Bool),
         ExprKind::Str(text) => {
             let id = DATA_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let dname = format!("mdx_str_{id}");
@@ -593,10 +793,7 @@ fn build_expr<'s>(
                 .define_data(data_id, &desc)
                 .map_err(|e| NativeError::Backend(e.to_string()))?;
             let gv = module.declare_data_in_func(data_id, &mut cx.builder.func);
-            V {
-                val: cx.builder.ins().global_value(types::I64, gv),
-                ty: Ty::Str,
-            }
+            V::plain(cx.builder.ins().global_value(types::I64, gv), Ty::Str)
         }
         ExprKind::Ident(name) => {
             let (var, ty) = match cx.vars.get(name) {
@@ -607,22 +804,13 @@ fn build_expr<'s>(
                     )))
                 }
             };
-            V {
-                val: cx.builder.use_var(var),
-                ty,
-            }
+            V::plain(cx.builder.use_var(var), ty)
         }
         ExprKind::Unary(UnOp::Neg, inner) => {
             let v = build_expr(cx, inner, funcs, helpers, module)?;
             match v.ty {
-                Ty::Int => V {
-                    val: cx.builder.ins().ineg(v.val),
-                    ty: Ty::Int,
-                },
-                Ty::Float => V {
-                    val: cx.builder.ins().fneg(v.val),
-                    ty: Ty::Float,
-                },
+                Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
+                Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
                 Ty::Bool | Ty::Str => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
@@ -638,12 +826,52 @@ fn build_expr<'s>(
                 ));
             }
             let one = cx.builder.ins().iconst(types::I8, 1);
-            V {
-                val: cx.builder.ins().bxor(v.val, one),
-                ty: Ty::Bool,
-            }
+            V::plain(cx.builder.ins().bxor(v.val, one), Ty::Bool)
         }
         ExprKind::Binary(op, l, r) => build_binary(cx, op.clone(), l, r, funcs, helpers, module)?,
+        ExprKind::Call(name @ ("read_file" | "write_file" | "http_get" | "json_get"), args) => {
+            let want = if matches!(*name, "write_file" | "json_get") { 2 } else { 1 };
+            if args.len() != want {
+                return Err(NativeError::Unsupported(format!(
+                    "{name} takes {want} string args"
+                )));
+            }
+            let mut argv = Vec::new();
+            let mut temps = Vec::new();
+            for a in args {
+                let v = build_expr(cx, a, funcs, helpers, module)?;
+                if v.ty != Ty::Str {
+                    return Err(NativeError::Unsupported(format!(
+                        "{name} takes string args"
+                    )));
+                }
+                argv.push(v.val);
+                temps.push(v);
+            }
+            let fid = match *name {
+                "read_file" => helpers.read_file,
+                "write_file" => helpers.write_file,
+                "http_get" => helpers.http_get,
+                _ => helpers.json_get,
+            };
+            let callee = module.declare_func_in_func(fid, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &argv);
+            for t in temps {
+                drop_temp(cx, t, helpers, module);
+            }
+            let results = cx.builder.inst_results(call);
+            let raw = match results.first() {
+                Some(v) => *v,
+                None => return Err(NativeError::Backend("stdlib call produced no value".into())),
+            };
+            if *name == "write_file" {
+                let z = cx.builder.ins().iconst(types::I64, 0);
+                let cmp = cx.builder.ins().icmp(IntCC::NotEqual, raw, z);
+                V::plain(cmp, Ty::Bool)
+            } else {
+                V { val: raw, ty: Ty::Str, owned: true }
+            }
+        }
         ExprKind::Call("len", args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
             if v.ty != Ty::Str {
@@ -653,9 +881,10 @@ fn build_expr<'s>(
             }
             let callee = module.declare_func_in_func(helpers.strlen, &mut cx.builder.func);
             let call = cx.builder.ins().call(callee, &[v.val]);
+            drop_temp(cx, v, helpers, module);
             let results = cx.builder.inst_results(call);
             match results.first() {
-                Some(v) => V { val: *v, ty: Ty::Int },
+                Some(v) => V::plain(*v, Ty::Int),
                 None => return Err(NativeError::Backend("strlen produced no value".into())),
             }
         }
@@ -682,13 +911,13 @@ fn build_expr<'s>(
                         v.ty
                     )));
                 }
-                argv.push(v.val);
+                argv.push(own(cx, v, helpers, module));
             }
             let callee = module.declare_func_in_func(sig.id, &mut cx.builder.func);
             let call = cx.builder.ins().call(callee, &argv);
             let results = cx.builder.inst_results(call);
             match (sig.ret, results.first()) {
-                (Some(t), Some(v)) => V { val: *v, ty: t },
+                (Some(t), Some(v)) => V { val: *v, ty: t, owned: t == Ty::Str },
                 (None, _) => {
                     return Err(NativeError::Unsupported(
                         "void call used as a value in native subset".into(),
@@ -708,14 +937,14 @@ fn build_expr<'s>(
     Ok(v)
 }
 
-fn build_binary<'s>(
+fn build_binary<'s, M: Module>(
     cx: &mut BodyCx<'s, '_, '_>,
     op: BinOp,
     l: &Expr<'s>,
     r: &Expr<'s>,
     funcs: &HashMap<String, FuncSig>,
     helpers: &Helpers,
-    module: &mut JITModule,
+    module: &mut M,
 ) -> Result<V, NativeError> {
     // boolean operators first: operands must be bool
     if matches!(op, BinOp::And | BinOp::Or) {
@@ -730,7 +959,7 @@ fn build_binary<'s>(
             BinOp::And => cx.builder.ins().band(lv.val, rv.val),
             _ => cx.builder.ins().bor(lv.val, rv.val),
         };
-        return Ok(V { val, ty: Ty::Bool });
+        return Ok(V::plain(val, Ty::Bool));
     }
     let lv = build_expr(cx, l, funcs, helpers, module)?;
     let rv = build_expr(cx, r, funcs, helpers, module)?;
@@ -744,9 +973,11 @@ fn build_binary<'s>(
             BinOp::Add => {
                 let callee = module.declare_func_in_func(helpers.concat, &mut cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[lv.val, rv.val]);
+                drop_temp(cx, lv, helpers, module);
+                drop_temp(cx, rv, helpers, module);
                 let results = cx.builder.inst_results(call);
                 match results.first() {
-                    Some(v) => Ok(V { val: *v, ty: Ty::Str }),
+                    Some(v) => Ok(V { val: *v, ty: Ty::Str, owned: true }),
                     None => Err(NativeError::Backend("concat produced no value".into())),
                 }
             }
@@ -761,7 +992,9 @@ fn build_binary<'s>(
                 let z = cx.builder.ins().iconst(types::I64, 0);
                 let cc = if matches!(op, BinOp::Eq) { IntCC::NotEqual } else { IntCC::Equal };
                 let cmp = cx.builder.ins().icmp(cc, eq, z);
-                Ok(V { val: cmp, ty: Ty::Bool })
+                drop_temp(cx, lv, helpers, module);
+                drop_temp(cx, rv, helpers, module);
+                Ok(V::plain(cmp, Ty::Bool))
             }
             _ => Err(NativeError::Unsupported(format!(
                 "operator on strings not in native subset"
@@ -770,15 +1003,15 @@ fn build_binary<'s>(
     }
     let b = &mut *cx.builder;
     let v = match (&op, lv.ty) {
-        (BinOp::Add, Ty::Int) => V { val: b.ins().iadd(lv.val, rv.val), ty: Ty::Int },
-        (BinOp::Sub, Ty::Int) => V { val: b.ins().isub(lv.val, rv.val), ty: Ty::Int },
-        (BinOp::Mul, Ty::Int) => V { val: b.ins().imul(lv.val, rv.val), ty: Ty::Int },
-        (BinOp::Div, Ty::Int) => V { val: b.ins().sdiv(lv.val, rv.val), ty: Ty::Int },
-        (BinOp::Rem, Ty::Int) => V { val: b.ins().srem(lv.val, rv.val), ty: Ty::Int },
-        (BinOp::Add, Ty::Float) => V { val: b.ins().fadd(lv.val, rv.val), ty: Ty::Float },
-        (BinOp::Sub, Ty::Float) => V { val: b.ins().fsub(lv.val, rv.val), ty: Ty::Float },
-        (BinOp::Mul, Ty::Float) => V { val: b.ins().fmul(lv.val, rv.val), ty: Ty::Float },
-        (BinOp::Div, Ty::Float) => V { val: b.ins().fdiv(lv.val, rv.val), ty: Ty::Float },
+        (BinOp::Add, Ty::Int) => V::plain(b.ins().iadd(lv.val, rv.val), Ty::Int),
+        (BinOp::Sub, Ty::Int) => V::plain(b.ins().isub(lv.val, rv.val), Ty::Int),
+        (BinOp::Mul, Ty::Int) => V::plain(b.ins().imul(lv.val, rv.val), Ty::Int),
+        (BinOp::Div, Ty::Int) => V::plain(b.ins().sdiv(lv.val, rv.val), Ty::Int),
+        (BinOp::Rem, Ty::Int) => V::plain(b.ins().srem(lv.val, rv.val), Ty::Int),
+        (BinOp::Add, Ty::Float) => V::plain(b.ins().fadd(lv.val, rv.val), Ty::Float),
+        (BinOp::Sub, Ty::Float) => V::plain(b.ins().fsub(lv.val, rv.val), Ty::Float),
+        (BinOp::Mul, Ty::Float) => V::plain(b.ins().fmul(lv.val, rv.val), Ty::Float),
+        (BinOp::Div, Ty::Float) => V::plain(b.ins().fdiv(lv.val, rv.val), Ty::Float),
         (BinOp::Rem, Ty::Float) => {
             return Err(NativeError::Unsupported(
                 "% is not defined on float in mdx".into(),
@@ -787,7 +1020,7 @@ fn build_binary<'s>(
         (BinOp::Eq | BinOp::Ne, Ty::Bool) => {
             let cc = if matches!(op, BinOp::Eq) { IntCC::Equal } else { IntCC::NotEqual };
             let cmp = b.ins().icmp(cc, lv.val, rv.val);
-            V { val: cmp, ty: Ty::Bool }
+            V::plain(cmp, Ty::Bool)
         }
         (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, Ty::Int) => {
             let cc = match op {
@@ -799,7 +1032,7 @@ fn build_binary<'s>(
                 _ => IntCC::SignedGreaterThanOrEqual,
             };
             let cmp = b.ins().icmp(cc, lv.val, rv.val);
-            V { val: cmp, ty: Ty::Bool }
+            V::plain(cmp, Ty::Bool)
         }
         (BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge, Ty::Float) => {
             let cc = match op {
@@ -811,7 +1044,7 @@ fn build_binary<'s>(
                 _ => FloatCC::GreaterThanOrEqual,
             };
             let cmp = b.ins().fcmp(cc, lv.val, rv.val);
-            V { val: cmp, ty: Ty::Bool }
+            V::plain(cmp, Ty::Bool)
         }
         _ => {
             return Err(NativeError::Unsupported(format!(
