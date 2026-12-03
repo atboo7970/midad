@@ -162,6 +162,9 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
                 }
                 return scalar_ty(&args[1], env, rets);
             }
+            if *name == "str" && args.len() == 1 {
+                return Some(Ty::Str);
+            }
             match rets.get(name) {
                 Some(Some(t)) if !t.is_ptr() => Some(*t),
                 Some(Some(Ty::Str)) => Some(Ty::Str),
@@ -395,6 +398,7 @@ fn fn_ret_ty<'s>(f: &FunctionBlock<'s>, params: &[Ty], rets: &RetMap<'s>) -> Opt
 ///   pinned by arithmetic, comparisons against literals, `len(v)`,
 ///   `unwrap_or(v, default)`, or `return v` under a scalar return
 ///   annotation.
+///
 /// No pins means no inference and the function stays interpreter-only.
 fn infer_payload_param<'s>(
     f: &FunctionBlock<'s>,
@@ -865,10 +869,7 @@ fn resolve_params<'s>(
             *slot = infer_payload_param(f, name, &env, rets, true);
         }
     }
-    let types: Vec<Ty> = match out.into_iter().collect() {
-        Some(t) => t,
-        None => return None,
-    };
+    let types: Vec<Ty> = out.into_iter().collect::<Option<Vec<Ty>>>()?;
     let mut err_types = Vec::with_capacity(f.params.len());
     for ((name, _), t) in f.params.iter().zip(types.iter()) {
         if t.is_res() {
@@ -1032,6 +1033,9 @@ struct Helpers {
     concat: FuncId,
     strlen: FuncId,
     streq: FuncId,
+    str_cmp: FuncId,
+    int_to_str: FuncId,
+    bool_to_str: FuncId,
     incref: FuncId,
     decref: FuncId,
     empty: FuncId,
@@ -1094,6 +1098,19 @@ impl Jit {
     /// Call a compiled function by name. Trapping code (e.g. integer division
     /// by zero) traps the process for now; the interpreter handles those
     /// checks, so keep native calls to validated hot paths.
+    /// Call a compiled function through the JIT shim.
+    ///
+    /// # Safety contract
+    ///
+    /// The shim transmutes a code pointer to a Rust `fn` pointer, so it may
+    /// only call a function whose exact signature it knows:
+    ///
+    /// - the callee was compiled by `compile_object`, which rejects anything
+    ///   outside the native subset;
+    /// - the arity is at most 3 (checked below) and matches `sig.params`;
+    /// - float parameters are rejected before the call;
+    /// - strings are passed as owned blocks and the shim releases what the
+    ///   callee returns once it has copied the bytes out.
     pub fn call(&mut self, name: &str, args: &[Ret]) -> Result<Ret, NativeError> {
         let sig = self
             .funcs
@@ -1148,7 +1165,7 @@ impl Jit {
                 Ret::Int(v) => *v,
                 Ret::Float(v) => v.to_bits() as i64,
                 Ret::Bool(v) => i64::from(*v),
-                Ret::Str(v) => mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64),
+                Ret::Str(v) => mdx_rt::str_new(v.as_bytes()),
                 Ret::Void => 0,
                 // scalar options are boxed payloads or the shared None sentinel
                 Ret::OptInt(o) => match o {
@@ -1164,7 +1181,7 @@ impl Jit {
                     None => mdx_rt::mdx_rt_opt_none(),
                 },
                 Ret::OptStr(o) => match o {
-                    Some(v) => mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64),
+                    Some(v) => mdx_rt::str_new(v.as_bytes()),
                     None => mdx_rt::mdx_rt_opt_none(),
                 },
                 // result arguments become result blocks; the callee owns them
@@ -1182,7 +1199,7 @@ impl Jit {
                 },
                 Ret::ResStr(r) => match r {
                     Ok(v) => {
-                        let vs = mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64);
+                        let vs = mdx_rt::str_new(v.as_bytes());
                         mdx_rt::mdx_rt_res_ok_str(vs)
                     }
                     Err(e) => err_to_block(e),
@@ -1200,7 +1217,7 @@ impl Jit {
                 Ret::Map(entries) => {
                     let mut m = mdx_rt::mdx_rt_map_new();
                     for (k, v) in entries {
-                        let ks = mdx_rt::mdx_rt_str_new(k.as_ptr(), k.len() as i64);
+                        let ks = mdx_rt::str_new(k.as_bytes());
                         let n = mdx_rt::mdx_rt_map_put(m, ks, *v);
                         mdx_rt::mdx_rt_str_decref(ks);
                         mdx_rt::mdx_rt_map_decref(m);
@@ -1210,7 +1227,7 @@ impl Jit {
                 }
             })
             .collect();
-        if sig.params.iter().any(|t| *t == Ty::Float) {
+        if sig.params.contains(&Ty::Float) {
             return Err(NativeError::Unsupported(
                 "calling functions with float parameters is not supported by the JIT shim yet; \
                  floats can be computed and returned, or used inside compiled code"
@@ -1241,10 +1258,15 @@ impl Jit {
             (Some(Ty::Float), 1) => Ret::Float(unsafe { let f: fn(i64) -> f64 = std::mem::transmute(ptr); f(ints[0]) }),
             (Some(Ty::Float), 2) => Ret::Float(unsafe { let f: fn(i64, i64) -> f64 = std::mem::transmute(ptr); f(ints[0], ints[1]) }),
             (Some(Ty::Float), _) => Ret::Float(unsafe { let f: fn(i64, i64, i64) -> f64 = std::mem::transmute(ptr); f(ints[0], ints[1], ints[2]) }),
-            (Some(Ty::Str), 0) => Ret::Str(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f()) }).into_owned() }),
-            (Some(Ty::Str), 1) => Ret::Str(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0])) }).into_owned() }),
-            (Some(Ty::Str), 2) => Ret::Str(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1])) }).into_owned() }),
-            (Some(Ty::Str), _) => Ret::Str(unsafe { let f: fn(i64, i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1], ints[2])) }).into_owned() }),
+            (Some(Ty::Str), _) => {
+                // SAFETY: arity > 3 is rejected above and the callee was
+                // compiled with this exact signature; the returned block is
+                // owned by us, so it is copied out and released here.
+                let r = unsafe { call_any(ptr, &ints) };
+                let s = unsafe { String::from_utf8_lossy(mdx_rt::block_bytes(r)).into_owned() };
+                mdx_rt::mdx_rt_str_decref(r);
+                Ret::Str(s)
+            }
             (Some(Ty::OptS), _) => {
                 let r = unsafe { call_any(ptr, &ints) };
                 if r == mdx_rt::mdx_rt_opt_none() {
@@ -1422,7 +1444,7 @@ fn ret_err_val(a: &Ret) -> Option<&ErrVal> {
 fn err_to_block(e: &ErrVal) -> i64 {
     match e {
         ErrVal::Str(m) => {
-            let ms = mdx_rt::mdx_rt_str_new(m.as_ptr(), m.len() as i64);
+            let ms = mdx_rt::str_new(m.as_bytes());
             mdx_rt::mdx_rt_res_err(ms)
         }
         ErrVal::Int(v) => mdx_rt::mdx_rt_res_err_scalar(*v),
@@ -1440,7 +1462,7 @@ fn err_to_block(e: &ErrVal) -> i64 {
         ErrVal::Map(entries) => {
             let mut m = mdx_rt::mdx_rt_map_new();
             for (k, v) in entries {
-                let ks = mdx_rt::mdx_rt_str_new(k.as_ptr(), k.len() as i64);
+                let ks = mdx_rt::str_new(k.as_bytes());
                 let n = mdx_rt::mdx_rt_map_put(m, ks, *v);
                 mdx_rt::mdx_rt_str_decref(ks);
                 mdx_rt::mdx_rt_map_decref(m);
@@ -1461,7 +1483,7 @@ fn err_to_block(e: &ErrVal) -> i64 {
             None => mdx_rt::mdx_rt_opt_none(),
         }),
         ErrVal::OptStr(o) => mdx_rt::mdx_rt_res_err_opt(match o {
-            Some(v) => mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64),
+            Some(v) => mdx_rt::str_new(v.as_bytes()),
             None => mdx_rt::mdx_rt_opt_none(),
         }),
     }
@@ -1522,7 +1544,22 @@ fn native_isa(pic: bool) -> Result<std::sync::Arc<dyn cranelift_codegen::isa::Ta
 }
 
 /// Compile every scalar-subset function in the program into one JIT module.
+/// A native binary has no permission table of its own: the checker is the only
+/// gate, so a wildcard grant would compile into unbounded access. Refuse it.
+fn reject_wildcard_grants(program: &Program<'_>) -> Result<(), NativeError> {
+    let p = &program.front.permissions;
+    for (name, list) in [("fs_read", &p.fs_read), ("fs_write", &p.fs_write), ("net", &p.net)] {
+        if list.iter().any(|g| g == "*") {
+            return Err(NativeError::Unsupported(format!(
+                "a native build cannot enforce `{name}: [\"*\"]`: grant exact paths or hosts, or run the program interpreted"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
+    reject_wildcard_grants(program)?;
     let isa = native_isa(false)?;
     let mut jb = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
     jb.symbol("mdx_rt_concat", mdx_rt::mdx_rt_concat as *const u8);
@@ -1560,6 +1597,9 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_res_err", mdx_rt::mdx_rt_res_err as *const u8);
     jb.symbol("mdx_rt_res_err_scalar", mdx_rt::mdx_rt_res_err_scalar as *const u8);
     jb.symbol("mdx_rt_res_err_list", mdx_rt::mdx_rt_res_err_list as *const u8);
+    jb.symbol("mdx_rt_str_cmp", mdx_rt::mdx_rt_str_cmp as *const u8);
+    jb.symbol("mdx_rt_int_to_str", mdx_rt::mdx_rt_int_to_str as *const u8);
+    jb.symbol("mdx_rt_bool_to_str", mdx_rt::mdx_rt_bool_to_str as *const u8);
     jb.symbol("mdx_rt_res_err_map", mdx_rt::mdx_rt_res_err_map as *const u8);
     jb.symbol("mdx_rt_res_err_opt", mdx_rt::mdx_rt_res_err_opt as *const u8);
     jb.symbol("mdx_rt_res_is_err", mdx_rt::mdx_rt_res_is_err as *const u8);
@@ -1742,6 +1782,15 @@ fn compile_into<M: Module>(
         let res_err_opt = module
             .declare_function("mdx_rt_res_err_opt", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let str_cmp = module
+            .declare_function("mdx_rt_str_cmp", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let int_to_str = module
+            .declare_function("mdx_rt_int_to_str", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let bool_to_str = module
+            .declare_function("mdx_rt_bool_to_str", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let res_is_err = module
             .declare_function("mdx_rt_res_is_err", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1757,7 +1806,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("mdx_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -2130,6 +2179,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
 /// cranelift-object, generated C main, linked with cc against libmdx_rt.a
 /// (path from MDX_RT_A, default target/release/libmdx_rt.a).
 pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result<(), NativeError> {
+    reject_wildcard_grants(program)?;
     let (obj, funcs) = compile_object(program, entry)?;
     let sig = funcs
         .get(entry)
@@ -2170,12 +2220,12 @@ struct BodyCx<'s, 'f, 'b> {
 }
 
 fn emit_incref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, helpers: &Helpers, module: &mut M) {
-    let callee = module.declare_func_in_func(helpers.incref, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(helpers.incref, cx.builder.func);
     cx.builder.ins().call(callee, &[val]);
 }
 
 fn emit_decref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, helpers: &Helpers, module: &mut M) {
-    let callee = module.declare_func_in_func(helpers.decref, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(helpers.decref, cx.builder.func);
     cx.builder.ins().call(callee, &[val]);
 }
 
@@ -2189,12 +2239,12 @@ fn emit_decref_ty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen
     } else {
         helpers.decref
     };
-    let callee = module.declare_func_in_func(id, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(id, cx.builder.func);
     cx.builder.ins().call(callee, &[val]);
 }
 
 fn emit_empty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
-    let callee = module.declare_func_in_func(helpers.empty, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(helpers.empty, cx.builder.func);
     let call = cx.builder.ins().call(callee, &[]);
     match cx.builder.inst_results(call).first() {
         Some(v) => Ok(*v),
@@ -2203,7 +2253,7 @@ fn emit_empty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module:
 }
 
 fn emit_opt_none<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
-    let callee = module.declare_func_in_func(helpers.opt_none, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(helpers.opt_none, cx.builder.func);
     let call = cx.builder.ins().call(callee, &[]);
     match cx.builder.inst_results(call).first() {
         Some(v) => Ok(*v),
@@ -2252,7 +2302,7 @@ fn extract_res_payload<M: Module>(
     module: &mut M,
 ) -> Result<V, NativeError> {
     let owned_v = own(cx, v, helpers, module);
-    let callee = module.declare_func_in_func(helpers.res_payload, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(helpers.res_payload, cx.builder.func);
     let call = cx.builder.ins().call(callee, &[owned_v]);
     let results = cx.builder.inst_results(call);
     let raw = match results.first() {
@@ -2379,7 +2429,7 @@ fn zero<M: Module>(
         // a throwaway Ok(0) block; every declared variable holds a valid result
         Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
             let z = cx.builder.ins().iconst(types::I64, 0);
-            let callee = module.declare_func_in_func(helpers.res_ok_i64, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.res_ok_i64, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[z]);
             match cx.builder.inst_results(call).first() {
                 Some(v) => Ok(*v),
@@ -2390,7 +2440,7 @@ fn zero<M: Module>(
 }
 
 fn emit_map_new<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
-    let callee = module.declare_func_in_func(helpers.map_new, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(helpers.map_new, cx.builder.func);
     let call = cx.builder.ins().call(callee, &[]);
     let results = cx.builder.inst_results(call);
     match results.first() {
@@ -2400,7 +2450,7 @@ fn emit_map_new<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, modul
 }
 
 fn emit_list_new<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
-    let callee = module.declare_func_in_func(helpers.list_new, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(helpers.list_new, cx.builder.func);
     let call = cx.builder.ins().call(callee, &[]);
     let results = cx.builder.inst_results(call);
     match results.first() {
@@ -2503,7 +2553,7 @@ fn build_stmts<'s, M: Module>(
                         cx.builder.def_var(var, e);
                     } else if v.ty.is_res() {
                         let z = cx.builder.ins().iconst(types::I64, 0);
-                        let callee = module.declare_func_in_func(helpers.res_ok_i64, &mut cx.builder.func);
+                        let callee = module.declare_func_in_func(helpers.res_ok_i64, cx.builder.func);
                         let call = cx.builder.ins().call(callee, &[z]);
                         match cx.builder.inst_results(call).first() {
                             Some(e) => cx.builder.def_var(var, *e),
@@ -2618,7 +2668,7 @@ fn build_stmts<'s, M: Module>(
                                 "if let Some needs an option in native subset".into(),
                             ));
                         }
-                        let callee = module.declare_func_in_func(helpers.opt_is_some, &mut cx.builder.func);
+                        let callee = module.declare_func_in_func(helpers.opt_is_some, cx.builder.func);
                         let call = cx.builder.ins().call(callee, &[v.val]);
                         let results = cx.builder.inst_results(call);
                         let raw = match results.first() {
@@ -2634,7 +2684,7 @@ fn build_stmts<'s, M: Module>(
                                 "if let Ok/Err needs a result in native subset".into(),
                             ));
                         }
-                        let callee = module.declare_func_in_func(helpers.res_is_err, &mut cx.builder.func);
+                        let callee = module.declare_func_in_func(helpers.res_is_err, cx.builder.func);
                         let call = cx.builder.ins().call(callee, &[v.val]);
                         let results = cx.builder.inst_results(call);
                         let raw = match results.first() {
@@ -2700,7 +2750,7 @@ fn build_stmts<'s, M: Module>(
                     // the payload is owned by the result block, so take a fresh
                     // reference, then release the result
                     let owned_v = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(helpers.res_payload, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.res_payload, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[owned_v]);
                     let results = cx.builder.inst_results(call);
                     let raw = match results.first() {
@@ -2715,7 +2765,7 @@ fn build_stmts<'s, M: Module>(
                         Ty::MapS => helpers.map_new,
                         _ => helpers.opt_none,
                     };
-                    let callee = module.declare_func_in_func(dummy_id, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(dummy_id, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[]);
                     let dummy = match cx.builder.inst_results(call).first() {
                         Some(r) => *r,
@@ -2727,7 +2777,7 @@ fn build_stmts<'s, M: Module>(
                     cx.builder.def_var(var, raw);
                 } else if *pat == mdx_core::ast::IfLetPat::Err && payload_ty == Ty::Str {
                     let owned_v = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(helpers.res_payload, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.res_payload, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[owned_v]);
                     let results = cx.builder.inst_results(call);
                     let raw = match results.first() {
@@ -2746,7 +2796,7 @@ fn build_stmts<'s, M: Module>(
                 } else if *pat == mdx_core::ast::IfLetPat::Err {
                     // scalar Err payload: read the bits, release the result
                     let owned_v = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(helpers.res_payload, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.res_payload, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[owned_v]);
                     let results = cx.builder.inst_results(call);
                     let raw = match results.first() {
@@ -2776,7 +2826,7 @@ fn build_stmts<'s, M: Module>(
                     // scalar payloads: copy the value out of the box, then
                     // release the option box reference
                     let owned_v = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(helpers.box_value, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.box_value, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[owned_v]);
                     let results = cx.builder.inst_results(call);
                     let raw = match results.first() {
@@ -2857,7 +2907,7 @@ fn build_expr<'s, M: Module>(
             module
                 .define_data(data_id, &desc)
                 .map_err(|e| NativeError::Backend(e.to_string()))?;
-            let gv = module.declare_data_in_func(data_id, &mut cx.builder.func);
+            let gv = module.declare_data_in_func(data_id, cx.builder.func);
             V::plain(cx.builder.ins().global_value(types::I64, gv), Ty::Str)
         }
         ExprKind::Ident(name) => {
@@ -2919,7 +2969,7 @@ fn build_expr<'s, M: Module>(
                 "http_get" => helpers.http_get,
                 _ => helpers.json_get,
             };
-            let callee = module.declare_func_in_func(fid, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(fid, cx.builder.func);
             let call = cx.builder.ins().call(callee, &argv);
             for t in temps {
                 drop_temp(cx, t, helpers, module);
@@ -2949,7 +2999,7 @@ fn build_expr<'s, M: Module>(
                         Ty::Bool => (cx.builder.ins().uextend(types::I64, v.val), Ty::OptB),
                         _ => return Err(NativeError::Backend("unreachable Some payload".into())),
                     };
-                    let callee = module.declare_func_in_func(helpers.box_i64, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.box_i64, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[bits]);
                     let results = cx.builder.inst_results(call);
                     let raw = match results.first() {
@@ -2970,7 +3020,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Str => {
                     let o = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(helpers.res_ok_str, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.res_ok_str, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[o]);
                     let results = cx.builder.inst_results(call);
                     match results.first() {
@@ -2985,7 +3035,7 @@ fn build_expr<'s, M: Module>(
                         Ty::Bool => (cx.builder.ins().uextend(types::I64, v.val), Ty::ResB),
                         _ => return Err(NativeError::Backend("unreachable Ok payload".into())),
                     };
-                    let callee = module.declare_func_in_func(helpers.res_ok_i64, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.res_ok_i64, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[bits]);
                     let results = cx.builder.inst_results(call);
                     match results.first() {
@@ -3017,7 +3067,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Str => {
                     let o = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(helpers.res_err, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.res_err, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[o]);
                     let results = cx.builder.inst_results(call);
                     match results.first() {
@@ -3032,7 +3082,7 @@ fn build_expr<'s, M: Module>(
                         Ty::Bool => cx.builder.ins().uextend(types::I64, v.val),
                         _ => return Err(NativeError::Backend("unreachable Err payload".into())),
                     };
-                    let callee = module.declare_func_in_func(helpers.res_err_scalar, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.res_err_scalar, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[bits]);
                     let results = cx.builder.inst_results(call);
                     match results.first() {
@@ -3049,7 +3099,7 @@ fn build_expr<'s, M: Module>(
                         helpers.res_err_map
                     };
                     let o = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(id, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(id, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[o]);
                     let results = cx.builder.inst_results(call);
                     match results.first() {
@@ -3060,7 +3110,7 @@ fn build_expr<'s, M: Module>(
                 t if t.is_opt() => {
                     // the option representation itself is the payload
                     let o = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(helpers.res_err_opt, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.res_err_opt, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[o]);
                     let results = cx.builder.inst_results(call);
                     match results.first() {
@@ -3085,7 +3135,7 @@ fn build_expr<'s, M: Module>(
                         "native list literals only hold numbers for now".into(),
                     ));
                 }
-                let callee = module.declare_func_in_func(helpers.list_push, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.list_push, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[cur.val, v.val]);
                 let results = cx.builder.inst_results(call);
                 let raw = match results.first() {
@@ -3104,7 +3154,7 @@ fn build_expr<'s, M: Module>(
                     "native at() needs (list of numbers, number index)".into(),
                 ));
             }
-            let callee = module.declare_func_in_func(helpers.list_at, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.list_at, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[l.val, i.val]);
             drop_temp(cx, l, helpers, module);
             let results = cx.builder.inst_results(call);
@@ -3121,7 +3171,7 @@ fn build_expr<'s, M: Module>(
                     "native push() needs (list of numbers, number)".into(),
                 ));
             }
-            let callee = module.declare_func_in_func(helpers.list_push, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.list_push, cx.builder.func);
             // push borrows the input and returns an owned reference, so do not
             // drop_temp(l) here; the assignment path decrefs the old binding.
             let call = cx.builder.ins().call(callee, &[l.val, v.val]);
@@ -3140,7 +3190,7 @@ fn build_expr<'s, M: Module>(
                     "native set_at() needs (list of numbers, number index, number)".into(),
                 ));
             }
-            let callee = module.declare_func_in_func(helpers.list_set, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.list_set, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[l.val, i.val, v.val]);
             let results = cx.builder.inst_results(call);
             match results.first() {
@@ -3155,7 +3205,7 @@ fn build_expr<'s, M: Module>(
                     "{name} needs an option"
                 )));
             }
-            let callee = module.declare_func_in_func(helpers.opt_is_some, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.opt_is_some, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[v.val]);
             drop_temp(cx, v, helpers, module);
             let results = cx.builder.inst_results(call);
@@ -3174,7 +3224,7 @@ fn build_expr<'s, M: Module>(
                     "{name} needs a result"
                 )));
             }
-            let callee = module.declare_func_in_func(helpers.res_is_err, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.res_is_err, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[v.val]);
             drop_temp(cx, v, helpers, module);
             let results = cx.builder.inst_results(call);
@@ -3206,7 +3256,7 @@ fn build_expr<'s, M: Module>(
                     Ty::Bool => cx.builder.ins().uextend(types::I64, d.val),
                     _ => return Err(NativeError::Backend("unreachable unwrap_or result default".into())),
                 };
-                let callee = module.declare_func_in_func(helpers.res_unwrap_or_i64, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.res_unwrap_or_i64, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[o.val, d_bits]);
                 drop_temp(cx, o, helpers, module);
                 let results = cx.builder.inst_results(call);
@@ -3232,7 +3282,7 @@ fn build_expr<'s, M: Module>(
                 // the helper consumes one reference to o and returns an owned string
                 let o_owned = own(cx, o, helpers, module);
                 let d_owned = own(cx, d, helpers, module);
-                let callee = module.declare_func_in_func(helpers.res_unwrap_or_str, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.res_unwrap_or_str, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[o_owned, d_owned]);
                 let results = cx.builder.inst_results(call);
                 return match results.first() {
@@ -3257,7 +3307,7 @@ fn build_expr<'s, M: Module>(
                     Ty::Bool => cx.builder.ins().uextend(types::I64, d.val),
                     _ => return Err(NativeError::Backend("unreachable unwrap_or default".into())),
                 };
-                let callee = module.declare_func_in_func(helpers.opt_unwrap_or_i64, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.opt_unwrap_or_i64, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[o.val, d_bits]);
                 drop_temp(cx, o, helpers, module);
                 let results = cx.builder.inst_results(call);
@@ -3284,7 +3334,7 @@ fn build_expr<'s, M: Module>(
             // and the caller's local still decrefs its own reference
             let o_owned = own(cx, o, helpers, module);
             let d_owned = own(cx, d, helpers, module);
-            let callee = module.declare_func_in_func(helpers.opt_unwrap_or, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.opt_unwrap_or, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[o_owned, d_owned]);
             let results = cx.builder.inst_results(call);
             match results.first() {
@@ -3304,7 +3354,7 @@ fn build_expr<'s, M: Module>(
                     ));
                 }
                 let k_owned = own(cx, kv, helpers, module);
-                let callee = module.declare_func_in_func(helpers.map_put, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.map_put, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[cur.val, k_owned, vv.val]);
                 let results = cx.builder.inst_results(call);
                 let raw = match results.first() {
@@ -3326,7 +3376,7 @@ fn build_expr<'s, M: Module>(
                 ));
             }
             let k_owned = own(cx, k, helpers, module);
-            let callee = module.declare_func_in_func(helpers.map_put, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.map_put, cx.builder.func);
             // put borrows the map and returns an owned reference; the
             // assignment path decrefs the old binding.
             let call = cx.builder.ins().call(callee, &[m.val, k_owned, v.val]);
@@ -3344,7 +3394,7 @@ fn build_expr<'s, M: Module>(
                     "native get() needs (map, string key)".into(),
                 ));
             }
-            let callee = module.declare_func_in_func(helpers.map_get, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.map_get, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[m.val, k.val]);
             drop_temp(cx, m, helpers, module);
             drop_temp(cx, k, helpers, module);
@@ -3362,7 +3412,7 @@ fn build_expr<'s, M: Module>(
                     "native has() needs (map, string key)".into(),
                 ));
             }
-            let callee = module.declare_func_in_func(helpers.map_has, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.map_has, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[m.val, k.val]);
             drop_temp(cx, m, helpers, module);
             drop_temp(cx, k, helpers, module);
@@ -3377,7 +3427,7 @@ fn build_expr<'s, M: Module>(
         ExprKind::Call("len", args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
             if v.ty == Ty::ListI {
-                let callee = module.declare_func_in_func(helpers.list_len, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.list_len, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[v.val]);
                 drop_temp(cx, v, helpers, module);
                 let results = cx.builder.inst_results(call);
@@ -3391,13 +3441,41 @@ fn build_expr<'s, M: Module>(
                     "native len() only supports strings and lists of numbers for now".into(),
                 ));
             }
-            let callee = module.declare_func_in_func(helpers.strlen, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.strlen, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[v.val]);
             drop_temp(cx, v, helpers, module);
             let results = cx.builder.inst_results(call);
             match results.first() {
                 Some(v) => V::plain(*v, Ty::Int),
                 None => return Err(NativeError::Backend("strlen produced no value".into())),
+            }
+        }
+        ExprKind::Call("str", args) if args.len() == 1 => {
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            match v.ty {
+                // str(string) is the identity
+                Ty::Str => V { val: v.val, ty: Ty::Str, owned: v.owned },
+                Ty::Int | Ty::Bool => {
+                    let id = if v.ty == Ty::Int { helpers.int_to_str } else { helpers.bool_to_str };
+                    let raw = if v.ty == Ty::Bool {
+                        cx.builder.ins().uextend(types::I64, v.val)
+                    } else {
+                        v.val
+                    };
+                    let callee = module.declare_func_in_func(id, cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[raw]);
+                    drop_temp(cx, v, helpers, module);
+                    let results = cx.builder.inst_results(call);
+                    match results.first() {
+                        Some(r) => V { val: *r, ty: Ty::Str, owned: true },
+                        None => return Err(NativeError::Backend("str produced no value".into())),
+                    }
+                }
+                _ => {
+                    return Err(NativeError::Unsupported(
+                        "native str() supports number, boolean and string for now".into(),
+                    ))
+                }
             }
         }
         ExprKind::Call(name, args) => {
@@ -3443,7 +3521,7 @@ fn build_expr<'s, M: Module>(
                 }
                 argv.push(own(cx, v, helpers, module));
             }
-            let callee = module.declare_func_in_func(sig.id, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(sig.id, cx.builder.func);
             let call = cx.builder.ins().call(callee, &argv);
             let results = cx.builder.inst_results(call);
             match (sig.ret, results.first()) {
@@ -3469,7 +3547,7 @@ fn build_expr<'s, M: Module>(
                         ))
                     }
                 };
-                let callee = module.declare_func_in_func(helpers.res_is_err, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.res_is_err, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[v.val]);
                 let results = cx.builder.inst_results(call);
                 let raw = match results.first() {
@@ -3509,7 +3587,7 @@ fn build_expr<'s, M: Module>(
                     ))
                 }
             };
-            let callee = module.declare_func_in_func(helpers.opt_is_some, &mut cx.builder.func);
+            let callee = module.declare_func_in_func(helpers.opt_is_some, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[v.val]);
             let results = cx.builder.inst_results(call);
             let raw = match results.first() {
@@ -3538,7 +3616,7 @@ fn build_expr<'s, M: Module>(
                 Ty::OptS => V { val: v.val, ty: Ty::Str, owned: v.owned },
                 Ty::OptI | Ty::OptF | Ty::OptB => {
                     let owned_v = own(cx, v, helpers, module);
-                    let callee = module.declare_func_in_func(helpers.box_value, &mut cx.builder.func);
+                    let callee = module.declare_func_in_func(helpers.box_value, cx.builder.func);
                     let call = cx.builder.ins().call(callee, &[owned_v]);
                     let results = cx.builder.inst_results(call);
                     let raw = match results.first() {
@@ -3561,6 +3639,10 @@ fn build_expr<'s, M: Module>(
                 _ => return Err(NativeError::Backend("unreachable `?` option".into())),
             }
         }
+        // Every expression form is handled above; this arm is kept so a new
+        // variant added to the AST fails loudly here instead of silently
+        // falling through.
+        #[allow(unreachable_patterns)]
         other => {
             return Err(NativeError::Unsupported(format!(
                 "expression form {other:?} not in native subset"
@@ -3587,7 +3669,7 @@ fn guard_div<M: Module>(
     cx.builder.ins().brif(is_zero, trap_b, &[], ok_b, &[]);
 
     cx.builder.switch_to_block(trap_b);
-    let callee = module.declare_func_in_func(helpers.div_zero, &mut cx.builder.func);
+    let callee = module.declare_func_in_func(helpers.div_zero, cx.builder.func);
     cx.builder.ins().call(callee, &[]);
     cx.builder.ins().trap(cranelift_codegen::ir::TrapCode::user(1).unwrap_or(cranelift_codegen::ir::TrapCode::STACK_OVERFLOW));
     cx.builder.seal_block(trap_b);
@@ -3636,7 +3718,7 @@ fn build_binary<'s, M: Module>(
     if lv.ty == Ty::Str {
         return match op {
             BinOp::Add => {
-                let callee = module.declare_func_in_func(helpers.concat, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.concat, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[lv.val, rv.val]);
                 drop_temp(cx, lv, helpers, module);
                 drop_temp(cx, rv, helpers, module);
@@ -3647,7 +3729,7 @@ fn build_binary<'s, M: Module>(
                 }
             }
             BinOp::Eq | BinOp::Ne => {
-                let callee = module.declare_func_in_func(helpers.streq, &mut cx.builder.func);
+                let callee = module.declare_func_in_func(helpers.streq, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[lv.val, rv.val]);
                 let results = cx.builder.inst_results(call);
                 let eq = match results.first() {
@@ -3661,9 +3743,29 @@ fn build_binary<'s, M: Module>(
                 drop_temp(cx, rv, helpers, module);
                 Ok(V::plain(cmp, Ty::Bool))
             }
-            _ => Err(NativeError::Unsupported(format!(
-                "operator on strings not in native subset"
-            ))),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let callee = module.declare_func_in_func(helpers.str_cmp, cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[lv.val, rv.val]);
+                let results = cx.builder.inst_results(call);
+                let ord = match results.first() {
+                    Some(v) => *v,
+                    None => return Err(NativeError::Backend("str_cmp produced no value".into())),
+                };
+                let z = cx.builder.ins().iconst(types::I64, 0);
+                let cc = match op {
+                    BinOp::Lt => IntCC::SignedLessThan,
+                    BinOp::Le => IntCC::SignedLessThanOrEqual,
+                    BinOp::Gt => IntCC::SignedGreaterThan,
+                    _ => IntCC::SignedGreaterThanOrEqual,
+                };
+                let cmp = cx.builder.ins().icmp(cc, ord, z);
+                drop_temp(cx, lv, helpers, module);
+                drop_temp(cx, rv, helpers, module);
+                Ok(V::plain(cmp, Ty::Bool))
+            }
+            _ => Err(NativeError::Unsupported(
+                "operator on strings not in native subset".into(),
+            )),
         };
     }
     let b = &mut *cx.builder;
