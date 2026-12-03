@@ -50,7 +50,9 @@ const USAGE: &str = "usage:
   mdx run   <file.md> [--listen ADDR] [command args...]
   mdx build <file.md> [-o OUT]        bundle interpreter + source into one executable
   mdx build <file.md> --native FN [-o OUT]   AOT-compile function FN to a native executable
-  mdx build <file.md> --native-all [-o OUT] [--backend c]  AOT-compile the whole program (exec + functions)
+  mdx build <file.md> --native-all [-o OUT] [--backend auto|c|cranelift]
+                                      AOT-compile the whole program (exec + functions);
+                                      auto uses C when available, else Cranelift
   mdx fmt   <file.md> [--check|--stdout]
   mdx ast   <file.md>                 dump the AST";
 
@@ -151,18 +153,48 @@ fn build(src: &str, path: &str, flags: &[String]) -> ExitCode {
             eprintln!("parse failed");
             return ExitCode::FAILURE;
         };
-        let use_c = flags.iter().position(|f| f == "--backend").and_then(|i| flags.get(i + 1)).is_some_and(|v| v == "c");
-        if use_c {
-            return match mdx_native::c_backend::build_program_c(&prog, &out) {
-                Ok(()) => {
-                    println!("built {out} (native executable via C, whole program)");
-                    ExitCode::SUCCESS
+        let backend = flags
+            .iter()
+            .position(|f| f == "--backend")
+            .and_then(|i| flags.get(i + 1))
+            .map(String::as_str)
+            .unwrap_or("auto");
+        match backend {
+            "c" => {
+                return match mdx_native::c_backend::build_program_c(&prog, &out) {
+                    Ok(()) => {
+                        println!("built {out} (native executable via C, whole program)");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("c backend failed: {e}");
+                        ExitCode::FAILURE
+                    }
+                };
+            }
+            "cranelift" | "clif" => {}
+            "auto" => {
+                // The C path is the measured-faster one, so it is the default
+                // when a C compiler is available. A construct it does not cover
+                // falls back to the Cranelift path, and the build says so.
+                match mdx_native::c_backend::build_program_c(&prog, &out) {
+                    Ok(()) => {
+                        println!("built {out} (native executable via C, whole program)");
+                        return ExitCode::SUCCESS;
+                    }
+                    Err(mdx_native::NativeError::Unsupported(why)) => {
+                        println!("c backend cannot build this program ({why}); using the Cranelift backend");
+                    }
+                    Err(e) => {
+                        eprintln!("c backend failed: {e}");
+                        return ExitCode::FAILURE;
+                    }
                 }
-                Err(e) => {
-                    eprintln!("c backend failed: {e}");
-                    ExitCode::FAILURE
-                }
-            };
+            }
+            other => {
+                eprintln!("unknown --backend {other}: use auto, c or cranelift");
+                return ExitCode::from(2);
+            }
         }
         return match mdx_native::build_program_executable(&prog, &out) {
             Ok(()) => {

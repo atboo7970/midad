@@ -99,7 +99,9 @@ one is built and measured below.
 
 The typed program is emitted as C and compiled with `cc -O2`, so an optimizing
 compiler does instruction selection, strength reduction and register
-allocation. Same workloads, same machine, three runs, median, whole process:
+allocation. This is the default for `mdx build --native-all` when `cc` is on
+`PATH`; a program it cannot compile falls back to the Cranelift path with a
+line saying so, and `--backend cranelift` forces the old path. Same workloads, same machine, three runs, median, whole process:
 
 | workload | Cranelift | C backend | Go | Node |
 | --- | --- | --- | --- | --- |

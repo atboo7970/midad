@@ -94,7 +94,7 @@ $ target/release/mdx run examples/sales_report.md   # run from the repo root
 $ target/release/mdx run examples/todo_api.md       # REST API on 127.0.0.1:8787
 $ target/release/mdx fmt examples/greeter.md        # format in place
 $ target/release/mdx build hello.md -o hello        # bundle interpreter + source
-$ target/release/mdx build hello.md --native-all -o hello-native
+$ target/release/mdx build hello.md --native-all -o hello-native   # C backend when cc is available
 $ cargo test
 ```
 
@@ -151,7 +151,10 @@ seconds of real work.
 
 The C backend emits the typed program as C and compiles it with `cc -O2`, so an
 optimizing compiler does the strength reduction Cranelift does not do (constant
-`% 7` and `% 13` become multiply-and-shift). It compiles all eight benchmark
+`% 7` and `% 13` become multiply-and-shift). It is the default for
+`--native-all` when a C compiler is on `PATH`; a construct it does not cover
+falls back to the Cranelift path and the build says so. `--backend cranelift`
+forces the old path, `--backend c` refuses to fall back. It compiles all eight benchmark
 workloads; every one prints the same line as the interpreter, and a test
 rebuilds the suite through it and checks the values.
 
