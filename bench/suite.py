@@ -10,7 +10,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "bench", "workloads")
 MDX = os.path.join(ROOT, "target", "release", "mdx")
 BIN = tempfile.mkdtemp(prefix="mdxbench-")
-NAMES = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib"]
+NAMES = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib", "heavy"]
+# workloads the interpreter is too slow to run in a suite (seconds of real
+# work are minutes when every operation is a tree walk); the native column
+# and Go/Node still run, so the comparison stays honest and gets labelled
+NO_INTERP = {"heavy"}
 REPS = 3
 
 
@@ -45,12 +49,13 @@ def main():
     rows = []
     for n in NAMES:
         cmds = {
-            "mdx": [MDX, "run", os.path.join(WORK, n + ".md")],
             "go": go_bins[n],
             "node": ["node", os.path.join(WORK, n + ".js")],
         }
         if n in nat_bins:
             cmds["native"] = [nat_bins[n]]
+        if n not in NO_INTERP:
+            cmds["mdx"] = [MDX, "run", os.path.join(WORK, n + ".md")]
         outs, times = {}, {}
         for lang, cmd in cmds.items():
             ts = []
@@ -62,12 +67,17 @@ def main():
         same = len(set(outs.values())) == 1
         rows.append((n, times, same, outs))
         nat = ("native %7.1f ms | " % times["native"]) if "native" in times else "native    n/a    | "
-        print("%-10s mdx %8.1f ms | %sgo %7.1f ms | node %7.1f ms | same output: %s"
-              % (n, times["mdx"], nat, times["go"], times["node"], same))
+        interp = ("mdx %8.1f ms | " % times["mdx"]) if "mdx" in times else "mdx    skipped   | "
+        print("%-10s %s%sgo %7.1f ms | node %7.1f ms | same output: %s"
+              % (n, interp, nat, times["go"], times["node"], same))
 
     print("\n| workload | mdx | Go | Node | mdx vs Go | mdx vs Node |")
     print("| --- | --- | --- | --- | --- | --- |")
     for n, t, same, _ in rows:
+        if "mdx" not in t:
+            print("| %s | not run (minutes interpreted) | %.0f ms | %.0f ms | %.2fx | %.2fx |"
+                  % (n, t["native"], t["go"], t["node"], t["native"] / t["go"], t["native"] / t["node"]))
+            continue
         print("| %s | %.0f ms | %.1f ms | %.1f ms | %.1fx | %.1fx |"
               % (n, t["mdx"], t["go"], t["node"], t["mdx"] / t["go"], t["mdx"] / t["node"]))
     for n, t, same, outs in rows:

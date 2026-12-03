@@ -178,3 +178,17 @@ down.
    above are documented; that our answer is better is not.
 5. **A real program.** One non-trivial service built in mdx, with its
    dependencies counted, so "no supply chain" means something concrete.
+6. **LLM-writes-mdx.** Give a model the specification only, ask for N small
+   programs (parse a file, sum a column, serve a route, handle a bad input),
+   and measure the share that parse, type-check and run correctly. Then the
+   same tasks in a mainstream language, same model, same prompt budget. Report
+   the share, not an anecdote. This is the experiment that decides whether the
+   AI-compatibility section is an argument or a claim.
+
+## 8. Where we actually stand on speed
+
+The `heavy` workload (two billion iterations, about two seconds of work, so
+process startup is noise) says: **native is 1.44x slower than Go** (2292 ms vs
+1586 ms), level with Node. On the millisecond workloads native is in Go's range
+and sometimes ahead. Until the codegen gap on sustained loops closes, the
+honest phrasing is "near Go", and the memo's pitch says near, not faster.

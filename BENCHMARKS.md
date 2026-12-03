@@ -64,12 +64,21 @@ Measured the same way (3 runs, median, whole process):
 | maps (20k puts) | 5.9 ms | 18.4 ms | 3.6 ms | 28.8 ms |
 | json (2k records) | 8.2 ms | 14.4 ms | 29.7 ms | 25.5 ms |
 | fib(27) | 1.4 ms | 172.8 ms | 1.8 ms | 29.0 ms |
+| heavy (2,000,000,000 iterations) | 2292 ms | not run (minutes interpreted) | 1586 ms | 2364 ms |
 
-Native is faster than Go on three of the seven as measured (strcat, lists,
-json) and close on two more (loops 8.8 vs 6.4, fib 1.4 vs 1.8). Go wins the
-two string and map heavy rows. At these sizes a large part of each Go time is
-process startup, so read the ratios as "same order", not as "our codegen beats
-Go's". Every native run prints exactly what the interpreter prints for the same
+The first seven rows are milliseconds, so a large part of each Go time there is
+process startup and the ratios mean "same order". The `heavy` row exists to
+remove that: two billion iterations, about two seconds of work, no startup
+component. **mdx native is 1.44x slower than Go on it** (2292 ms vs 1586 ms) and
+level with Node. So the honest claim today is "native is in Go's range on small
+programs and about 1.5x behind on sustained numeric loops", not "faster than
+Go". The interpreter does not run `heavy` at all: it would take minutes per run.
+
+Where the 1.5x goes: a `%`-by-constant in our backend becomes a real `idiv`
+where LLVM (and therefore Go) strength-reduces it to multiply-and-shift, and
+the loop variables are reloaded instead of staying in registers. Both are
+codegen work in the Cranelift path, not language design, and both are on the
+queue with the `heavy` workload as the measurement. Every native run prints exactly what the interpreter prints for the same
 workload; `bench/suite.py` compares the two and fails loudly on a mismatch.
 
 Coverage: all 7 CPU workloads compile whole-program today. A program outside
