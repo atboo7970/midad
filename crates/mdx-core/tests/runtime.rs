@@ -167,3 +167,17 @@ fn result_values_display_as_ok_and_err() {
     let out = run(src, "");
     assert_eq!(out, Ok("Ok(3)\nErr(bad)\n".to_string()));
 }
+
+#[test]
+fn json_null_becomes_none_not_null() {
+    let src = "```exec\nlet v = json.parse(\"null\");\nprint(is_none(v));\nprint(is_null(v));\nlet m = json.parse(\"{\\\"a\\\": null, \\\"b\\\": 2}\");\nprint(is_none(get(m, \"a\")));\nprint(get(m, \"b\"));\nlet bad = json.parse(\"not json\");\nprint(is_none(bad));\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("true\nfalse\ntrue\n2\ntrue\n".to_string()));
+}
+
+#[test]
+fn json_roundtrip_writes_none_back_as_null() {
+    let src = "```exec\nlet m = json.parse(\"{\\\"a\\\": null}\");\nprint(json.stringify(m));\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("{\"a\":null}\n".to_string()));
+}

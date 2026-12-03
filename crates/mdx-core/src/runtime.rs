@@ -53,7 +53,8 @@ impl Value {
     pub fn from_json(j: &serde_json::Value) -> Value {
         use serde_json::Value as J;
         match j {
-            J::Null => Value::Null,
+            // No-null rule: JSON null becomes None (an empty option).
+            J::Null => Value::Option(None),
             J::Bool(b) => Value::Bool(*b),
             J::Number(n) => n.as_i64().map(Value::Int).unwrap_or_else(|| Value::Float(n.as_f64().unwrap_or(0.0))),
             J::String(s) => Value::Str(s.clone()),
@@ -772,7 +773,7 @@ impl<'a> Runtime<'a> {
             "json.parse" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Str(s) => Ok(serde_json::from_str::<serde_json::Value>(s).map(|j| Value::from_json(&j)).unwrap_or(Value::Null)),
+                    Value::Str(s) => Ok(serde_json::from_str::<serde_json::Value>(s).map(|j| Value::from_json(&j)).unwrap_or(Value::Option(None))),
                     _ => bad("expected string"),
                 }
             }

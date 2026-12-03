@@ -137,3 +137,9 @@ function divide(a: number, b: number): result {
 Destructure with `if let Ok(v)` / `if let Err(e)`, test with `is_ok` /
 `is_err`, default with `unwrap_or`, and propagate with `?` inside a
 `result`-returning function. Results are interpreter-only today.
+
+### No null in JSON
+
+`json.parse` never produces `null`: JSON `null` becomes `None`, and invalid
+JSON also returns `None` instead of `null`. `json.stringify` writes `None`
+back out as `null`, so round-trips keep working.
