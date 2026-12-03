@@ -361,9 +361,90 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     self.stmts(body, scope, ret);
                     scope.pop();
                 }
+                Stmt::Par { var, lo, hi, acc, body, span } => {
+                    for e in [lo, hi] {
+                        match self.expr(e, scope) {
+                            Some(t) if compat(Int, t) => {}
+                            Some(t) => self.mismatch(Int, t, e),
+                            None => {}
+                        }
+                    }
+                    let acc_ty = match self.lookup(scope, acc) {
+                        Some(t) if t == Int || t == Float || t == Any => t,
+                        Some(t) => {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    "E0247",
+                                    format!("the `par` accumulator `{acc}` is {}; only a number can be summed across threads", t.name()),
+                                    span.start,
+                                    span.len,
+                                )
+                                .help("declare it as a number first: `let total = 0;`"),
+                            );
+                            return;
+                        }
+                        None => {
+                            self.diags.push(
+                                Diagnostic::new("E0240", format!("the `par` accumulator `{acc}` is not declared"), span.start, span.len)
+                                    .help(format!("declare it before the loop with `let {acc} = 0;`")),
+                            );
+                            return;
+                        }
+                    };
+                    // the body sees the loop variable and the accumulator only:
+                    // anything from outside would be shared between threads
+                    let mut inner: Scope<'a> = vec![HashMap::new()];
+                    if let Some(m) = inner.last_mut() {
+                        m.insert(var, (Int, false));
+                        m.insert(acc, (acc_ty, true));
+                    }
+                    self.stmts(body, &mut inner, ret);
+                    self.par_body_rules(acc, body);
+                }
                 Stmt::Call { expr, .. } => {
                     self.expr(expr, scope);
                 }
+            }
+        }
+    }
+
+    /// What a `par` body may not do: return, nest another `par`, or update the
+    /// accumulator any way other than adding to it.
+    fn par_body_rules(&mut self, acc: &'a str, body: &[Stmt<'a>]) {
+        for s in body {
+            match s {
+                Stmt::Set { name, expr, span } if *name == acc => {
+                    let additive = match &expr.kind {
+                        ExprKind::Binary(BinOp::Add, l, r) => {
+                            matches!(&l.kind, ExprKind::Ident(n) if *n == acc)
+                                || matches!(&r.kind, ExprKind::Ident(n) if *n == acc)
+                        }
+                        _ => false,
+                    };
+                    if !additive {
+                        self.diags.push(
+                            Diagnostic::new(
+                                "E0248",
+                                format!("in a `par` body `{acc}` can only be updated as `{acc} = {acc} + value`"),
+                                span.start,
+                                span.len,
+                            )
+                            .help("each thread keeps its own copy and the copies are added together at the end"),
+                        );
+                    }
+                }
+                Stmt::Return { span, .. } => {
+                    self.diags.push(Diagnostic::new("E0249", "`return` is not allowed inside a `par` body".to_string(), span.start, span.len));
+                }
+                Stmt::Par { span, .. } => {
+                    self.diags.push(Diagnostic::new("E0250", "a `par` body cannot contain another `par`".to_string(), span.start, span.len));
+                }
+                Stmt::If { then, els, .. } | Stmt::IfLet { then, els, .. } => {
+                    self.par_body_rules(acc, then);
+                    self.par_body_rules(acc, els);
+                }
+                Stmt::While { body, .. } => self.par_body_rules(acc, body),
+                _ => {}
             }
         }
     }

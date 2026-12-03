@@ -106,6 +106,12 @@ pub enum Stmt<'a> {
     /// `if let Some(name) = expr { then } else { els }`: destructures an option.
     IfLet { pat: IfLetPat, name: &'a str, expr: Expr<'a>, then: Vec<Stmt<'a>>, els: Vec<Stmt<'a>>, span: Span },
     While { cond: Expr<'a>, body: Vec<Stmt<'a>>, span: Span },
+    /// `par i in A..B with total { ... }`: independent iterations, run on worker
+    /// threads by the native backend. `total` is a number the body only ever
+    /// adds to (`total = total + x`); each worker keeps its own copy and the
+    /// copies are summed at the end. The body may use `i`, the accumulator and
+    /// its own locals, and nothing else, so iterations cannot interfere.
+    Par { var: &'a str, lo: Expr<'a>, hi: Expr<'a>, acc: &'a str, body: Vec<Stmt<'a>>, span: Span },
     Call { expr: Expr<'a>, span: Span },
 }
 

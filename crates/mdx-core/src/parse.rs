@@ -446,6 +446,9 @@ impl<'x, 'a> BP<'x, 'a> {
             self.close("while", o);
             return Some(Stmt::While { cond, body, span });
         }
+        if t == "par" || t.starts_with("par ") {
+            return self.par(t, o, span);
+        }
         if t == "}" || t.starts_with("else") {
             self.diags.push(err("E0163", format!("unexpected `{t}` without an opening block"), o, t.len()));
             return None;
@@ -516,6 +519,68 @@ impl<'x, 'a> BP<'x, 'a> {
 
     /// Strip the statement-terminating `;`. Returns (body, had_semi); the
     /// caller reports E0165 only when the statement itself parsed.
+    /// `par NAME in START..END with ACCUMULATOR {`
+    fn par(&mut self, t: &'a str, o: usize, span: Span) -> Option<Stmt<'a>> {
+        let rest = t[3..].trim_start();
+        let rest_off = o + 3 + (t[3..].len() - t[3..].trim_start().len());
+        let Some((var, after)) = rest.split_once(" in ") else {
+            self.diags.push(err(
+                "E0170",
+                "`par` needs a loop variable and a range: `par i in 0..n with total {`",
+                o,
+                t.len(),
+            ));
+            return None;
+        };
+        let var = var.trim();
+        if !is_ident(var) {
+            self.diags.push(err("E0170", format!("invalid loop variable `{var}` in `par`"), rest_off, var.len().max(1)));
+            return None;
+        }
+        let header = after.trim();
+        let Some(header) = header.strip_suffix('{').map(str::trim_end) else {
+            self.diags.push(err("E0161", "`par` needs an opening brace at the end of the line", o, t.len()));
+            return None;
+        };
+        let (range, acc) = match header.split_once(" with ") {
+            Some((r, a)) => (r.trim(), Some(a.trim())),
+            None => (header.trim(), None),
+        };
+        let Some(acc) = acc else {
+            self.diags.push(
+                err("E0171", "`par` needs an accumulator: `par i in 0..n with total {`", o, t.len())
+                    .help("iterations must be independent, so the only value they share is one they add to"),
+            );
+            return None;
+        };
+        if !is_ident(acc) {
+            self.diags.push(err("E0171", format!("invalid accumulator name `{acc}` in `par`"), o, t.len()));
+            return None;
+        }
+        let Some((lo_txt, hi_txt)) = range.split_once("..") else {
+            self.diags.push(err("E0172", "`par` needs a range written `START..END`", o, t.len()).help("the end is exclusive: `par i in 0..n` runs n times"));
+            return None;
+        };
+        let ro = o + t.find(range).unwrap_or(0);
+        let lo = match parse_expr(lo_txt.trim(), ro) {
+            Ok(e) => e,
+            Err(d) => {
+                self.diags.push(d);
+                return None;
+            }
+        };
+        let hi = match parse_expr(hi_txt.trim(), ro + lo_txt.len() + 2) {
+            Ok(e) => e,
+            Err(d) => {
+                self.diags.push(d);
+                return None;
+            }
+        };
+        let body = self.stmts();
+        self.close("par", o);
+        Some(Stmt::Par { var, lo, hi, acc, body, span })
+    }
+
     fn semi(&self, t: &'a str) -> (&'a str, bool) {
         match t.strip_suffix(';') {
             Some(b) => (b, true),

@@ -414,6 +414,50 @@ impl<'a> Runtime<'a> {
                         return Ok(Flow::Return(v));
                     }
                 },
+                Stmt::Par { var, lo, hi, acc, body, span } => {
+                    // The interpreter runs the iterations in order on this
+                    // thread. That is the same answer the native backend gives
+                    // for the integer case, and it keeps `par` programs
+                    // runnable everywhere; it is not faster here, and it does
+                    // not claim to be.
+                    self.tick(*span)?;
+                    let lo_v = self.eval(lo, scopes)?;
+                    let hi_v = self.eval(hi, scopes)?;
+                    let (start_i, end_i) = match (lo_v, hi_v) {
+                        (Value::Int(a), Value::Int(b)) => (a, b),
+                        (a, _) => {
+                            return rt(*span, format!("`par` bounds must be numbers, found {}", a.type_name()));
+                        }
+                    };
+                    let Some(start) = self.lookup(scopes, acc) else {
+                        return rt(*span, format!("the `par` accumulator `{acc}` is not declared"));
+                    };
+                    let mut inner: Scopes<'a> = vec![HashMap::new()];
+                    if let Some(m) = inner.last_mut() {
+                        m.insert(acc, start);
+                    }
+                    let mut i = start_i;
+                    while i < end_i {
+                        self.tick(*span)?;
+                        if let Some(m) = inner.last_mut() {
+                            m.insert(var, Value::Int(i));
+                        }
+                        let f = self.block(body, &mut inner)?;
+                        if let Flow::Return(_) = f {
+                            return rt(*span, "`return` is not allowed inside a `par` body".to_string());
+                        }
+                        if i == i64::MAX {
+                            break;
+                        }
+                        i += 1;
+                    }
+                    let done = inner.last().and_then(|m| m.get(acc)).cloned();
+                    if let Some(v) = done {
+                        if let Some(slot) = scopes.iter_mut().rev().find_map(|m| m.get_mut(acc)) {
+                            *slot = v;
+                        }
+                    }
+                }
                 Stmt::Call { expr, span } => {
                     self.tick(*span)?;
                     self.eval(expr, scopes)?;
