@@ -96,9 +96,13 @@ code, and `Result<T, E>` (see docs/option-result-design.md).
 
 ## Honest limits (as of Dec 3, 2026)
 
-- `Option` v1 is interpreter-only; `Result` not implemented yet.
-- Native compilation covers the scalar subset only. Lists, maps, routes and
-  commands still need the interpreter (`mdx run` / bundled builds).
+- Options, results, lists and maps all compile natively, including as
+  function parameters and returns (see "Options in native builds").
+- Err payloads are strings and scalars (number/float/boolean) in native
+  builds, with the payload type inferred per function; the interpreter
+  allows any value.
+- Routes and commands still need the interpreter (`mdx run` / bundled
+  builds).
 - `http_get` shells out to `curl`; native executables need curl installed.
 - Integer division by zero traps the native path (the interpreter reports a
   proper error).
@@ -117,8 +121,7 @@ function load(path: string): string? {
 }
 ```
 
-`?` works in the interpreter today; native builds reject it with a clear
-"interpreter-only for now" error.
+`?` works in both the interpreter and native builds.
 
 ### Results
 
@@ -136,7 +139,7 @@ function divide(a: number, b: number): result {
 
 Destructure with `if let Ok(v)` / `if let Err(e)`, test with `is_ok` /
 `is_err`, default with `unwrap_or`, and propagate with `?` inside a
-`result`-returning function. Results are interpreter-only today.
+`result`-returning function. Results work in the interpreter and natively.
 
 ### Options in native builds
 
@@ -147,13 +150,19 @@ function returns, so every `return Some(x)` in one function must wrap the
 same scalar type. `Some`/`None`, `is_some`/`is_none`, `unwrap_or`,
 `if let Some(v)` and the `?` operator all work, interpreted and natively.
 `result` with `Ok`/`Err`/`is_ok`/`is_err`/`unwrap_or`/`if let Ok`/`if let Err`
-and `?` propagation works the same way (Err payloads are strings in native
-builds). Result-typed function parameters work in native builds too: the Ok
+and `?` propagation works the same way. Err payloads can be strings or
+scalars in native builds: the payload type is inferred from each function's
+`Err(...)` sites and `?` propagations, and mixed payload types in one
+function keep it in the interpreter. Result-typed function parameters work in native builds too: the Ok
 payload type is inferred from how the parameter is used (`unwrap_or(r, 0)`
 pins a number payload, arithmetic or comparisons on a `let v = r?` /
 `if let Ok(v)` binding pin it too), and every use must agree. A result
 parameter whose payload cannot be inferred keeps the function in the
-interpreter. Option-typed parameters are still interpreter-only.
+interpreter. Option-typed parameters work the same way (`o: option`, same
+use-site inference, `if let Some(v)` and `let v = o?` bindings pin the
+payload). One shim limit: string-payload option/result parameters compile
+natively and work between native functions, but cannot be passed directly
+through the JIT `call` boundary yet.
 
 ### No null in JSON
 
