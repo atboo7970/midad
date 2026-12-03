@@ -188,6 +188,26 @@ in it answers the request. Two limits stay and are in the framework README: one
 `before` block in an imported file is refused (`E0319`), so a library cannot
 install middleware for an app.
 
+## 16. A missing map key is null, and `unwrap_or` will not replace it
+
+`get(m, "absent")` returns a null value, not `None`. So `is_none` refuses it
+("expected option"), `v == None` is false, and `unwrap_or(get(m, "k"), "default")`
+returns null rather than the default, which then blows up at the first `+`:
+
+    {"error":"operator cannot combine string and null"}
+
+Found while writing the getting-started server: the header lookup
+`unwrap_or(get(get(req, "headers"), "x-user"), "anonymous")` is the obvious
+idiom and it fails on the first request that does not send the header.
+
+Workaround: `is_null(get(m, "k"))`, or build the map entry first. Documented in
+docs/getting-started.md so a first program does not hit it.
+Fix: not made yet, and it is a semantics decision rather than a bug fix: either
+`get` on a missing key returns an option (breaks `get(m, "k") == x`
+comparisons), or `unwrap_or` treats null as absent and returns its default
+(narrow, but changes what `unwrap_or` means for every existing call). Worth the
+user's call.
+
 ## Smaller things
 
 - `number` is `i64` and `float` is separate with no implicit conversion, so

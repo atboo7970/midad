@@ -2,8 +2,15 @@
 
 An midad program is a Markdown file. Prose is documentation; fenced blocks are
 code. A file only runs when its frontmatter says `midad: "0.1"` (the older
-`mdx: "0.1"` spelling still works) — a plain note
-never executes.
+`mdx: "0.1"` spelling still works), so a plain note never executes.
+
+## Install
+
+From a checkout, with Rust and (for the C backend) a C compiler:
+
+    sh install.sh                 # installs to ~/.local/bin
+    PREFIX=/usr/local sh install.sh
+    midad --help
 
 ## Your first program
 
@@ -26,130 +33,78 @@ Save this as `hello.md`:
     print(greet("world"));
     ```
 
-Run it with the interpreter:
+    $ midad run hello.md
+    hello, world!
 
-    midad run hello.md
+`midad check hello.md` type-checks it without running anything, and
+`midad fmt hello.md` rewrites the blocks' indentation in place.
 
-Compile `greet` to a native executable:
+## Compile it
 
-    midad build hello.md --native greet -o greet
-    ./ greet midad        # prints: hello, midad!
+`--native` compiles one function to machine code and gives you an executable
+that calls it; `--native-all` compiles the whole program.
 
-## The language today
+    $ midad build hello.md --native greet -o greet
+    built greet (native executable)
+    $ ./greet midad
+    hello, midad!
 
-- Types: `number` (64-bit integer), `float`, `boolean`, `string`, `void`.
-  No implicit conversion between `number` and `float`.
-- `const` / `let` (TypeScript semantics: const bindings cannot be reassigned),
-  `set`, `if`/`else`, `while`, early `return`.
-- Strings: `"a" + "b"` concat, `==` / `!=`, `len(s)`. Memory is reference
-  counted; loops that build strings do not leak.
-- Functions call each other; conditions must be `boolean`.
-- The interpreter also has lists, maps and more builtins (`push`, `at`,
-  `get`, `put`, `keys`, `json.parse`, ...); the native compiler covers the
-  scalar subset above and rejects anything outside it.
+A native binary keeps the permission checks: grants are baked in at build time,
+and a program whose target path is computed at runtime is refused rather than
+given a wildcard it did not ask for. Routes and commands still need the
+interpreter (`midad run`, or a bundled build).
 
-## Stdlib (files, http, json)
+## The language
 
-Available in both the interpreter and native builds. Every one of them needs its
-capability granted in the frontmatter; without it `midad check` rejects the call
-with `E0300`:
+- Types: `number` (64-bit integer), `float`, `string`, `boolean`, `list`, `map`,
+  `option`, `result`, `any`, `void`. No implicit conversion between `number` and
+  `float`: write `1.0`.
+- `const` (cannot be reassigned) and `let` (can), `if` / `else`, `while`, early
+  `return`. Conditions must be `boolean`.
+- Strings: `"a" + "b"`, `==` / `!=`, `len(s)`, `split`, `replace`, `str(x)`.
+- Lists and maps are values with copy-on-write semantics, so `let b = push(a, x)`
+  leaves `a` unchanged:
 
-    ---
-    midad: "0.1"
-    module: files
-    permissions:
-      fs_read: ["data.json", "out.txt"]
-      fs_write: ["out.txt"]
-      net: ["https://example.com"]
-    ---
+```exec
+let xs = [1, 2, 3];
+xs = push(xs, 4);
+print(str(len(xs)) + " " + str(at(xs, 3)));
 
-A grant names an exact path. A call with a computed target (a path from a
-function argument, say) needs the wildcard `"*"` granted explicitly, and the
-runtime checks the target again on every call. A `net` grant names a scheme and
-host (`https://example.com`) and covers every path under it; it does not cover
-another host. Redirects are followed, so a granted host that redirects elsewhere
-still reaches that other host (docs/REVIEW.md, H5).
+let m = {"title": "Dune", "pages": 412};
+print(get(m, "title") + " " + str(get(m, "pages")));
+```
 
-    const ok = write_file("out.txt", "some text");   // boolean
-    const text = read_file("out.txt");               // option (None on failure)
-    const body = http_get("https://example.com");    // option (via curl, 30s cap)
+    4 4
+    Dune 412
 
-    if let Some(doc) = read_file("data.json") {
-      const name = unwrap_or(json_get(doc, "title"), "untitled");
-      print(name);
-    }
+A missing map key is not an option: `get(m, "absent")` is a null value, and
+`unwrap_or` passes it through rather than replacing it. Test it with `is_null`:
 
-`read_file`, `http_get` and `json_get` return an `option`: `None` on failure,
-`Some(value)` on success. Unwrap with `if let Some(x)` or `unwrap_or(o, default)`.
-
-## CLI
-
-    midad check file.md              # type-check and lint
-    midad run file.md                # run the exec block (and serve routes, if any)
-    midad run file.md <command>      # run a ```command block
-    midad build file.md -o app       # bundle interpreter + source into one file
-    midad build file.md --native f -o app   # AOT-compile function f to machine code
-    midad fmt file.md                # format in place
-
-## Options (v1, interpreter only)
-
-`option` is a flat type (like `list`/`map`): `Some(x)` wraps a value, `None`
-is the empty option.
-
-    function pick(flag: boolean): option {
-      if (flag) {
-        return Some("midad");
-      }
-      return None;
-    }
-
-    const a = pick(true);
-    print(str(is_some(a)));          // true
-    print(unwrap_or(a, "default"));  // midad
-
-Builtins: `Some(x)`, `is_some(o)`, `is_none(o)`, `unwrap_or(o, default)`,
-plus `if let Some(x) = ... { } else { }` destructuring (works in the
-interpreter and in native binaries for string options).
-Still to come: the `?` propagation operator, non-string options in native
-code, and `Result<T, E>` (see docs/option-result-design.md).
-
-## Honest limits (as of Dec 3, 2026)
-
-- Options, results, lists and maps all compile natively, including as
-  function parameters and returns (see "Options in native builds").
-- Err payloads can be strings, scalars, lists, maps or options in native
-  builds, with the payload type inferred per function; conflicting payload
-  types in one function keep it in the interpreter. A result argument whose
-  Err payload type disagrees with the callee parameter's is refused at
-  compile time rather than misread.
-- Routes and commands still need the interpreter (`midad run` / bundled
-  builds).
-- `http_get` shells out to `curl`; native executables need curl installed.
-- Integer division by zero traps the native path (the interpreter reports a
-  proper error).
-- Benchmarks live in BENCHMARKS.md; everything claimed there was measured on
-  this machine, nothing extrapolated.
-
-### Propagating None with `?`
-
-Inside a function that returns an option, postfix `?` unwraps a `Some` or
-returns `None` from the function immediately:
-
-```fn
-function load(path: string): string? {
-  let text = read_file(path)?;
-  return Some(text);
+```exec
+let m = {"title": "Dune"};
+print(str(is_null(get(m, "absent"))));
+if is_null(get(m, "absent")) {
+  print("no such key");
 }
 ```
 
-`?` works in both the interpreter and native builds.
+    true
+    no such key
 
-### Results
+## Options and results
 
-Functions that can fail with a message return `result` and use `Ok(v)` /
-`Err(e)`:
+`option` is a flat type: `Some(x)` wraps a value, `None` is empty. `result`
+carries `Ok(v)` or `Err(e)`. `?` unwraps a `Some`/`Ok` or returns the empty case
+from the function you are in.
 
 ```fn
+function pick(flag: boolean): option {
+  if (flag) {
+    return Some("midad");
+  }
+  return None;
+}
+
 function divide(a: number, b: number): result {
   if (b == 0) {
     return Err("divide by zero");
@@ -158,53 +113,141 @@ function divide(a: number, b: number): result {
 }
 ```
 
-Destructure with `if let Ok(v)` / `if let Err(e)`, test with `is_ok` /
-`is_err`, default with `unwrap_or`, and propagate with `?` inside a
-`result`-returning function. Results work in the interpreter and natively.
+```exec
+const a = pick(true);
+print(str(is_some(a)));
+print(unwrap_or(a, "default"));
+print(unwrap_or(pick(false), "default"));
+if let Ok(v) = divide(9, 3) {
+  print(str(v));
+}
+if let Err(e) = divide(1, 0) {
+  print(e);
+}
+```
 
-### Options in native builds
+    true
+    midad
+    default
+    3
+    divide by zero
 
-Native-compiled functions support options with scalar payloads: `number?`,
-`float?`, `boolean?` (boxed and reference-counted like strings) alongside
-`string?`. The payload type is inferred from the `Some(...)` values the
-function returns, so every `return Some(x)` in one function must wrap the
-same scalar type. `Some`/`None`, `is_some`/`is_none`, `unwrap_or`,
-`if let Some(v)` and the `?` operator all work, interpreted and natively.
-`result` with `Ok`/`Err`/`is_ok`/`is_err`/`unwrap_or`/`if let Ok`/`if let Err`
-and `?` propagation works the same way. Err payloads can be strings,
-scalars, lists, maps or options in native builds: the payload type is
-inferred from each function's `Err(...)` sites, `?` propagations and how the
-`if let Err(e)` binding is used, and mixed payload types in one function keep
-it in the interpreter. `Err([1, 2])`, `Err({"code": 7})`, `Err(Some(5))` and
-`Err(None)` all compile natively and print exactly as the interpreter does. Result-typed function parameters work in native builds too: the Ok
-payload type is inferred from how the parameter is used (`unwrap_or(r, 0)`
-pins a number payload, arithmetic or comparisons on a `let v = r?` /
-`if let Ok(v)` binding pin it too), and every use must agree. A result
-parameter whose payload cannot be inferred keeps the function in the
-interpreter. Option-typed parameters work the same way (`o: option`, same
-use-site inference, `if let Some(v)` and `let v = o?` bindings pin the
-payload). String-payload option/result parameters also cross the JIT call boundary
-(via `Ret::OptStr` / `Ret::ResStr`), and `return f(x)` pass-through of an
-option or result infers through, payload types included.
+## Files, json, http
 
-### No null in JSON
+Every one of these needs its capability granted in the frontmatter; without it
+`midad check` rejects the call with `E0300`:
 
-`json.parse` never produces `null`: JSON `null` becomes `None`, and invalid
-JSON also returns `None` instead of `null`. `json.stringify` writes `None`
-back out as `null`, so round-trips keep working.
+    ---
+    midad: "0.1"
+    module: files
+    permissions:
+      fs_read: ["data.json"]
+      fs_write: ["out.txt"]
+      net: ["https://example.com"]
+    ---
 
-The `null` literal itself is gone from the language: it remains accepted as
-a deprecated alias for `None` so older programs keep running, but new code
-should write `None`. (`is_null` still exists for the runtime's internal
-"missing value" cases, like reading an absent map key.)
+A grant names an exact path. A call whose target is computed (a path from a
+function argument, say) needs the wildcard `"*"` granted explicitly, and the
+runtime checks the target again on every call. A `net` grant names a scheme and
+host and covers every path under it, not another host.
 
-### Lists in native builds
+    write_file("out.txt", "some text");       // boolean
+    read_file("out.txt");                     // option: None on failure
+    http_get("https://example.com");          // option, via curl, 30s cap
+    json_get(text, "title");                  // option, from json *text*
+    json.parse(text);                         // the parsed value, None on bad json
 
-Native-compiled functions can build and use local lists of numbers, floats or
-strings: `[1, 2, 3]`, `[12.5, 3.25]` and `["a", "b"]` literals, plus `push`,
-`set_at`, `at` and `len`. The first element decides the element kind, and a
-literal that mixes kinds is refused rather than coerced. A list of floats keeps
-each value's bit pattern in its slot, so `at` on it returns a float. Lists are
-reference-counted with copy-on-write, so `let b = push(a, x)` keeps `a`
-unchanged, exactly like the interpreter. Lists cannot be function parameters or
-return types in native builds yet.
+`json_get` takes json text; once you have a parsed value, read it with `get`.
+
+## A server in one file
+
+Routes are blocks, the `before` block runs on every matched request, and
+`html:NAME` is a template rendered with `html("NAME", {...})`:
+
+    ---
+    midad: "0.1"
+    module: app
+    permissions:
+      listen: ["127.0.0.1:8822"]
+    ---
+
+    ```state
+    notes: list = [];
+    ```
+
+    ```html:page
+    doctype html
+    html
+      body
+        h1 {{ title }}
+        | {{! body }}
+    ```
+
+    ```before
+    let user = unwrap_or(get(get(req, "headers"), "x-user"), "anonymous");
+    ```
+
+    ```route:GET /
+    return respond_html(200, html("page", {"title": "Notes", "body": "<p>" + str(len(notes)) + " notes</p>"}));
+    ```
+
+    ```route:POST /notes
+    notes = push(notes, {"title": get(req, "body")});
+    return respond(201, {"count": len(notes)});
+    ```
+
+    $ midad run app.md
+    midad: listening on http://127.0.0.1:8822
+
+    $ curl -s -X POST 127.0.0.1:8822/notes -d '"buy ink"'
+    {"count":1}
+
+    $ curl -s 127.0.0.1:8822/
+    <!doctype html><html><body><h1>Notes</h1><p>1 notes</p></body></html>
+
+`req` is a map of `method`, `path`, `params`, `query`, `headers` and `body`.
+`state` lives for the process; what a `before` block declares lives for one
+request and is in scope for the route. A route body must return a response: one
+that falls off the end is `E0210`, not an empty 200.
+
+## Split it into files
+
+    ---
+    midad: "0.1"
+    module: main
+    imports:
+      - ./lib/money.md
+    ---
+
+    ```exec
+    print("total " + str(money.total("a,b,c")));
+    ```
+
+`lib/money.md` is an ordinary midad file, and its declarations are reached
+through its module name. Ask for another name with `- ./lib/money.md as cash`,
+which gives you `cash.total(...)`.
+
+An import adds declarations only: a library's `exec`, routes, commands and
+`before` blocks do not join the program, and each one is reported rather than
+dropped silently. Permissions do not flow either: the entry file's frontmatter
+is the only grant.
+
+## CLI
+
+    midad check file.md                 # type-check, lint and audit permissions
+    midad run file.md [--listen ADDR]   # run the exec block, and serve routes if any
+    midad run file.md <command>         # run a ```command block
+    midad build file.md -o app          # bundle interpreter + source into one file
+    midad build file.md --native f -o app      # AOT-compile function f
+    midad build file.md --native-all -o app    # AOT-compile the whole program
+    midad fmt file.md [--check|--stdout]
+    midad ast file.md                   # dump the AST
+
+## Where to go next
+
+- `docs/tutorial.md`: one program, built in steps, with real output at each.
+- `docs/cookbook.md`: recipes for json, files, routes, middleware, imports.
+- `docs/LIMITS.md`: what each backend and the language do not cover. It is the
+  honest list, and it is the one to read before trusting anything here.
+- `examples/`: programs that run, including two web apps on a vendored
+  framework (`examples/notes-app`, `examples/links-app`).
