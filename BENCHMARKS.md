@@ -82,13 +82,20 @@ Measured the same way (3 runs, median, whole process):
 
 | workload | native | interpreter | Go | Node |
 | --- | --- | --- | --- | --- |
-| loops (20M adds) | 8.8 ms | 3438 ms | 6.4 ms | 39.9 ms |
-| strcat (200k appends) | 1.4 ms | 7.1 ms | 6.1 ms | 22.3 ms |
-| splitjoin (200 splits + joins) | 2.6 ms | 8.4 ms | 1.9 ms | 22.8 ms |
-| lists (20k push + read back) | 1.0 ms | 19.1 ms | 1.2 ms | 25.7 ms |
-| maps (20k puts) | 5.9 ms | 18.4 ms | 3.6 ms | 28.8 ms |
-| json (2k records) | 8.2 ms | 14.4 ms | 29.7 ms | 25.5 ms |
-| fib(27) | 1.4 ms | 172.8 ms | 1.8 ms | 29.0 ms |
+| loops (20M adds) | 8.8 ms | 2934 ms | 6.4 ms | 39.9 ms |
+| strcat (200k appends) | 1.4 ms | 7 ms | 6.1 ms | 22.3 ms |
+| splitjoin (200 splits + joins) | 2.6 ms | 9 ms | 1.9 ms | 22.8 ms |
+| lists (20k push + read back) | 1.0 ms | 19 ms | 1.2 ms | 25.7 ms |
+| maps (20k puts) | 5.9 ms | 20 ms | 3.6 ms | 28.8 ms |
+| json (2k records) | 8.2 ms | 18 ms | 29.7 ms | 25.5 ms |
+| fib(27) | 1.4 ms | 157 ms | 1.8 ms | 29.0 ms |
+
+The interpreter column was re-measured on Dec 3 after the scope change described
+below; the native column is from the earlier run. Measured before and after on
+the same one-vCPU box, min of 3, the change is worth: loops 4465 -> 2934 ms
+(1.52x), fib 225 -> 157 ms (1.43x), lists 24 -> 19 ms (1.25x), maps 23 -> 20 ms
+(1.15x), strcat 8 -> 7 ms, splitjoin 9 -> 9 ms, json 19 -> 18 ms. The
+interpreter is still 60x to 390x off Go, so this is a first step, not a fix.
 | heavy (2,000,000,000 iterations) | 2292 ms | not run (minutes interpreted) | 1586 ms | 2364 ms |
 
 The first seven rows are milliseconds, so a large part of each Go time there is
@@ -119,6 +126,14 @@ sequence ourselves for constant divisors (contained, but correctness-sensitive
 and needs differential testing against the interpreter over millions of
 values), or compile through C and let an optimizing compiler do it. The second
 one is built and measured below.
+
+## Interpreter scopes
+
+A loop body used to look every variable up in a `HashMap` keyed by name, and
+push a fresh map per iteration. Scopes are now short association lists scanned
+from the newest binding, which removes the string hashing from the hottest path
+in the interpreter and costs no allocation for an empty scope. The numbers above
+are that change, measured on the same machine.
 
 ## The C backend (`midad build --backend c`)
 

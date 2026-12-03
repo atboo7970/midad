@@ -368,8 +368,10 @@ def area_scores(f, docs, doc_lines, speeds):
                  "interpreter: median %.2fx"
                  % (med.get("native", 0), len([1 for (_w, c) in per if c == "native"]),
                     med.get("interpreter", 0)),
-                 "worst case: %s on the %s backend at %.0fx"
-                 % (worst[0], worst[1], per[worst]),
+                 "worst case: %s on the %s backend at %.0fx; the two worst are %s"
+                 % (worst[0], worst[1], per[worst],
+                    ", ".join("%s %s %.0fx" % (w, c, per[(w, c)])
+                              for (w, c) in sorted(per, key=per.get, reverse=True)[:2])),
                  "measured on a single-vCPU sandbox, min of several interleaved runs; "
                  "a shape, not a portable claim (BENCHMARKS.md)"],
             )

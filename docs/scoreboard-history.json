@@ -30,5 +30,37 @@
    "Distribution readiness": 75
   },
   "note": "int() safety: compiled backends refuse overflow, division by zero and bad numeric input"
+ },
+ {
+  "date": "2026-12-03 20:40",
+  "total": 80,
+  "areas": {
+   "Language features": 85,
+   "Checker": 92,
+   "Backends": 100,
+   "Tests": 71,
+   "Docs": 77,
+   "LLM-writability": 55,
+   "Speed": 70,
+   "Safety": 94,
+   "Distribution readiness": 75
+  },
+  "note": "interpreter: scopes are association lists (1.5x on loops, 1.4x on fib)"
+ },
+ {
+  "date": "2026-12-03 20:40",
+  "total": 80,
+  "areas": {
+   "Language features": 85,
+   "Checker": 92,
+   "Backends": 100,
+   "Tests": 71,
+   "Docs": 77,
+   "LLM-writability": 55,
+   "Speed": 70,
+   "Safety": 94,
+   "Distribution readiness": 75
+  },
+  "note": "interpreter: scopes are association lists (1.5x loops, 1.4x fib); speed basis now names the worst ratios"
  }
 ]

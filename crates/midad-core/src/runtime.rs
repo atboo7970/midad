@@ -140,7 +140,47 @@ pub struct Runtime<'a> {
     has_html: bool,
 }
 
-type Scopes<'a> = Vec<HashMap<&'a str, Value>>;
+type Scopes<'a> = Vec<Scope<'a>>;
+
+/// One lexical scope: a short association list, newest binding last.
+///
+/// Programs keep a handful of variables per scope, so scanning a `Vec` beats
+/// hashing a short string, and an empty scope costs no allocation. This is the
+/// interpreter's hottest path: a loop body reads and writes its variables once
+/// per iteration.
+#[derive(Default)]
+struct Scope<'a> {
+    vars: Vec<(&'a str, Value)>,
+}
+
+impl<'a> Scope<'a> {
+    fn new() -> Self {
+        Scope { vars: Vec::new() }
+    }
+
+    fn from_pair(name: &'a str, value: Value) -> Self {
+        Scope { vars: vec![(name, value)] }
+    }
+
+    fn get(&self, name: &str) -> Option<&Value> {
+        self.vars.iter().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+    }
+
+    fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
+        self.vars.iter_mut().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+    }
+
+    fn contains_key(&self, name: &str) -> bool {
+        self.vars.iter().any(|(k, _)| *k == name)
+    }
+
+    fn insert(&mut self, name: &'a str, value: Value) {
+        match self.get_mut(name) {
+            Some(slot) => *slot = value,
+            None => self.vars.push((name, value)),
+        }
+    }
+}
 
 impl<'a> Runtime<'a> {
     pub fn new(prog: &'a Program<'a>) -> R<Self> {
@@ -157,7 +197,7 @@ impl<'a> Runtime<'a> {
             has_html: !prog.html.is_empty(),
         };
         for s in &prog.states {
-            let v = rt_.eval(&s.init, &mut vec![HashMap::new()])?;
+            let v = rt_.eval(&s.init, &mut vec![Scope::new()])?;
             rt_.state.insert(s.name, v);
         }
         if let Some(p) = &prog.front.persist {
@@ -194,7 +234,7 @@ impl<'a> Runtime<'a> {
     /// Run exec blocks, then the entry function (`entry:` or `main`).
     pub fn run_main(&mut self) -> R<()> {
         let prog = self.prog;
-        let mut scopes = vec![HashMap::new()];
+        let mut scopes = vec![Scope::new()];
         self.block(&prog.exec, &mut scopes)?;
         let entry = prog.front.entry.as_deref().unwrap_or("main");
         if prog.functions.iter().any(|f| f.name == entry) {
@@ -209,7 +249,7 @@ impl<'a> Runtime<'a> {
     pub fn run_command(&mut self, name: &str, args: Vec<String>) -> R<bool> {
         let prog = self.prog;
         let Some(c) = prog.commands.iter().find(|c| c.name == name) else { return Ok(false) };
-        let mut scopes = vec![HashMap::from([("args", Value::List(Arc::new(args.into_iter().map(Value::Str).collect())))])];
+        let mut scopes = vec![Scope::from_pair("args", Value::List(Arc::new(args.into_iter().map(Value::Str).collect())))];
         self.block(&c.body, &mut scopes)?;
         if self.dirty {
             self.persist()?;
@@ -259,7 +299,7 @@ impl<'a> Runtime<'a> {
                 ("headers".to_string(), Value::Map(Arc::new(headers))),
                 ("body".to_string(), body),
             ])));
-            let mut scopes = vec![HashMap::from([("req", req)])];
+            let mut scopes = vec![Scope::from_pair("req", req)];
             return match self.block(&r.body, &mut scopes) {
                 Ok(Flow::Return(Value::Map(m))) => {
                     let status = match m.get("status") {
@@ -360,7 +400,7 @@ impl<'a> Runtime<'a> {
                 Stmt::If { cond, then, els, span } => {
                     self.tick(*span)?;
                     let c = self.truthy(cond, scopes)?;
-                    scopes.push(HashMap::new());
+                    scopes.push(Scope::new());
                     let f = self.block(if c { then } else { els }, scopes);
                     scopes.pop();
                     if let Flow::Return(v) = f? {
@@ -387,7 +427,7 @@ impl<'a> Runtime<'a> {
                     };
                     match unwrapped {
                         Some(inner) => {
-                            scopes.push(HashMap::new());
+                            scopes.push(Scope::new());
                             if let Some(m) = scopes.last_mut() {
                                 m.insert(name, inner);
                             }
@@ -398,7 +438,7 @@ impl<'a> Runtime<'a> {
                             }
                         }
                         None => {
-                            scopes.push(HashMap::new());
+                            scopes.push(Scope::new());
                             let f = self.block(els, scopes);
                             scopes.pop();
                             if let Flow::Return(v) = f? {
@@ -412,7 +452,7 @@ impl<'a> Runtime<'a> {
                     if !self.truthy(cond, scopes)? {
                         break;
                     }
-                    scopes.push(HashMap::new());
+                    scopes.push(Scope::new());
                     let f = self.block(body, scopes);
                     scopes.pop();
                     if let Flow::Return(v) = f? {
@@ -437,7 +477,7 @@ impl<'a> Runtime<'a> {
                     let Some(start) = self.lookup(scopes, acc) else {
                         return rt(*span, format!("the `par` accumulator `{acc}` is not declared"));
                     };
-                    let mut inner: Scopes<'a> = vec![HashMap::new()];
+                    let mut inner: Scopes<'a> = vec![Scope::new()];
                     if let Some(m) = inner.last_mut() {
                         m.insert(acc, start);
                     }
@@ -637,12 +677,12 @@ impl<'a> Runtime<'a> {
         if f.params.len() != args.len() {
             return rt(span, format!("`{name}` expects {} argument(s)", f.params.len()));
         }
-        let mut frame = HashMap::new();
+        let mut frame = Scope::new();
         for ((pn, pt), v) in f.params.iter().zip(args) {
             if !type_ok(*pt, &v) {
                 return rt(span, format!("argument `{pn}` of `{name}` must be {}, found {}", pt.name(), v.type_name()));
             }
-            frame.insert(*pn, v);
+            frame.insert(pn, v);
         }
         let mut scopes = vec![frame];
         let block_out = match self.block(&f.body, &mut scopes) {
@@ -682,7 +722,7 @@ impl<'a> Runtime<'a> {
             }
             return match &i.fallback {
                 Some(fb) => {
-                    let mut sc = vec![i.params.iter().zip(a).map(|((n, _), v)| (*n, v)).collect::<HashMap<_, _>>()];
+                    let mut sc = vec![{ let mut s = Scope::new(); for ((n, _), v) in i.params.iter().zip(a) { s.insert(n, v); } s }];
                     self.eval(fb, &mut sc)
                 }
                 None => rt(span, format!("ai:intent `{name}` has no LLM provider configured in this build and no `fallback:`")),
