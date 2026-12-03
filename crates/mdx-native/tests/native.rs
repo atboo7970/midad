@@ -270,10 +270,47 @@ fn try_operator_on_string_option() {
 }
 
 #[test]
-fn try_operator_on_result_is_not_native_yet() {
-    let p = prog("```fn\nfunction inner(a: number): result {\n  return Ok(a);\n}\nfunction outer(a: number): result {\n  let v = inner(a)?;\n  return Ok(v);\n}\n```\n");
-    match compile(&p) {
-        Err(NativeError::Unsupported(_)) => {}
-        other => panic!("expected unsupported, got {}", other.err().map(|e| e.to_string()).unwrap_or_else(|| "compiled jit".into())),
-    }
+fn result_construct_check_and_unwrap() {
+    let p = prog("```fn\nfunction div_checked(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"div by zero\");\n  }\n  return Ok(a / b);\n}\nfunction entry(a: number, b: number): number {\n  return unwrap_or(div_checked(a, b), -1);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("div_checked", &[Ret::Int(10), Ret::Int(2)]), Ok(Ret::ResInt(Ok(5))));
+    assert_eq!(
+        j.call("div_checked", &[Ret::Int(1), Ret::Int(0)]),
+        Ok(Ret::ResInt(Err("div by zero".into())))
+    );
+    assert_eq!(j.call("entry", &[Ret::Int(10), Ret::Int(2)]), Ok(Ret::Int(5)));
+    assert_eq!(j.call("entry", &[Ret::Int(1), Ret::Int(0)]), Ok(Ret::Int(-1)));
+}
+
+#[test]
+fn result_try_propagates_err() {
+    let p = prog("```fn\nfunction inner(a: number): result {\n  if (a > 0) {\n    return Ok(a);\n  }\n  return Err(\"neg\");\n}\nfunction outer(a: number): result {\n  let v = inner(a)?;\n  return Ok(v * 2);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("outer", &[Ret::Int(3)]), Ok(Ret::ResInt(Ok(6))));
+    assert_eq!(j.call("outer", &[Ret::Int(-1)]), Ok(Ret::ResInt(Err("neg".into()))));
+}
+
+#[test]
+fn result_is_ok_is_err_and_if_let() {
+    let p = prog("```fn\nfunction inner(a: number): result {\n  if (a > 0) {\n    return Ok(a);\n  }\n  return Err(\"bad\");\n}\nfunction ok_flag(a: number): boolean {\n  return is_ok(inner(a));\n}\nfunction err_flag(a: number): boolean {\n  return is_err(inner(a));\n}\nfunction via_ok(a: number): number {\n  if let Ok(v) = inner(a) {\n    return v * 10;\n  }\n  return 0;\n}\nfunction via_err(a: number): number {\n  if let Err(e) = inner(a) {\n    return len(e);\n  }\n  return 0;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("ok_flag", &[Ret::Int(1)]), Ok(Ret::Bool(true)));
+    assert_eq!(j.call("ok_flag", &[Ret::Int(-1)]), Ok(Ret::Bool(false)));
+    assert_eq!(j.call("err_flag", &[Ret::Int(-1)]), Ok(Ret::Bool(true)));
+    assert_eq!(j.call("via_ok", &[Ret::Int(4)]), Ok(Ret::Int(40)));
+    assert_eq!(j.call("via_ok", &[Ret::Int(-4)]), Ok(Ret::Int(0)));
+    assert_eq!(j.call("via_err", &[Ret::Int(-1)]), Ok(Ret::Int(3)));
+    assert_eq!(j.call("via_err", &[Ret::Int(1)]), Ok(Ret::Int(0)));
+}
+
+#[test]
+fn result_string_payloads() {
+    let p = prog("```fn\nfunction check(flag: number): result {\n  if (flag > 0) {\n    return Ok(\"yes\");\n  }\n  return Err(\"no\");\n}\nfunction pick(flag: number): string {\n  return unwrap_or(check(flag), \"def\");\n}\nfunction shout(flag: number): result {\n  let w = check(flag)?;\n  return Ok(w);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("check", &[Ret::Int(1)]), Ok(Ret::ResStr(Ok("yes".into()))));
+    assert_eq!(j.call("check", &[Ret::Int(0)]), Ok(Ret::ResStr(Err("no".into()))));
+    assert_eq!(j.call("pick", &[Ret::Int(1)]), Ok(Ret::Str("yes".into())));
+    assert_eq!(j.call("pick", &[Ret::Int(0)]), Ok(Ret::Str("def".into())));
+    assert_eq!(j.call("shout", &[Ret::Int(1)]), Ok(Ret::ResStr(Ok("yes".into()))));
+    assert_eq!(j.call("shout", &[Ret::Int(0)]), Ok(Ret::ResStr(Err("no".into()))));
 }

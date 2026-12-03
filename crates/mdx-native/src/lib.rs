@@ -81,12 +81,37 @@ pub enum Ty {
     ListI,
     /// Map with string keys and number values (locals only in native v1).
     MapS,
+    /// Result with a number Ok payload and a string Err: an mdx_rt_res block.
+    ResI,
+    /// Result with a float Ok payload and a string Err.
+    ResF,
+    /// Result with a boolean Ok payload and a string Err.
+    ResB,
+    /// Result with string Ok payload and string Err.
+    ResS,
 }
 
 impl Ty {
     /// Pointer-with-refcount types managed by incref/decref.
     fn is_ptr(self) -> bool {
-        matches!(self, Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS)
+        matches!(
+            self,
+            Ty::Str
+                | Ty::OptS
+                | Ty::OptI
+                | Ty::OptF
+                | Ty::OptB
+                | Ty::ListI
+                | Ty::MapS
+                | Ty::ResI
+                | Ty::ResF
+                | Ty::ResB
+                | Ty::ResS
+        )
+    }
+    /// Result types (tagged mdx_rt_res blocks).
+    fn is_res(self) -> bool {
+        matches!(self, Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS)
     }
     /// Option types (None sentinel or payload block).
     fn is_opt(self) -> bool {
@@ -109,6 +134,17 @@ fn opt_ty_of(p: Ty) -> Option<Ty> {
 /// Some(None) = void, Some(Some(t)) = returns t.
 type RetMap<'s> = HashMap<&'s str, Option<Ty>>;
 
+/// The result Ty carrying Ok payload `p` (Err is always a string natively).
+fn res_ty_of(p: Ty) -> Option<Ty> {
+    Some(match p {
+        Ty::Int => Ty::ResI,
+        Ty::Float => Ty::ResF,
+        Ty::Bool => Ty::ResB,
+        Ty::Str => Ty::ResS,
+        _ => return None,
+    })
+}
+
 /// Classify a scalar expression's native type from literals, locals,
 /// arithmetic, calls to resolved functions and `?` unwrapping. Used to
 /// infer option payloads; unknown forms give None.
@@ -124,7 +160,7 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
             Some(Some(Ty::Str)) => Some(Ty::Str),
             _ => None,
         },
-        ExprKind::Try(inner) => opt_payload_ty(inner, env, rets),
+        ExprKind::Try(inner) => payload_ty(inner, env, rets),
         ExprKind::Unary(UnOp::Neg, i) => scalar_ty(i, env, rets),
         ExprKind::Binary(op, l, r) => {
             use BinOp::*;
@@ -145,19 +181,20 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
     }
 }
 
-/// The payload type of an option expression, when statically known.
-fn opt_payload_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option<Ty> {
+/// The payload type of an option or result expression, when statically
+/// known (for results this is the Ok payload; Err payloads are strings).
+fn payload_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option<Ty> {
     match &e.kind {
         ExprKind::Call(name, args) => {
-            if *name == "Some" && args.len() == 1 {
+            if (*name == "Some" || *name == "Ok") && args.len() == 1 {
                 return scalar_ty(&args[0], env, rets);
             }
             match rets.get(name) {
-                Some(Some(t)) if t.is_opt() => Some(match t {
-                    Ty::OptS => Ty::Str,
-                    Ty::OptI => Ty::Int,
-                    Ty::OptF => Ty::Float,
-                    Ty::OptB => Ty::Bool,
+                Some(Some(t)) if t.is_opt() || t.is_res() => Some(match t {
+                    Ty::OptS | Ty::ResS => Ty::Str,
+                    Ty::OptI | Ty::ResI => Ty::Int,
+                    Ty::OptF | Ty::ResF => Ty::Float,
+                    Ty::OptB | Ty::ResB => Ty::Bool,
                     _ => return None,
                 }),
                 _ => None,
@@ -167,21 +204,23 @@ fn opt_payload_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> O
     }
 }
 
-/// Infer the payload type of a flat `option`-returning function from the
-/// `Some(...)` values it returns. None when unknown or mixed. Tracks
-/// let-bound locals and `if let Some(v)` payloads so `?` chains infer.
-fn infer_opt_payload<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>) -> Option<Ty> {
+/// Infer the payload type of a flat `option`- or `result`-returning
+/// function from the `Some(...)`/`Ok(...)` values it returns. None when
+/// unknown or mixed. Tracks let-bound locals and `if let` payloads so
+/// `?` chains infer.
+fn infer_ctor_payload<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>, ctor: &str) -> Option<Ty> {
     fn collect<'s>(
         stmts: &[Stmt<'s>],
         env: &mut HashMap<&'s str, Ty>,
         rets: &RetMap<'s>,
+        ctor: &str,
         out: &mut Vec<Ty>,
     ) {
         for st in stmts {
             match st {
                 Stmt::Return { expr: Some(e), .. } => {
-                    if let ExprKind::Call("Some", args) = &e.kind {
-                        if args.len() == 1 {
+                    if let ExprKind::Call(name, args) = &e.kind {
+                        if *name == ctor && args.len() == 1 {
                             if let Some(t) = scalar_ty(&args[0], env, rets) {
                                 out.push(t);
                             }
@@ -195,24 +234,30 @@ fn infer_opt_payload<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>) -> Option<Ty>
                 }
                 Stmt::If { then, els, .. } => {
                     let mut e1 = env.clone();
-                    collect(then, &mut e1, rets, out);
+                    collect(then, &mut e1, rets, ctor, out);
                     let mut e2 = env.clone();
-                    collect(els, &mut e2, rets, out);
+                    collect(els, &mut e2, rets, ctor, out);
                 }
                 Stmt::IfLet { pat, name, expr, then, els, .. } => {
                     let mut e1 = env.clone();
-                    if *pat == mdx_core::ast::IfLetPat::Some {
-                        if let Some(t) = opt_payload_ty(expr, env, rets) {
-                            e1.insert(name, t);
+                    match pat {
+                        mdx_core::ast::IfLetPat::Some | mdx_core::ast::IfLetPat::Ok => {
+                            if let Some(t) = payload_ty(expr, env, rets) {
+                                e1.insert(name, t);
+                            }
+                        }
+                        // Err payloads are always strings
+                        mdx_core::ast::IfLetPat::Err => {
+                            e1.insert(name, Ty::Str);
                         }
                     }
-                    collect(then, &mut e1, rets, out);
+                    collect(then, &mut e1, rets, ctor, out);
                     let mut e2 = env.clone();
-                    collect(els, &mut e2, rets, out);
+                    collect(els, &mut e2, rets, ctor, out);
                 }
                 Stmt::While { body, .. } => {
                     let mut e1 = env.clone();
-                    collect(body, &mut e1, rets, out);
+                    collect(body, &mut e1, rets, ctor, out);
                 }
                 _ => {}
             }
@@ -224,7 +269,7 @@ fn infer_opt_payload<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>) -> Option<Ty>
         .filter_map(|(n, t)| Ty::of(*t).map(|t| (*n, t)))
         .collect();
     let mut found = Vec::new();
-    collect(&f.body, &mut env, rets, &mut found);
+    collect(&f.body, &mut env, rets, ctor, &mut found);
     let first = *found.first()?;
     if found.iter().all(|t| *t == first) {
         Some(first)
@@ -239,7 +284,10 @@ fn fn_ret_ty<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>) -> Option<Option<Ty>>
         return Some(None);
     }
     if f.ret == Type::Opt {
-        return infer_opt_payload(f, rets).and_then(opt_ty_of).map(Some);
+        return infer_ctor_payload(f, rets, "Some").and_then(opt_ty_of).map(Some);
+    }
+    if f.ret == Type::Res {
+        return infer_ctor_payload(f, rets, "Ok").and_then(res_ty_of).map(Some);
     }
     Ty::of(f.ret).map(Some)
 }
@@ -281,7 +329,7 @@ impl Ty {
             Ty::Int => types::I64,
             Ty::Float => types::F64,
             Ty::Bool => types::I8,
-            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS => types::I64, // block pointer / option sentinel / list / map block
+            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => types::I64, // block pointer / option sentinel / list / map / result block
         }
     }
 }
@@ -354,6 +402,14 @@ struct Helpers {
     map_get: FuncId,
     map_has: FuncId,
     map_decref: FuncId,
+    res_ok_i64: FuncId,
+    res_ok_str: FuncId,
+    res_err: FuncId,
+    res_is_err: FuncId,
+    res_payload: FuncId,
+    res_unwrap_or_i64: FuncId,
+    res_unwrap_or_str: FuncId,
+    res_decref: FuncId,
 }
 
 /// Return value from a native call.
@@ -366,6 +422,10 @@ pub enum Ret {
     OptInt(Option<i64>),
     OptFloat(Option<f64>),
     OptBool(Option<bool>),
+    ResInt(Result<i64, String>),
+    ResFloat(Result<f64, String>),
+    ResBool(Result<bool, String>),
+    ResStr(Result<String, String>),
     Void,
 }
 
@@ -410,6 +470,8 @@ impl Jit {
                 Ret::Void => 0,
                 // rejected by the argument type check above
                 Ret::OptInt(_) | Ret::OptFloat(_) | Ret::OptBool(_) => 0,
+                // results are never function parameters in native v1
+                Ret::ResInt(_) | Ret::ResFloat(_) | Ret::ResBool(_) | Ret::ResStr(_) => 0,
             })
             .collect();
         if sig.params.iter().any(|t| *t == Ty::Float) {
@@ -462,6 +524,31 @@ impl Jit {
                     "map-returning functions are not callable through the JIT shim yet".into(),
                 ))
             }
+            (Some(t @ (Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS)), _) => {
+                let r = unsafe { call_any(ptr, &ints) };
+                let is_err = mdx_rt::mdx_rt_res_is_err(r) != 0;
+                let payload = mdx_rt::mdx_rt_res_payload(r);
+                // copy any string payload before releasing the result block
+                let s_copy = if is_err || t == Ty::ResS {
+                    Some(unsafe { String::from_utf8_lossy(mdx_rt::block_bytes(payload)).into_owned() })
+                } else {
+                    None
+                };
+                mdx_rt::mdx_rt_res_decref(r);
+                match (t, is_err, s_copy) {
+                    (_, true, Some(m)) => match t {
+                        Ty::ResI => Ret::ResInt(Err(m)),
+                        Ty::ResF => Ret::ResFloat(Err(m)),
+                        Ty::ResB => Ret::ResBool(Err(m)),
+                        _ => Ret::ResStr(Err(m)),
+                    },
+                    (Ty::ResI, false, _) => Ret::ResInt(Ok(payload)),
+                    (Ty::ResF, false, _) => Ret::ResFloat(Ok(f64::from_bits(payload as u64))),
+                    (Ty::ResB, false, _) => Ret::ResBool(Ok(payload != 0)),
+                    (Ty::ResS, false, Some(v)) => Ret::ResStr(Ok(v)),
+                    _ => return Err(NativeError::Backend("unreachable result shim state".into())),
+                }
+            }
             (Some(Ty::OptI), 0) => Ret::OptInt(opt_i64(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); f() })),
             (Some(Ty::OptI), 1) => Ret::OptInt(opt_i64(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); f(ints[0]) })),
             (Some(Ty::OptI), _) => Ret::OptInt(opt_i64(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); f(ints[0], ints[1]) })),
@@ -485,6 +572,33 @@ fn opt_i64(raw: i64) -> Option<i64> {
 
 fn opt_f64(raw: i64) -> Option<f64> {
     opt_i64(raw).map(|b| f64::from_bits(b as u64))
+}
+
+/// Call a finalized function pointer with up to three i64 args.
+///
+/// # Safety
+/// `ptr` must be a finalized function of the declared signature.
+unsafe fn call_any(ptr: *const u8, ints: &[i64]) -> i64 {
+    unsafe {
+        match ints.len() {
+            0 => {
+                let f: fn() -> i64 = std::mem::transmute(ptr);
+                f()
+            }
+            1 => {
+                let f: fn(i64) -> i64 = std::mem::transmute(ptr);
+                f(ints[0])
+            }
+            2 => {
+                let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr);
+                f(ints[0], ints[1])
+            }
+            _ => {
+                let f: fn(i64, i64, i64) -> i64 = std::mem::transmute(ptr);
+                f(ints[0], ints[1], ints[2])
+            }
+        }
+    }
 }
 
 fn native_isa(pic: bool) -> Result<std::sync::Arc<dyn cranelift_codegen::isa::TargetIsa>, NativeError> {
@@ -533,6 +647,14 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_map_get", mdx_rt::mdx_rt_map_get as *const u8);
     jb.symbol("mdx_rt_map_has", mdx_rt::mdx_rt_map_has as *const u8);
     jb.symbol("mdx_rt_map_decref", mdx_rt::mdx_rt_map_decref as *const u8);
+    jb.symbol("mdx_rt_res_ok_i64", mdx_rt::mdx_rt_res_ok_i64 as *const u8);
+    jb.symbol("mdx_rt_res_ok_str", mdx_rt::mdx_rt_res_ok_str as *const u8);
+    jb.symbol("mdx_rt_res_err", mdx_rt::mdx_rt_res_err as *const u8);
+    jb.symbol("mdx_rt_res_is_err", mdx_rt::mdx_rt_res_is_err as *const u8);
+    jb.symbol("mdx_rt_res_payload", mdx_rt::mdx_rt_res_payload as *const u8);
+    jb.symbol("mdx_rt_res_unwrap_or_i64", mdx_rt::mdx_rt_res_unwrap_or_i64 as *const u8);
+    jb.symbol("mdx_rt_res_unwrap_or_str", mdx_rt::mdx_rt_res_unwrap_or_str as *const u8);
+    jb.symbol("mdx_rt_res_decref", mdx_rt::mdx_rt_res_decref as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -687,7 +809,31 @@ fn compile_into<M: Module>(
         let map_decref = module
             .declare_function("mdx_rt_map_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref }
+        let res_ok_i64 = module
+            .declare_function("mdx_rt_res_ok_i64", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_ok_str = module
+            .declare_function("mdx_rt_res_ok_str", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_err = module
+            .declare_function("mdx_rt_res_err", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_is_err = module
+            .declare_function("mdx_rt_res_is_err", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_payload = module
+            .declare_function("mdx_rt_res_payload", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_unwrap_or_i64 = module
+            .declare_function("mdx_rt_res_unwrap_or_i64", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_unwrap_or_str = module
+            .declare_function("mdx_rt_res_unwrap_or_str", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_decref = module
+            .declare_function("mdx_rt_res_decref", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref }
     };
 
     let rets = resolve_ret_tys(program);
@@ -776,7 +922,7 @@ fn ctype(t: Ty) -> &'static str {
         Ty::Int => "long",
         Ty::Float => "double",
         Ty::Bool => "signed char",
-        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS => "long", // block pointer / option sentinel / list / map block
+        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => "long", // block pointer / option sentinel / list / map / result block
     }
 }
 
@@ -791,6 +937,8 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
     c.push_str("extern long mdx_rt_opt_unwrap_or(long, long);\n");
     c.push_str("extern long mdx_rt_box_value(long);\n");
     c.push_str("extern long mdx_rt_list_len(long);\n");
+    c.push_str("extern long mdx_rt_res_is_err(long);\n");
+    c.push_str("extern long mdx_rt_res_payload(long);\n");
     let sig_params: Vec<String> = params
         .iter()
         .enumerate()
@@ -815,8 +963,8 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
                 "  long {v} = mdx_rt_str_new((const unsigned char*)argv[{i}], (long)strlen(argv[{i}]));\n",
                 i = i + 1
             )),
-            // lists/maps are never function parameters in native v1
-            Ty::ListI | Ty::MapS => c.push_str(&format!("  long {v} = 0;\n")),
+            // lists/maps/results are never function parameters in native v1
+            Ty::ListI | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => c.push_str(&format!("  long {v} = 0;\n")),
         }
         call_args.push(v);
     }
@@ -874,6 +1022,54 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
             c.push_str("  puts(\"[map]\");\n");
             c.push_str("  (void)r;\n");
         }
+        Some(Ty::ResI) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  if (mdx_rt_res_is_err(r)) {\n");
+            c.push_str("    fputs(\"Err(\", stdout);\n");
+            c.push_str("    long e = mdx_rt_res_payload(r);\n");
+            c.push_str("    fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
+            c.push_str("    puts(\")\");\n");
+            c.push_str("  } else {\n");
+            c.push_str("    printf(\"Ok(%ld)\\n\", mdx_rt_res_payload(r));\n");
+            c.push_str("  }\n");
+        }
+        Some(Ty::ResF) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  if (mdx_rt_res_is_err(r)) {\n");
+            c.push_str("    fputs(\"Err(\", stdout);\n");
+            c.push_str("    long e = mdx_rt_res_payload(r);\n");
+            c.push_str("    fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
+            c.push_str("    puts(\")\");\n");
+            c.push_str("  } else {\n");
+            c.push_str("    union { long l; double d; } u; u.l = mdx_rt_res_payload(r);\n");
+            c.push_str("    printf(\"Ok(%.17g)\\n\", u.d);\n");
+            c.push_str("  }\n");
+        }
+        Some(Ty::ResB) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  if (mdx_rt_res_is_err(r)) {\n");
+            c.push_str("    fputs(\"Err(\", stdout);\n");
+            c.push_str("    long e = mdx_rt_res_payload(r);\n");
+            c.push_str("    fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
+            c.push_str("    puts(\")\");\n");
+            c.push_str("  } else {\n");
+            c.push_str("    printf(\"Ok(%s)\\n\", mdx_rt_res_payload(r) ? \"true\" : \"false\");\n");
+            c.push_str("  }\n");
+        }
+        Some(Ty::ResS) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  if (mdx_rt_res_is_err(r)) {\n");
+            c.push_str("    fputs(\"Err(\", stdout);\n");
+            c.push_str("    long e = mdx_rt_res_payload(r);\n");
+            c.push_str("    fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
+            c.push_str("    puts(\")\");\n");
+            c.push_str("  } else {\n");
+            c.push_str("    fputs(\"Ok(\", stdout);\n");
+            c.push_str("    long o = mdx_rt_res_payload(r);\n");
+            c.push_str("    fwrite(mdx_rt_str_data(o), 1, (size_t)mdx_rt_strlen(o), stdout);\n");
+            c.push_str("    puts(\")\");\n");
+            c.push_str("  }\n");
+        }
     }
     c.push_str("  return 0;\n}\n");
     c
@@ -930,7 +1126,13 @@ fn emit_decref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::i
 /// Decrement a block whose layout needs its own release path (maps release
 /// the keys they own; everything else uses the plain block decref).
 fn emit_decref_ty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, ty: Ty, helpers: &Helpers, module: &mut M) {
-    let id = if ty == Ty::MapS { helpers.map_decref } else { helpers.decref };
+    let id = if ty == Ty::MapS {
+        helpers.map_decref
+    } else if ty.is_res() {
+        helpers.res_decref
+    } else {
+        helpers.decref
+    };
     let callee = module.declare_func_in_func(id, &mut cx.builder.func);
     cx.builder.ins().call(callee, &[val]);
 }
@@ -982,6 +1184,48 @@ fn decref_all<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module:
 fn drop_temp<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: &mut M) {
     if v.ty.is_ptr() && v.owned {
         emit_decref_ty(cx, v.val, v.ty, helpers, module);
+    }
+}
+
+/// Extract the Ok payload of a result into a fresh owned V, releasing the
+/// caller's reference to the result block. Only valid when the value is Ok.
+fn extract_res_payload<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    v: V,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<V, NativeError> {
+    let owned_v = own(cx, v, helpers, module);
+    let callee = module.declare_func_in_func(helpers.res_payload, &mut cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[owned_v]);
+    let results = cx.builder.inst_results(call);
+    let raw = match results.first() {
+        Some(r) => *r,
+        None => return Err(NativeError::Backend("res_payload produced no value".into())),
+    };
+    match v.ty {
+        // the payload is a string block owned by the result: take a fresh
+        // reference, then release the result (and its payload reference)
+        Ty::ResS => {
+            emit_incref(cx, raw, helpers, module);
+            emit_decref_ty(cx, owned_v, v.ty, helpers, module);
+            Ok(V { val: raw, ty: Ty::Str, owned: true })
+        }
+        Ty::ResI | Ty::ResF | Ty::ResB => {
+            emit_decref_ty(cx, owned_v, v.ty, helpers, module);
+            Ok(match v.ty {
+                Ty::ResI => V::plain(raw, Ty::Int),
+                Ty::ResF => V::plain(
+                    cx.builder.ins().bitcast(types::F64, cranelift_codegen::ir::MemFlags::new(), raw),
+                    Ty::Float,
+                ),
+                _ => {
+                    let z = cx.builder.ins().iconst(types::I64, 0);
+                    V::plain(cx.builder.ins().icmp(IntCC::NotEqual, raw, z), Ty::Bool)
+                }
+            })
+        }
+        _ => Err(NativeError::Backend("extract_res_payload on non-result".into())),
     }
 }
 
@@ -1059,6 +1303,16 @@ fn zero<M: Module>(
         Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => emit_opt_none(cx, helpers, module),
         Ty::ListI => emit_list_new(cx, helpers, module),
         Ty::MapS => emit_map_new(cx, helpers, module),
+        // a throwaway Ok(0) block; every declared variable holds a valid result
+        Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
+            let z = cx.builder.ins().iconst(types::I64, 0);
+            let callee = module.declare_func_in_func(helpers.res_ok_i64, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[z]);
+            match cx.builder.inst_results(call).first() {
+                Some(v) => Ok(*v),
+                None => Err(NativeError::Backend("res_ok_i64 produced no value".into())),
+            }
+        }
     }
 }
 
@@ -1122,6 +1376,14 @@ fn build_stmts<'s, M: Module>(
                     } else if v.ty == Ty::MapS {
                         let e = emit_map_new(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
+                    } else if v.ty.is_res() {
+                        let z = cx.builder.ins().iconst(types::I64, 0);
+                        let callee = module.declare_func_in_func(helpers.res_ok_i64, &mut cx.builder.func);
+                        let call = cx.builder.ins().call(callee, &[z]);
+                        match cx.builder.inst_results(call).first() {
+                            Some(e) => cx.builder.def_var(var, *e),
+                            None => return Err(NativeError::Backend("res_ok_i64 produced no value".into())),
+                        }
                     }
                     var
                 };
@@ -1222,26 +1484,47 @@ fn build_stmts<'s, M: Module>(
                 drop_temp(cx, v, helpers, module);
             }
             Stmt::IfLet { pat, name, expr, then, els, .. } => {
-                if *pat != mdx_core::ast::IfLetPat::Some {
-                    return Err(NativeError::Unsupported(
-                        "if let with Ok/Err patterns is interpreter-only for now".into(),
-                    ));
-                }
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
-                if !v.ty.is_opt() {
-                    return Err(NativeError::Unsupported(
-                        "if let needs an option in native subset".into(),
-                    ));
-                }
-                let callee = module.declare_func_in_func(helpers.opt_is_some, &mut cx.builder.func);
-                let call = cx.builder.ins().call(callee, &[v.val]);
-                let results = cx.builder.inst_results(call);
-                let raw = match results.first() {
-                    Some(r) => *r,
-                    None => return Err(NativeError::Backend("is_some produced no value".into())),
+                // condition that enters the binding (then) branch
+                let c = match pat {
+                    mdx_core::ast::IfLetPat::Some => {
+                        if !v.ty.is_opt() {
+                            return Err(NativeError::Unsupported(
+                                "if let Some needs an option in native subset".into(),
+                            ));
+                        }
+                        let callee = module.declare_func_in_func(helpers.opt_is_some, &mut cx.builder.func);
+                        let call = cx.builder.ins().call(callee, &[v.val]);
+                        let results = cx.builder.inst_results(call);
+                        let raw = match results.first() {
+                            Some(r) => *r,
+                            None => return Err(NativeError::Backend("is_some produced no value".into())),
+                        };
+                        let z = cx.builder.ins().iconst(types::I64, 0);
+                        cx.builder.ins().icmp(IntCC::NotEqual, raw, z)
+                    }
+                    mdx_core::ast::IfLetPat::Ok | mdx_core::ast::IfLetPat::Err => {
+                        if !v.ty.is_res() {
+                            return Err(NativeError::Unsupported(
+                                "if let Ok/Err needs a result in native subset".into(),
+                            ));
+                        }
+                        let callee = module.declare_func_in_func(helpers.res_is_err, &mut cx.builder.func);
+                        let call = cx.builder.ins().call(callee, &[v.val]);
+                        let results = cx.builder.inst_results(call);
+                        let raw = match results.first() {
+                            Some(r) => *r,
+                            None => return Err(NativeError::Backend("is_err produced no value".into())),
+                        };
+                        let z = cx.builder.ins().iconst(types::I64, 0);
+                        let cc = if *pat == mdx_core::ast::IfLetPat::Err {
+                            IntCC::NotEqual
+                        } else {
+                            IntCC::Equal
+                        };
+                        cx.builder.ins().icmp(cc, raw, z)
+                    }
                 };
-                let z = cx.builder.ins().iconst(types::I64, 0);
-                let c = cx.builder.ins().icmp(IntCC::NotEqual, raw, z);
 
                 let then_b = cx.builder.create_block();
                 let else_b = cx.builder.create_block();
@@ -1252,19 +1535,52 @@ fn build_stmts<'s, M: Module>(
                 cx.builder.switch_to_block(then_b);
                 cx.builder.seal_block(then_b);
                 // bind name to the payload
-                let payload_ty = match v.ty {
-                    Ty::OptS => Ty::Str,
-                    Ty::OptI => Ty::Int,
-                    Ty::OptF => Ty::Float,
-                    Ty::OptB => Ty::Bool,
-                    _ => return Err(NativeError::Backend("unreachable if let option".into())),
+                let payload_ty = match (pat, v.ty) {
+                    (mdx_core::ast::IfLetPat::Some, Ty::OptS) => Ty::Str,
+                    (mdx_core::ast::IfLetPat::Some, Ty::OptI) => Ty::Int,
+                    (mdx_core::ast::IfLetPat::Some, Ty::OptF) => Ty::Float,
+                    (mdx_core::ast::IfLetPat::Some, Ty::OptB) => Ty::Bool,
+                    (mdx_core::ast::IfLetPat::Ok, Ty::ResS) => Ty::Str,
+                    (mdx_core::ast::IfLetPat::Ok, Ty::ResI) => Ty::Int,
+                    (mdx_core::ast::IfLetPat::Ok, Ty::ResF) => Ty::Float,
+                    (mdx_core::ast::IfLetPat::Ok, Ty::ResB) => Ty::Bool,
+                    // Err payloads are always strings
+                    (mdx_core::ast::IfLetPat::Err, t) if t.is_res() => Ty::Str,
+                    _ => return Err(NativeError::Backend("unreachable if let payload".into())),
                 };
                 declare_var(cx.builder, name, payload_ty, &mut cx.vars);
                 let (var, _) = match cx.vars.get(name) {
                     Some(x) => *x,
                     None => return Err(NativeError::Backend("if let var missing".into())),
                 };
-                if v.ty == Ty::OptS {
+                if *pat == mdx_core::ast::IfLetPat::Ok {
+                    let bound = extract_res_payload(cx, v, helpers, module)?;
+                    if bound.ty == Ty::Str {
+                        let e = emit_empty(cx, helpers, module)?;
+                        cx.builder.def_var(var, e);
+                        let old = cx.builder.use_var(var);
+                        emit_decref(cx, old, helpers, module);
+                    }
+                    cx.builder.def_var(var, bound.val);
+                } else if *pat == mdx_core::ast::IfLetPat::Err {
+                    let owned_v = own(cx, v, helpers, module);
+                    let callee = module.declare_func_in_func(helpers.res_payload, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[owned_v]);
+                    let results = cx.builder.inst_results(call);
+                    let raw = match results.first() {
+                        Some(r) => *r,
+                        None => return Err(NativeError::Backend("res_payload produced no value".into())),
+                    };
+                    // the Err payload is a string owned by the result block:
+                    // take a fresh reference, then release the result
+                    emit_incref(cx, raw, helpers, module);
+                    emit_decref_ty(cx, owned_v, v.ty, helpers, module);
+                    let e = emit_empty(cx, helpers, module)?;
+                    cx.builder.def_var(var, e);
+                    let old = cx.builder.use_var(var);
+                    emit_decref(cx, old, helpers, module);
+                    cx.builder.def_var(var, raw);
+                } else if v.ty == Ty::OptS {
                     // the payload IS the option's string block pointer
                     let e = emit_empty(cx, helpers, module)?;
                     cx.builder.def_var(var, e);
@@ -1372,7 +1688,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
-                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS => {
+                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
                     ))
@@ -1459,6 +1775,67 @@ fn build_expr<'s, M: Module>(
                         "native Some() only wraps strings and scalars for now".into(),
                     ))
                 }
+            }
+        }
+        ExprKind::Call("Ok", args) if args.len() == 1 => {
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            match v.ty {
+                Ty::Str => {
+                    let o = own(cx, v, helpers, module);
+                    let callee = module.declare_func_in_func(helpers.res_ok_str, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[o]);
+                    let results = cx.builder.inst_results(call);
+                    match results.first() {
+                        Some(r) => V { val: *r, ty: Ty::ResS, owned: true },
+                        None => return Err(NativeError::Backend("res_ok_str produced no value".into())),
+                    }
+                }
+                Ty::Int | Ty::Float | Ty::Bool => {
+                    let (bits, rty) = match v.ty {
+                        Ty::Int => (v.val, Ty::ResI),
+                        Ty::Float => (cx.builder.ins().bitcast(types::I64, cranelift_codegen::ir::MemFlags::new(), v.val), Ty::ResF),
+                        Ty::Bool => (cx.builder.ins().uextend(types::I64, v.val), Ty::ResB),
+                        _ => return Err(NativeError::Backend("unreachable Ok payload".into())),
+                    };
+                    let callee = module.declare_func_in_func(helpers.res_ok_i64, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[bits]);
+                    let results = cx.builder.inst_results(call);
+                    match results.first() {
+                        Some(r) => V { val: *r, ty: rty, owned: true },
+                        None => return Err(NativeError::Backend("res_ok_i64 produced no value".into())),
+                    }
+                }
+                _ => {
+                    return Err(NativeError::Unsupported(
+                        "native Ok() only wraps strings and scalars for now".into(),
+                    ))
+                }
+            }
+        }
+        ExprKind::Call("Err", args) if args.len() == 1 => {
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if v.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native Err() wraps a string message for now".into(),
+                ));
+            }
+            // an Err block is layout-identical for every Ok payload type, so
+            // adopt the enclosing function's inferred result type
+            let rty = match cx.fn_ret {
+                Some(t) if t.is_res() => t,
+                _ => {
+                    return Err(NativeError::Unsupported(
+                        "native Err() needs the function to return a result".into(),
+                    ))
+                }
+            };
+            let o = own(cx, v, helpers, module);
+            let callee = module.declare_func_in_func(helpers.res_err, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[o]);
+            let results = cx.builder.inst_results(call);
+            match results.first() {
+                Some(r) => V { val: *r, ty: rty, owned: true },
+                None => return Err(NativeError::Backend("res_err produced no value".into())),
             }
         }
         ExprKind::List(items) => {
@@ -1553,9 +1930,79 @@ fn build_expr<'s, M: Module>(
             let cc = if *name == "is_some" { IntCC::NotEqual } else { IntCC::Equal };
             V::plain(cx.builder.ins().icmp(cc, raw, z), Ty::Bool)
         }
+        ExprKind::Call(name @ ("is_ok" | "is_err"), args) if args.len() == 1 => {
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if !v.ty.is_res() {
+                return Err(NativeError::Unsupported(format!(
+                    "{name} needs a result"
+                )));
+            }
+            let callee = module.declare_func_in_func(helpers.res_is_err, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[v.val]);
+            drop_temp(cx, v, helpers, module);
+            let results = cx.builder.inst_results(call);
+            let raw = match results.first() {
+                Some(r) => *r,
+                None => return Err(NativeError::Backend("is_err produced no value".into())),
+            };
+            let z = cx.builder.ins().iconst(types::I64, 0);
+            let cc = if *name == "is_err" { IntCC::NotEqual } else { IntCC::Equal };
+            V::plain(cx.builder.ins().icmp(cc, raw, z), Ty::Bool)
+        }
         ExprKind::Call("unwrap_or", args) if args.len() == 2 => {
             let o = build_expr(cx, &args[0], funcs, helpers, module)?;
             let d = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if matches!(o.ty, Ty::ResI | Ty::ResF | Ty::ResB) {
+                let want_d = match o.ty {
+                    Ty::ResI => Ty::Int,
+                    Ty::ResF => Ty::Float,
+                    _ => Ty::Bool,
+                };
+                if d.ty != want_d {
+                    return Err(NativeError::Unsupported(
+                        "unwrap_or default type must match the result payload".into(),
+                    ));
+                }
+                let d_bits = match d.ty {
+                    Ty::Int => d.val,
+                    Ty::Float => cx.builder.ins().bitcast(types::I64, cranelift_codegen::ir::MemFlags::new(), d.val),
+                    Ty::Bool => cx.builder.ins().uextend(types::I64, d.val),
+                    _ => return Err(NativeError::Backend("unreachable unwrap_or result default".into())),
+                };
+                let callee = module.declare_func_in_func(helpers.res_unwrap_or_i64, &mut cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[o.val, d_bits]);
+                drop_temp(cx, o, helpers, module);
+                let results = cx.builder.inst_results(call);
+                let raw = match results.first() {
+                    Some(r) => *r,
+                    None => return Err(NativeError::Backend("unwrap_or produced no value".into())),
+                };
+                return Ok(match o.ty {
+                    Ty::ResI => V::plain(raw, Ty::Int),
+                    Ty::ResF => V::plain(cx.builder.ins().bitcast(types::F64, cranelift_codegen::ir::MemFlags::new(), raw), Ty::Float),
+                    _ => {
+                        let z = cx.builder.ins().iconst(types::I64, 0);
+                        V::plain(cx.builder.ins().icmp(IntCC::NotEqual, raw, z), Ty::Bool)
+                    }
+                });
+            }
+            if o.ty == Ty::ResS {
+                if d.ty != Ty::Str {
+                    return Err(NativeError::Unsupported(
+                        "unwrap_or default type must match the result payload".into(),
+                    ));
+                }
+                // the helper consumes one reference to o and returns an owned string
+                let o_owned = own(cx, o, helpers, module);
+                let d_owned = own(cx, d, helpers, module);
+                let callee = module.declare_func_in_func(helpers.res_unwrap_or_str, &mut cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[o_owned, d_owned]);
+                let results = cx.builder.inst_results(call);
+                return match results.first() {
+                    Some(r) => Ok(V { val: *r, ty: Ty::Str, owned: true }),
+                    None => Err(NativeError::Backend("unwrap_or produced no value".into())),
+                };
+            }
             if matches!(o.ty, Ty::OptI | Ty::OptF | Ty::OptB) {
                 let want_d = match o.ty {
                     Ty::OptI => Ty::Int,
@@ -1757,9 +2204,45 @@ fn build_expr<'s, M: Module>(
         }
         ExprKind::Try(inner) => {
             let v = build_expr(cx, inner, funcs, helpers, module)?;
+            if v.ty.is_res() {
+                match cx.fn_ret {
+                    Some(t) if t.is_res() => t,
+                    _ => {
+                        return Err(NativeError::Unsupported(
+                            "native `?` on a result needs the function to return a result".into(),
+                        ))
+                    }
+                };
+                let callee = module.declare_func_in_func(helpers.res_is_err, &mut cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[v.val]);
+                let results = cx.builder.inst_results(call);
+                let raw = match results.first() {
+                    Some(r) => *r,
+                    None => return Err(NativeError::Backend("is_err produced no value".into())),
+                };
+                let z = cx.builder.ins().iconst(types::I64, 0);
+                let is_err = cx.builder.ins().icmp(IntCC::NotEqual, raw, z);
+                let err_b = cx.builder.create_block();
+                let ok_b = cx.builder.create_block();
+                cx.builder.ins().brif(is_err, err_b, &[], ok_b, &[]);
+
+                // Err: the value already IS a valid return value (Err
+                // payloads are always strings and the block layout is
+                // uniform), so release locals and return it unchanged.
+                cx.builder.switch_to_block(err_b);
+                let out = own(cx, v, helpers, module);
+                decref_all(cx, helpers, module);
+                cx.builder.ins().return_(&[out]);
+                cx.builder.seal_block(err_b);
+
+                // Ok: yield the payload.
+                cx.builder.switch_to_block(ok_b);
+                cx.builder.seal_block(ok_b);
+                return extract_res_payload(cx, v, helpers, module);
+            }
             if !v.ty.is_opt() {
                 return Err(NativeError::Unsupported(
-                    "native `?` only unwraps options for now".into(),
+                    "native `?` only unwraps options and results for now".into(),
                 ));
             }
             match cx.fn_ret {

@@ -486,3 +486,105 @@ pub extern "C" fn mdx_rt_div_zero() -> ! {
     eprintln!("mdx runtime error: integer division by zero");
     std::process::exit(1);
 }
+
+// ---- Results (native v1: Ok payload scalar or string, Err string) ----
+//
+// Layout: an ordinary block whose 16-byte body is [tag: i64][payload: i64].
+// tag 0 = Ok scalar (payload is 8 bytes of bits), 1 = Ok string, 2 = Err
+// string. String payloads are owned references released by
+// mdx_rt_res_decref. The header keeps the generic incref working unchanged;
+// only decref needs the tag.
+
+const RES_OK_SCALAR: i64 = 0;
+const RES_OK_STR: i64 = 1;
+const RES_ERR_STR: i64 = 2;
+
+fn res_new(tag: i64, payload: i64) -> i64 {
+    let mut body = [0u8; 16];
+    body[0..8].copy_from_slice(&tag.to_le_bytes());
+    body[8..16].copy_from_slice(&payload.to_le_bytes());
+    alloc_block(&body)
+}
+
+/// Ok(scalar bits).
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_ok_i64(bits: i64) -> i64 {
+    res_new(RES_OK_SCALAR, bits)
+}
+
+/// Ok(string). Takes ownership of one reference to `s`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_ok_str(s: i64) -> i64 {
+    res_new(RES_OK_STR, s)
+}
+
+/// Err(string). Takes ownership of one reference to `s`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_err(s: i64) -> i64 {
+    res_new(RES_ERR_STR, s)
+}
+
+/// The tag of a result block (0 = Ok scalar, 1 = Ok string, 2 = Err string).
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_tag(p: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned((p + 16) as *const i64) }
+}
+
+/// 1 when the result is Err, else 0.
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_is_err(p: i64) -> i64 {
+    i64::from(mdx_rt_res_tag(p) == RES_ERR_STR)
+}
+
+/// The 8-byte payload slot (scalar bits or a string block pointer).
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_payload(p: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned((p + 24) as *const i64) }
+}
+
+/// unwrap_or for scalar results: payload if Ok, else `default`.
+/// Does not touch the result's refcount; the caller releases it.
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_unwrap_or_i64(r: i64, default: i64) -> i64 {
+    if mdx_rt_res_tag(r) == RES_OK_SCALAR {
+        mdx_rt_res_payload(r)
+    } else {
+        default
+    }
+}
+
+/// unwrap_or for string results. Consumes the caller's reference to `r`;
+/// `default` must already be owned by the caller. Returns an owned string:
+/// the payload with a fresh reference, or `default`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_unwrap_or_str(r: i64, default: i64) -> i64 {
+    if mdx_rt_res_tag(r) == RES_OK_STR {
+        let payload = mdx_rt_res_payload(r);
+        mdx_rt_str_incref(payload);
+        mdx_rt_res_decref(r);
+        payload
+    } else {
+        mdx_rt_res_decref(r);
+        default
+    }
+}
+
+/// Decrement a result's refcount; at 0, release any string payload and free.
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_decref(p: i64) {
+    let rc = refcount(p);
+    if rc == -1 {
+        return;
+    }
+    if rc <= 1 {
+        let tag = mdx_rt_res_tag(p);
+        if tag != RES_OK_SCALAR {
+            mdx_rt_str_decref(mdx_rt_res_payload(p));
+        }
+        let len = unsafe { std::ptr::read_unaligned((p + 8) as *const i64) } as usize;
+        let total = 16 + len;
+        drop(unsafe { Vec::from_raw_parts(p as *mut u8, total, total) });
+        return;
+    }
+    unsafe { std::ptr::write_unaligned(p as *mut i64, rc - 1) };
+}

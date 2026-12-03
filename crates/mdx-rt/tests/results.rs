@@ -1,0 +1,25 @@
+use mdx_rt::*;
+
+#[test]
+fn result_blocks_roundtrip_and_free() {
+    let ok = mdx_rt_res_ok_i64(42);
+    assert_eq!(mdx_rt_res_is_err(ok), 0);
+    assert_eq!(mdx_rt_res_payload(ok), 42);
+    assert_eq!(mdx_rt_res_unwrap_or_i64(ok, -1), 42);
+    mdx_rt_res_decref(ok);
+
+    let err = mdx_rt_res_err(mdx_rt_str_new(b"bad".as_ptr(), 3));
+    assert_eq!(mdx_rt_res_is_err(err), 1);
+    assert_eq!(mdx_rt_res_unwrap_or_i64(err, -1), -1);
+    mdx_rt_res_decref(err); // releases the payload string too
+
+    let ok_s = mdx_rt_res_ok_str(mdx_rt_str_new(b"hello".as_ptr(), 5));
+    let out = mdx_rt_res_unwrap_or_str(ok_s, mdx_rt_empty());
+    unsafe { assert_eq!(block_bytes(out), b"hello") };
+    mdx_rt_str_decref(out);
+
+    let err2 = mdx_rt_res_err(mdx_rt_str_new(b"x".as_ptr(), 1));
+    let out2 = mdx_rt_res_unwrap_or_str(err2, mdx_rt_str_new(b"def".as_ptr(), 3));
+    unsafe { assert_eq!(block_bytes(out2), b"def") };
+    mdx_rt_str_decref(out2);
+}
