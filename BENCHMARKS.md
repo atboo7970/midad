@@ -63,6 +63,30 @@ Ratios against Go: loops 639x slower, fib 95x, lists 16x, maps 5.4x,
 splitjoin 4.0x, strcat 1.1x, json 0.5x (faster). Against Node: loops 83x,
 fib 6.6x, strcat, splitjoin, lists, maps and json all faster.
 
+## Interpreter after the bytecode fast path
+
+The interpreter now compiles blocks that fit a narrow subset to a small stack
+program (top-level `let`, `set`, `while`, `if`/`else`, literals, arithmetic,
+comparisons and calls to pure builtins) and runs them without the tree walk.
+Anything else falls back to the tree walker. User-function frames are pooled
+instead of allocated per call.
+
+Before and after, same machine, interleaved, min of 5, release builds of the
+two commits either side of the change (`LTO=off` for both, so the pair is
+comparable and the absolute numbers are not the LTO ones above):
+
+| workload | before | after | change |
+| --- | --- | --- | --- |
+| loops (20M adds) | 2958 ms | 2214 ms | 1.33x faster |
+| fib(27) | 162 ms | 152 ms | 1.07x faster |
+| json | 19.2 ms | 17.7 ms | unchanged |
+| maps | 21.5 ms | 19.1 ms | unchanged |
+| splitjoin, strcat, lists | unchanged | unchanged | unchanged |
+
+Program output was compared in every case and is identical. The interpreter is
+still roughly 340x off Go on `loops`: what remains is dynamic dispatch on
+`Value` and name lookup in scopes, not the tree walk itself.
+
 ## Native path (`midad build --native`)
 
 The AOT path currently compiles one function into a native executable. `fib` is
