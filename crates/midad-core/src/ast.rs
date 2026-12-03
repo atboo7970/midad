@@ -148,6 +148,12 @@ pub struct FrontmatterConfig {
     pub static_dir: Option<String>,
     #[serde(default)]
     pub dependencies: BTreeMap<String, String>,
+    /// Other `.md` files this program imports, relative to this file. Their
+    /// declarations join this program; their `exec`, routes and commands do
+    /// not run, and their `permissions` are ignored: the importing program's
+    /// frontmatter is the only grant.
+    #[serde(default)]
+    pub imports: Vec<String>,
     #[serde(default)]
     pub permissions: Permissions,
 }

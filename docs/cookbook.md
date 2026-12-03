@@ -291,6 +291,39 @@ print("visit " + str(visits));
 In the interpreter a `state` value lives for the run; in a server it lives for the
 process. It is not per-request storage.
 
+## Split a program across files
+
+`main.md` imports a library and calls what it declares:
+
+```yaml
+imports:
+  - ./lib/money.md
+```
+
+```exec
+print("total " + str(total("a:1,b:2")));
+```
+
+`lib/money.md` is a normal midad file whose declarations join the program:
+
+```fn
+function total(doc: string): number {
+  const lines = split(doc, ",");
+  let sum = 0;
+  let i = 0;
+  while (i < len(lines)) {
+    const parts = split(str(at(lines, i)), ":");
+    sum = sum + int(at(parts, 1));
+    i = i + 1;
+  }
+  return sum;
+}
+```
+
+Import a file twice, through two different importers, and it still loads once.
+Import the same function name from two files and `midad check` refuses it
+(`E0312`) instead of picking one.
+
 ## Build it
 
     midad build --native-all reading_list.md -o reading_list

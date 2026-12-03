@@ -1,7 +1,7 @@
 {
-  "examples": 7,
-  "buildable": 3,
-  "covered": 3,
+  "examples": 8,
+  "buildable": 4,
+  "covered": 4,
   "servers_interpreter_only": [
     "http_routes.md",
     "static_files.md",
@@ -77,6 +77,30 @@
         "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
       },
       "match": false,
+      "agree": true
+    },
+    {
+      "example": "ledger/main.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "coffee    12\npaper     7\nink       23\ntotal 42\n",
+        "stderr": "",
+        "output": "coffee    12\npaper     7\nink       23\ntotal 42\n"
+      },
+      "cranelift": {
+        "built": true,
+        "exit": 0,
+        "stdout": "coffee    12\npaper     7\nink       23\ntotal 42\n",
+        "stderr": ""
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "coffee    12\npaper     7\nink       23\ntotal 42\n",
+        "stderr": ""
+      },
+      "match": true,
       "agree": true
     },
     {

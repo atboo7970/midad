@@ -82,6 +82,56 @@ primary = INT | FLOAT | STRING | "true" | "false" | "null" | ident | "{" [ expr 
 call    = name "(" [ expr {"," expr} ] ")" ;               (* name may contain dots: fs.read *)
 ```
 
+## 2.1 Modules and projects
+
+A file may import other files. The key is in the frontmatter, next to the
+permissions, because that is where a program states what it is allowed to do:
+
+```yaml
+imports:
+  - ./lib/format.md
+  - ./lib/money.md
+```
+
+- Paths are relative to the importing file, and must end in `.md`.
+- An imported file contributes its **declarations**: functions, `state`,
+  `types`, `native:` bridges, `ai:intent` directives and `html:` templates.
+- It never contributes its `exec`, its routes or its commands. Importing a
+  library cannot run code or serve a route.
+- Permissions do not flow. The importing program's frontmatter is the only
+  grant, and imported code is checked against it, so a library that reads a
+  file is legal only where the program that imports it granted that path. A
+  library cannot widen the program that uses it.
+- Declarations from every file share one namespace. Two functions with the same
+  name in two files is an error (`E0312`), as is a state, type, native bridge,
+  intent or template with the same name.
+- A file reached twice is loaded once (diamond imports are fine).
+- An imported file must itself be a midad program, frontmatter included
+  (`E0314`).
+
+Errors: `E0310` import cycle (the message names the chain), `E0311` a file that
+cannot be read or does not exist, `E0312` duplicate declaration, `E0313` an
+import that is not a `.md` file, `E0314` an imported file that is not a program.
+
+Diagnostics keep pointing at the file they came from: the checker reports the
+imported file's own path, line and column.
+
+A **project** is a directory with a `midad.toml`:
+
+```toml
+[project]
+name = "ledger"
+entry = "main.md"
+```
+
+`midad run .` and `midad check .` resolve the entry from the manifest. Passing
+a file path still works and needs no manifest; that file's imports are resolved
+either way. `midad build` bundles every file of the project, so a bundled
+project keeps its file boundaries and its diagnostics.
+
+The merge happens before checking, so the interpreter and both native backends
+see one program and know nothing about imports.
+
 ## 3. AST node types
 
 | Node | Source | Notes |
@@ -163,7 +213,8 @@ E0001 not an midad file, E0002-E0005 frontmatter, E0100 expression syntax,
 E0110-E0111 names/function declarations, E0120-E0182 block syntax,
 E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
-E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions.
+E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions,
+E0310-E0314 imports and projects.
 
 ## 7. Runtime semantics (implemented)
 
@@ -189,6 +240,7 @@ E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions.
 | Capability model | Met statically and at runtime (fs, env, ffi, ai, listen). |
 | Faster than Go / safer than Rust | Not met and not claimed. See BENCHMARKS.md. |
 | Native code | In progress: Cranelift backend for all-`number` functions (AOT/JIT, no external toolchain). |
+| Multi-file projects | Met. `imports:` merges declarations before checking; `midad.toml` names the entry; imported permissions never flow. |
 | HTML output | A `html:NAME` block renders escaped HTML from a Pug-style indentation template (`html("NAME")`). No conditionals, loops or partials inside a template, and the C backend refuses it. |
 | Small static binary | 3.5 MB static musl x86_64 builds. Other targets untested. |
 
@@ -196,7 +248,8 @@ E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions.
 
 1. Native backend: extend the Cranelift path beyond all-`number` functions
    (floats, booleans, strings), then AOT to a standalone executable.
-2. Result/option types, remove `null`, module imports and dependencies.
+2. Result/option types, remove `null`, package dependencies (local file
+   imports are built; `dependencies:` is still parsed and unused).
 3. Optional secondary backend: JS/Bun output target. Not a foundation.
 4. Web target and mobile via code generation (Flutter/React Native) from the
    same Markdown definition. Not started.

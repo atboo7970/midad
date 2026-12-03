@@ -331,6 +331,59 @@ time, and a program whose path is computed at runtime is refused rather than
 given a wildcard it did not ask for. `docs/LIMITS.md` lists what each backend
 does not cover yet.
 
+## Step 12: split it into files
+
+Everything so far lived in one file. A real program does not have to. Name the
+files you want in the frontmatter, relative to the file that imports them:
+
+```yaml
+imports:
+  - ./lib/format.md
+```
+
+`lib/format.md` is an ordinary midad file, frontmatter and all:
+
+```fn
+function pad(s: string, width: number): string {
+  let out = s;
+  while (len(out) < width) {
+    out = out + " ";
+  }
+  return out;
+}
+```
+
+Whatever it declares (functions, state, types, `html:` templates) joins this
+program. What it does **not** do is run: its `exec`, its routes and its commands
+are dropped, so importing a library can never start something.
+
+Its `permissions:` are dropped too. Only the importing file's frontmatter grants
+anything, which is what stops a library from widening the program that uses it.
+
+Check it with the file that imports it and the whole project is checked,
+including the imported files, with errors reported against the file they came
+from:
+
+```console
+$ midad check report.md
+report.md: ok (2 files)
+```
+
+To run a whole directory, give it a `midad.toml`:
+
+```toml
+[project]
+name = "report"
+entry = "main.md"
+```
+
+and then `midad run .` from that directory. `midad build` bundles every file, so
+a bundled project keeps its file boundaries.
+
+A working example with a diamond in its import graph:
+[examples/ledger](../examples/ledger). It runs on the interpreter and prints the
+same output through both native backends.
+
 ## What this tutorial did not cover
 
 Concurrency (`par`), `result` and `?`, native library calls through `native:`

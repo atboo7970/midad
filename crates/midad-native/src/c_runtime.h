@@ -1,4 +1,5 @@
 #include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -240,33 +241,47 @@ static MxVal mx_some(MxVal payload) {
 
 /* Strict numeric parsing: the whole string must be a number, with surrounding
    spaces allowed, exactly like the interpreter's trim + parse. A partial match
-   ("7x") is not a number, and out-of-range is not a number either. */
+   ("7x") is not a number, and out-of-range is not a number either.
+   Both parsers respect MxStr.len: a piece of a split document is not
+   NUL-terminated (the character after it is the separator), so parsing it with
+   strtol read past the piece and refused a perfectly good number. */
 static int mx_is_space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
 
 static int mx_try_parse_long(MxStr *s, long *out) {
-  const char *p = s->p;
-  char *end = NULL;
-  long v;
-  while (mx_is_space(*p)) p++;
-  errno = 0;
-  v = strtol(p, &end, 10);
-  if (end == p) return 0;
-  while (mx_is_space(*end)) end++;
-  if (*end != '\0') return 0;
-  if (errno == ERANGE) return 0;
-  *out = v;
+  const char *p = s->p, *end = s->p + s->len;
+  const char *digits;
+  int neg = 0;
+  long v = 0;
+  while (p < end && mx_is_space(*p)) p++;
+  if (p < end && (*p == '+' || *p == '-')) {
+    neg = (*p == '-');
+    p++;
+  }
+  digits = p;
+  while (p < end && *p >= '0' && *p <= '9') {
+    int d = *p - '0';
+    if (v > (LONG_MAX - d) / 10) return 0;
+    v = v * 10 + d;
+    p++;
+  }
+  if (p == digits) return 0;
+  while (p < end && mx_is_space(*p)) p++;
+  if (p != end) return 0;
+  *out = neg ? -v : v;
   return 1;
 }
 
 static int mx_try_parse_double(MxStr *s, double *out) {
-  const char *p = s->p;
+  char buf[64];
   char *end = NULL;
   double v;
-  while (mx_is_space(*p)) p++;
+  if (s->len <= 0 || s->len >= (long)sizeof(buf)) return 0;
+  memcpy(buf, s->p, (size_t)s->len);
+  buf[s->len] = '\0';
   errno = 0;
-  v = strtod(p, &end);
-  if (end == p) return 0;
-  while (mx_is_space(*end)) end++;
+  v = strtod(buf, &end);
+  if (end == buf) return 0;
+  while (*end && mx_is_space(*end)) end++;
   if (*end != '\0') return 0;
   if (errno == ERANGE) return 0;
   *out = v;

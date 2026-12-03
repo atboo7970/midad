@@ -130,11 +130,41 @@ def collect():
         f["unwrap_where"] = "none"
     f["unsafe_where"] = ", ".join("%s %d" % (k, v) for k, v in
                                   sorted(f["unsafe_crates"].items(), key=lambda kv: -kv[1]))
-    f["examples"] = len([n for n in os.listdir(os.path.join(ROOT, "examples"))
-                         if n.endswith(".md")])
+    f["examples"] = len(example_programs())
     f["workloads"] = len([n for n in os.listdir(os.path.join(ROOT, "bench", "workloads"))
                           if n.endswith(".md")])
     return f
+
+
+def example_programs():
+    """Every runnable example, as its report name.
+
+    A directory with a `midad.toml` is a multi-file project; its entry program
+    is the example, named `dir/entry.md`. Counting only top-level `.md` files
+    made the parity denominator smaller than the number of examples the parity
+    run reports, so a project that passed on all three backends still read as
+    "not every example".
+    """
+    ex_dir = os.path.join(ROOT, "examples")
+    if not os.path.isdir(ex_dir):
+        return []
+    out = []
+    for n in sorted(os.listdir(ex_dir)):
+        full = os.path.join(ex_dir, n)
+        if n.endswith(".md"):
+            out.append(n)
+        elif os.path.isdir(full) and os.path.exists(os.path.join(full, "midad.toml")):
+            entry = None
+            in_project = False
+            for line in open(os.path.join(full, "midad.toml"), encoding="utf-8"):
+                l = line.strip()
+                if l.startswith("["):
+                    in_project = l == "[project]"
+                elif in_project and l.startswith("entry"):
+                    entry = l[len("entry"):].strip().lstrip("=").strip().strip("\"'")
+            if entry:
+                out.append(n + "/" + entry)
+    return out
 
 
 def doc_stats():
@@ -369,8 +399,7 @@ def area_scores(f, docs, doc_lines, speeds):
         if os.path.exists(pth):
             parity_txt += read(pth)
     ex_dir = os.path.join(ROOT, "examples")
-    ex_names = ([n for n in os.listdir(ex_dir) if n.endswith(".md")]
-                if os.path.isdir(ex_dir) else [])
+    ex_names = example_programs()
     # Coverage comes from the last run of bench/examples_parity.py, which builds
     # and runs every example on every backend and compares the output. A test
     # file mentioning an example is not evidence that it works.

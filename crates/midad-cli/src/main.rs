@@ -1,8 +1,10 @@
 mod serve;
 
+use midad_core::project::{self, Sources};
 use midad_core::runtime::Runtime;
 use midad_core::Diagnostic;
 use miette::{Diagnostic as MDiag, LabeledSpan, NamedSource, Report, SourceCode};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const MAGIC: &[u8; 8] = b"MDXPACK1";
@@ -45,6 +47,47 @@ fn report(path: &str, src: &str, d: &Diagnostic) {
     eprintln!("{:?}", Report::new(r));
 }
 
+/// Render a diagnostic against the file it actually points at.
+fn report_diag(sources: &Sources, d: &Diagnostic) {
+    let (i, local) = sources.localize(d);
+    let path = sources.files.get(i).map(|f| f.path.display().to_string()).unwrap_or_else(|| "<unknown>".to_string());
+    report(&path, sources.text(i), &local);
+}
+
+/// `midad run .` reads `midad.toml`; a file path is used as given.
+fn resolve_entry(path: &str) -> Result<PathBuf, String> {
+    let p = Path::new(path);
+    if !p.is_dir() {
+        return Ok(p.to_path_buf());
+    }
+    let manifest = p.join("midad.toml");
+    let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
+    let entry = manifest_entry(&text).ok_or_else(|| format!("{}: no `entry` under `[project]`", manifest.display()))?;
+    Ok(p.join(entry))
+}
+
+/// The one key a manifest needs. Written by hand rather than pulling a TOML
+/// parser in for it: `[project]` followed by `entry = "main.md"`.
+fn manifest_entry(text: &str) -> Option<String> {
+    let mut in_project = false;
+    for line in text.lines() {
+        let l = line.trim();
+        if l.starts_with('[') {
+            in_project = l == "[project]";
+            continue;
+        }
+        if !in_project {
+            continue;
+        }
+        if let Some(v) = l.strip_prefix("entry") {
+            let v = v.trim_start().strip_prefix('=')?.trim();
+            let v = v.strip_prefix('"').and_then(|v| v.strip_suffix('"')).or_else(|| v.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))?;
+            return Some(v.to_string());
+        }
+    }
+    None
+}
+
 const USAGE: &str = "usage:
   midad check <file.md>                 type-check, lint and audit permissions
   midad run   <file.md> [--listen ADDR] [command args...]
@@ -56,8 +99,12 @@ const USAGE: &str = "usage:
   midad fmt   <file.md> [--check|--stdout]
   midad ast   <file.md>                 dump the AST";
 
-/// Returns the embedded program source if this executable carries one.
-fn embedded_source() -> Option<String> {
+/// Returns the embedded program if this executable carries one.
+///
+/// The payload is the file table, one line of `start,end` ranges, then the
+/// concatenated sources, so a bundled project keeps its file boundaries and
+/// diagnostics still point at the right file.
+fn embedded_source() -> Option<Sources> {
     let exe = std::env::current_exe().ok()?;
     let bytes = std::fs::read(exe).ok()?;
     let n = bytes.len();
@@ -66,7 +113,39 @@ fn embedded_source() -> Option<String> {
     }
     let len = u64::from_le_bytes(bytes[n - 16..n - 8].try_into().ok()?) as usize;
     let start = n.checked_sub(16 + len)?;
-    String::from_utf8(bytes[start..n - 16].to_vec()).ok()
+    let payload = String::from_utf8(bytes[start..n - 16].to_vec()).ok()?;
+    decode_embedded(&payload)
+}
+
+fn encode_embedded(sources: &Sources) -> String {
+    let mut out = String::new();
+    out.push_str(&sources.files.len().to_string());
+    out.push('\n');
+    for (i, f) in sources.files.iter().enumerate() {
+        if i > 0 {
+            out.push(' ');
+        }
+        out.push_str(&format!("{},{}", f.start, f.end));
+    }
+    out.push('\n');
+    out.push_str(&sources.buf);
+    out
+}
+
+fn decode_embedded(payload: &str) -> Option<Sources> {
+    let mut it = payload.splitn(3, '\n');
+    let n: usize = it.next()?.trim().parse().ok()?;
+    let ranges = it.next()?;
+    let buf = it.next()?.to_string();
+    let mut files = Vec::with_capacity(n);
+    for r in ranges.split(' ').filter(|s| !s.is_empty()) {
+        let (a, b) = r.split_once(',')?;
+        files.push(midad_core::project::FileEntry { path: PathBuf::from("<embedded>"), start: a.parse().ok()?, end: b.parse().ok()? });
+    }
+    if files.len() != n {
+        return None;
+    }
+    Some(Sources { buf, files, entry: 0 })
 }
 
 fn main() -> ExitCode {
@@ -84,8 +163,9 @@ fn main() -> ExitCode {
         }
         _ => {}
     }
-    if let Some(src) = embedded_source() {
-        return run(src, "<embedded>", &args);
+    if let Some(sources) = embedded_source() {
+        let sources: &'static Sources = Box::leak(Box::new(sources));
+        return run(sources, &args);
     }
     let (cmd, rest) = match args.split_first() {
         Some((c, r)) => (c.as_str(), r),
@@ -99,10 +179,10 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let src = match std::fs::read_to_string(path) {
-        Ok(s) => s,
+    let entry = match resolve_entry(path) {
+        Ok(p) => p,
         Err(e) => {
-            eprintln!("cannot read {path}: {e}");
+            eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
@@ -110,9 +190,17 @@ fn main() -> ExitCode {
     let flags = &flags_owned[..];
     match cmd {
         "check" | "ast" => {
-            let (prog, diags) = midad_core::analyze(&src);
+            let (sources, import_diags) = project::load(&entry);
+            if !import_diags.is_empty() {
+                for d in &import_diags {
+                    report_diag(&sources, d);
+                }
+                eprintln!("{} error(s)", import_diags.len());
+                return ExitCode::FAILURE;
+            }
+            let (prog, diags) = project::analyze(&sources);
             for d in &diags {
-                report(path, &src, d);
+                report_diag(&sources, d);
             }
             if !diags.is_empty() {
                 eprintln!("{} error(s)", diags.len());
@@ -120,12 +208,21 @@ fn main() -> ExitCode {
             }
             if cmd == "ast" {
                 println!("{prog:#?}");
+            } else if sources.files.len() > 1 {
+                println!("{path}: ok ({} files)", sources.files.len());
             } else {
                 println!("{path}: ok");
             }
             ExitCode::SUCCESS
         }
         "fmt" => {
+            let src = match std::fs::read_to_string(path) {
+                Ok(s) => s,
+                Err(e) => {
+                    eprintln!("cannot read {path}: {e}");
+                    return ExitCode::from(2);
+                }
+            };
             let out = midad_core::fmt::format_source(&src);
             if flags.iter().any(|f| f == "--stdout") {
                 print!("{out}");
@@ -143,8 +240,31 @@ fn main() -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        "run" => run(src, path, flags),
-        "build" => build(&src, path, flags),
+        "run" => {
+            let (sources, import_diags) = project::load(&entry);
+            if !import_diags.is_empty() {
+                for d in &import_diags {
+                    report_diag(&sources, d);
+                }
+                eprintln!("{} error(s); not running", import_diags.len());
+                return ExitCode::FAILURE;
+            }
+            // The program lives for the whole process; leaking gives it a
+            // 'static lifetime so the HTTP server can share it across threads.
+            let sources: &'static Sources = Box::leak(Box::new(sources));
+            run(sources, flags)
+        }
+        "build" => {
+            let (sources, import_diags) = project::load(&entry);
+            if !import_diags.is_empty() {
+                for d in &import_diags {
+                    report_diag(&sources, d);
+                }
+                eprintln!("{} error(s)", import_diags.len());
+                return ExitCode::FAILURE;
+            }
+            build(&sources, path, flags)
+        }
         _ => {
             eprintln!("{USAGE}");
             ExitCode::from(2)
@@ -152,11 +272,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn build(src: &str, path: &str, flags: &[String]) -> ExitCode {
-    let (prog, diags) = midad_core::analyze(src);
+fn build(sources: &Sources, path: &str, flags: &[String]) -> ExitCode {
+    let (prog, diags) = project::analyze(sources);
     if !diags.is_empty() {
         for d in &diags {
-            report(path, src, d);
+            report_diag(sources, d);
         }
         return ExitCode::FAILURE;
     }
@@ -240,11 +360,12 @@ fn build(src: &str, path: &str, flags: &[String]) -> ExitCode {
             }
         };
     }
+    let payload = encode_embedded(sources);
     let go = || -> std::io::Result<()> {
         let exe = std::env::current_exe()?;
         let mut bytes = std::fs::read(exe)?;
-        bytes.extend_from_slice(src.as_bytes());
-        bytes.extend_from_slice(&(src.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(payload.as_bytes());
+        bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
         bytes.extend_from_slice(MAGIC);
         std::fs::write(&out, bytes)?;
         #[cfg(unix)]
@@ -266,13 +387,10 @@ fn build(src: &str, path: &str, flags: &[String]) -> ExitCode {
     }
 }
 
-fn run(src: String, path: &str, flags: &[String]) -> ExitCode {
-    // The program lives for the whole process; leaking gives it a 'static
-    // lifetime so the HTTP server can share it across threads.
-    let src: &'static str = Box::leak(src.into_boxed_str());
-    let (prog, diags) = midad_core::analyze(src);
+fn run(sources: &'static Sources, flags: &[String]) -> ExitCode {
+    let (prog, diags) = project::analyze(sources);
     for d in &diags {
-        report(path, src, d);
+        report_diag(sources, d);
     }
     let prog = match (prog, diags.is_empty()) {
         (Some(p), true) => Box::leak(Box::new(p)),
@@ -294,7 +412,7 @@ fn run(src: String, path: &str, flags: &[String]) -> ExitCode {
         }
     }
     let rt_err = |e: midad_core::runtime::RuntimeError| {
-        report(path, src, &Diagnostic::new("R0001", e.message, e.span.start, e.span.len));
+        report_diag(sources, &Diagnostic::new("R0001", e.message, e.span.start, e.span.len));
         ExitCode::FAILURE
     };
     let mut rt = match Runtime::new(prog) {

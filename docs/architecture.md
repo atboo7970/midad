@@ -46,6 +46,26 @@ The dependency direction is one way: `midad-cli` depends on everything,
 `midad-native` depends on `midad-core`, and `midad-rt` depends on nothing in the
 workspace. That is why the runtime can be linked into a 20 KB binary.
 
+## Projects and imports
+
+`crates/midad-core/src/project.rs` turns a file and its `imports:` into one
+program before anything else runs. It walks the graph depth first, copies every
+file into one buffer, and records each file's byte range. Parsing then runs per
+range with `parse_at(src, start, end)`, so every span is an offset in the
+shared buffer and still points into the file it came from; the CLI maps an
+offset back to a path, line and column with `Sources::localize`.
+
+The declarations are merged into the entry program, and the entry program's
+frontmatter is the only one kept. That is the whole permissions rule: since the
+checker reads `prog.front.permissions`, an imported file's grant cannot exist.
+`exec`, `routes` and `commands` are simply not merged.
+
+Nothing downstream knows about imports. The interpreter, the C backend and the
+Cranelift backend receive a `Program` and cannot tell whether it came from one
+file or six, which is why a new backend feature does not have to think about
+them, and why `bench/examples_parity.py` runs the multi-file example through
+all three paths like any other example.
+
 ## Values and memory
 
 A value is a tagged union in the interpreter (`Value`) and a machine word in

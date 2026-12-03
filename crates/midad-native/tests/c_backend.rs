@@ -122,6 +122,29 @@ print(int("abc"));
     assert!(!out.contains('0'), "returned a value instead of refusing: {out}");
 }
 
+/// A piece of a split document is a view into the buffer, not a NUL-terminated
+/// string: the character after it is the separator. The parser used to call
+/// strtol on it, which read past the piece and refused a good number, so
+/// `int(at(pair, 1))` worked on the last piece only. It has to work on every
+/// piece.
+#[test]
+fn numbers_parse_out_of_split_pieces() {
+    let body = r#"```exec
+const doc = "x:5,y:6,z:7";
+const lines = split(doc, ",");
+let i = 0;
+let sum = 0;
+while (i < len(lines)) {
+  const pair = split(str(at(lines, i)), ":");
+  sum = sum + int(at(pair, 1));
+  i = i + 1;
+}
+print(str(sum));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out.trim(), "18");
+}
+
 #[test]
 fn int_of_an_out_of_range_float_refuses_instead_of_saturating() {
     let body = r#"```exec

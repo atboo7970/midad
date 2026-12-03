@@ -85,26 +85,34 @@ fn parse_ty(s: &str, o: usize, diags: &mut Vec<Diagnostic>) -> Option<Type> {
 /// frontmatter is invalid. Block-level problems are returned as diagnostics
 /// next to a best-effort program.
 pub fn parse(src: &str) -> Result<(Program<'_>, Vec<Diagnostic>), Diagnostic> {
+    parse_at(src, 0, src.len())
+}
+
+/// Parse one file that lives at `src[start..end]`. Offsets in the returned
+/// program and diagnostics are absolute in `src`, so several files can share
+/// one buffer (a project with imports) and every span still points at the file
+/// it came from.
+pub fn parse_at(src: &str, start: usize, end: usize) -> Result<(Program<'_>, Vec<Diagnostic>), Diagnostic> {
     // --- frontmatter -------------------------------------------------
     let not_exec = || {
-        err("E0001", "not an executable midad file: missing YAML frontmatter with a `midad:` version key", 0, 1)
+        err("E0001", "not an executable midad file: missing YAML frontmatter with a `midad:` version key", start, 1)
             .help("plain Markdown is never executed; start the file with `---`, `midad: \"0.1\"`, `module: name`, `---`. A file written before the rename may say `mdx: \"0.1\"` instead; that still works")
     };
-    let first_nl = src.find('\n').ok_or_else(not_exec)?;
-    if src[..first_nl].trim_end() != "---" {
+    let first_nl = src[start..end].find('\n').map(|p| start + p).ok_or_else(not_exec)?;
+    if src[start..first_nl].trim_end() != "---" {
         return Err(not_exec());
     }
     let fm_start = first_nl + 1;
     let mut fm_end = None;
     let mut off = fm_start;
-    for raw in src[fm_start..].split_inclusive('\n') {
+    for raw in src[fm_start..end].split_inclusive('\n') {
         if raw.trim_end() == "---" {
             fm_end = Some((off, off + raw.len()));
             break;
         }
         off += raw.len();
     }
-    let (fm_text_end, body_start) = fm_end.ok_or_else(|| err("E0002", "frontmatter is never closed with `---`", 0, 3))?;
+    let (fm_text_end, body_start) = fm_end.ok_or_else(|| err("E0002", "frontmatter is never closed with `---`", start, 3))?;
     let fm_text = &src[fm_start..fm_text_end];
     let value: serde_yaml::Value = serde_yaml::from_str(fm_text).map_err(|e| yaml_err(&e, src, fm_start))?;
     let mapping = value.as_mapping();
@@ -116,20 +124,20 @@ pub fn parse(src: &str) -> Result<(Program<'_>, Vec<Diagnostic>), Diagnostic> {
         return Err(err(
             "E0006",
             "frontmatter has both `midad:` and `mdx:` version keys",
-            0,
+            start,
             3,
         )
         .help("keep one: `midad: \"0.1\"`. `mdx:` is only for files written before the rename"));
     }
     let front: FrontmatterConfig = serde_yaml::from_str(fm_text).map_err(|e| yaml_err(&e, src, fm_start))?;
-    let front_span = Span { start: 0, len: body_start };
+    let front_span = Span { start, len: body_start.saturating_sub(start) };
 
     let mut diags = Vec::new();
     if front.version != "0.1" {
-        diags.push(err("E0003", format!("unsupported language version `{}` (this parser supports \"0.1\")", front.version), 0, 3));
+        diags.push(err("E0003", format!("unsupported language version `{}` (this parser supports \"0.1\")", front.version), start, 3));
     }
     if !is_ident(&front.module) {
-        diags.push(err("E0004", format!("invalid module name `{}`", front.module), 0, 3).help("use letters, digits and underscores, starting with a letter"));
+        diags.push(err("E0004", format!("invalid module name `{}`", front.module), start, 3).help("use letters, digits and underscores, starting with a letter"));
     }
 
     let mut prog = Program {
@@ -147,7 +155,7 @@ pub fn parse(src: &str) -> Result<(Program<'_>, Vec<Diagnostic>), Diagnostic> {
     };
 
     // --- block splitting ---------------------------------------------
-    let body = &src[body_start..];
+    let body = &src[body_start..end];
     let parser = Parser::new_ext(body, Options::empty()).into_offset_iter();
     let mut pending: Option<(String, usize)> = None; // (info, abs range start)
     for (ev, range) in parser {

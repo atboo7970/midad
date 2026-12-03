@@ -38,6 +38,39 @@ def run(cmd, timeout=RUN_TIMEOUT):
         return None, out, "timed out"
 
 
+def programs():
+    """Every example, as (report name, path from the repository root).
+
+    A directory with a `midad.toml` is a multi-file project; its entry program
+    is the thing to run, and it is named `dir/main.md` in the report so it
+    cannot be confused with a single-file example of the same name.
+    """
+    out = []
+    for name in sorted(os.listdir(EX)):
+        full = os.path.join(EX, name)
+        if name.endswith(".md"):
+            out.append((name, os.path.join("examples", name)))
+        elif os.path.isdir(full) and os.path.exists(os.path.join(full, "midad.toml")):
+            entry = manifest_entry(os.path.join(full, "midad.toml"))
+            if entry:
+                out.append((name + "/" + entry, os.path.join("examples", name, entry)))
+    return out
+
+
+def manifest_entry(path):
+    """The `entry` key under `[project]` in a midad.toml, or None."""
+    in_project = False
+    for line in open(path, encoding="utf-8"):
+        l = line.strip()
+        if l.startswith("["):
+            in_project = l == "[project]"
+            continue
+        if in_project and l.startswith("entry"):
+            v = l[len("entry"):].strip().lstrip("=").strip()
+            return v.strip("\"'") or None
+    return None
+
+
 def main():
     check = "--check" in sys.argv
     if not os.path.exists(BIN):
@@ -45,9 +78,8 @@ def main():
         return 2
     tmp = tempfile.mkdtemp(prefix="mdx-parity-")
     rows, bad = [], []
-    for name in sorted(n for n in os.listdir(EX) if n.endswith(".md")):
-        path = os.path.join("examples", name)
-        src = open(os.path.join(EX, name), encoding="utf-8").read()
+    for name, path in programs():
+        src = open(os.path.join(ROOT, path), encoding="utf-8").read()
         server = any(m in src for m in SERVER_MARKERS)
         rc, out, err = run([BIN, "run", path], timeout=3 if server else RUN_TIMEOUT)
         refusal = (not server) and rc not in (0, None) and REFUSAL_MARKER in err
@@ -59,7 +91,7 @@ def main():
         ok = True       # every backend built it and agreed
         agree = True    # the ones that built it agreed with the interpreter
         for backend in ("cranelift", "c"):
-            exe = os.path.join(tmp, name + "." + backend)
+            exe = os.path.join(tmp, name.replace("/", "-") + "." + backend)
             b = subprocess.run([BIN, "build", "--native-all", "--backend", backend, path, "-o", exe],
                                capture_output=True, text=True, cwd=ROOT)
             if b.returncode != 0 or not os.path.exists(exe):

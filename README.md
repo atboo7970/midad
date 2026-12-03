@@ -124,9 +124,42 @@ The standard library covers strings, lists, maps, JSON (`json.parse` once, then
 `time.add_days`, UTC), file and HTTP access, and HTTP serving with request and
 response headers, static files and catch-all routes.
 
+A program can be several files. `imports:` in the frontmatter names other `.md`
+files, and a directory with a `midad.toml` is a project that `midad run .` can
+start:
+
+```yaml
+---
+midad: "0.1"
+module: ledger
+imports:
+  - ./lib/rows.md
+  - ./lib/money.md
+---
+```
+
+An imported file contributes its declarations and nothing else: its `exec`,
+routes and commands never run, and its `permissions:` are ignored, so a library
+cannot widen what the program that imports it is allowed to do. The files are
+merged before checking, so the interpreter and both native backends see one
+program. [examples/ledger](examples/ledger) is a working project, and it is in
+the parity gate: all three paths print the same output.
+
 Full guide: [docs/getting-started.md](docs/getting-started.md).
 
 ## Performance
+
+Two execution paths, and they are not the same product. The **compiled** path
+(`midad build --native-all`) is the fast one; the **interpreter** is the
+fallback that runs a `.md` with no build step and serves routes, and it is one
+to three orders of magnitude slower. Read the `native` column when comparing
+with Go; the `interpreter` column is there to show what you give up for not
+compiling.
+
+On the 20-million-addition loop, measured here, min of five runs: C backend
+5.1 ms, Cranelift 5.2 ms, Go 5.7 ms, interpreter 1590 ms. The compiled path is
+level with Go on that loop; the interpreter is not, and no claim here says it
+is.
 
 Measured on a single vCPU sandbox, three runs each, median, whole process,
 against Go 1.26.6 and Node v22.23.5 doing identical work. Full method, raw
@@ -209,6 +242,8 @@ Done:
 - HTTP server: routing, params, query, headers in and out, static files,
   catch-all routes, JSON bodies
 - `option`/`result` with `?`, `if let` and `unwrap_or`
+- Multi-file projects: `imports:` with cycle, duplicate and missing-file
+  errors, permissions that do not flow, and a `midad.toml` entry manifest
 - Measured benchmark suite against Go and Node
 
 Next:
