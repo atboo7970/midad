@@ -265,32 +265,82 @@ def area_scores(f, docs, doc_lines, speeds):
         ("json encode and decode", r"json"),
         ("file read and write", r"read_file|write_file"),
     ]
-    got, missing = [], []
+    # A capability is proved by a test or an example that exercises it, not by a
+    # name appearing in the implementation. Found-but-unproved counts half.
+    proof_corpus = []
+    for p in rust_files():
+        rel = os.path.relpath(p, ROOT).replace(os.sep, "/")
+        if "/tests/" in rel or rel.endswith("_test.rs"):
+            proof_corpus.append(read(p))
+    ex_dir = os.path.join(ROOT, "examples")
+    if os.path.isdir(ex_dir):
+        for n in sorted(os.listdir(ex_dir)):
+            if n.endswith(".md"):
+                proof_corpus.append(read(os.path.join(ex_dir, n)))
+    proof_corpus = "\n".join(proof_corpus)
+    proof = {
+        "variables and assignment": r"\blet\s+[a-z_]",
+        "arithmetic and comparison": r"[+\-*/<>]",
+        "string interpolation": r"\{[a-z_][a-z_0-9]*\}",
+        "lists": r"\[[^\]]",
+        "maps": r"\{\s*\"?[a-z_]+\"?\s*:",
+        "options and results": r"\b(some|none|ok|err)\(", 
+        "loops and conditionals": r"\b(while|for|if)\b",
+        "functions with parameters": r"\bfunction\s+[a-z_]",
+        "option destructuring (if let)": r"if\s+let",
+        "parallel loops": r"\bpar\b",
+        "HTTP routes": r"route\s+\"", 
+        "static file serving": r"static_dir|static_root",
+        "html template block": r"html\(", 
+        "json encode and decode": r"json",
+        "file read and write": r"read_file|write_file",
+    }
+    got, missing, unproved = [], [], []
     for item in features:
         name, pat = item[0], item[1]
         where = item[2] if len(item) > 2 else "crates/midad-core/src"
-        (got if has(pat, where) else missing).append(name)
+        if not has(pat, where):
+            missing.append(name)
+            continue
+        if re.search(proof.get(name, pat), proof_corpus):
+            got.append(name)
+        else:
+            unproved.append(name)
     a["Language features"] = (
-        min(100, round(80 * len(got) / len(features)) + min(20, f["examples"])),
-        ["%d/%d capabilities found in the implementation: %s"
+        min(100, round(80 * (len(got) + 0.5 * len(unproved)) / len(features))
+            + min(20, f["examples"])),
+        ["%d/%d capabilities found and exercised by a test or an example: %s"
          % (len(got), len(features), ", ".join(got)),
-         "missing: " + (", ".join(missing) if missing else "nothing on the checklist"),
-         "coverage is 80 of the points; the last 20 are one runnable example per "
-         "capability (%d examples today) and closing the gaps in docs/LIMITS.md"
+         "found in the implementation but not exercised by any test or example "
+         "(half credit): " + (", ".join(unproved) if unproved else "none"),
+         "missing entirely: " + (", ".join(missing) if missing else "nothing on the checklist"),
+         "the last 20 points are one runnable example per capability (%d examples today)"
          % f["examples"]],
     )
 
     codes = f["error_codes"]
+    # Only real test files: the string appearing in the source that emits the
+    # code proves the code exists, which the code count already says.
+    test_corpus = "\n".join(
+        read(p) for p in rust_files()
+        if "/tests/" in os.path.relpath(p, ROOT).replace(os.sep, "/")
+        or os.path.basename(p).endswith("_test.rs"))
+    tested_codes = [c for c in codes if c in test_corpus]
     analyze_tests = 0
     for p in rust_files():
         if os.path.basename(p) == "analyze.rs":
             analyze_tests = len(re.findall(r"#\[test\]", read(p)))
-    c = min(40, 4 * len(codes)) + min(30, analyze_tests)
+    # Each code is worth 4 points only if a test names it; an emitted code with
+    # no test is evidence of the code, not of the check working.
+    c = round(40 * len(tested_codes) / len(codes)) if codes else 0
+    c += min(30, analyze_tests)
     c += 15 if has(r"line|col|span", "crates/midad-core/src") else 0
     c += 15 if has(r"json", "crates/midad-cli/src") else 0
     a["Checker"] = (
         min(100, c),
-        ["%d stable error codes: %s" % (len(codes), ", ".join(codes) if codes else "none"),
+        ["%d error codes, %d of them asserted by a test: %s"
+         % (len(codes), len(tested_codes), ", ".join(tested_codes) if tested_codes else "none"),
+         "codes with no test: " + (", ".join(c for c in codes if c not in tested_codes) or "none"),
          "%d tests in analyze.rs" % analyze_tests,
          "checks run before execution; docs/LIMITS.md records what is not checked"],
     )
@@ -303,10 +353,29 @@ def area_scores(f, docs, doc_lines, speeds):
     if has(r"cranelift", "crates/midad-native/src"):
         be.append("cranelift")
     parity = os.path.exists(os.path.join(ROOT, "crates/midad-native/tests/native.rs"))
+    parity_txt = ""
+    for cand in ("crates/midad-native/tests/native.rs",
+                 "crates/midad-native/tests/c_backend.rs"):
+        pth = os.path.join(ROOT, cand)
+        if os.path.exists(pth):
+            parity_txt += read(pth)
+    ex_dir = os.path.join(ROOT, "examples")
+    ex_names = ([n for n in os.listdir(ex_dir) if n.endswith(".md")]
+                if os.path.isdir(ex_dir) else [])
+    covered = [n for n in ex_names if n[:-3] in parity_txt]
+    every_example = bool(ex_names) and len(covered) == len(ex_names)
+    score = 25 * len(be) + (25 if parity else 0)
+    if parity and not every_example:
+        score = min(score, 85)
     a["Backends"] = (
-        min(100, 25 * len(be) + (25 if parity else 0)),
+        min(100, score),
         ["backends: " + ", ".join(be),
-         "cross-backend parity tests: " + ("yes" if parity else "no")],
+         "cross-backend parity tests: " + ("yes" if parity else "no"),
+         "examples covered by the parity tests: %d of %d"
+         % (len(covered), len(ex_names)),
+         "capped at 85 because parity is not enforced on every example"
+         if parity and not every_example else
+         "full marks need parity enforced on every example and each backend benchmarked"],
     )
 
     t = band(f["tests"], [(1, 10), (20, 25), (60, 45), (120, 65), (200, 80), (300, 90)])
@@ -410,11 +479,26 @@ def area_scores(f, docs, doc_lines, speeds):
             dist.append("release build workflow")
     if os.path.exists(os.path.join(ROOT, "docs", "vps-deploy.md")):
         dist.append("deploy notes")
+    # Presence of a workflow is not a distribution channel. A stranger cannot
+    # install anything until something is published, so the presence points cap
+    # below the 75+ band until a real install path exists.
+    published = []
+    cargo = read(os.path.join(ROOT, "Cargo.toml"))
+    if re.search(r"^publish\s*=\s*true", cargo, re.M):
+        published.append("publishable crate")
+    if re.search(r"crates\.io|cargo install", read(os.path.join(ROOT, "README.md"))):
+        published.append("install command in the README")
+    score = 25 * len(dist)
+    if not published:
+        score = min(score, 60)
     a["Distribution readiness"] = (
-        min(100, 25 * len(dist)),
+        min(100, score),
         ["present: " + ", ".join(dist),
-         "not done: no crates.io package, no signed release binary, no installer, "
-         "repository is private"],
+         "published install path: " + (", ".join(published) if published else "none"),
+         "not done: no crates.io package, no published release binary, no installer, "
+         "repository is private",
+         "capped at 60 while nothing is published: a stranger cannot install it in "
+         "one command, which is what the 75-100 band describes"],
     )
     return a
 
