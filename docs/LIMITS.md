@@ -137,3 +137,11 @@ The same rule reaches one level up: a computed target such as
 that reads a path chosen at runtime runs interpreted only. A literal path is
 what compiles. `examples/sales_report.md` is the worked example.
 
+## A native build cannot serve HTTP
+
+`midad build --native-all` produces one executable that runs the `exec` block
+and the functions it calls. A file with `route:` blocks or `command:` blocks is
+refused by both native backends rather than compiled into a binary that ignores
+its routes: an artifact that starts, does nothing, and exits 0 is worse than an
+error. Use `midad run` for anything that serves.
+

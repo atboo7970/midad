@@ -1046,6 +1046,14 @@ pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
 /// rather than by environment. `checks` traps on integer overflow and division
 /// by zero instead of wrapping or faulting; BENCHMARKS.md measures what it costs.
 pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> Result<(), NativeError> {
+    // A native build produces one executable that runs `exec` and its
+    // functions. It cannot serve HTTP, so a file with routes or commands is
+    // refused rather than compiled into a binary that silently ignores them.
+    if !program.routes.is_empty() || !program.commands.is_empty() {
+        return Err(refuse(
+            "routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with `midad run`)",
+        ));
+    }
     let mut funcs = HashMap::new();
     for f in &program.functions {
         let mut params = Vec::new();
