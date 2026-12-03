@@ -520,3 +520,58 @@ fn result_mixed_err_types_stay_interpreter_only() {
         j.call("mixed", &[Ret::Int(1)]).is_err()
     });
 }
+
+#[test]
+fn result_passthrough_return_infers() {
+    let p = prog("```fn\nfunction inner(a: number): result {\n  if (a < 0) {\n    return Err(a);\n  }\n  return Ok(a * 2);\n}\nfunction outer(a: number): result {\n  return inner(a);\n}\nfunction via_outer(a: number): number {\n  if let Err(e) = outer(a) {\n    return e + 1;\n  }\n  return 0;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("outer", &[Ret::Int(3)]), Ok(Ret::ResInt(Ok(6))));
+    assert_eq!(
+        j.call("outer", &[Ret::Int(-4)]),
+        Ok(Ret::ResInt(Err(ErrVal::Int(-4))))
+    );
+    // the scalar Err type passes through to outer's callers
+    assert_eq!(j.call("via_outer", &[Ret::Int(-4)]), Ok(Ret::Int(-3)));
+}
+
+#[test]
+fn option_passthrough_return_infers() {
+    let p = prog("```fn\nfunction maybe(flag: number): option {\n  if (flag > 0) {\n    return Some(flag * 10);\n  }\n  return None;\n}\nfunction again(flag: number): option {\n  return maybe(flag);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("again", &[Ret::Int(2)]), Ok(Ret::OptInt(Some(20))));
+    assert_eq!(j.call("again", &[Ret::Int(0)]), Ok(Ret::OptInt(None)));
+}
+
+#[test]
+fn string_option_param_and_return_through_jit() {
+    let p = prog("```fn\nfunction or_anon(o: option): string {\n  return unwrap_or(o, \"anon\");\n}\nfunction pick(flag: number): string? {\n  if (flag > 0) {\n    return Some(\"yes\");\n  }\n  return None;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("or_anon", &[Ret::OptStr(Some("mo".into()))]),
+        Ok(Ret::Str("mo".into()))
+    );
+    assert_eq!(
+        j.call("or_anon", &[Ret::OptStr(None)]),
+        Ok(Ret::Str("anon".into()))
+    );
+    assert_eq!(
+        j.call("pick", &[Ret::Int(1)]),
+        Ok(Ret::OptStr(Some("yes".into())))
+    );
+    assert_eq!(j.call("pick", &[Ret::Int(0)]), Ok(Ret::OptStr(None)));
+}
+
+#[test]
+fn string_result_param_through_jit() {
+    let p = prog("```fn\nfunction shout(r: result): string {\n  return unwrap_or(r, \"quiet\");\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("shout", &[Ret::ResStr(Ok("HEY".into()))]),
+        Ok(Ret::Str("HEY".into()))
+    );
+    assert_eq!(
+        j.call("shout", &[Ret::ResStr(Err("bad".into()))]),
+        Ok(Ret::Str("quiet".into()))
+    );
+}
+

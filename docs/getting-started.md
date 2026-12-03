@@ -160,9 +160,9 @@ pins a number payload, arithmetic or comparisons on a `let v = r?` /
 parameter whose payload cannot be inferred keeps the function in the
 interpreter. Option-typed parameters work the same way (`o: option`, same
 use-site inference, `if let Some(v)` and `let v = o?` bindings pin the
-payload). One shim limit: string-payload option/result parameters compile
-natively and work between native functions, but cannot be passed directly
-through the JIT `call` boundary yet.
+payload). String-payload option/result parameters also cross the JIT call boundary
+(via `Ret::OptStr` / `Ret::ResStr`), and `return f(x)` pass-through of an
+option or result infers through, payload types included.
 
 ### No null in JSON
 
