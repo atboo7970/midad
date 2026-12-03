@@ -1,0 +1,104 @@
+#![allow(clippy::expect_used)]
+//! Tests for the Cranelift native subset: ints, floats, booleans, early returns.
+use mdx_native::{compile, Ret};
+
+fn prog(body: &str) -> mdx_core::ast::Program<'static> {
+    let src = format!("---\nmdx: \"0.1\"\nmodule: t\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
+    let leaked: &'static str = Box::leak(src.into_boxed_str());
+    let (p, d) = mdx_core::analyze(leaked);
+    assert!(d.is_empty(), "static errors: {d:?}");
+    p.expect("program")
+}
+
+#[test]
+fn int_fib_still_works() {
+    let p = prog("```fn\nfunction fib(n: number): number {\n  if (n < 2) {\n    return n;\n  }\n  return fib(n - 1) + fib(n - 2);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("fib", &[Ret::Int(20)]), Ok(Ret::Int(6765)));
+}
+
+#[test]
+fn float_arithmetic() {
+    let p = prog("```fn\nfunction area2(r: number): float {\n  const pi = 3.141592653589793;\n  const rf = 2.0;\n  return pi * rf * rf;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    match j.call("area2", &[Ret::Int(1)]) {
+        Ok(Ret::Float(v)) => assert!((v - 12.566370614359172).abs() < 1e-12, "{v}"),
+        other => panic!("unexpected {other:?}"),
+    }
+}
+
+#[test]
+fn bool_return_and_early_returns() {
+    let p = prog("```fn\nfunction is_prime(n: number): boolean {\n  if (n < 2) {\n    return false;\n  }\n  let i = 2;\n  while (i * i <= n) {\n    if (n % i == 0) {\n      return false;\n    }\n    i = i + 1;\n  }\n  return true;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("is_prime", &[Ret::Int(97)]), Ok(Ret::Bool(true)));
+    assert_eq!(j.call("is_prime", &[Ret::Int(91)]), Ok(Ret::Bool(false)));
+    assert_eq!(j.call("is_prime", &[Ret::Int(1)]), Ok(Ret::Bool(false)));
+}
+
+#[test]
+fn bool_ops_and_not() {
+    let p = prog("```fn\nfunction pick(a: number, b: number): boolean {\n  const big = a > 10 && b > 10;\n  const any = a > 10 || b > 10;\n  if (!big && any) {\n    return true;\n  }\n  return false;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("pick", &[Ret::Int(20), Ret::Int(1)]), Ok(Ret::Bool(true)));
+    assert_eq!(j.call("pick", &[Ret::Int(20), Ret::Int(30)]), Ok(Ret::Bool(false)));
+    assert_eq!(j.call("pick", &[Ret::Int(1), Ret::Int(2)]), Ok(Ret::Bool(false)));
+}
+
+#[test]
+fn void_function_compiles() {
+    let p = prog("```fn\nfunction noop(n: number) {\n  let x = n;\n  while (x > 0) {\n    x = x - 1;\n  }\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("noop", &[Ret::Int(10)]), Ok(Ret::Void));
+}
+
+#[test]
+fn mixed_int_float_rejected() {
+    // the static checker rejects mixing number and float before native sees it
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```exec\nprint(\"x\");\n```\n```fn\nfunction bad(n: number): float {\n  return n + 1.5;\n}\n```\n";
+    let (_, d) = mdx_core::analyze(src);
+    assert!(d.iter().any(|x| x.code == "E0230"), "{d:?}");
+}
+
+#[test]
+fn const_is_immutable_in_native_too() {
+    // const reassignment is caught statically (E0234), so analyze rejects it
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```fn\nfunction f(n: number): number {\n  const x = 1;\n  x = 2;\n  return x;\n}\n```\n";
+    let (_, d) = mdx_core::analyze(src);
+    assert!(d.iter().any(|x| x.code == "E0234"), "{d:?}");
+}
+
+#[test]
+fn string_concat_and_len() {
+    let p = prog("```fn\nfunction shout(word: string): string {\n  const big = word + \"!\";\n  return big + big;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("shout", &[Ret::Str("hey".to_string())]),
+        Ok(Ret::Str("hey!hey!".to_string()))
+    );
+}
+
+#[test]
+fn string_len_and_equality() {
+    let p = prog("```fn\nfunction same_len(a: string, b: string): boolean {\n  if (a == b) {\n    return true;\n  }\n  return len(a) == len(b);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("same_len", &[Ret::Str("ab".to_string()), Ret::Str("ab".to_string())]),
+        Ok(Ret::Bool(true))
+    );
+    assert_eq!(
+        j.call("same_len", &[Ret::Str("ab".to_string()), Ret::Str("xy".to_string())]),
+        Ok(Ret::Bool(true))
+    );
+    assert_eq!(
+        j.call("same_len", &[Ret::Str("ab".to_string()), Ret::Str("xyz".to_string())]),
+        Ok(Ret::Bool(false))
+    );
+}
+
+#[test]
+fn string_literal_only_function() {
+    let p = prog("```fn\nfunction greet(): string {\n  return \"hello\" + \" \" + \"mdx\";\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("greet", &[]), Ok(Ret::Str("hello mdx".to_string())));
+}

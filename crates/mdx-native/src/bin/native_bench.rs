@@ -16,7 +16,7 @@ fn main() -> ExitCode {
     let mut args = Vec::new();
     for a in &argv[3..] {
         match a.parse::<i64>() {
-            Ok(v) => args.push(v),
+            Ok(v) => args.push(mdx_native::Ret::Int(v)),
             Err(_) => {
                 eprintln!("bad int arg: {a}");
                 return ExitCode::from(2);
@@ -56,13 +56,14 @@ fn main() -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    println!("value: {v}");
+    println!("value: {v:?}");
     println!("compile_ms: {compile_ms:.3}");
 
     // timed runs
     let mut best = f64::INFINITY;
     let mut times = Vec::new();
     for _ in 0..30 {
+        mdx_native::clear_arena();
         let t = Instant::now();
         match jit.call(fname, &args) {
             Ok(_) => {}
