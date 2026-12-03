@@ -197,26 +197,34 @@ pub extern "C" fn mdx_rt_oob() -> ! {
 
 // ---- Maps (native v1: string keys, number values) ----
 //
-// Layout: [refcount: i64][bytes_after_header: i64][len: i64][cap: i64]
-//         then `cap` entries of [key_block_ptr: i64][value: i64].
+// Layout: [refcount: i64][bytes_after_header: i64][len: i64][slots: i64]
+//         then `slots` open-addressing slots of [key_block_ptr: i64][value: i64].
+// An empty slot has key_block_ptr == 0. `slots` is always a power of two and
+// at least 8, and the table grows when len * 4 > slots * 3, so lookups are
+// O(1) expected instead of the linear scan this started as.
+//
 // A map owns one reference to each key it holds. Because of those interior
 // pointers, maps are released by mdx_rt_map_decref, not the plain decref.
+//
+// Iteration order (keys(), printing) is sorted by key bytes, matching the
+// interpreter's BTreeMap so a native program prints exactly what the
+// interpreter prints for the same source.
 
 const MAP_HDR: usize = 32;
 
 unsafe fn map_parts(p: i64) -> (i64, i64) {
     let len = unsafe { std::ptr::read_unaligned((p + 16) as *const i64) };
-    let cap = unsafe { std::ptr::read_unaligned((p + 24) as *const i64) };
-    (len, cap)
+    let slots = unsafe { std::ptr::read_unaligned((p + 24) as *const i64) };
+    (len, slots)
 }
 
-fn map_alloc(len: i64, cap: i64) -> i64 {
-    let total = MAP_HDR + 16 * cap as usize;
+fn map_alloc_slots(len: i64, slots: i64) -> i64 {
+    let total = MAP_HDR + 16 * slots as usize;
     let mut block: Vec<u8> = Vec::with_capacity(total);
     block.extend_from_slice(&1i64.to_le_bytes());
     block.extend_from_slice(&((total - 16) as i64).to_le_bytes());
     block.extend_from_slice(&len.to_le_bytes());
-    block.extend_from_slice(&cap.to_le_bytes());
+    block.extend_from_slice(&slots.to_le_bytes());
     block.resize(total, 0);
     debug_assert_eq!(block.len(), block.capacity());
     let ptr = block.as_ptr() as i64;
@@ -224,12 +232,17 @@ fn map_alloc(len: i64, cap: i64) -> i64 {
     ptr
 }
 
-fn map_entry(p: i64, i: i64) -> (i64, i64) {
+fn map_slot(p: i64, i: i64) -> (i64, i64) {
     let base = p + MAP_HDR as i64 + 16 * i;
-    unsafe { (std::ptr::read_unaligned(base as *const i64), std::ptr::read_unaligned((base + 8) as *const i64)) }
+    unsafe {
+        (
+            std::ptr::read_unaligned(base as *const i64),
+            std::ptr::read_unaligned((base + 8) as *const i64),
+        )
+    }
 }
 
-fn map_set_entry(p: i64, i: i64, k: i64, v: i64) {
+fn map_set_slot(p: i64, i: i64, k: i64, v: i64) {
     let base = p + MAP_HDR as i64 + 16 * i;
     unsafe {
         std::ptr::write_unaligned(base as *mut i64, k);
@@ -237,38 +250,80 @@ fn map_set_entry(p: i64, i: i64, k: i64, v: i64) {
     }
 }
 
+/// FNV-1a over the key bytes. Any stable hash works here; keys are compared
+/// byte-for-byte after probing, so collisions only cost time.
+fn map_hash(key: i64) -> u64 {
+    let bytes = unsafe { block_bytes(key) };
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    h
+}
+
+/// The slot holding `key`, or None. Linear probing from the key's hash.
 fn map_find(p: i64, key: i64) -> Option<i64> {
-    let (len, _) = unsafe { map_parts(p) };
-    for i in 0..len {
-        let (k, _) = map_entry(p, i);
+    let (_, slots) = unsafe { map_parts(p) };
+    if slots == 0 {
+        return None;
+    }
+    let mask = (slots - 1) as u64;
+    let mut i = (map_hash(key) & mask) as i64;
+    for _ in 0..slots {
+        let (k, _) = map_slot(p, i);
+        if k == 0 {
+            return None;
+        }
         if mdx_rt_streq(k, key) == 1 {
             return Some(i);
         }
+        i = (i + 1) & mask as i64;
     }
     None
+}
+
+/// Insert an entry into `p` that has room for it, assuming the key is absent.
+fn map_insert_new(p: i64, key: i64, v: i64) {
+    let (_, slots) = unsafe { map_parts(p) };
+    let mask = (slots - 1) as u64;
+    let mut i = (map_hash(key) & mask) as i64;
+    for _ in 0..slots {
+        let (k, _) = map_slot(p, i);
+        if k == 0 {
+            map_set_slot(p, i, key, v);
+            return;
+        }
+        i = (i + 1) & mask as i64;
+    }
+    // unreachable with the load factor above; keep it a clean trap
+    mdx_rt_bad_split();
 }
 
 /// A new empty map (refcount 1).
 #[no_mangle]
 pub extern "C" fn mdx_rt_map_new() -> i64 {
-    map_alloc(0, 0)
+    map_alloc_slots(0, 8)
 }
 
-/// A uniquely owned copy of `m` with capacity for one more entry if needed.
-/// The input reference is never consumed.
+/// A uniquely owned copy of `m` with room for one more entry. The input
+/// reference is never consumed.
 fn map_reserve_owned(m: i64) -> i64 {
     let rc = refcount(m);
-    let (len, cap) = unsafe { map_parts(m) };
-    if rc == 1 && len < cap {
+    let (len, slots) = unsafe { map_parts(m) };
+    let need_grow = (len + 1) * 4 > slots * 3;
+    if rc == 1 && !need_grow {
         mdx_rt_str_incref(m);
         return m;
     }
-    let new_cap = if rc == 1 { cap.max(4) * 2 } else { cap.max(len + 1) };
-    let nm = map_alloc(len, new_cap);
-    for i in 0..len {
-        let (k, v) = map_entry(m, i);
-        mdx_rt_str_incref(k);
-        map_set_entry(nm, i, k, v);
+    let new_slots = if need_grow { slots.max(4) * 2 } else { slots };
+    let nm = map_alloc_slots(len, new_slots);
+    for i in 0..slots {
+        let (k, v) = map_slot(m, i);
+        if k != 0 {
+            mdx_rt_str_incref(k);
+            map_insert_new(nm, k, v);
+        }
     }
     nm
 }
@@ -278,13 +333,13 @@ fn map_reserve_owned(m: i64) -> i64 {
 pub extern "C" fn mdx_rt_map_put(m: i64, key: i64, v: i64) -> i64 {
     let m = map_reserve_owned(m);
     if let Some(i) = map_find(m, key) {
-        let (k, _) = map_entry(m, i);
-        map_set_entry(m, i, k, v);
+        let (k, _) = map_slot(m, i);
+        map_set_slot(m, i, k, v);
         return m;
     }
     let (len, _) = unsafe { map_parts(m) };
     mdx_rt_str_incref(key);
-    map_set_entry(m, len, key, v);
+    map_insert_new(m, key, v);
     unsafe { std::ptr::write_unaligned((m + 16) as *mut i64, len + 1) };
     m
 }
@@ -293,9 +348,16 @@ pub extern "C" fn mdx_rt_map_put(m: i64, key: i64, v: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn mdx_rt_map_get(m: i64, key: i64) -> i64 {
     match map_find(m, key) {
-        Some(i) => map_entry(m, i).1,
-        None => panic!("mdx: map key not found"),
+        Some(i) => map_slot(m, i).1,
+        None => mdx_rt_missing_key(),
     }
+}
+
+/// Trap: a map lookup for a key that is not there.
+#[no_mangle]
+pub extern "C" fn mdx_rt_missing_key() -> ! {
+    eprintln!("mdx runtime error: map key not found");
+    std::process::abort()
 }
 
 /// 1 when `key` is present, else 0.
@@ -315,12 +377,14 @@ pub extern "C" fn mdx_rt_map_decref(m: i64) {
         unsafe { std::ptr::write_unaligned(m as *mut i64, rc - 1) };
         return;
     }
-    let (len, cap) = unsafe { map_parts(m) };
-    for i in 0..len {
-        let (k, _) = map_entry(m, i);
-        mdx_rt_str_decref(k);
+    let (_, slots) = unsafe { map_parts(m) };
+    for i in 0..slots {
+        let (k, _) = map_slot(m, i);
+        if k != 0 {
+            mdx_rt_str_decref(k);
+        }
     }
-    let total = MAP_HDR + 16 * cap as usize;
+    let total = MAP_HDR + 16 * slots as usize;
     drop(unsafe { Vec::from_raw_parts(m as *mut u8, total, total) });
 }
 
@@ -700,16 +764,47 @@ pub extern "C" fn mdx_rt_map_len(m: i64) -> i64 {
     unsafe { map_parts(m) }.0
 }
 
-/// The key (a string block pointer) of map entry `i`.
-#[no_mangle]
-pub extern "C" fn mdx_rt_map_key_at(m: i64, i: i64) -> i64 {
-    map_entry(m, i).0
+/// The i-th occupied slot of a map, in table order. Used by callers that walk
+/// every entry (printing sorts by key first, so the table order never shows).
+fn map_nth_occupied(m: i64, i: i64) -> (i64, i64) {
+    let (_, slots) = unsafe { map_parts(m) };
+    let mut seen = 0;
+    for s in 0..slots {
+        let e = map_slot(m, s);
+        if e.0 != 0 {
+            if seen == i {
+                return e;
+            }
+            seen += 1;
+        }
+    }
+    mdx_rt_oob()
 }
 
-/// The value of map entry `i`.
+/// The key (a string block pointer) of map entry `i`, in table order.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_key_at(m: i64, i: i64) -> i64 {
+    map_nth_occupied(m, i).0
+}
+
+/// The value of map entry `i`, in table order.
 #[no_mangle]
 pub extern "C" fn mdx_rt_map_val_at(m: i64, i: i64) -> i64 {
-    map_entry(m, i).1
+    map_nth_occupied(m, i).1
+}
+
+/// Every occupied key, sorted by bytes: the interpreter's BTreeMap order.
+fn map_sorted_keys(m: i64) -> Vec<i64> {
+    let (_, slots) = unsafe { map_parts(m) };
+    let mut keys = Vec::new();
+    for i in 0..slots {
+        let (k, _) = map_slot(m, i);
+        if k != 0 {
+            keys.push(k);
+        }
+    }
+    keys.sort_by(|a, b| unsafe { block_bytes(*a) }.cmp(unsafe { block_bytes(*b) }));
+    keys
 }
 
 // ---- Printing ----
@@ -794,20 +889,122 @@ pub extern "C" fn mdx_rt_print_list(p: i64) {
     out(s.as_bytes());
 }
 
+// ---- String lists: split, join, map keys ----
+//
+// A list of strings uses the same block layout as a list of numbers: each slot
+// holds a pointer to a string block, and the list owns one reference to every
+// element. Releasing one therefore needs mdx_rt_str_list_decref, which releases
+// the elements before freeing the block itself.
+
+fn list_from_owned(items: Vec<i64>) -> i64 {
+    let n = items.len() as i64;
+    let p = list_alloc(n, n.max(1));
+    for (i, v) in items.into_iter().enumerate() {
+        list_write(p, i as i64, v);
+    }
+    p
+}
+
+fn find_sub(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || needle.len() > hay.len() || from > hay.len() - needle.len() {
+        return None;
+    }
+    (from..=hay.len() - needle.len()).find(|&i| &hay[i..i + needle.len()] == needle)
+}
+
+/// Trap: split() with an empty separator would never advance.
+#[no_mangle]
+pub extern "C" fn mdx_rt_bad_split() -> ! {
+    eprintln!("mdx runtime error: split() needs a non-empty separator");
+    std::process::abort()
+}
+
+/// Split `s` on every occurrence of `sep`; returns a list the caller owns.
+#[no_mangle]
+pub extern "C" fn mdx_rt_split(s: i64, sep: i64) -> i64 {
+    let hay = unsafe { block_bytes(s) };
+    let needle = unsafe { block_bytes(sep) };
+    if needle.is_empty() {
+        mdx_rt_bad_split();
+    }
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    while let Some(i) = find_sub(hay, needle, start) {
+        parts.push(alloc_block(&hay[start..i]));
+        start = i + needle.len();
+    }
+    parts.push(alloc_block(&hay[start..]));
+    list_from_owned(parts)
+}
+
+/// Join a list of strings with `sep`; returns a fresh string block.
+#[no_mangle]
+pub extern "C" fn mdx_rt_join(l: i64, sep: i64) -> i64 {
+    let sep_bytes = unsafe { block_bytes(sep) };
+    let n = mdx_rt_list_len(l);
+    let mut total = 0usize;
+    for i in 0..n {
+        total += unsafe { block_bytes(list_read(l, i)) }.len();
+        if i > 0 {
+            total += sep_bytes.len();
+        }
+    }
+    let mut buf = Vec::with_capacity(total);
+    for i in 0..n {
+        if i > 0 {
+            buf.extend_from_slice(sep_bytes);
+        }
+        buf.extend_from_slice(unsafe { block_bytes(list_read(l, i)) });
+    }
+    alloc_block(&buf)
+}
+
+/// Every key of a map, in order, as a list the caller owns.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_keys(m: i64) -> i64 {
+    let mut items = Vec::new();
+    for k in map_sorted_keys(m) {
+        mdx_rt_str_incref(k);
+        items.push(k);
+    }
+    list_from_owned(items)
+}
+
+/// Release a list of strings: elements first, then the block.
+#[no_mangle]
+pub extern "C" fn mdx_rt_str_list_decref(p: i64) {
+    let rc = refcount(p);
+    if rc == -1 {
+        return;
+    }
+    if rc > 1 {
+        unsafe { std::ptr::write_unaligned(p as *mut i64, rc - 1) };
+        return;
+    }
+    let n = mdx_rt_list_len(p);
+    for i in 0..n {
+        mdx_rt_str_decref(list_read(p, i));
+    }
+    let (_, cap) = unsafe { list_parts(p) };
+    let total = LIST_HDR + 8 * cap as usize;
+    drop(unsafe { Vec::from_raw_parts(p as *mut u8, total, total) });
+}
+
 /// Print a string-keyed map of numbers as `{"a":1}`.
 #[no_mangle]
 pub extern "C" fn mdx_rt_print_map(p: i64) {
-    let n = mdx_rt_map_len(p);
+    // sorted by key, matching the interpreter's BTreeMap order
     let mut s = String::from("{");
-    for i in 0..n {
+    for (i, k) in map_sorted_keys(p).into_iter().enumerate() {
         if i > 0 {
             s.push(',');
         }
-        let key = String::from_utf8_lossy(&str_of(mdx_rt_map_key_at(p, i))).replace('\\', "\\\\").replace('"', "\\\"");
+        let key = String::from_utf8_lossy(&str_of(k)).replace('\\', "\\\\").replace('"', "\\\"");
         s.push('"');
         s.push_str(&key);
         s.push_str("\":");
-        s.push_str(&mdx_rt_map_val_at(p, i).to_string());
+        let v = map_find(p, k).map(|slot| map_slot(p, slot).1).unwrap_or(0);
+        s.push_str(&v.to_string());
     }
     s.push('}');
     out(s.as_bytes());

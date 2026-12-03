@@ -31,13 +31,26 @@ def main():
         subprocess.run(["go", "build", "-o", out, os.path.join(WORK, n + ".go")], check=True)
         go_bins[n] = out
 
+    print("building mdx native programs")
+    nat_bins = {}
+    for n in NAMES:
+        out = os.path.join(BIN, "nat-" + n)
+        r = subprocess.run([MDX, "build", "--native-all", os.path.join(WORK, n + ".md"), "-o", out],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            nat_bins[n] = out
+        else:
+            print("  native refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:120]))
+
     rows = []
     for n in NAMES:
         cmds = {
             "mdx": [MDX, "run", os.path.join(WORK, n + ".md")],
-            "go": [go_bins[n]],
+            "go": go_bins[n],
             "node": ["node", os.path.join(WORK, n + ".js")],
         }
+        if n in nat_bins:
+            cmds["native"] = [nat_bins[n]]
         outs, times = {}, {}
         for lang, cmd in cmds.items():
             ts = []
@@ -48,8 +61,9 @@ def main():
             times[lang] = statistics.median(ts)
         same = len(set(outs.values())) == 1
         rows.append((n, times, same, outs))
-        print("%-10s mdx %8.1f ms | go %7.1f ms | node %7.1f ms | same output: %s"
-              % (n, times["mdx"], times["go"], times["node"], same))
+        nat = ("native %7.1f ms | " % times["native"]) if "native" in times else "native    n/a    | "
+        print("%-10s mdx %8.1f ms | %sgo %7.1f ms | node %7.1f ms | same output: %s"
+              % (n, times["mdx"], nat, times["go"], times["node"], same))
 
     print("\n| workload | mdx | Go | Node | mdx vs Go | mdx vs Node |")
     print("| --- | --- | --- | --- | --- | --- |")

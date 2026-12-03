@@ -29,9 +29,10 @@ WORK = os.path.join(ROOT, "bench", "workloads")
 MDX = os.path.join(ROOT, "target", "release", "mdx")
 BIN = tempfile.mkdtemp(prefix="mdxres-")
 
-# workloads the native backend can compile whole-program today
-NATIVE = ["loops", "strcat", "fib", "lists", "json"]
 ALL = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib"]
+# every workload is in the native subset today; the build still reports a
+# refusal per workload if that ever regresses
+NATIVE = list(ALL)
 
 CLK = os.sysconf("SC_CLK_TCK")
 

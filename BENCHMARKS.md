@@ -57,25 +57,25 @@ Measured the same way (3 runs, median, whole process):
 
 | workload | native | interpreter | Go | Node |
 | --- | --- | --- | --- | --- |
-| loops (20M adds) | 6.8 ms | 4789 ms | 7.5 ms | 57.6 ms |
-| fib(27) | 1.5 ms | 228 ms | 2.4 ms | 34.5 ms |
-| strcat (200k appends) | 1.0 ms | 8 ms | 7.4 ms | 28.6 ms |
-| lists (20k push + read back) | 1.0 ms | 24.9 ms | 1.5 ms | 36.2 ms |
-| json (2k records) | 11.4 ms | 18.3 ms | 40.9 ms | 34.7 ms |
+| loops (20M adds) | 8.8 ms | 3438 ms | 6.4 ms | 39.9 ms |
+| strcat (200k appends) | 1.4 ms | 7.1 ms | 6.1 ms | 22.3 ms |
+| splitjoin (200 splits + joins) | 2.6 ms | 8.4 ms | 1.9 ms | 22.8 ms |
+| lists (20k push + read back) | 1.0 ms | 19.1 ms | 1.2 ms | 25.7 ms |
+| maps (20k puts) | 5.9 ms | 18.4 ms | 3.6 ms | 28.8 ms |
+| json (2k records) | 8.2 ms | 14.4 ms | 29.7 ms | 25.5 ms |
+| fib(27) | 1.4 ms | 172.8 ms | 1.8 ms | 29.0 ms |
 
-Native is faster than Go on all five as measured, including process startup.
-That is the honest reading of the numbers and no more: at these sizes a large
-part of each Go time is process startup, so the ratios say "same order, native
-slightly ahead here", not "the backend generates better code than Go". A
-workload with seconds of real work is what would separate them, and the suite
-does not have one yet. Every native run prints exactly what the interpreter
-prints for the same workload; `bench/suite.py` compares the two.
+Native is faster than Go on three of the seven as measured (strcat, lists,
+json) and close on two more (loops 8.8 vs 6.4, fib 1.4 vs 1.8). Go wins the
+two string and map heavy rows. At these sizes a large part of each Go time is
+process startup, so read the ratios as "same order", not as "our codegen beats
+Go's". Every native run prints exactly what the interpreter prints for the same
+workload; `bench/suite.py` compares the two and fails loudly on a mismatch.
 
-Coverage is partial, and the benchmark table above shows it: 5 of the 7 CPU
-workloads compile whole-program today (`loops`, `strcat`, `fib`, `lists`,
-`json`). The other two need lists of strings, which the native backend does not
-represent yet (`split`/`join` and `keys`), and a program outside the subset is
-refused with a message naming the call, never silently interpreted. `state` blocks, routes and
+Coverage: all 7 CPU workloads compile whole-program today. A program outside
+the native subset is refused with a message naming the call, never silently
+interpreted, and `state` blocks, routes and commands still refuse to build
+natively. `state` blocks, routes and
 commands are also refused by a whole-program build for now.
 
 ## HTTP server
@@ -149,20 +149,20 @@ own footprint. Median of three runs.
 
 | workload | mdx interpreter | mdx native | Go | Node |
 | --- | --- | --- | --- | --- |
-| loops (20M adds) | 4807 ms / 12.4 MB | 12 ms / 2.2 MB | 7 ms / 1.8 MB | 56 ms / 51.0 MB |
-| strcat (200k appends) | 8 ms / 12.4 MB | 1 ms / 2.1 MB | 6 ms / 8.3 MB | 27 ms / 43.5 MB |
-| splitjoin | 9 ms / 12.5 MB | not native yet | 2 ms / 3.0 MB | 26 ms / 44.3 MB |
-| lists (20k push) | 24 ms / 12.5 MB | 1 ms / 2.4 MB | 1 ms / 2.5 MB | 27 ms / 50.8 MB |
-| maps (20k puts) | 24 ms / 12.5 MB | not native yet | 4 ms / 3.8 MB | 34 ms / 52.8 MB |
-| json (2k records) | 18 ms / 12.3 MB | 11 ms / 2.3 MB | 39 ms / 7.2 MB | 31 ms / 44.4 MB |
-| fib(27) | 232 ms / 12.5 MB | 2 ms / 2.1 MB | 2 ms / 1.8 MB | 30 ms / 49.0 MB |
+| loops (20M adds) | 3395 ms / 12.4 MB | 6 ms / 2.1 MB | 6 ms / 1.8 MB | 35 ms / 50.5 MB |
+| strcat (200k appends) | 6 ms / 12.5 MB | 1 ms / 2.2 MB | 6 ms / 8.3 MB | 21 ms / 43.5 MB |
+| splitjoin | 8 ms / 12.4 MB | 2 ms / 3.7 MB | 2 ms / 3.0 MB | 21 ms / 44.3 MB |
+| lists (20k push) | 19 ms / 12.5 MB | 1 ms / 2.4 MB | 1 ms / 2.5 MB | 23 ms / 50.8 MB |
+| maps (20k puts) | 19 ms / 12.5 MB | 6 ms / 3.4 MB | 3 ms / 3.8 MB | 29 ms / 52.8 MB |
+| json (2k records) | 14 ms / 12.4 MB | 8 ms / 2.2 MB | 29 ms / 6.9 MB | 25 ms / 44.4 MB |
+| fib(27) | 167 ms / 12.4 MB | 1 ms / 2.1 MB | 2 ms / 1.8 MB | 26 ms / 49.0 MB |
 
 | runtime | startup (hello) | artifact | artifact size |
 | --- | --- | --- | --- |
 | mdx, interpreter | 5.7 ms | `target/release/mdx` | 9.4 MB |
-| mdx, native | 0.5 ms | native `hello` binary | 1.1 MB |
+| mdx, native | 0.5 ms | native `hello` binary | 1.2 MB |
 | Go | 0.7 ms | Go `hello` binary | 2.3 MB |
-| Node | 25.0 ms | 21 B script + node runtime | 119.1 MB |
+| Node | 19.6 ms | 21 B script + node runtime | 119.1 MB |
 
 The native binary is smaller than the Go one because it is linked with `-s`:
 without stripping it is 5.6 MB, since it carries the Rust standard library and
@@ -174,14 +174,15 @@ in each runtime. CPU is the server process tree's own `utime + stime` from
 
 | server | idle RSS | RSS after load | CPU per request | requests/s |
 | --- | --- | --- | --- | --- |
-| mdx | 4.8 MB | 5.1 MB | 0.057 ms | 5207 |
-| Go `net/http` | 6.6 MB | 12.1 MB | 0.053 ms | 5187 |
-| Node `http` | 46.0 MB | 60.1 MB | 0.197 ms | 2818 |
+| mdx | 4.8 MB | 5.1 MB | 0.033 ms | 8206 |
+| Go `net/http` | 6.6 MB | 12.2 MB | 0.030 ms | 8182 |
+| Node `http` | 46.0 MB | 59.1 MB | 0.190 ms | 2976 |
 
 What this says, and what it does not:
 
-- mdx serves the same route at Go's CPU cost (0.057 vs 0.053 ms per request,
-  inside the noise of a shared core) and holds a third of Node's memory.
+- mdx serves the same route at Go's CPU cost (0.033 vs 0.030 ms per request,
+  inside the noise of a shared core) and holds a fifth of Node's per-request
+  CPU and a third of its memory.
 - mdx uses less memory than Go here because Go's collector keeps a larger heap
   reserved; that is a property of these two programs, not a general law.
 - Idle RSS 4.8 MB is the whole runtime: parser, type checker, HTTP server and

@@ -129,32 +129,34 @@ tables and caveats: [BENCHMARKS.md](BENCHMARKS.md).
 
 | workload | native | interpreter | Go | Node |
 | --- | --- | --- | --- | --- |
-| 20,000,000 additions | 6.8 ms | 4789 ms | 7.5 ms | 57.6 ms |
-| `fib(27)` | 1.5 ms | 228 ms | 2.4 ms | 34.5 ms |
-| 200,000 string appends | 1.0 ms | 8 ms | 7.4 ms | 28.6 ms |
+| 20,000,000 additions | 8.8 ms | 3438 ms | 6.4 ms | 39.9 ms |
+| `fib(27)` | 1.4 ms | 172.8 ms | 1.8 ms | 29.0 ms |
+| 200,000 string appends | 1.4 ms | 7.1 ms | 6.1 ms | 22.3 ms |
+| 20,000 pushes into a list | 1.0 ms | 19.1 ms | 1.2 ms | 25.7 ms |
+| 20,000 puts into a map | 5.9 ms | 18.4 ms | 3.6 ms | 28.8 ms |
+| building 2,000 JSON records | 8.2 ms | 14.4 ms | 29.7 ms | 25.5 ms |
+| 200 splits and joins | 2.6 ms | 8.4 ms | 1.9 ms | 22.8 ms |
 | HTTP, 8 keep-alive connections | 78,118 req/s | (same server) | 69,961 req/s | 45,426 req/s |
-| 20,000 pushes into a list | 1.0 ms | 24.9 ms | 1.5 ms | 36.2 ms |
-| building 2,000 JSON records | 11.4 ms | 18.3 ms | 40.9 ms | 34.7 ms |
 
 Two things these numbers do **not** say. They do not say mdx generates better
-code than Go: at these sizes much of the Go time is process startup, and a
-workload with seconds of real work would separate the two properly. And they do
-not cover the whole language: five of seven CPU workloads compile natively
-today, and the rest still run interpreted, where they are far behind. The
-interpreter column is the honest number for everything outside the native
-subset.
+code than Go: native wins three rows, Go wins two, and at these sizes much of
+each Go time is process startup, so a workload with seconds of real work would
+separate the two properly. And the native path covers the whole benchmark suite
+but not the whole language: `state` blocks, routes and commands still build
+interpreted, where they are far behind. The interpreter column is the honest
+number for everything outside the native subset.
 
 Memory and CPU are measured the same way:
 
 | | mdx | Go | Node |
 | --- | --- | --- | --- |
-| peak RSS, 20,000,000 additions | 2.2 MB (native) | 1.8 MB | 51.0 MB |
-| startup, hello world | 0.5 ms (native), 6.1 ms (interpreter) | 0.7 ms | 25.0 ms |
+| peak RSS, 20,000,000 additions | 2.1 MB (native) | 1.8 MB | 50.5 MB |
+| startup, hello world | 0.5 ms (native), 4.8 ms (interpreter) | 0.7 ms | 19.6 ms |
 | HTTP server, idle RSS | 4.8 MB | 6.6 MB | 46.0 MB |
-| HTTP server, CPU per request | 0.057 ms | 0.053 ms | 0.197 ms |
+| HTTP server, CPU per request | 0.033 ms | 0.030 ms | 0.190 ms |
 
 The interpreter's 12.4 MB peak is the Rust binary's own mappings, not the work.
-A stripped native binary is 1.1 MB against Go's 2.3 MB; unstripped it is 5.6 MB,
+A stripped native binary is 1.2 MB against Go's 2.3 MB; unstripped it is 5.6 MB,
 because it carries the Rust runtime and its symbols.
 
 ## Security model
