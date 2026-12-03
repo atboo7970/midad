@@ -514,3 +514,19 @@ print(str(twice(2)));
     let warnings = project::lint(&sources, &t.0);
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
 }
+
+#[test]
+fn a_camel_case_function_is_a_warning_not_an_error() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n\n```fn\nfunction myFunc(n: number): number {\n  return n;\n}\n```\n\n```exec\nprint(str(myFunc(1)));\n```\n";
+    let (_prog, diags) = midad_core::analyze(src);
+    let got = codes(&diags);
+    assert!(got.contains(&"W005"), "no naming warning: {diags:?}");
+    assert!(diags.iter().all(|d| d.is_warning()), "naming must not be fatal: {diags:?}");
+}
+
+#[test]
+fn snake_case_names_are_quiet() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n\n```fn\nfunction add_note(title: string): string {\n  return trim(title);\n}\n```\n\n```exec\nprint(add_note(\" x \"));\n```\n";
+    let (_prog, diags) = midad_core::analyze(src);
+    assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
+}

@@ -145,8 +145,22 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
     }
     for f in &prog.functions {
         cx.define(f.name, Sig { params: f.params.iter().map(|p| p.1).collect(), ret: f.ret }, f.span);
+        // A warning, not an error: `myFunc` runs, it just reads badly next to
+        // every other name in a midad program.
+        if first_upper(f.name).is_some() {
+            cx.diags.push(
+                Diagnostic::warn("W005", format!("function `{}` is not snake_case", f.name), f.span.start, f.span.len)
+                    .help(format!("write `{}`", snake(f.name))),
+            );
+        }
     }
     for s in &prog.states {
+        if first_upper(s.name).is_some() {
+            cx.diags.push(
+                Diagnostic::warn("W006", format!("state `{}` is not snake_case", s.name), s.span.start, s.span.len)
+                    .help(format!("write `{}`", snake(s.name))),
+            );
+        }
         if cx.globals.insert(s.name, s.ty).is_some() {
             cx.diags.push(Diagnostic::new("E0201", format!("state `{}` is declared twice", s.name), s.span.start, s.span.len));
         }
@@ -619,4 +633,32 @@ impl<'p, 'a> Ctx<'p, 'a> {
         }
         Some(ret)
     }
+}
+
+/// Whether the name has an uppercase letter, which is the whole snake_case
+/// rule as far as a reader is concerned.
+fn first_upper(name: &str) -> Option<usize> {
+    name.char_indices().find(|(_, c)| c.is_uppercase()).map(|(i, _)| i)
+}
+
+/// A snake_case rendering of `name`, splitting at every lower-to-upper
+/// boundary.
+fn snake(name: &str) -> String {
+    let mut out = String::with_capacity(name.len() + 4);
+    let mut prev_lower = false;
+    for c in name.chars() {
+        if c.is_uppercase() {
+            if prev_lower || !out.is_empty() {
+                out.push('_');
+            }
+            for l in c.to_lowercase() {
+                out.push(l);
+            }
+            prev_lower = false;
+        } else {
+            out.push(c);
+            prev_lower = c.is_lowercase() || c.is_ascii_digit();
+        }
+    }
+    out
 }
