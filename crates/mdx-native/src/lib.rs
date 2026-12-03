@@ -1072,6 +1072,12 @@ struct Helpers {
     res_unwrap_or_i64: FuncId,
     res_unwrap_or_str: FuncId,
     res_decref: FuncId,
+    print_i64: FuncId,
+    print_f64: FuncId,
+    print_bool: FuncId,
+    print_str: FuncId,
+    print_list: FuncId,
+    print_map: FuncId,
 }
 
 /// Return value from a native call.
@@ -1607,6 +1613,12 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_res_unwrap_or_i64", mdx_rt::mdx_rt_res_unwrap_or_i64 as *const u8);
     jb.symbol("mdx_rt_res_unwrap_or_str", mdx_rt::mdx_rt_res_unwrap_or_str as *const u8);
     jb.symbol("mdx_rt_res_decref", mdx_rt::mdx_rt_res_decref as *const u8);
+    jb.symbol("mdx_rt_print_i64", mdx_rt::mdx_rt_print_i64 as *const u8);
+    jb.symbol("mdx_rt_print_f64", mdx_rt::mdx_rt_print_f64 as *const u8);
+    jb.symbol("mdx_rt_print_bool", mdx_rt::mdx_rt_print_bool as *const u8);
+    jb.symbol("mdx_rt_print_str", mdx_rt::mdx_rt_print_str as *const u8);
+    jb.symbol("mdx_rt_print_list", mdx_rt::mdx_rt_print_list as *const u8);
+    jb.symbol("mdx_rt_print_map", mdx_rt::mdx_rt_print_map as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -1685,6 +1697,26 @@ fn compile_into<M: Module>(
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let decref = module
             .declare_function("mdx_rt_str_decref", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let mut void_f64 = Signature::new(CallConv::SystemV);
+        void_f64.params.push(AbiParam::new(types::F64));
+        let print_i64 = module
+            .declare_function("mdx_rt_print_i64", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let print_f64 = module
+            .declare_function("mdx_rt_print_f64", Linkage::Import, &void_f64)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let print_bool = module
+            .declare_function("mdx_rt_print_bool", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let print_str = module
+            .declare_function("mdx_rt_print_str", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let print_list = module
+            .declare_function("mdx_rt_print_list", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let print_map = module
+            .declare_function("mdx_rt_print_map", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let mut noarg = Signature::new(CallConv::SystemV);
         noarg.returns.push(AbiParam::new(types::I64));
@@ -1806,7 +1838,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("mdx_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_map }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -2202,6 +2234,58 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
         Ok(s) => Err(NativeError::Backend(format!(
             "cc failed with {s}; kept {obj_path} and {c_path}"
         ))),
+        Err(e) => Err(NativeError::Backend(format!("run cc: {e}"))),
+    }
+}
+
+/// Compile a whole program: every function in the native subset plus the `exec`
+/// block as the program entry. `exec` becomes a void function `mdx_program_main`
+/// with no parameters, and the generated C `main` calls it.
+pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), NativeError> {
+    reject_wildcard_grants(program)?;
+    if !program.states.is_empty() {
+        return Err(NativeError::Unsupported(
+            "a whole-program native build does not support `state` blocks yet".to_string(),
+        ));
+    }
+    if !program.routes.is_empty() || !program.commands.is_empty() {
+        return Err(NativeError::Unsupported(
+            "a whole-program native build covers `exec` and functions, not routes or commands".to_string(),
+        ));
+    }
+    const ENTRY: &str = "mdx_program_main";
+    let mut prog = program.clone();
+    prog.functions.push(FunctionBlock {
+        name: ENTRY,
+        params: Vec::new(),
+        ret: mdx_core::ast::Type::Void,
+        body: program.exec.clone(),
+        span: program.front_span,
+    });
+    let (obj, funcs) = compile_object(&prog, ENTRY)?;
+    if !funcs.contains_key(ENTRY) {
+        return Err(NativeError::Unsupported(
+            "the `exec` block is not in the native subset: it uses a call or type the backend does not compile yet".to_string(),
+        ));
+    }
+    let obj_path = format!("{out}.o");
+    let c_path = format!("{out}.main.c");
+    std::fs::write(&obj_path, &obj).map_err(|e| NativeError::Backend(format!("write {obj_path}: {e}")))?;
+    let c_src = format!(
+        "/* generated by mdx: whole-program native entry */\n#include <stdio.h>\nvoid {}(void);\nint main(void) {{\n  {}( );\n  return 0;\n}}\n",
+        export_name(ENTRY),
+        export_name(ENTRY)
+    );
+    std::fs::write(&c_path, c_src).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
+    let rt = std::env::var("MDX_RT_A").unwrap_or_else(|_| "target/release/libmdx_rt.a".to_string());
+    let status = std::process::Command::new("cc").args([&c_path, &obj_path, &rt, "-o", out]).status();
+    match status {
+        Ok(s) if s.success() => {
+            let _ = std::fs::remove_file(&obj_path);
+            let _ = std::fs::remove_file(&c_path);
+            Ok(())
+        }
+        Ok(s) => Err(NativeError::Backend(format!("cc failed with {s}; kept {obj_path} and {c_path}"))),
         Err(e) => Err(NativeError::Backend(format!("run cc: {e}"))),
     }
 }
@@ -2655,8 +2739,36 @@ fn build_stmts<'s, M: Module>(
                 cx.builder.seal_block(exit);
             }
             Stmt::Call { expr, .. } => {
-                let v = build_expr(cx, expr, funcs, helpers, module)?;
-                drop_temp(cx, v, helpers, module);
+                // `print(x)` is a statement: no value, straight to a runtime helper
+                if let ExprKind::Call("print", args) = &expr.kind {
+                    let arg = args.first().ok_or_else(|| NativeError::Unsupported("print takes one argument".into()))?;
+                    let v = build_expr(cx, arg, funcs, helpers, module)?;
+                    let helper = match v.ty {
+                        Ty::Int => helpers.print_i64,
+                        Ty::Float => helpers.print_f64,
+                        Ty::Bool => helpers.print_bool,
+                        Ty::Str => helpers.print_str,
+                        Ty::ListI => helpers.print_list,
+                        Ty::MapS => helpers.print_map,
+                        _ => {
+                            return Err(NativeError::Unsupported(
+                                "print of this type is not in the native subset yet".into(),
+                            ))
+                        }
+                    };
+                    // booleans live in an i8 register; the helper takes an i64
+                    let arg = if v.ty == Ty::Bool {
+                        cx.builder.ins().uextend(types::I64, v.val)
+                    } else {
+                        v.val
+                    };
+                    let callee = module.declare_func_in_func(helper, cx.builder.func);
+                    cx.builder.ins().call(callee, &[arg]);
+                    drop_temp(cx, v, helpers, module);
+                } else {
+                    let v = build_expr(cx, expr, funcs, helpers, module)?;
+                    drop_temp(cx, v, helpers, module);
+                }
             }
             Stmt::IfLet { pat, name, expr, then, els, .. } => {
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
