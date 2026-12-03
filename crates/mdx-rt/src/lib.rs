@@ -711,3 +711,85 @@ pub extern "C" fn mdx_rt_map_key_at(m: i64, i: i64) -> i64 {
 pub extern "C" fn mdx_rt_map_val_at(m: i64, i: i64) -> i64 {
     map_entry(m, i).1
 }
+
+// ---- Printing ----
+// `print` inside compiled code. The text must match the interpreter's
+// `Value::display`: ints as-is, floats via Rust's `{f}`, booleans as
+// true/false, strings raw, lists and maps as compact JSON.
+
+fn out(bytes: &[u8]) {
+    use std::io::Write as _;
+    let mut o = std::io::stdout();
+    let _ = o.write_all(bytes);
+    let _ = o.write_all(b"\n");
+}
+
+fn str_of(p: i64) -> Vec<u8> {
+    let n = mdx_rt_strlen(p);
+    if n <= 0 {
+        return Vec::new();
+    }
+    let d = mdx_rt_str_data(p);
+    if d.is_null() {
+        return Vec::new();
+    }
+    unsafe { std::slice::from_raw_parts(d, n as usize) }.to_vec()
+}
+
+/// Print an integer and a newline.
+#[no_mangle]
+pub extern "C" fn mdx_rt_print_i64(v: i64) {
+    out(v.to_string().as_bytes());
+}
+
+/// Print a float and a newline.
+#[no_mangle]
+pub extern "C" fn mdx_rt_print_f64(v: f64) {
+    out(format!("{v}").as_bytes());
+}
+
+/// Print true/false and a newline.
+#[no_mangle]
+pub extern "C" fn mdx_rt_print_bool(b: i64) {
+    out(if b != 0 { b"true" } else { b"false" });
+}
+
+/// Print a string block and a newline.
+#[no_mangle]
+pub extern "C" fn mdx_rt_print_str(p: i64) {
+    out(&str_of(p));
+}
+
+/// Print a list of numbers as `[1,2,3]`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_print_list(p: i64) {
+    let n = mdx_rt_list_len(p);
+    let mut s = String::from("[");
+    for i in 0..n {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&mdx_rt_list_at(p, i).to_string());
+    }
+    s.push(']');
+    out(s.as_bytes());
+}
+
+/// Print a string-keyed map of numbers as `{"a":1}`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_print_map(p: i64) {
+    let n = mdx_rt_map_len(p);
+    let mut s = String::from("{");
+    for i in 0..n {
+        if i > 0 {
+            s.push(',');
+        }
+        let key = String::from_utf8_lossy(&str_of(mdx_rt_map_key_at(p, i))).replace('\\', "\\\\").replace('"', "\\\"");
+        s.push('"');
+        s.push_str(&key);
+        s.push_str("\":");
+        s.push_str(&mdx_rt_map_val_at(p, i).to_string());
+    }
+    s.push('}');
+    out(s.as_bytes());
+}

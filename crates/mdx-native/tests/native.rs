@@ -705,3 +705,36 @@ fn wildcard_grants_are_refused_by_native_builds() {
     let err = format!("{:?}", compile(&p).err().expect("a wildcard grant must be refused"));
     assert!(err.contains('*'), "{err}");
 }
+
+/// Whole-program AOT: the `exec` block plus every function it calls compiles to
+/// one executable, and it prints exactly what the interpreter prints. Skipped
+/// when the runtime archive has not been built (it needs `cargo build --release`).
+#[test]
+fn whole_program_compiles_and_matches_the_interpreter() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```fn\nfunction fib(n: number): number {\n  if (n < 2) {\n    return n;\n  }\n  return fib(n - 1) + fib(n - 2);\n}\n```\n```exec\nlet i = 0;\nlet sum = 0;\nwhile (i < 50) {\n  sum = sum + i;\n  i = i + 1;\n}\nprint(sum);\nprint(fib(15));\nprint(\"done\");\nprint(true);\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = mdx_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    let out = std::env::temp_dir().join("mdx_whole_program_test");
+    let out_s = out.to_string_lossy().to_string();
+    if std::env::var("MDX_RT_A").is_err() && !std::path::Path::new("target/release/libmdx_rt.a").exists() {
+        eprintln!("skipping: build the runtime archive with cargo build --release first");
+        return;
+    }
+    mdx_native::build_program_executable(&p, &out_s).expect("whole-program build");
+    let got = std::process::Command::new(&out_s).output().expect("run built program");
+    let text = String::from_utf8_lossy(&got.stdout).to_string();
+    assert_eq!(text, "1225\n610\ndone\ntrue\n");
+}
+
+#[test]
+fn whole_program_refuses_state_and_routes_clearly() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```state\nn: number = 0;\n```\n```exec\nprint(n);\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = mdx_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    let err = format!("{:?}", mdx_native::build_program_executable(&p, "/tmp/mdx_should_not_build").expect_err("must refuse"));
+    assert!(err.contains("state"), "{err}");
+}

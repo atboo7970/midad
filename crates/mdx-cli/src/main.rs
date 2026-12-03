@@ -50,6 +50,7 @@ const USAGE: &str = "usage:
   mdx run   <file.md> [--listen ADDR] [command args...]
   mdx build <file.md> [-o OUT]        bundle interpreter + source into one executable
   mdx build <file.md> --native FN [-o OUT]   AOT-compile function FN to a native executable
+  mdx build <file.md> --native-all [-o OUT]  AOT-compile the whole program (exec + functions)
   mdx fmt   <file.md> [--check|--stdout]
   mdx ast   <file.md>                 dump the AST";
 
@@ -145,6 +146,22 @@ fn build(src: &str, path: &str, flags: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
     let out = flags.iter().position(|f| f == "-o").and_then(|i| flags.get(i + 1)).cloned().unwrap_or_else(|| path.trim_end_matches(".md").to_string());
+    if flags.iter().any(|f| f == "--native-all") {
+        let Some(prog) = prog else {
+            eprintln!("parse failed");
+            return ExitCode::FAILURE;
+        };
+        return match mdx_native::build_program_executable(&prog, &out) {
+            Ok(()) => {
+                println!("built {out} (native executable, whole program)");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("native build failed: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     if let Some(npos) = flags.iter().position(|f| f == "--native") {
         let Some(entry) = flags.get(npos + 1) else {
             eprintln!("--native needs a function name");
