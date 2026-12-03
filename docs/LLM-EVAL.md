@@ -1,10 +1,10 @@
-# Can a model write mdx first time? Two runs, honestly labelled
+# Can a model write midad first time? Two runs, honestly labelled
 
 **Read this first.** The result below is one writer, ten small tasks, two
 attempts, and a brief that I wrote for the occasion. The writer is the agent
 that built this compiler, which is the biggest limitation of the whole thing:
 see the caveats in the second run below. It is not a benchmark, not a
-comparison with another language, and not evidence that mdx is generally
+comparison with another language, and not evidence that midad is generally
 AI-friendly. It measures one narrow thing: given the brief in
 [LLM-BRIEF.md](LLM-BRIEF.md) and nothing else, can a writer produce programs
 that parse, type-check and print the required output on the first try.
@@ -15,9 +15,9 @@ Result: **10 of 10 on all three stages**, first attempt, no repairs.
 
 - `bench/llm/tasks.json` holds ten tasks. Each names an id, a prompt, and the
   exact stdout the program must print.
-- `bench/llm_eval.py --dir DIR --lang mdx` scores a directory of `<id>.md`
+- `bench/llm_eval.py --dir DIR --lang midad` scores a directory of `<id>.md`
   files. Stages run in order and later stages need earlier ones: parse (the
-  file loads as an mdx program), type-check (the checker accepts it), run (its
+  file loads as an midad program), type-check (the checker accepts it), run (its
   stdout equals the expected stdout byte for byte, trailing newline included).
 - The same harness scores `bench/llm/ref` (my reference solutions) 10/10 and
   `bench/llm/refgo` (the same ten tasks in Go) 10/10, so a pass is not the
@@ -41,7 +41,7 @@ The same writer ran the ten tasks again from the same brief, without opening
 
 | stage | run 1 | run 2 |
 | --- | --- | --- |
-| parses as an mdx program | 10/10 | 10/10 |
+| parses as an midad program | 10/10 | 10/10 |
 | type-checks | 10/10 | 10/10 |
 | prints the exact expected stdout | 10/10 | 10/10 |
 
@@ -50,7 +50,7 @@ the compiler.** It knows the language from the inside and has read the reference
 solutions. Twenty of twenty is a self-test, not a measurement of what a fresh
 model does with this brief. It shows the brief is sufficient for these ten tasks
 and that nothing in the language trips a careful writer. It does not show how
-often a model that has never seen mdx gets a program right on the first try.
+often a model that has never seen midad gets a program right on the first try.
 
 What a real measurement needs, and what is still missing:
 
@@ -72,7 +72,7 @@ construct that a competent writer gets wrong by default. Every program used the
 same shape the brief describes, and the one place where the language forced a
 decision (`at` returning `any`) the writer cast defensively and was right.
 
-It does not say: that mdx is easier for a model than Go or Python (no
+It does not say: that midad is easier for a model than Go or Python (no
 comparison was run), that the result holds for longer programs (the tasks are
 small), that it holds for another model (one model, unnamed here), or that it
 holds without the brief (the brief is doing a lot of work). A run with a
@@ -100,7 +100,7 @@ back; four were gaps in the brief and one is a cost of the language.
 
 Two more brief defects were found while checking the fixes, both mine: the
 example used an undefined `parse` function, and it showed a one-line
-`if let Ok(v) = f() { ... }`, which does not parse. mdx opens a block on the
+`if let Ok(v) = f() { ... }`, which does not parse. midad opens a block on the
 line that ends with `{` and closes it on a line of its own; one statement per
 line. The brief now says so.
 
@@ -122,9 +122,9 @@ brief change.
 ## Reproducing it
 
 ```
-python3 bench/llm_eval.py --dir bench/llm/ref --lang mdx     # 10/10 reference
+python3 bench/llm_eval.py --dir bench/llm/ref --lang midad     # 10/10 reference
 python3 bench/llm_eval.py --dir bench/llm/refgo --lang go    # 10/10 in Go
-python3 bench/llm_eval.py --dir <writer-dir> --lang mdx      # score a writer
+python3 bench/llm_eval.py --dir <writer-dir> --lang midad      # score a writer
 ```
 
 The writer's files are not in the repository: they are one run's output, not a

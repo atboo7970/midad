@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/mdx-logo-512.png" width="140" alt="mdx"></p>
+<p align="center"><img src="assets/midad-logo-512.png" width="140" alt="midad"></p>
 
-<h1 align="center">mdx</h1>
+<h1 align="center">midad</h1>
 
 <p align="center">A Markdown file that runs.</p>
 
@@ -17,14 +17,14 @@
 
 ## What it is
 
-mdx is a programming language whose source files are Markdown. A `.md` file with
-an `mdx:` header is a program: the prose is documentation, and fenced blocks are
+midad is a programming language whose source files are Markdown. A `.md` file with
+an `midad:` header is a program: the prose is documentation, and fenced blocks are
 the program. State, functions, HTTP routes and CLI commands each live in their
 own block, in the place a reader would expect to find them.
 
 ````md
 ---
-mdx: "0.1"
+midad: "0.1"
 module: hello
 ---
 
@@ -48,7 +48,7 @@ print(str(total(5)));
 ````
 
 ```console
-$ mdx run hello.md
+$ midad run hello.md
 10
 ```
 
@@ -61,8 +61,8 @@ return respond(200, {"id": id});
 ```
 ````
 
-A `.md` file without a valid `mdx:` header is never executed. It is Markdown,
-and `mdx check` says so with a diagnostic instead of running it.
+A `.md` file without a valid `midad:` header is never executed. It is Markdown,
+and `midad check` says so with a diagnostic instead of running it.
 
 ## Design goals
 
@@ -86,16 +86,16 @@ suite.
 
 ```console
 $ cargo build --release
-$ target/release/mdx check examples/todo_api.md     # type-check, lint, audit permissions
+$ target/release/midad check examples/todo_api.md     # type-check, lint, audit permissions
 examples/todo_api.md: ok
 
-$ target/release/mdx run examples/greeter.md        # prints: hello 55 neutral
-$ target/release/mdx run examples/sales_report.md   # run from the repo root
-$ target/release/mdx run examples/todo_api.md       # REST API on 127.0.0.1:8787
-$ target/release/mdx run examples/html_page.md      # an HTML page from an `html:` template
-$ target/release/mdx fmt examples/greeter.md        # format in place
-$ target/release/mdx build hello.md -o hello        # bundle interpreter + source
-$ target/release/mdx build hello.md --native-all -o hello-native   # C backend when cc is available
+$ target/release/midad run examples/greeter.md        # prints: hello 55 neutral
+$ target/release/midad run examples/sales_report.md   # run from the repo root
+$ target/release/midad run examples/todo_api.md       # REST API on 127.0.0.1:8787
+$ target/release/midad run examples/html_page.md      # an HTML page from an `html:` template
+$ target/release/midad fmt examples/greeter.md        # format in place
+$ target/release/midad build hello.md -o hello        # bundle interpreter + source
+$ target/release/midad build hello.md --native-all -o hello-native   # C backend when cc is available
 $ cargo test
 ```
 
@@ -103,7 +103,7 @@ $ cargo test
 
 | Block | What it declares |
 | --- | --- |
-| ` ```exec ` | Top-level statements, run by `mdx run` |
+| ` ```exec ` | Top-level statements, run by `midad run` |
 | ` ```fn ` | Typed functions: `number`, `float`, `boolean`, `string`, `list`, `map`, `option`, `result`, `void` |
 | ` ```state ` | Program state, optionally persisted to a file |
 | ` ```route:METHOD /path ` | An HTTP route; `:name` captures a segment, a trailing `*` matches the rest |
@@ -145,9 +145,9 @@ seconds of real work.
 
 | `heavy`, 2e9 iterations | time | against Go |
 | --- | --- | --- |
-| mdx, C backend (`--backend c`) | **772 ms** | **2.0x faster** |
+| midad, C backend (`--backend c`) | **772 ms** | **2.0x faster** |
 | Go | 1576 ms | |
-| mdx, Cranelift | 2293 ms | 1.45x slower |
+| midad, Cranelift | 2293 ms | 1.45x slower |
 | Node | 2383 ms | |
 
 The C backend emits the typed program as C and compiles it with `cc -O2`, so an
@@ -179,7 +179,7 @@ loop".
 ## Security model
 
 - Permissions are declared per program (`fs_read`, `fs_write`, `net`, `env`,
-  `listen`, `ffi`, `eval`) and enforced twice: statically by `mdx check`, then
+  `listen`, `ffi`, `eval`) and enforced twice: statically by `midad check`, then
   at runtime.
 - Native builds refuse wildcard grants, because the compiled runtime has no
   permission table to consult.
@@ -229,7 +229,7 @@ Next:
 | [BENCHMARKS.md](BENCHMARKS.md) | Measured numbers, method and limits |
 | [docs/RESOURCES.md](docs/RESOURCES.md) | Cores, threads and memory today, the gaps, and the plan |
 | [docs/LLM-BRIEF.md](docs/LLM-BRIEF.md) | The language brief a writer gets, and nothing else |
-| [docs/LLM-EVAL.md](docs/LLM-EVAL.md) | One measured run: can a model write mdx first time |
+| [docs/LLM-EVAL.md](docs/LLM-EVAL.md) | One measured run: can a model write midad first time |
 | [docs/macos.md](docs/macos.md) | Install and run on macOS, and what is unverified there |
 | [docs/LIMITS.md](docs/LIMITS.md) | What does not work yet, for a bigger project |
 | [docs/REVIEW.md](docs/REVIEW.md) | Author review: what was found and fixed |

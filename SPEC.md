@@ -1,4 +1,4 @@
-# mdx language specification, version 0.1 (draft)
+# midad language specification, version 0.1 (draft)
 
 Status: parser, static checker, tree-walking interpreter, HTTP server, formatter
 and bundler are implemented. A Cranelift-based native backend for the typed
@@ -7,7 +7,7 @@ subset is in progress (crates/mdx-native). No bytecode VM exists.
 ## 1. Principles
 
 1. A `.md` file is a program only if it opens with YAML frontmatter that has an
-   `mdx:` key. Any other Markdown file is rejected (`E0001`), never executed.
+   `midad:` key. Any other Markdown file is rejected (`E0001`), never executed.
 2. Prose and ordinary code fences (` ```rust `, etc.) are documentation. The
    runtime ignores them.
 3. Only fences whose info string is `state`, `exec`, `fn`, `types`,
@@ -25,7 +25,7 @@ subset is in progress (crates/mdx-native). No bytecode VM exists.
 
 ```ebnf
 file        = frontmatter , { block | prose } ;
-frontmatter = "---" NL , yaml , "---" NL ;           (* must contain key `mdx` *)
+frontmatter = "---" NL , yaml , "---" NL ;           (* must contain key `midad` *)
 prose       = (* any Markdown; ignored *) ;
 block       = state | exec | fn | types | native | intent | route | command | html ;
 
@@ -83,7 +83,7 @@ call    = name "(" [ expr {"," expr} ] ")" ;               (* name may contain d
 
 | Node | Source | Notes |
 | --- | --- | --- |
-| `FrontmatterConfig` | YAML header | `mdx`, `module`, `entry`, `dependencies`, `permissions`. Unknown keys are errors. |
+| `FrontmatterConfig` | YAML header | `midad`, `module`, `entry`, `dependencies`, `permissions`. Unknown keys are errors. |
 | `StateDeclaration` | `state` block | typed, constant initializer |
 | `TypeDecl` | `types` block | alias or interface; recorded for tooling, not yet resolved by the checker |
 | `FunctionBlock` | `fn` block | name, typed params, return type, statements |
@@ -134,7 +134,7 @@ permissions:
 
 Frontmatter `persist: "state.json"` saves/loads `state` blocks (needs fs_read and fs_write for that path).
 
-Static rules, enforced by `mdx check`:
+Static rules, enforced by `midad check`:
 
 - `fs.read`, `fs.write`, `http.get`, `env.get` with a literal target must match
   an entry (or `"*"`) of the matching permission list. (`E0300`)
@@ -149,7 +149,7 @@ once `ffi` is granted, the callee runs with the process's full rights.
 
 ## 6. Diagnostic codes
 
-E0001 not an mdx file, E0002-E0005 frontmatter, E0100 expression syntax,
+E0001 not an midad file, E0002-E0005 frontmatter, E0100 expression syntax,
 E0110-E0111 names/function declarations, E0120-E0182 block syntax,
 E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
@@ -165,7 +165,7 @@ E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions.
   requests get 50M steps.
 - HTTP: one lock around the interpreter, so route bodies run one at a time.
 - `ai:intent` runs only `fallback:` (no LLM provider exists in this build).
-- `mdx build` bundles the interpreter with the source; it is not a compiler.
+- `midad build` bundles the interpreter with the source; it is not a compiler.
 
 ## 8. Design goals vs current state (honest)
 

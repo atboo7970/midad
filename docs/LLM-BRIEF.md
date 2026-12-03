@@ -1,12 +1,12 @@
-# mdx: language brief for writing programs
+# midad: language brief for writing programs
 
-This is everything you need to write a correct mdx program. It is a language
+This is everything you need to write a correct midad program. It is a language
 brief only: no build tooling, no repository layout, no discussion of the
 implementation.
 
 ## What a program is
 
-An mdx program is a Markdown file. It must start with YAML frontmatter that
+An midad program is a Markdown file. It must start with YAML frontmatter that
 declares the format version; a plain Markdown file without it is never executed.
 
 A complete, runnable program is [brief/evens.md](brief/evens.md); read it
