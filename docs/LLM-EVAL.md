@@ -1,7 +1,9 @@
-# Can a model write mdx first time? One measured run
+# Can a model write mdx first time? Two runs, honestly labelled
 
-**Read this first.** The result below is one model, ten small tasks, one attempt,
-and a brief that I wrote for the occasion. It is not a benchmark, not a
+**Read this first.** The result below is one writer, ten small tasks, two
+attempts, and a brief that I wrote for the occasion. The writer is the agent
+that built this compiler, which is the biggest limitation of the whole thing:
+see the caveats in the second run below. It is not a benchmark, not a
 comparison with another language, and not evidence that mdx is generally
 AI-friendly. It measures one narrow thing: given the brief in
 [LLM-BRIEF.md](LLM-BRIEF.md) and nothing else, can a writer produce programs
@@ -31,6 +33,37 @@ Result: **10 of 10 on all three stages**, first attempt, no repairs.
 nested `if`, list building, list indexing, a map, `split`, `chars`, string
 comparison, `json_get`, and an option returned from a function. Each solution is
 10 to 25 lines.
+
+## Second run, same tasks
+
+The same writer ran the ten tasks again from the same brief, without opening
+`bench/llm/ref/`, and the same harness scored the output:
+
+| stage | run 1 | run 2 |
+| --- | --- | --- |
+| parses as an mdx program | 10/10 | 10/10 |
+| type-checks | 10/10 | 10/10 |
+| prints the exact expected stdout | 10/10 | 10/10 |
+
+**The caveat that matters most: both runs were written by the agent that built
+the compiler.** It knows the language from the inside and has read the reference
+solutions. Twenty of twenty is a self-test, not a measurement of what a fresh
+model does with this brief. It shows the brief is sufficient for these ten tasks
+and that nothing in the language trips a careful writer. It does not show how
+often a model that has never seen mdx gets a program right on the first try.
+
+What a real measurement needs, and what is still missing:
+
+- a writer with no access to the repository, the reference solutions or the
+  compiler's source;
+- a brief frozen and hashed before the run, so a later edit to the brief cannot
+  explain a better score;
+- several writers, several attempts per task, reported per attempt rather than
+  best-of;
+- the same ten tasks in a second language scored by the same harness, so a
+  failure rate has something to be compared against. The `refgo` 10/10 below is
+  a harness check, not a comparison: those programs were written by the same
+  writer.
 
 ## What the run says, and what it does not
 
