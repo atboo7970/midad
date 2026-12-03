@@ -1,0 +1,5 @@
+# The framework is its own project so its demo can run the way a user's app
+# would: `midad run .` from this directory.
+[project]
+name = "midad-web"
+entry = "demo.md"

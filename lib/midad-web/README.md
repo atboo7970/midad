@@ -1,0 +1,70 @@
+# midad-web
+
+A small web framework written in midad, for midad. It is four modules and a
+demo, and it exists to answer one question: what does an app look like when the
+language is the framework?
+
+    responses.md   what a response looks like, in one place
+    request.md     reading a request without get(get(req, "params"), "id")
+    validate.md    one sentence per bad field, in the framework's words
+    view.md        escaping, a page layout, a list
+    demo.md        four routes on top of them (midad run .)
+
+Every module is reached by name, because midad has modules now: a route says
+`responses.ok(...)`, not `web_ok(...)`. That is the difference between a library
+that asks you to remember its prefix and one that has a name of its own.
+
+## A route, in full
+
+```route:POST /notes
+let problem = validate.check_text(req, "title", 200);
+if (problem != "") {
+  return responses.bad_request(problem);
+}
+return responses.created(add_note(request.text(req, "title")));
+```
+
+Four lines, and each one delegates to the module that owns the decision: the
+shape of the error, the wording of the check, the reading of the body.
+
+## What it does not do, and why
+
+- **No router.** Routes are top-level blocks in the file that serves them. A
+  framework cannot register a route at runtime, so "add a route" means "edit the
+  entry file". That is a language gap, not a design choice: route bodies are
+  attached to the program, not to a value a library could hold.
+- **No middleware.** There is no way to run code before every route, so
+  authentication or request logging has to be repeated in each body. `exec` runs
+  once at startup, not per request.
+- **No per-request state.** `state` lives for the process, so a request cannot
+  carry a value through a chain of functions except by passing it.
+- **No path builder.** Route paths are strings; a helper that builds a link has
+  to be written by hand and kept in step with the route table.
+- **No package manager.** Using this from another directory means copying the
+  four files into your project (`midad check` warns `W002` about imports that
+  reach outside the project directory, and it is right to).
+- **Templates take no parameters.** `html("view.page")` renders in the caller's
+  scope, so `view.md` builds HTML with functions instead. That is why `page` and
+  `items` return strings rather than being `html:` blocks.
+
+## Run it
+
+    cd lib/midad-web
+    midad run .
+
+    curl -s 127.0.0.1:8796/
+    curl -s -X POST 127.0.0.1:8796/notes -d '{"title":"buy ink"}'
+    curl -s -X POST 127.0.0.1:8796/notes -d '{"title":""}'      # 400, framework wording
+    curl -s 127.0.0.1:8796/notes
+    curl -s 127.0.0.1:8796/notes/1
+    curl -s -o /dev/null -w '%{http_code}\n' -X DELETE 127.0.0.1:8796/notes/1
+
+`midad check .` on this directory reports `ok (5 files)`.
+
+## What writing it found
+
+The framework is also a test of the language, and it failed in one place:
+`function ok(body: any)` refused a list argument, because argument checking
+compared types for equality instead of compatibility. `any` accepted only a
+literal `any`, which made it useless for exactly the case it exists for. Fixed
+in the checker, with a regression test (`an_any_parameter_accepts_every_type`).

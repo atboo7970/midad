@@ -654,7 +654,10 @@ impl<'p, 'a> Ctx<'p, 'a> {
         }
         for (i, (want, got)) in params.iter().zip(arg_types.iter()).enumerate() {
             let Some(got) = got else { continue };
-            if *got == Any || want.contains(got) {
+            // `compat`, not equality: a parameter declared `any` accepts a
+            // value of any type. Membership alone made `function ok(x: any)`
+            // reject a list, which is the one thing `any` exists to allow.
+            if want.iter().any(|w| compat(*w, *got)) {
                 continue;
             }
             if let Some(a) = args.get(i) {

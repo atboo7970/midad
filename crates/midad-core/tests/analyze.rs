@@ -297,3 +297,16 @@ fn parameterised_result_and_option_keep_their_kind() {
     assert!(d.is_empty(), "{d:?}");
     assert!(p.is_some());
 }
+
+/// A parameter declared `any` accepts a value of any type. Argument checking
+/// used to compare types for equality, so `function ok(body: any)` accepted a
+/// literal `any` and refused a list: the one thing `any` exists to allow. A
+/// framework helper cannot be written without this.
+#[test]
+fn an_any_parameter_accepts_every_type() {
+    let src = with(
+        "```fn\nfunction wrap(x: any): map {\n  return respond(200, x);\n}\n```\n```exec\nprint(str(wrap([1, 2])));\nprint(str(wrap({\"a\": 1})));\nprint(str(wrap(\"s\")));\n```\n",
+    );
+    let (_, diags) = analyze(&src);
+    assert!(diags.is_empty(), "an `any` parameter must accept a value of any type: {diags:?}");
+}
