@@ -134,6 +134,10 @@ pub struct Runtime<'a> {
     depth: u32,
     /// Wall-clock deadline; `None` means no limit.
     pub deadline: Option<std::time::Instant>,
+    /// Whether the program has any `html:NAME` block. Checked before the
+    /// `html` dispatch so programs without templates pay one boolean test per
+    /// call and nothing else.
+    has_html: bool,
 }
 
 type Scopes<'a> = Vec<HashMap<&'a str, Value>>;
@@ -150,6 +154,7 @@ impl<'a> Runtime<'a> {
             max_depth: 10_000,
             depth: 0,
             deadline: None,
+            has_html: !prog.html.is_empty(),
         };
         for s in &prog.states {
             let v = rt_.eval(&s.init, &mut vec![HashMap::new()])?;
@@ -575,10 +580,45 @@ impl<'a> Runtime<'a> {
                         }
                     }
                 }
+                // `html("NAME")` renders a `html:NAME` template. The work is in
+                // a separate, never-inlined function on purpose: this arm runs on
+                // every call expression, and folding the renderer into `eval`
+                // cost about 2% on a call-heavy program (measured, see
+                // BENCHMARKS.md). Programs without a template pay one boolean
+                // test and one branch.
+                if self.has_html && *name == "html" {
+                    return self.html_call(args, e.span, scopes);
+                }
                 let vals = args.iter().map(|a| self.eval(a, scopes)).collect::<R<Vec<_>>>()?;
                 self.call(name, vals, e.span)?
             }
         })
+    }
+
+    /// Render a `html:NAME` template for `html("NAME")`. Kept out of line so
+    /// the hot call path in `eval` stays small.
+    #[inline(never)]
+    fn html_call(&mut self, args: &'a [Expr<'a>], span: Span, scopes: &mut Scopes<'a>) -> R<Value> {
+        if self.prog.functions.iter().any(|f| f.name == "html") {
+            // A user-defined `html` wins, as it does for any builtin.
+            let vals = args.iter().map(|a| self.eval(a, scopes)).collect::<R<Vec<_>>>()?;
+            return self.call("html", vals, span);
+        }
+        let tname = match (args.len(), args.first().map(|a| &a.kind)) {
+            (1, Some(ExprKind::Str(t))) => t.as_str(),
+            _ => return rt(span, "`html` takes one template name literal, e.g. html(\"page\")"),
+        };
+        let prog = self.prog;
+        let Some(t) = prog.html.iter().find(|t| t.name == tname) else {
+            return rt(span, format!("no `html:{tname}` block in this file"));
+        };
+        let mut ev = |x: &'a Expr<'a>| -> Result<String, String> {
+            self.eval(x, scopes).map(|v| v.display()).map_err(|d| d.message)
+        };
+        match crate::html::render(&t.nodes, &mut ev) {
+            Ok(s) => Ok(Value::Str(s)),
+            Err(m) => rt(span, m),
+        }
     }
 
     fn call_user(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Value> {

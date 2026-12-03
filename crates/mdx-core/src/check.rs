@@ -28,6 +28,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "write_file" => (vec![&[Str], &[Str]], Bool),
         "http_get" => (vec![&[Str]], Opt),
         "json_get" => (vec![&[Str], &[Str]], Opt),
+        "html" => (vec![&[Str]], Str),
         "str" => (vec![ALL], Str),
         "int" => (vec![&[Int, Float, Str]], Int),
         "int.parse" => (vec![&[Str]], Opt),
@@ -548,6 +549,25 @@ impl<'p, 'a> Ctx<'p, 'a> {
             self.diags.push(Diagnostic::new("E0242", format!("unknown function `{name}`"), e.span.start, e.span.len));
             return None;
         };
+        if name == "html" {
+            // The template language lives in `crate::html`; the only thing the
+            // checker does here is type-check its interpolations in the scope
+            // where the template is rendered.
+            if let Some(ExprKind::Str(t)) = args.first().map(|a| &a.kind) {
+                let prog = self.prog;
+                match prog.html.iter().find(|h| h.name == *t) {
+                    Some(h) => {
+                        for x in crate::html::holes(&h.nodes) {
+                            self.expr(x, scope);
+                        }
+                    }
+                    None => self.diags.push(
+                        Diagnostic::new("E0254", format!("no `html:{t}` block in this file"), e.span.start, e.span.len)
+                            .help("add a ```html:NAME block with that name"),
+                    ),
+                }
+            }
+        }
         if name == "eval_source" && !self.prog.front.permissions.eval {
             self.diags.push(
                 Diagnostic::new("E0300", "`eval_source` requires `eval: true` under `permissions:`", e.span.start, e.span.len)

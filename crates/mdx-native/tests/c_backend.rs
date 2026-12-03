@@ -385,3 +385,20 @@ fn every_workload_prints_the_interpreted_value() {
         );
     }
 }
+
+/// The `html` block is interpreter-only: the C backend must refuse it by name
+/// instead of emitting a program that prints something else.
+#[test]
+fn html_block_is_refused_by_name() {
+    let program = analyze(src_of(
+        "```html:t\np {{ v }}\n```\n```exec\nlet v = \"x\";\nprint(html(\"t\"));\n```\n",
+    ));
+    let dir = std::env::temp_dir().join(format!("mdx-c-html-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    let err = mdx_native::c_backend::build_program_c(&program, &out_s).expect_err("the C backend must refuse it");
+    let msg = err.to_string();
+    assert!(msg.contains("html"), "the refusal must name the block: {msg}");
+    assert!(!out.exists(), "a refused program must not leave a binary behind");
+}
