@@ -575,3 +575,98 @@ fn string_result_param_through_jit() {
     );
 }
 
+
+#[test]
+fn result_err_list_payloads() {
+    let p = prog("```fn\nfunction collect(a: number): result {\n  if (a < 0) {\n    return Err([a, 2]);\n  }\n  return Ok(a);\n}\nfunction use_list(a: number): number {\n  if let Err(e) = collect(a) {\n    return at(e, 0) + at(e, 1) + len(e);\n  }\n  return 0;\n}\nfunction outer(a: number): result {\n  let v = collect(a)?;\n  return Ok(v + 1);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("collect", &[Ret::Int(-3)]),
+        Ok(Ret::ResInt(Err(ErrVal::List(vec![-3, 2]))))
+    );
+    assert_eq!(j.call("collect", &[Ret::Int(4)]), Ok(Ret::ResInt(Ok(4))));
+    assert_eq!(j.call("use_list", &[Ret::Int(-3)]), Ok(Ret::Int(1)));
+    assert_eq!(j.call("use_list", &[Ret::Int(4)]), Ok(Ret::Int(0)));
+    assert_eq!(
+        j.call("outer", &[Ret::Int(-3)]),
+        Ok(Ret::ResInt(Err(ErrVal::List(vec![-3, 2]))))
+    );
+    assert_eq!(j.call("outer", &[Ret::Int(4)]), Ok(Ret::ResInt(Ok(5))));
+}
+
+#[test]
+fn result_err_map_payloads() {
+    let p = prog("```fn\nfunction lookup(k: number): result {\n  if (k > 0) {\n    return Err({\"code\": k, \"kind\": 7});\n  }\n  return Ok(0);\n}\nfunction use_map(k: number): number {\n  if let Err(e) = lookup(k) {\n    return get(e, \"code\") + get(e, \"kind\");\n  }\n  return 0;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("lookup", &[Ret::Int(5)]),
+        Ok(Ret::ResInt(Err(ErrVal::Map(vec![
+            ("code".to_string(), 5),
+            ("kind".to_string(), 7)
+        ]))))
+    );
+    assert_eq!(j.call("lookup", &[Ret::Int(0)]), Ok(Ret::ResInt(Ok(0))));
+    assert_eq!(j.call("use_map", &[Ret::Int(5)]), Ok(Ret::Int(12)));
+    assert_eq!(j.call("use_map", &[Ret::Int(0)]), Ok(Ret::Int(0)));
+}
+
+#[test]
+fn result_err_option_payloads() {
+    let p = prog("```fn\nfunction opt_err(a: number): result {\n  if (a > 0) {\n    return Err(Some(a));\n  }\n  if (a < 0) {\n    return Err(None);\n  }\n  return Ok(0);\n}\nfunction use_opt(a: number): number {\n  if let Err(e) = opt_err(a) {\n    return unwrap_or(e, 99);\n  }\n  return 0;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("opt_err", &[Ret::Int(5)]),
+        Ok(Ret::ResInt(Err(ErrVal::OptInt(Some(5)))))
+    );
+    assert_eq!(
+        j.call("opt_err", &[Ret::Int(-5)]),
+        Ok(Ret::ResInt(Err(ErrVal::OptInt(None))))
+    );
+    assert_eq!(j.call("opt_err", &[Ret::Int(0)]), Ok(Ret::ResInt(Ok(0))));
+    assert_eq!(j.call("use_opt", &[Ret::Int(5)]), Ok(Ret::Int(5)));
+    assert_eq!(j.call("use_opt", &[Ret::Int(-5)]), Ok(Ret::Int(99)));
+    assert_eq!(j.call("use_opt", &[Ret::Int(0)]), Ok(Ret::Int(0)));
+}
+
+#[test]
+fn result_err_option_str_payloads() {
+    let p = prog("```fn\nfunction name_of(a: number): result {\n  if (a > 0) {\n    return Err(Some(\"bad\"));\n  }\n  if (a < 0) {\n    return Err(None);\n  }\n  return Ok(\"good\");\n}\nfunction show(a: number): string {\n  if let Err(e) = name_of(a) {\n    return unwrap_or(e, \"none\");\n  }\n  return \"ok\";\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("name_of", &[Ret::Int(1)]),
+        Ok(Ret::ResStr(Err(ErrVal::OptStr(Some("bad".to_string())))))
+    );
+    assert_eq!(
+        j.call("name_of", &[Ret::Int(-1)]),
+        Ok(Ret::ResStr(Err(ErrVal::OptStr(None))))
+    );
+    assert_eq!(j.call("show", &[Ret::Int(1)]), Ok(Ret::Str("bad".to_string())));
+    assert_eq!(j.call("show", &[Ret::Int(-1)]), Ok(Ret::Str("none".to_string())));
+    assert_eq!(j.call("show", &[Ret::Int(0)]), Ok(Ret::Str("ok".to_string())));
+}
+
+#[test]
+fn result_err_list_through_local_and_shim_arg() {
+    let p = prog("```fn\nfunction lerr(a: number): result {\n  if (a > 5) {\n    return Ok(a);\n  }\n  return Err([a, a + 1]);\n}\nfunction pass(a: number): result {\n  let r = lerr(a);\n  return r;\n}\nfunction wrap(r: result): number {\n  if let Err(e) = r {\n    return at(e, 0) + len(e);\n  }\n  if let Ok(v) = r {\n    return v;\n  }\n  return 0;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("pass", &[Ret::Int(3)]),
+        Ok(Ret::ResInt(Err(ErrVal::List(vec![3, 4]))))
+    );
+    assert_eq!(j.call("pass", &[Ret::Int(9)]), Ok(Ret::ResInt(Ok(9))));
+    assert_eq!(
+        j.call("wrap", &[Ret::ResInt(Err(ErrVal::List(vec![4, 2, 3])))]),
+        Ok(Ret::Int(7))
+    );
+    assert_eq!(j.call("wrap", &[Ret::ResInt(Ok(11))]), Ok(Ret::Int(11)));
+    // a mismatched Err payload must be refused, not misread
+    assert!(j.call("wrap", &[Ret::ResInt(Err(ErrVal::Str("x".into())))]).is_err());
+}
+
+#[test]
+fn result_err_payload_mismatch_rejected() {
+    // a list-Err result passed where the parameter's Err is a string must not
+    // compile natively; it used to be a silent type confusion
+    let p = prog("```fn\nfunction lerr(a: number): result {\n  return Err([a]);\n}\nfunction wants_str(r: result): number {\n  if let Err(e) = r {\n    return len(e);\n  }\n  return 0;\n}\nfunction bad(a: number): number {\n  return wants_str(lerr(a));\n}\n```\n");
+    assert!(compile(&p).is_err());
+}

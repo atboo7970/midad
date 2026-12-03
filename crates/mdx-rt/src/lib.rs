@@ -499,6 +499,9 @@ const RES_OK_SCALAR: i64 = 0;
 const RES_OK_STR: i64 = 1;
 const RES_ERR_STR: i64 = 2;
 const RES_ERR_SCALAR: i64 = 3;
+const RES_ERR_LIST: i64 = 4;
+const RES_ERR_MAP: i64 = 5;
+const RES_ERR_OPT: i64 = 6;
 
 fn res_new(tag: i64, payload: i64) -> i64 {
     let mut body = [0u8; 16];
@@ -531,8 +534,27 @@ pub extern "C" fn mdx_rt_res_err_scalar(bits: i64) -> i64 {
     res_new(RES_ERR_SCALAR, bits)
 }
 
+/// Err(list). Takes ownership of one reference to the list block.
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_err_list(l: i64) -> i64 {
+    res_new(RES_ERR_LIST, l)
+}
+
+/// Err(map). Takes ownership of one reference to the map block.
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_err_map(m: i64) -> i64 {
+    res_new(RES_ERR_MAP, m)
+}
+
+/// Err(option). The payload is the option representation itself (the None
+/// sentinel or a string/boxed-scalar block).
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_err_opt(o: i64) -> i64 {
+    res_new(RES_ERR_OPT, o)
+}
+
 /// The tag of a result block (0 = Ok scalar, 1 = Ok string, 2 = Err string,
-/// 3 = Err scalar).
+/// 3 = Err scalar, 4 = Err list, 5 = Err map, 6 = Err option).
 #[no_mangle]
 pub extern "C" fn mdx_rt_res_tag(p: i64) -> i64 {
     unsafe { std::ptr::read_unaligned((p + 16) as *const i64) }
@@ -541,8 +563,7 @@ pub extern "C" fn mdx_rt_res_tag(p: i64) -> i64 {
 /// 1 when the result is Err, else 0.
 #[no_mangle]
 pub extern "C" fn mdx_rt_res_is_err(p: i64) -> i64 {
-    let t = mdx_rt_res_tag(p);
-    i64::from(t == RES_ERR_STR || t == RES_ERR_SCALAR)
+    i64::from(mdx_rt_res_tag(p) >= RES_ERR_STR)
 }
 
 /// The 8-byte payload slot (scalar bits or a string block pointer).
@@ -587,8 +608,17 @@ pub extern "C" fn mdx_rt_res_decref(p: i64) {
     }
     if rc <= 1 {
         let tag = mdx_rt_res_tag(p);
-        if tag == RES_OK_STR || tag == RES_ERR_STR {
-            mdx_rt_str_decref(mdx_rt_res_payload(p));
+        let payload = mdx_rt_res_payload(p);
+        match tag {
+            // strings, lists and boxed scalars share the block header
+            RES_OK_STR | RES_ERR_STR | RES_ERR_LIST => mdx_rt_str_decref(payload),
+            RES_ERR_MAP => mdx_rt_map_decref(payload),
+            RES_ERR_OPT => {
+                if payload != mdx_rt_opt_none() {
+                    mdx_rt_str_decref(payload);
+                }
+            }
+            _ => {}
         }
         let len = unsafe { std::ptr::read_unaligned((p + 8) as *const i64) } as usize;
         let total = 16 + len;

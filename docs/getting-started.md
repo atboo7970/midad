@@ -98,9 +98,11 @@ code, and `Result<T, E>` (see docs/option-result-design.md).
 
 - Options, results, lists and maps all compile natively, including as
   function parameters and returns (see "Options in native builds").
-- Err payloads are strings and scalars (number/float/boolean) in native
-  builds, with the payload type inferred per function; the interpreter
-  allows any value.
+- Err payloads can be strings, scalars, lists, maps or options in native
+  builds, with the payload type inferred per function; conflicting payload
+  types in one function keep it in the interpreter. A result argument whose
+  Err payload type disagrees with the callee parameter's is refused at
+  compile time rather than misread.
 - Routes and commands still need the interpreter (`mdx run` / bundled
   builds).
 - `http_get` shells out to `curl`; native executables need curl installed.
@@ -150,10 +152,12 @@ function returns, so every `return Some(x)` in one function must wrap the
 same scalar type. `Some`/`None`, `is_some`/`is_none`, `unwrap_or`,
 `if let Some(v)` and the `?` operator all work, interpreted and natively.
 `result` with `Ok`/`Err`/`is_ok`/`is_err`/`unwrap_or`/`if let Ok`/`if let Err`
-and `?` propagation works the same way. Err payloads can be strings or
-scalars in native builds: the payload type is inferred from each function's
-`Err(...)` sites and `?` propagations, and mixed payload types in one
-function keep it in the interpreter. Result-typed function parameters work in native builds too: the Ok
+and `?` propagation works the same way. Err payloads can be strings,
+scalars, lists, maps or options in native builds: the payload type is
+inferred from each function's `Err(...)` sites, `?` propagations and how the
+`if let Err(e)` binding is used, and mixed payload types in one function keep
+it in the interpreter. `Err([1, 2])`, `Err({"code": 7})`, `Err(Some(5))` and
+`Err(None)` all compile natively and print exactly as the interpreter does. Result-typed function parameters work in native builds too: the Ok
 payload type is inferred from how the parameter is used (`unwrap_or(r, 0)`
 pins a number payload, arithmetic or comparisons on a `let v = r?` /
 `if let Ok(v)` binding pin it too), and every use must agree. A result

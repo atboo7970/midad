@@ -34,3 +34,31 @@ fn result_scalar_err_roundtrip() {
     assert_eq!(mdx_rt_res_unwrap_or_i64(r, 7), 7);
     mdx_rt_res_decref(r);
 }
+
+#[test]
+fn result_block_err_payloads_roundtrip() {
+    // list
+    let mut l = mdx_rt_list_new();
+    l = mdx_rt_list_push(l, 10);
+    // the constructor takes ownership of this one reference
+    let r = mdx_rt_res_err_list(l);
+    assert_eq!(mdx_rt_res_tag(r), 4);
+    assert_eq!(mdx_rt_res_is_err(r), 1);
+    assert_eq!(mdx_rt_res_payload(r), l);
+    mdx_rt_res_decref(r);
+
+    // map
+    let m = mdx_rt_map_new();
+    let r = mdx_rt_res_err_map(m);
+    assert_eq!(mdx_rt_res_tag(r), 5);
+    mdx_rt_res_decref(r);
+
+    // option: None sentinel and a boxed scalar
+    let r = mdx_rt_res_err_opt(mdx_rt_opt_none());
+    assert_eq!(mdx_rt_res_tag(r), 6);
+    assert_eq!(mdx_rt_res_payload(r), mdx_rt_opt_none());
+    mdx_rt_res_decref(r);
+    let r = mdx_rt_res_err_opt(mdx_rt_box_i64(9));
+    assert_eq!(mdx_rt_res_tag(r), 6);
+    mdx_rt_res_decref(r);
+}
