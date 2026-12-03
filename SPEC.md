@@ -112,6 +112,9 @@ imports:
 Errors: `E0310` import cycle (the message names the chain), `E0311` a file that
 cannot be read or does not exist, `E0312` duplicate declaration, `E0313` an
 import that is not a `.md` file, `E0314` an imported file that is not a program.
+`E0315`, `E0316` and `E0317` report an imported file that carries an `exec`
+block, routes or commands: those are dropped, and a file that looks like it runs
+and silently does not is the one outcome worth refusing outright.
 
 Diagnostics keep pointing at the file they came from: the checker reports the
 imported file's own path, line and column.
@@ -214,7 +217,7 @@ E0110-E0111 names/function declarations, E0120-E0182 block syntax,
 E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
 E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions,
-E0310-E0314 imports and projects.
+E0310-E0317 imports and projects.
 
 ## 7. Runtime semantics (implemented)
 

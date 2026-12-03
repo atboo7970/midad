@@ -286,5 +286,25 @@ fn merge_into<'a>(into: &mut Program<'a>, from: Program<'a>, diags: &mut Vec<Dia
         into.html.push(h);
     }
     // `from.exec`, `from.routes` and `from.commands` are dropped: importing a
-    // library must not run code or serve a route.
+    // library must not run code or serve a route. Dropping them silently would
+    // be the worst outcome, a file that looks like it runs and does not, so
+    // each one is reported.
+    if !from.exec.is_empty() {
+        diags.push(
+            Diagnostic::new("E0315", "this file is imported, so its `exec` block will not run", from.front_span.start, from.front_span.len)
+                .help("an import adds declarations only: move the `exec` block to the program that runs, or make this file the entry point"),
+        );
+    }
+    if let Some(r) = from.routes.first() {
+        diags.push(
+            Diagnostic::new("E0316", "this file is imported, so its routes will not be served", r.span.start, r.span.len)
+                .help("an import adds declarations only: move the route to the program that serves it"),
+        );
+    }
+    if let Some(c) = from.commands.first() {
+        diags.push(
+            Diagnostic::new("E0317", "this file is imported, so its commands will not exist", c.span.start, c.span.len)
+                .help("an import adds declarations only: move the command to the program that runs"),
+        );
+    }
 }

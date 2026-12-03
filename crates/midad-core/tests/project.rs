@@ -240,7 +240,11 @@ print("from the entry");
     let (sources, import_diags) = project::load(&t.0.join("main.md"));
     assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
     let (prog, diags) = project::analyze(&sources);
-    assert!(diags.is_empty(), "static errors: {diags:?}");
+    // The imported `exec` and route are dropped, and saying so is the point: a
+    // file that looks like it runs and silently does not is the worst outcome.
+    let got = codes(&diags);
+    assert!(got.contains(&"E0315"), "no warning about the dropped exec: {diags:?}");
+    assert!(got.contains(&"E0316"), "no warning about the dropped route: {diags:?}");
     let prog = prog.expect("program");
     assert_eq!(prog.exec.len(), 1, "only the entry file's exec belongs to the program");
     assert!(prog.routes.is_empty(), "an imported file must not add a route");
