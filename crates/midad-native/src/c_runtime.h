@@ -321,6 +321,24 @@ static MxVal mx_int(long i) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_INT; 
 static MxVal mx_float(double f) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_FLOAT; v.f = f; return v; }
 static MxVal mx_bool(long b) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_BOOL; v.i = b; return v; }
 static MxVal mx_str(MxStr *s) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_STR; v.s = s; return v; }
+
+/* read_file(path): Some(contents), or None when the file cannot be read. The
+   permission check happens before the call is emitted, not here. */
+static MxVal mx_read_file(MxStr *p) {
+  FILE *f = fopen(p->p, "rb");
+  if (!f) return mx_none();
+  if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return mx_none(); }
+  long n = ftell(f);
+  if (n < 0) { fclose(f); return mx_none(); }
+  rewind(f);
+  char *buf = (char *)mx_alloc_raw((size_t)n + 1);
+  size_t got = fread(buf, 1, (size_t)n, f);
+  fclose(f);
+  buf[got] = '\0';
+  MxStr *out = mx_str_new(buf, (long)got);
+  return mx_some(mx_str(out));
+}
+
 static MxVal mx_list_val(MxList *l) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_LIST; v.l = l; return v; }
 static MxVal mx_map_val(MxMap *m) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_MAP; v.m = m; return v; }
 

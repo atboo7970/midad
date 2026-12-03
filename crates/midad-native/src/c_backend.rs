@@ -186,6 +186,7 @@ impl<'a> Emitter<'a> {
             ("str", 1) => Cty::Str,
             ("int", 1) => Cty::Int,
             ("int.parse", 1) | ("float.parse", 1) => Cty::Val,
+            ("read_file", 1) => Cty::Val,
             ("int_or", 2) => Cty::Int,
             ("float_or", 2) => Cty::Float,
             ("float", 1) => Cty::Float,
@@ -407,6 +408,10 @@ impl<'a> Emitter<'a> {
                 self.require(args, 0, Cty::Str, "split")?;
                 self.require(args, 1, Cty::Str, "split")?;
                 format!("mx_split({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "read_file" => {
+                self.require(args, 0, Cty::Str, "read_file")?;
+                format!("mx_read_file({})", self.expr(&args[0])?)
             }
             "join" => {
                 self.require(args, 0, Cty::List, "join")?;
