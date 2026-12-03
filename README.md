@@ -1,24 +1,198 @@
-<p align="center"><img src="assets/mdx-logo-512.png" width="160" alt="mdx logo"></p>
+<p align="center"><img src="assets/mdx-logo-512.png" width="140" alt="mdx"></p>
 
-# mdx
+<h1 align="center">mdx</h1>
 
-Markdown as source code. A `.md` file with `mdx` frontmatter is a program:
-state, functions, HTTP routes and CLI commands live in fenced blocks, prose
-stays documentation.
+<p align="center">A Markdown file that runs.</p>
 
-    cargo build --release
-    target/release/mdx check examples/todo_api.md
-    target/release/mdx run examples/todo_api.md        # REST API on 127.0.0.1:8787
-    target/release/mdx run examples/greeter.md
-    target/release/mdx build examples/greeter.md -o greeter
-    target/release/mdx build examples/greeter.md --native greet -o greeter-native
-    target/release/mdx fmt examples/greeter.md
-    cargo test
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#the-language">The language</a> ·
+  <a href="#performance">Performance</a> ·
+  <a href="#security-model">Security</a> ·
+  <a href="#status-and-roadmap">Roadmap</a> ·
+  <a href="docs/getting-started.md">Docs</a>
+</p>
 
-Status: early (0.1). Two execution paths: a tree-walking interpreter (full
-language) and a Cranelift native compiler (scalar subset: number, float,
-boolean, string, void) with JIT and AOT standalone executables. Strings are
-reference counted. See docs/getting-started.md to write your first program,
-docs/vps-deploy.md to run a routed site on a server, docs/friction-log.md for
-what still gets in the way, SPEC.md section 7 for what is and is not met, BENCHMARKS.md for measured
-numbers, and eval/ for the LLM-friendliness harness (no LLM results exist yet).
+---
+
+## What it is
+
+mdx is a programming language whose source files are Markdown. A `.md` file with
+an `mdx:` header is a program: the prose is documentation, and fenced blocks are
+the program. State, functions, HTTP routes and CLI commands each live in their
+own block, in the place a reader would expect to find them.
+
+````md
+---
+mdx: "0.1"
+module: hello
+---
+
+# Hello
+
+```fn
+function total(n: number): number {
+  let i = 0;
+  let sum = 0;
+  while (i < n) {
+    sum = sum + i;
+    i = i + 1;
+  }
+  return sum;
+}
+```
+
+```exec
+print(str(total(5)));
+```
+````
+
+```console
+$ mdx run hello.md
+10
+```
+
+The same file can be served over HTTP. Routes are blocks, not decorators:
+
+````md
+```route:GET /todos/:id
+let id = get(get(req, "params"), "id");
+return respond(200, {"id": id});
+```
+````
+
+A `.md` file without a valid `mdx:` header is never executed. It is Markdown,
+and `mdx check` says so with a diagnostic instead of running it.
+
+## Design goals
+
+- **One file, one program.** Documentation and code cannot drift apart, because
+  they are the same artifact.
+- **No panics on bad input.** Type errors, overflow, division by zero and bad
+  indexes are runtime errors carrying a source span. The interpreter has a step
+  budget, so a runaway loop stops instead of hanging the process.
+- **Capabilities are explicit.** File, network, process and listen access is
+  granted per program in the frontmatter and checked before the program runs,
+  then again at runtime. There is no ambient authority.
+- **Two execution paths, one meaning.** A tree-walking interpreter runs the
+  whole language. A Cranelift backend compiles a typed subset to native code,
+  and a program it cannot compile is refused with a message naming the call,
+  never silently reinterpreted.
+
+## Quick start
+
+Requires Rust (stable) and `cc`. Go and Node are only needed for the benchmark
+suite.
+
+```console
+$ cargo build --release
+$ target/release/mdx check examples/todo_api.md     # type-check, lint, audit permissions
+examples/todo_api.md: ok
+
+$ target/release/mdx run examples/todo_api.md       # REST API on 127.0.0.1:8787
+$ target/release/mdx fmt examples/greeter.md        # format in place
+$ target/release/mdx build hello.md -o hello        # bundle interpreter + source
+$ target/release/mdx build hello.md --native-all -o hello-native
+$ cargo test
+```
+
+## The language
+
+| Block | What it declares |
+| --- | --- |
+| ` ```exec ` | Top-level statements, run by `mdx run` |
+| ` ```fn ` | Typed functions: `number`, `float`, `boolean`, `string`, `list`, `map`, `option`, `result`, `void` |
+| ` ```state ` | Program state, optionally persisted to a file |
+| ` ```route:METHOD /path ` | An HTTP route; `:name` captures a segment, a trailing `*` matches the rest |
+| ` ```command:name ` | A CLI subcommand |
+| ` ```native:name ` | A foreign function bound to a shared library, behind the `ffi` permission |
+| ` ```ai:intent ` | An intent with a declared fallback (no model provider in this build) |
+
+Errors are values. `option` and `result` carry `Some`/`None` and `Ok`/`Err`,
+with `if let`, `?` propagation and `unwrap_or`. Parsing user input never aborts
+the program: `int.parse(s)` and `float.parse(s)` return an option.
+
+The standard library covers strings, lists, maps, JSON (`json.parse` once, then
+`json.at` to walk it), dates (`time.now`, `time.iso`, `time.parse`,
+`time.add_days`, UTC), file and HTTP access, and HTTP serving with request and
+response headers, static files and catch-all routes.
+
+Full guide: [docs/getting-started.md](docs/getting-started.md).
+
+## Performance
+
+Measured on a single vCPU sandbox, three runs each, median, whole process,
+against Go 1.26.6 and Node v22.23.5 doing identical work. Full method, raw
+tables and caveats: [BENCHMARKS.md](BENCHMARKS.md).
+
+| workload | native | interpreter | Go | Node |
+| --- | --- | --- | --- | --- |
+| 20,000,000 additions | 6.8 ms | 4789 ms | 7.5 ms | 57.6 ms |
+| `fib(27)` | 1.5 ms | 228 ms | 2.4 ms | 34.5 ms |
+| 200,000 string appends | 1.0 ms | 8 ms | 7.4 ms | 28.6 ms |
+| HTTP, 8 keep-alive connections | 78,118 req/s | (same server) | 69,961 req/s | 45,426 req/s |
+| 20,000 pushes into a list | not yet native | 25 ms | 1.5 ms | 36.2 ms |
+
+Two things these numbers do **not** say. They do not say mdx generates better
+code than Go: at these sizes much of the Go time is process startup, and a
+workload with seconds of real work would separate the two properly. And they do
+not cover the whole language: three of seven CPU workloads compile natively
+today, and the rest still run interpreted, where they are far behind. The
+interpreter column is the honest number for everything outside the native
+subset.
+
+## Security model
+
+- Permissions are declared per program (`fs_read`, `fs_write`, `net`, `env`,
+  `listen`, `ffi`, `eval`) and enforced twice: statically by `mdx check`, then
+  at runtime.
+- Native builds refuse wildcard grants, because the compiled runtime has no
+  permission table to consult.
+- Static file serving refuses `..` and symlink escapes; routes run under a step
+  budget and a per-request time budget.
+- Errors carry spans and never panic. Fuzzing and stress testing are in progress
+  and their results will be published here when they exist.
+
+**No third-party security audit has been performed.** The review in
+[docs/REVIEW.md](docs/REVIEW.md) was written by the authors of this project, and
+it is not an audit. Treat this as pre-1.0 software.
+
+## Status and roadmap
+
+Status: **0.1, early, not production-ready.** The language is settled enough to
+write real programs; the tooling and the native backend are still filling in.
+
+Done:
+
+- Interpreter with the full language, a static checker and a permission audit
+- Cranelift native backend: JIT, AOT functions, and whole-program AOT for the
+  typed subset, with `print`
+- HTTP server: routing, params, query, headers in and out, static files,
+  catch-all routes, JSON bodies
+- `option`/`result` with `?`, `if let` and `unwrap_or`
+- Measured benchmark suite against Go and Node
+
+Next:
+
+- Native coverage for `split`, `keys`, string-valued lists, `int` on strings,
+  `state` blocks, routes and commands
+- Fuzzing on the parser, checker and JSON path; Miri or a sanitizer run; server
+  stress tests
+- `try`/`catch` or a `result` channel for the remaining fallible builtins
+- String interpolation
+- A real `ai:intent` provider, behind the same permission model
+
+## Documentation
+
+| | |
+| --- | --- |
+| [docs/getting-started.md](docs/getting-started.md) | Write your first program |
+| [SPEC.md](SPEC.md) | Language specification, and what is not met yet |
+| [BENCHMARKS.md](BENCHMARKS.md) | Measured numbers, method and limits |
+| [docs/REVIEW.md](docs/REVIEW.md) | Author review: what was found and fixed |
+| [docs/friction-log.md](docs/friction-log.md) | What still gets in the way, and what was fixed |
+| [docs/vps-deploy.md](docs/vps-deploy.md) | Run a routed site on a server |
+
+## License
+
+Not yet chosen. Until a license file is added, all rights are reserved.

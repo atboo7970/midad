@@ -151,7 +151,9 @@ E0240-E0243 names/calls, E0300-E0304 permissions.
 
 ## 7. Runtime semantics (implemented)
 
-- Tree-walking interpreter; values are immutable copies (`xs = push(xs, 1);`).
+- Tree-walking interpreter. Aggregates are shared copy-on-write values: a
+  mutating builtin with a bare variable (`xs = push(xs, 1);`) updates it in
+  place, and a value copied earlier keeps its old contents.
 - Integer overflow, division by zero, bad index, wrong dynamic type: runtime
   error with a span, never a panic. Each statement/call spends step budget; HTTP
   requests get 50M steps.
