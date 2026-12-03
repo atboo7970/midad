@@ -24,6 +24,20 @@ fn src_of(body: &str) -> &'static str {
     )
 }
 
+/// A temp directory that no other test in this process shares.
+///
+/// Tests run in parallel threads, so a fixed name per process let two of them
+/// write and delete the same `prog.c` while `cc` was reading it. CI caught it
+/// as "cc failed: prog.c: No such file or directory".
+fn unique_dir(tag: &str) -> PathBuf {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static N: AtomicU64 = AtomicU64::new(0);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("mdx-{tag}-{}-{n}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
 /// Compile `body` through the C backend, run it, and return its stdout.
 fn run_c(body: &str) -> Option<String> {
     if !cc_available() {
@@ -31,9 +45,7 @@ fn run_c(body: &str) -> Option<String> {
         return None;
     }
     let program = analyze(src_of(body));
-    let dir = std::env::temp_dir().join(format!("mdx-c-test-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let out = dir.join("prog");
+    let out = unique_dir("c-test").join("prog");
     let out_s = out.to_str().expect("utf-8 path").to_string();
     midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
     let run = Command::new(&out).output().expect("run built program");
@@ -49,9 +61,7 @@ fn run_c_raw(body: &str) -> Option<(i32, String, String)> {
         return None;
     }
     let program = analyze(src_of(body));
-    let dir = std::env::temp_dir().join(format!("mdx-c-safe-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).expect("temp dir");
-    let out = dir.join("prog");
+    let out = unique_dir("c-safe").join("prog");
     let out_s = out.to_str().expect("utf-8 path").to_string();
     midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
     let run = Command::new(&out).output().expect("run built program");
