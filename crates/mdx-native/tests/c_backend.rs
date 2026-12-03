@@ -1,0 +1,176 @@
+//! Differential tests for the C backend: every program is compiled to C,
+//! built with the system compiler, and its printed output compared with the
+//! value the same program produces when interpreted. The tests skip (with a
+//! printed note) when no C compiler is installed, because the backend needs one.
+#![allow(clippy::expect_used)]
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn cc_available() -> bool {
+    Command::new("cc").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn analyze(src: &'static str) -> mdx_core::ast::Program<'static> {
+    let (p, d) = mdx_core::analyze(src);
+    assert!(d.is_empty(), "static errors: {d:?}");
+    p.expect("program")
+}
+
+fn src_of(body: &str) -> &'static str {
+    Box::leak(
+        format!("---\nmdx: \"0.1\"\nmodule: t\n---\n{body}\n")
+            .into_boxed_str(),
+    )
+}
+
+/// Compile `body` through the C backend, run it, and return its stdout.
+fn run_c(body: &str) -> Option<String> {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return None;
+    }
+    let program = analyze(src_of(body));
+    let dir = std::env::temp_dir().join(format!("mdx-c-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    mdx_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+    let run = Command::new(&out).output().expect("run built program");
+    assert!(run.status.success(), "program exited {:?}", run.status);
+    Some(String::from_utf8_lossy(&run.stdout).to_string())
+}
+
+#[test]
+fn strings_concat_len_split_join() {
+    let body = r#"```exec
+let s = "";
+let i = 0;
+while (i < 3) {
+  s = s + "ab";
+  i = i + 1;
+}
+print(str(len(s)));
+const parts = split("a,b,c", ",");
+print(join(parts, "-"));
+print(str(len(parts)));
+if (s == "ababab") {
+  print("equal");
+} else {
+  print("different");
+}
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "6\na-b-c\n3\nequal\n");
+}
+
+#[test]
+fn lists_push_at_len() {
+    let body = r#"```exec
+let xs = [];
+let i = 0;
+while (i < 5) {
+  xs = push(xs, i * 2);
+  i = i + 1;
+}
+let j = 0;
+let sum = 0;
+while (j < len(xs)) {
+  sum = sum + int(at(xs, j));
+  j = j + 1;
+}
+print(str(sum));
+print(str(len(xs)));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "20\n5\n");
+}
+
+#[test]
+fn maps_put_get_keys() {
+    let body = r#"```exec
+let m = {};
+let i = 0;
+while (i < 100) {
+  m = put(m, "k" + str(i), i);
+  i = i + 1;
+}
+print(str(len(keys(m))));
+print(str(int(unwrap_or(get(m, "k42"), "0"))));
+print(str(int(unwrap_or(get(m, "absent"), "7"))));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "100\n42\n7\n");
+}
+
+#[test]
+fn json_get_and_arithmetic() {
+    let body = r#"```exec
+const doc = "{\"a\": 1, \"b\": \"two\", \"c\": 3}";
+print(str(int(unwrap_or(json_get(doc, "a"), "0")) + int(unwrap_or(json_get(doc, "c"), "0"))));
+print(unwrap_or(json_get(doc, "b"), "missing"));
+print(unwrap_or(json_get(doc, "zz"), "missing"));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "4\ntwo\nmissing\n");
+}
+
+#[test]
+fn functions_with_collection_parameters() {
+    let body = r#"```fn
+function total(xs: list): number {
+  let i = 0;
+  let sum = 0;
+  while (i < len(xs)) {
+    sum = sum + int(at(xs, i));
+    i = i + 1;
+  }
+  return sum;
+}
+```
+
+```exec
+let xs = [1, 2, 3, 4];
+print(str(total(xs)));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "10\n");
+}
+
+/// The whole benchmark suite must produce the same output through the C
+/// backend as it does interpreted. The expected values are the ones the
+/// interpreter prints for the same files.
+#[test]
+fn every_workload_prints_the_interpreted_value() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let cases = [
+        ("loops", "199999990000000\n"),
+        ("strcat", "10000\n"),
+        ("splitjoin", "297800\n"),
+        ("lists", "199990000\n"),
+        ("maps", "20000\n"),
+        ("json", "35000\n"),
+        ("fib", "196418\n"),
+    ];
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (name, want) in cases {
+        let path = root.join("bench/workloads").join(format!("{name}.md"));
+        let text = std::fs::read_to_string(&path).expect("read workload");
+        let leaked: &'static str = Box::leak(text.into_boxed_str());
+        let program = analyze(leaked);
+        let dir = std::env::temp_dir().join(format!("mdx-c-bench-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let out = dir.join(name);
+        let out_s = out.to_str().expect("utf-8 path").to_string();
+        mdx_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+        let run = Command::new(&out).output().expect("run");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            want,
+            "{name} printed a different value through the C backend"
+        );
+    }
+}

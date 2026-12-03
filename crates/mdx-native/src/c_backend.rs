@@ -1,16 +1,20 @@
-//! A C backend for the scalar subset, as an experiment against Cranelift.
+//! A C backend: emit the typed subset as C and let an optimizing compiler do
+//! the instruction selection.
 //!
 //! The measured problem it targets: Cranelift does not strength-reduce integer
 //! division by a constant, so `x % 7` costs a hardware `idiv` and the `heavy`
 //! benchmark runs 1.45x behind Go. GCC at `-O2` does that transform and runs
-//! the same program about 2x faster than Go, so this backend emits C and hands
-//! the optimization to the system compiler.
+//! the same program about 2x faster than Go.
 //!
-//! Scope is deliberately narrow: numbers, booleans, string literals, `print`,
-//! `if`/`while`, assignment, and calls between functions of the program. Any
-//! construct outside it is refused with the name of the construct, never
-//! silently miscompiled. Lists, maps, options, results, string operations and
-//! builtins other than `str`/`print` are all out of scope for now.
+//! Coverage: numbers, booleans, strings, lists, maps, `print`, `if`/`while`,
+//! assignment, calls between functions, and the builtins `len`, `str`, `int`,
+//! `float`, `split`, `join`, `push`, `at`, `put`, `get`, `keys`, `json_get` and
+//! `unwrap_or`. Options, results, `?`, `if let`, `state` blocks, routes and
+//! commands are refused by name, never silently miscompiled.
+//!
+//! Runtime values inside collections are a tagged `MxVal`; scalars stay plain
+//! C types (`long`, `double`, `MxStr *`) so the numeric benchmarks keep the
+//! straight-line code the C compiler optimizes.
 
 use mdx_core::ast::{BinOp, Expr, ExprKind, Program, Stmt, UnOp};
 use std::collections::HashMap;
@@ -18,12 +22,17 @@ use std::fmt::Write as _;
 
 use crate::NativeError;
 
+const RUNTIME: &str = include_str!("c_runtime.h");
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Cty {
     Int,
     Float,
     Bool,
     Str,
+    List,
+    Map,
+    Val,
 }
 
 impl Cty {
@@ -32,7 +41,10 @@ impl Cty {
             Cty::Int => "long",
             Cty::Float => "double",
             Cty::Bool => "long",
-            Cty::Str => "const char *",
+            Cty::Str => "MxStr *",
+            Cty::List => "MxList *",
+            Cty::Map => "MxMap *",
+            Cty::Val => "MxVal",
         }
     }
 }
@@ -43,6 +55,8 @@ fn ty_of_ast(t: mdx_core::ast::Type) -> Option<Cty> {
         mdx_core::ast::Type::Float => Some(Cty::Float),
         mdx_core::ast::Type::Bool => Some(Cty::Bool),
         mdx_core::ast::Type::Str => Some(Cty::Str),
+        mdx_core::ast::Type::List => Some(Cty::List),
+        mdx_core::ast::Type::Map => Some(Cty::Map),
         _ => None,
     }
 }
@@ -55,8 +69,21 @@ struct Emitter<'a> {
 
 fn refuse(what: &str) -> NativeError {
     NativeError::Unsupported(format!(
-        "the C backend covers the scalar subset only: {what} is not supported there yet"
+        "the C backend does not cover this yet: {what} is not supported there"
     ))
+}
+
+/// Wrap a scalar C expression as an `MxVal` for storage in a collection.
+fn to_val(t: Cty, code: &str) -> String {
+    match t {
+        Cty::Int => format!("mx_int({code})"),
+        Cty::Bool => format!("mx_bool({code})"),
+        Cty::Float => format!("mx_float({code})"),
+        Cty::Str => format!("mx_str({code})"),
+        Cty::List => format!("mx_list_val({code})"),
+        Cty::Map => format!("mx_map_val({code})"),
+        Cty::Val => code.to_string(),
+    }
 }
 
 impl<'a> Emitter<'a> {
@@ -70,7 +97,11 @@ impl<'a> Emitter<'a> {
                 .vars
                 .get(n)
                 .copied()
-                .ok_or_else(|| refuse(&format!("unknown variable `{n}`"))),
+                .ok_or_else(|| {
+                    refuse(&format!(
+                        "variable `{n}` (it is not a local, and `state` blocks and `ai` blocks are not covered)"
+                    ))
+                }),
             ExprKind::Unary(UnOp::Not, _) => Ok(Cty::Bool),
             ExprKind::Unary(UnOp::Neg, inner) => self.ty(inner),
             ExprKind::Binary(op, l, _) => match op {
@@ -78,17 +109,43 @@ impl<'a> Emitter<'a> {
                 BinOp::Div if self.ty(l)? == Cty::Float => Ok(Cty::Float),
                 _ => Ok(self.ty(l)?),
             },
-            ExprKind::Call("str", args) if args.len() == 1 => Ok(Cty::Str),
-            ExprKind::Call(name, _) => match self.funcs.get(name) {
-                Some((_, Some(r))) => Ok(*r),
-                Some((_, None)) => Err(refuse(&format!("calling void function `{name}` in an expression"))),
-                None => Err(refuse(&format!("builtin `{name}`"))),
-            },
-            ExprKind::List(_) => Err(refuse("list literals")),
-            ExprKind::Map(_) => Err(refuse("map literals")),
-            ExprKind::OptNone => Err(refuse("None")),
+            ExprKind::List(_) => Ok(Cty::List),
+            ExprKind::Map(_) => Ok(Cty::Map),
+            ExprKind::OptNone => Ok(Cty::Val),
             ExprKind::Try(_) => Err(refuse("the `?` operator")),
+            ExprKind::Call(name, args) => {
+                if let Some(t) = self.builtin_ty(name, args)? {
+                    return Ok(t);
+                }
+                match self.funcs.get(name) {
+                    Some((_, Some(r))) => Ok(*r),
+                    Some((_, None)) => Err(refuse(&format!("calling void function `{name}` in an expression"))),
+                    None => Err(refuse(&format!("builtin `{name}`"))),
+                }
+            }
         }
+    }
+
+    /// Result type of a builtin, or `None` when `name` is not a builtin we cover.
+    fn builtin_ty(&self, name: &str, args: &[Expr<'a>]) -> Result<Option<Cty>, NativeError> {
+        let t = match (name, args.len()) {
+            ("print", _) => return Ok(None),
+            ("len", 1) => Cty::Int,
+            ("str", 1) => Cty::Str,
+            ("int", 1) => Cty::Int,
+            ("float", 1) => Cty::Float,
+            ("split", 2) => Cty::List,
+            ("join", 2) => Cty::Str,
+            ("push", 2) => Cty::List,
+            ("at", 2) => Cty::Val,
+            ("put", 3) => Cty::Map,
+            ("get", 2) => Cty::Val,
+            ("keys", 1) => Cty::List,
+            ("json_get", 2) => Cty::Val,
+            ("unwrap_or", 2) => self.ty(&args[1])?,
+            _ => return Ok(None),
+        };
+        Ok(Some(t))
     }
 
     fn expr(&mut self, e: &Expr<'a>) -> Result<String, NativeError> {
@@ -96,25 +153,58 @@ impl<'a> Emitter<'a> {
             ExprKind::Int(i) => format!("{i}L"),
             ExprKind::Float(f) => format!("{f:?}"),
             ExprKind::Bool(b) => (if *b { "1L" } else { "0L" }).to_string(),
-            ExprKind::Str(s) => format!("\"{}\"", c_escape(s)),
+            ExprKind::Str(s) => format!("(&(MxStr){{{}, {}, (char *)\"{}\"}})", s.len(), s.len(), c_escape(s)),
             ExprKind::Ident(n) => n.to_string(),
+            ExprKind::OptNone => "mx_none()".to_string(),
             ExprKind::Unary(UnOp::Neg, inner) => format!("(-{})", self.expr(inner)?),
             ExprKind::Unary(UnOp::Not, inner) => format!("(!{})", self.expr(inner)?),
+            ExprKind::List(items) => {
+                if items.is_empty() {
+                    "mx_list_new()".to_string()
+                } else {
+                    let mut vals = Vec::new();
+                    for it in items {
+                        let t = self.ty(it)?;
+                        let v = self.expr(it)?;
+                        vals.push(to_val(t, &v));
+                    }
+                    format!("mx_list_lit({}, (MxVal[]){{{}}})", vals.len(), vals.join(", "))
+                }
+            }
+            ExprKind::Map(entries) => {
+                if entries.is_empty() {
+                    "mx_map_new()".to_string()
+                } else {
+                    let mut ks = Vec::new();
+                    let mut vs = Vec::new();
+                    for (k, v) in entries {
+                        if self.ty(k)? != Cty::Str {
+                            return Err(refuse("a map key that is not a string"));
+                        }
+                        ks.push(self.expr(k)?);
+                        let vt = self.ty(v)?;
+                        let vc = self.expr(v)?;
+                        vs.push(to_val(vt, &vc));
+                    }
+                    format!(
+                        "mx_map_lit({}, (MxStr *[]){{{}}}, (MxVal[]){{{}}})",
+                        ks.len(),
+                        ks.join(", "),
+                        vs.join(", ")
+                    )
+                }
+            }
             ExprKind::Binary(op, l, r) => {
                 let lt = self.ty(l)?;
                 let (a, b) = (self.expr(l)?, self.expr(r)?);
                 match op {
+                    BinOp::Add if lt == Cty::Str => format!("mx_concat({a}, {b})"),
+                    BinOp::Eq if lt == Cty::Str => format!("(mx_streq({a}, {b}))"),
+                    BinOp::Ne if lt == Cty::Str => format!("(!mx_streq({a}, {b}))"),
                     BinOp::Add => format!("({a} + {b})"),
                     BinOp::Sub => format!("({a} - {b})"),
                     BinOp::Mul => format!("({a} * {b})"),
-                    BinOp::Div => {
-                        if lt == Cty::Float {
-                            format!("({a} / {b})")
-                        } else {
-                            // C truncates toward zero for integers, same as mdx
-                            format!("({a} / {b})")
-                        }
-                    }
+                    BinOp::Div => format!("({a} / {b})"),
                     BinOp::Rem => format!("({a} % {b})"),
                     BinOp::Eq => format!("({a} == {b})"),
                     BinOp::Ne => format!("({a} != {b})"),
@@ -127,48 +217,147 @@ impl<'a> Emitter<'a> {
                 }
             }
             ExprKind::Call(name, args) => {
-                if *name == "print" && args.len() == 1 {
-                    // print(str(x)) is the common shape; print(x) works too
-                    let (fmt, arg) = match &args[0].kind {
-                        ExprKind::Call("str", inner) if inner.len() == 1 => match self.ty(&inner[0])? {
-                            Cty::Int | Cty::Bool => ("%ld\\n", self.expr(&inner[0])?),
-                            Cty::Float => ("%.17g\\n", self.expr(&inner[0])?),
-                            Cty::Str => ("%s\\n", self.expr(&inner[0])?),
-                        },
-                        _ => match self.ty(&args[0])? {
-                            Cty::Int | Cty::Bool => ("%ld\\n", self.expr(&args[0])?),
-                            Cty::Float => ("%.17g\\n", self.expr(&args[0])?),
-                            Cty::Str => ("%s\\n", self.expr(&args[0])?),
-                        },
-                    };
-                    format!("printf(\"{fmt}\", {arg})")
-                } else if *name == "str" && args.len() == 1 {
-                    return Err(refuse("str() outside print"));
-                } else {
-                    let (params, _) = self
-                        .funcs
-                        .get(name)
-                        .ok_or_else(|| refuse(&format!("builtin `{name}`")))?
-                        .clone();
-                    if params.len() != args.len() {
-                        return Err(refuse(&format!("arity mismatch calling `{name}`")));
+                if *name == "print" {
+                    if args.len() != 1 {
+                        return Err(refuse("print with more than one argument"));
                     }
-                    let mut vals = Vec::new();
-                    for (i, a) in args.iter().enumerate() {
-                        let at = self.ty(a)?;
-                        if at != params[i] {
-                            return Err(refuse(&format!("argument {i} of `{name}` has the wrong type")));
-                        }
-                        vals.push(self.expr(a)?);
-                    }
-                    format!("{name}({})", vals.join(", "))
+                    let t = self.ty(&args[0])?;
+                    let v = self.expr(&args[0])?;
+                    return Ok(match t {
+                        Cty::Int | Cty::Bool => format!("printf(\"%ld\\n\", {v})"),
+                        Cty::Float => format!("printf(\"%.17g\\n\", {v})"),
+                        Cty::Str => format!("printf(\"%s\\n\", {v}->p)"),
+                        _ => format!("(mx_print_val({v}), putchar('\\n'))"),
+                    });
                 }
+                if let Some(t) = self.builtin_ty(name, args)? {
+                    return self.builtin_expr(name, args, t);
+                }
+                let (params, _) = self
+                    .funcs
+                    .get(name)
+                    .ok_or_else(|| refuse(&format!("builtin `{name}`")))?
+                    .clone();
+                if params.len() != args.len() {
+                    return Err(refuse(&format!("arity mismatch calling `{name}`")));
+                }
+                let mut vals = Vec::new();
+                for (i, a) in args.iter().enumerate() {
+                    let at = self.ty(a)?;
+                    if at != params[i] {
+                        return Err(refuse(&format!("argument {i} of `{name}` has the wrong type")));
+                    }
+                    vals.push(self.expr(a)?);
+                }
+                format!("{name}({})", vals.join(", "))
             }
-            ExprKind::List(_) => return Err(refuse("list literals")),
-            ExprKind::Map(_) => return Err(refuse("map literals")),
-            ExprKind::OptNone => return Err(refuse("None")),
             ExprKind::Try(_) => return Err(refuse("the `?` operator")),
         })
+    }
+
+    fn builtin_expr(&mut self, name: &str, args: &[Expr<'a>], result: Cty) -> Result<String, NativeError> {
+        let _ = result;
+        Ok(match name {
+            "len" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str | Cty::List | Cty::Map => format!("({v}->len)"),
+                    Cty::Val => format!("mx_len_val({v})"),
+                    _ => return Err(refuse("len() of a number")),
+                }
+            }
+            "str" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str => v,
+                    Cty::Int | Cty::Bool => format!("mx_of_long({v})"),
+                    Cty::Float => format!("mx_of_double({v})"),
+                    _ => format!("mx_to_str({v})"),
+                }
+            }
+            "int" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str => format!("mx_parse_long({v})"),
+                    Cty::Int | Cty::Bool => v,
+                    Cty::Float => format!("((long)({v}))"),
+                    _ => format!("mx_as_long({v})"),
+                }
+            }
+            "float" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str => format!("mx_parse_double({v})"),
+                    Cty::Float => v,
+                    Cty::Int | Cty::Bool => format!("((double)({v}))"),
+                    _ => format!("mx_as_double({v})"),
+                }
+            }
+            "split" => {
+                self.require(args, 0, Cty::Str, "split")?;
+                self.require(args, 1, Cty::Str, "split")?;
+                format!("mx_split({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "join" => {
+                self.require(args, 0, Cty::List, "join")?;
+                self.require(args, 1, Cty::Str, "join")?;
+                format!("mx_join({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "push" => {
+                self.require(args, 0, Cty::List, "push")?;
+                let vt = self.ty(&args[1])?;
+                let v = self.expr(&args[1])?;
+                format!("mx_push({}, {})", self.expr(&args[0])?, to_val(vt, &v))
+            }
+            "at" => {
+                self.require(args, 0, Cty::List, "at")?;
+                format!("mx_at({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "put" => {
+                self.require(args, 0, Cty::Map, "put")?;
+                self.require(args, 1, Cty::Str, "put")?;
+                let vt = self.ty(&args[2])?;
+                let v = self.expr(&args[2])?;
+                format!("mx_put({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
+            }
+            "get" => {
+                self.require(args, 0, Cty::Map, "get")?;
+                self.require(args, 1, Cty::Str, "get")?;
+                format!("mx_get({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "keys" => {
+                self.require(args, 0, Cty::Map, "keys")?;
+                format!("mx_keys({})", self.expr(&args[0])?)
+            }
+            "json_get" => {
+                self.require(args, 0, Cty::Str, "json_get")?;
+                self.require(args, 1, Cty::Str, "json_get")?;
+                format!("mx_json_get({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "unwrap_or" => {
+                let t = self.ty(&args[1])?;
+                let (a, b) = (self.expr(&args[0])?, self.expr(&args[1])?);
+                match t {
+                    Cty::Str => format!("mx_unwrap_str({a}, {b})"),
+                    Cty::Int | Cty::Bool => format!("mx_unwrap_long({a}, {b})"),
+                    Cty::Float => format!("mx_unwrap_double({a}, {b})"),
+                    _ => return Err(refuse("unwrap_or with a collection default")),
+                }
+            }
+            other => return Err(refuse(&format!("builtin `{other}`"))),
+        })
+    }
+
+    fn require(&self, args: &[Expr<'a>], idx: usize, want: Cty, what: &str) -> Result<(), NativeError> {
+        let got = self.ty(&args[idx])?;
+        if got != want {
+            return Err(refuse(&format!("argument {} of `{what}` has the wrong type", idx + 1)));
+        }
+        Ok(())
     }
 
     fn block(&mut self, stmts: &[Stmt<'a>], indent: usize) -> Result<(), NativeError> {
@@ -240,7 +429,11 @@ fn c_escape(s: &str) -> String {
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\t' => out.push_str("\\t"),
-            _ => out.push(ch),
+            '\r' => out.push_str("\\r"),
+            c if (c as u32) < 0x20 => {
+                let _ = write!(out, "\\{:03o}", c as u32);
+            }
+            c => out.push(c),
         }
     }
     out
@@ -248,7 +441,7 @@ fn c_escape(s: &str) -> String {
 
 /// Emit the whole program as one C file, compile it with `cc -O2`, and leave the
 /// executable at `out`. Refuses (rather than miscompiles) anything outside the
-/// scalar subset.
+/// covered subset.
 pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeError> {
     let mut funcs = HashMap::new();
     for f in &program.functions {
@@ -263,7 +456,9 @@ pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
         funcs.insert(f.name, (params, ret));
     }
     let mut em = Emitter { out: String::new(), funcs: funcs.clone(), vars: HashMap::new() };
-    em.out.push_str("/* generated by mdx: C backend, scalar subset */\n#include <stdio.h>\n\n");
+    em.out.push_str("/* generated by mdx: C backend */\n");
+    em.out.push_str(RUNTIME);
+    em.out.push('\n');
 
     // prototypes first, so functions can call each other in any order
     for f in &program.functions {
@@ -275,7 +470,13 @@ pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
             .enumerate()
             .map(|(i, t)| format!("{} {}", t.c(), f.params[i].0))
             .collect();
-        let _ = writeln!(em.out, "static {} {}({});", ret.unwrap_or(Cty::Int).c(), f.name, if ps.is_empty() { "void".to_string() } else { ps.join(", ") });
+        let _ = writeln!(
+            em.out,
+            "static {} {}({});",
+            ret.unwrap_or(Cty::Int).c(),
+            f.name,
+            if ps.is_empty() { "void".to_string() } else { ps.join(", ") }
+        );
     }
     em.out.push('\n');
 
@@ -290,7 +491,13 @@ pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
             .enumerate()
             .map(|(i, t)| format!("{} {}", t.c(), f.params[i].0))
             .collect();
-        let _ = writeln!(em.out, "static {} {}({}) {{", ret.unwrap_or(Cty::Int).c(), f.name, if ps.is_empty() { "void".to_string() } else { ps.join(", ") });
+        let _ = writeln!(
+            em.out,
+            "static {} {}({}) {{",
+            ret.unwrap_or(Cty::Int).c(),
+            f.name,
+            if ps.is_empty() { "void".to_string() } else { ps.join(", ") }
+        );
         for (i, p) in f.params.iter().enumerate() {
             em.vars.insert(p.0, params[i]);
         }

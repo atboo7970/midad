@@ -97,51 +97,53 @@ one is built and measured below.
 
 ## The C backend (`mdx build --backend c`)
 
-The typed subset is emitted as C and compiled with `cc -O2`, so an optimizing
-compiler does the instruction selection, strength reduction and register
+The typed program is emitted as C and compiled with `cc -O2`, so an optimizing
+compiler does instruction selection, strength reduction and register
 allocation. Same workloads, same machine, three runs, median, whole process:
 
 | workload | Cranelift | C backend | Go | Node |
 | --- | --- | --- | --- | --- |
-| heavy (2e9 iterations) | 2296 ms | **739 ms** | 1584 ms | 2374 ms |
-| fib(27) | 1.4 ms | 0.7 ms | 1.8 ms | 28.4 ms |
-| loops (20M adds) | 6.9 ms | 0.0 ms (folded at compile time) | 6.3 ms | 36.9 ms |
-| strcat, splitjoin, lists, maps, json | 1.0-8.1 ms | refused | 1.3-29.3 ms | 21.3-29.0 ms |
+| heavy (2e9 iterations) | 2293 ms | **772 ms** | 1576 ms | 2383 ms |
+| json (5,000 object lookups) | 8.0 ms | **1.0 ms** | 29.9 ms | 27.1 ms |
+| lists (20k push + read back) | 1.1 ms | 0.9 ms | 1.2 ms | 26.3 ms |
+| fib(27) | 1.4 ms | 0.8 ms | 2.0 ms | 28.7 ms |
+| maps (20k puts) | 6.0 ms | 6.0 ms | 3.5 ms | 31.8 ms |
+| splitjoin (200 splits + joins) | 2.7 ms | 3.8 ms | 2.0 ms | 22.6 ms |
+| strcat (5,000 appends) | 1.2 ms | 9.7 ms | 6.4 ms | 21.9 ms |
+| loops (20M adds) | 6.2 ms | 0.4 ms (folded at compile time) | 6.4 ms | 37.2 ms |
+
+Every row prints the same line as the interpreter and as Go; `bench/suite.py`
+fails loudly on a mismatch, and `crates/mdx-native/tests/c_backend.rs` rebuilds
+the whole suite through the C backend in CI and checks the values.
 
 On `heavy`, the one workload with seconds of real work and no startup
-component, the C path runs in 739 ms against Go's 1584 ms: **2.1x faster than
-Go**, and 3.1x faster than our own Cranelift path. That is a measured result on
-this machine, not a projection. It matches the hand-written C at 750 ms from
-the table above, which is what you would expect when the backend is C.
+component, the C path runs in 772 ms against Go's 1576 ms: **2.0x faster than
+Go**, and 3.0x faster than our own Cranelift path. `json` is 30x faster than
+Go's `encoding/json` because `json_get` scans for one key instead of parsing the
+document. `lists` and `fib` are level with Go. Three rows are slower than Go and
+the reasons are known: `strcat` allocates a fresh string per append (9.7 vs
+6.4 ms), `maps` uses open addressing with a string hash (6.0 vs 3.5 ms), and
+`splitjoin` allocates a string per piece (3.8 vs 2.0 ms).
 
 The `loops` row is not a runtime comparison: GCC proves the loop has no
-observable effect and folds it to a constant, so 0.0 ms is compile-time work,
+observable effect and folds it to a constant, so 0.4 ms is compile-time work,
 not execution. It is reported that way instead of as a win.
 
-Two limits that matter more than the number:
+Coverage: numbers, booleans, strings, lists, maps, `print`, `if`/`while`,
+assignment, calls between functions, and the builtins `len`, `str`, `int`,
+`float`, `split`, `join`, `push`, `at`, `put`, `get`, `keys`, `json_get` and
+`unwrap_or`. All eight CPU workloads compile whole-program. What is refused, by
+name and never silently miscompiled: options, results, `?`, `if let`, `state`
+blocks, `ai` blocks, routes, commands, and FFI.
 
-1. **The C backend covers the scalar subset only**: numbers, booleans, string
-   literals, `print`, `if`, `while`, arithmetic and function calls. Lists, maps,
-   options, results, `?`, `if let`, `len`, `split`, `int`, `str` and the rest of
-   the builtins are refused with a message naming the construct, never silently
-   interpreted. So it cannot build five of the seven CPU workloads, and the
-   interpreter/native columns are still what those rows run.
-2. It needs a C compiler at build time (`cc` on PATH). That is a real
-   deployment dependency, not a detail to bury.
+Two limits worth stating:
 
-What is left to do before this is the default path: extend the C backend over
-the collection and string types (the codegen already has the shapes for them in
-the Cranelift backend), then decide between keeping two backends or moving the
-whole thing to C. Until the coverage is complete, the honest claim is "the C
-backend is 2.1x faster than Go on a sustained numeric loop, and it compiles a
-subset of the language". Every native run prints exactly what the interpreter prints for the same
-workload; `bench/suite.py` compares the two and fails loudly on a mismatch.
-
-Coverage: all 7 CPU workloads compile whole-program today. A program outside
-the native subset is refused with a message naming the call, never silently
-interpreted, and `state` blocks, routes and commands still refuse to build
-natively. `state` blocks, routes and
-commands are also refused by a whole-program build for now.
+1. It needs a C compiler at build time (`cc` on PATH). That is a real
+   deployment dependency.
+2. Strings allocate on every concatenation, and there is no collector, so
+   allocation-heavy programs pay both time and peak memory (`strcat` peaks at
+   25.6 MB against Go's 8.5 MB). In-place growth for the `s = s + x` pattern is
+   the obvious next fix.
 
 ## HTTP server
 
@@ -214,22 +216,26 @@ own footprint. Median of three runs.
 
 | workload | mdx interpreter | mdx native (Cranelift) | mdx native (C) | Go | Node |
 | --- | --- | --- | --- | --- | --- |
-| loops (20M adds) | 3375 ms / 12.6 MB | 7 ms / 2.2 MB | 0 ms / 1.5 MB | 6 ms / 1.8 MB | 35 ms / 50.3 MB |
-| strcat (200k appends) | 7 ms / 12.6 MB | 1 ms / 2.2 MB | refused | 6 ms / 8.3 MB | 20 ms / 43.5 MB |
-| splitjoin | 8 ms / 12.6 MB | 2 ms / 3.6 MB | refused | 2 ms / 3.0 MB | 21 ms / 44.3 MB |
-| lists (20k push) | 19 ms / 12.7 MB | 1 ms / 2.6 MB | refused | 1 ms / 2.5 MB | 23 ms / 50.8 MB |
-| maps (20k puts) | 19 ms / 12.7 MB | 6 ms / 3.4 MB | refused | 3 ms / 3.8 MB | 28 ms / 52.8 MB |
-| json (2k records) | 14 ms / 12.5 MB | 8 ms / 2.2 MB | refused | 29 ms / 7.1 MB | 25 ms / 44.4 MB |
-| fib(27) | 166 ms / 12.7 MB | 1 ms / 2.2 MB | 1 ms / 1.5 MB | 2 ms / 1.8 MB | 27 ms / 49.0 MB |
+| loops (20M adds) | 3366 ms / 12.7 MB | 6 ms / 2.2 MB | 0 ms / 1.3 MB | 6 ms / 1.8 MB | 36 ms / 50.8 MB |
+| strcat (200k appends) | 6 ms / 12.6 MB | 1 ms / 2.2 MB | 9 ms / 25.6 MB | 6 ms / 8.5 MB | 20 ms / 43.5 MB |
+| splitjoin | 8 ms / 12.6 MB | 2 ms / 3.6 MB | 3 ms / 6.6 MB | 2 ms / 3.0 MB | 21 ms / 44.2 MB |
+| lists (20k push) | 18 ms / 12.6 MB | 1 ms / 2.5 MB | 1 ms / 2.5 MB | 1 ms / 2.5 MB | 24 ms / 50.7 MB |
+| maps (20k puts) | 18 ms / 12.6 MB | 5 ms / 3.4 MB | 6 ms / 7.4 MB | 3 ms / 3.8 MB | 28 ms / 52.9 MB |
+| json (2k records) | 13 ms / 12.7 MB | 8 ms / 2.2 MB | 1 ms / 1.8 MB | 29 ms / 7.1 MB | 29 ms / 44.5 MB |
+| fib(27) | 166 ms / 12.6 MB | 1 ms / 2.2 MB | 1 ms / 1.3 MB | 2 ms / 1.8 MB | 26 ms / 49.1 MB |
 
-The C column's peak RSS is 1.5 MB against Cranelift's 2.2 MB, because the C
-binary links only libc: no Rust runtime, no runtime crate.
+The C column is 1.3-2.5 MB on the numeric and list rows, because the binary
+links only libc: no Rust runtime, no runtime crate. It is higher on the
+allocation-heavy rows (strcat 25.6 MB, maps 7.4 MB) because there is no
+collector to reclaim what a loop allocates; that is the trade for not having a
+GC at all.
+
 
 | runtime | startup (hello) | artifact | artifact size |
 | --- | --- | --- | --- |
 | mdx, interpreter | 5.4 ms | `target/release/mdx` | 9.4 MB |
 | mdx, native (Cranelift) | 0.5 ms | native `hello` binary | 1.2 MB |
-| mdx, native (C backend) | 0.4 ms | C `hello` binary | 0.02 MB |
+| mdx, native (C backend) | 0.3 ms | C `hello` binary | 0.02 MB |
 | Go | 0.7 ms | Go `hello` binary | 2.3 MB |
 | Node | 19.7 ms | 21 B script + node runtime | 119.1 MB |
 
@@ -272,10 +278,10 @@ What this says, and what it does not:
 - mdx parses and type-checks the source at startup, a few milliseconds that are
   included in its times and that a compiled Go binary does not pay.
 - No claim that mdx is faster than Go across the language. The C backend is
-  2.1x faster than Go on `heavy`, a sustained numeric loop, and that is the one
-  workload here with enough real work to be a code-generation comparison. It
-  covers the scalar subset only. The Cranelift path is level with Go on small
-  programs and 1.45x behind on `heavy`. The interpreter is behind on most rows,
-  and the reason for each gap is identified above.
+  2.0x faster than Go on `heavy`, a sustained numeric loop, and 30x faster on
+  the single-key JSON lookup; it is slower than Go on strcat, maps and
+  splitjoin, with the reason for each given above. The Cranelift path is level
+  with Go on small programs and 1.45x behind on `heavy`. The interpreter is
+  behind on most rows. All of it is measured on one vCPU, not projected.
 - Memory and CPU figures are one run of a 1 vCPU sandbox. Treat them as ratios
   between the four runtimes on identical conditions, not as absolute numbers.

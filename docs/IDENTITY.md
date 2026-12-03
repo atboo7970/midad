@@ -193,24 +193,25 @@ startup:
 
 | | `heavy` |
 | --- | --- |
-| mdx, C backend (`--backend c`) | **739 ms** |
-| Go 1.26.6 | 1584 ms |
-| mdx, Cranelift | 2296 ms |
-| Node 22 | 2374 ms |
+| mdx, C backend (`--backend c`) | **772 ms** |
+| Go 1.26.6 | 1576 ms |
+| mdx, Cranelift | 2293 ms |
+| Node 22 | 2383 ms |
 
-The C backend is **2.1x faster than Go** here and 3.1x faster than our Cranelift
+The C backend is **2.0x faster than Go** here and 3.0x faster than our Cranelift
 path, because an optimizing C compiler strength-reduces the constant `% 7` and
 `% 13` that Cranelift leaves as hardware `idiv`. Its hello binary is 20 KB
-against Go's 2.3 MB, and peak RSS on the loop workloads is 1.5 MB.
+against Go's 2.3 MB.
 
-The caveat is coverage, and it is a big one: the C backend compiles the scalar
-subset only (numbers, booleans, string literals, `print`, `if`, `while`,
-arithmetic, calls). Lists, maps, options, results, `?`, `if let` and most
-builtins are refused by name, so five of the seven CPU workloads still run
-through Cranelift or the interpreter. The Cranelift path stays level with Go on
-small programs and 1.45x behind on `heavy`.
+It compiles all eight benchmark workloads now: 30x faster than Go on a
+single-key JSON lookup, level on lists and `fib`, and slower on strcat, maps and
+splitjoin, where each allocation is ours to place and we place it worse than Go
+does. What it still refuses, by name: options, results, `?`, `if let`, `state`
+blocks, `ai` blocks, routes, commands and FFI. It also needs a C compiler at
+build time, and with no collector, allocation-heavy programs pay in memory.
 
-So the standing phrasing is: "2.1x faster than Go on a sustained numeric loop,
-over a subset of the language; near Go elsewhere." Closing the coverage gap in
-the C backend is what turns that into a whole-language claim, and that is the
-next milestone, not a finished result.
+So the standing phrasing is: "2.0x faster than Go on a sustained numeric loop
+and 30x on single-key JSON lookups, over the language constructs the backend
+covers; slower than Go where allocation dominates." Extending coverage to
+options, results and the remaining builtins is what turns that into a
+whole-language claim, and that is the next milestone, not a finished result.

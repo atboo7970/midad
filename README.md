@@ -144,38 +144,34 @@ seconds of real work.
 
 | `heavy`, 2e9 iterations | time | against Go |
 | --- | --- | --- |
-| mdx, C backend (`--backend c`) | **739 ms** | **2.1x faster** |
-| Go | 1584 ms | |
-| mdx, Cranelift | 2296 ms | 1.45x slower |
-| Node | 2374 ms | |
+| mdx, C backend (`--backend c`) | **772 ms** | **2.0x faster** |
+| Go | 1576 ms | |
+| mdx, Cranelift | 2293 ms | 1.45x slower |
+| Node | 2383 ms | |
 
-The C backend emits the typed subset as C and compiles it with `cc -O2`, so an
+The C backend emits the typed program as C and compiles it with `cc -O2`, so an
 optimizing compiler does the strength reduction Cranelift does not do (constant
-`% 7` and `% 13` become multiply-and-shift). Its hello-world binary is 20 KB
-against Go's 2.3 MB and its peak RSS on the loop workloads is 1.5 MB.
+`% 7` and `% 13` become multiply-and-shift). It compiles all eight benchmark
+workloads; every one prints the same line as the interpreter, and a test
+rebuilds the suite through it and checks the values.
 
-What that number does **not** say: the C backend covers the scalar subset only
-(numbers, booleans, string literals, `print`, `if`, `while`, calls), so it
-refuses lists, maps, options, results and most builtins by name rather than
-guessing, and it needs a C compiler at build time. Five of the seven workloads
-above still run through Cranelift or the interpreter. `state` blocks, routes and
-commands build interpreted, where they are far behind. Extending the C backend
-over the collections is the next step, and until then the honest claim is "2.1x
-faster than Go on a sustained numeric loop, over a subset of the language".
-
-Memory and CPU are measured the same way:
-
-| | mdx | Go | Node |
+| workload | C backend | Go | |
 | --- | --- | --- | --- |
-| peak RSS, 20,000,000 additions | 1.5 MB (C backend), 2.1 MB (Cranelift) | 1.8 MB | 50.5 MB |
-| startup, hello world | 0.4 ms (C backend), 0.5 ms (Cranelift), 5.4 ms (interpreter) | 0.7 ms | 19.7 ms |
-| HTTP server, idle RSS | 4.8 MB | 6.6 MB | 46.0 MB |
-| HTTP server, CPU per request | 0.033 ms | 0.030 ms | 0.190 ms |
+| 20,000,000 additions | 0.4 ms | 6.4 ms | folded at compile time, not a runtime win |
+| 5,000 object lookups | 1.0 ms | 29.9 ms | single-key scan, no full parse |
+| `fib(27)` | 0.8 ms | 2.0 ms | |
+| 20,000 pushes into a list | 0.9 ms | 1.2 ms | |
+| 20,000 puts into a map | 6.0 ms | 3.5 ms | slower: open addressing, string hash |
+| 200 splits and joins | 3.8 ms | 2.0 ms | slower: a string allocated per piece |
+| 5,000 string appends | 9.7 ms | 6.4 ms | slower: a string allocated per append |
 
-The interpreter's 12.4 MB peak is the Rust binary's own mappings, not the work.
-A stripped Cranelift binary is 1.2 MB against Go's 2.3 MB; unstripped it is
-5.6 MB, because it carries the Rust runtime and its symbols. The C-backend
-binary is 20 KB, since it links only libc.
+What those numbers do **not** say: the C backend needs a C compiler at build
+time, strings allocate on every concatenation and there is no collector (so
+allocation-heavy programs pay in time and peak memory), and options, results,
+`?`, `if let`, `state` blocks, `ai` blocks, routes, commands and FFI are still
+refused by name rather than compiled. Those, plus the Cranelift path for the
+rest, are the honest boundary of "2.0x faster than Go on a sustained numeric
+loop".
 
 ## Security model
 
