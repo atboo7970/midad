@@ -588,3 +588,21 @@ pub extern "C" fn mdx_rt_res_decref(p: i64) {
     }
     unsafe { std::ptr::write_unaligned(p as *mut i64, rc - 1) };
 }
+
+/// Number of entries in a map.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_len(m: i64) -> i64 {
+    unsafe { map_parts(m) }.0
+}
+
+/// The key (a string block pointer) of map entry `i`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_key_at(m: i64, i: i64) -> i64 {
+    map_entry(m, i).0
+}
+
+/// The value of map entry `i`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_val_at(m: i64, i: i64) -> i64 {
+    map_entry(m, i).1
+}

@@ -314,3 +314,41 @@ fn result_string_payloads() {
     assert_eq!(j.call("shout", &[Ret::Int(1)]), Ok(Ret::ResStr(Ok("yes".into()))));
     assert_eq!(j.call("shout", &[Ret::Int(0)]), Ok(Ret::ResStr(Err("no".into()))));
 }
+
+#[test]
+fn list_param_and_return() {
+    let p = prog("```fn\nfunction sum(xs: list): number {\n  let total = 0;\n  let i = 0;\n  while (i < len(xs)) {\n    total = total + at(xs, i);\n    i = i + 1;\n  }\n  return total;\n}\nfunction doubles(xs: list): list {\n  let out = [];\n  let i = 0;\n  while (i < len(xs)) {\n    out = push(out, at(xs, i) * 2);\n    i = i + 1;\n  }\n  return out;\n}\nfunction make(): list {\n  return push(push([1], 2), 3);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("sum", &[Ret::List(vec![1, 2, 3, 4])]), Ok(Ret::Int(10)));
+    assert_eq!(j.call("sum", &[Ret::List(vec![])]), Ok(Ret::Int(0)));
+    assert_eq!(
+        j.call("doubles", &[Ret::List(vec![1, 2, 3])]),
+        Ok(Ret::List(vec![2, 4, 6]))
+    );
+    assert_eq!(j.call("make", &[]), Ok(Ret::List(vec![1, 2, 3])));
+}
+
+#[test]
+fn map_param_and_return() {
+    let p = prog("```fn\nfunction lookup(m: map, key: string): number {\n  if (has(m, key)) {\n    return get(m, key);\n  }\n  return -1;\n}\nfunction bump(m: map, key: string): map {\n  return put(m, key, get(m, key) + 1);\n}\nfunction tally(): map {\n  return put({\"a\": 1}, \"b\", 2);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    let m = Ret::Map(vec![("a".to_string(), 1), ("b".to_string(), 2)]);
+    assert_eq!(j.call("lookup", &[m.clone(), Ret::Str("b".into())]), Ok(Ret::Int(2)));
+    assert_eq!(j.call("lookup", &[m.clone(), Ret::Str("zz".into())]), Ok(Ret::Int(-1)));
+    assert_eq!(
+        j.call("bump", &[m, Ret::Str("a".into())]),
+        Ok(Ret::Map(vec![("a".to_string(), 2), ("b".to_string(), 2)]))
+    );
+    assert_eq!(
+        j.call("tally", &[]),
+        Ok(Ret::Map(vec![("a".to_string(), 1), ("b".to_string(), 2)]))
+    );
+}
+
+#[test]
+fn list_param_shared_with_caller_copies_on_write() {
+    // push inside the callee must not mutate the caller's list (COW)
+    let p = prog("```fn\nfunction extend(xs: list): list {\n  return push(xs, 99);\n}\nfunction entry(): number {\n  let base = [1, 2];\n  let longer = extend(base);\n  return len(base) * 100 + len(longer);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("entry", &[]), Ok(Ret::Int(203)));
+}

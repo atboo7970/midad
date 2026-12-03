@@ -321,6 +321,8 @@ impl Ty {
             Type::Float => Some(Ty::Float),
             Type::Bool => Some(Ty::Bool),
             Type::Str => Some(Ty::Str),
+            Type::List => Some(Ty::ListI),
+            Type::Map => Some(Ty::MapS),
             _ => None,
         }
     }
@@ -426,6 +428,8 @@ pub enum Ret {
     ResFloat(Result<f64, String>),
     ResBool(Result<bool, String>),
     ResStr(Result<String, String>),
+    List(Vec<i64>),
+    Map(Vec<(String, i64)>),
     Void,
 }
 
@@ -452,6 +456,8 @@ impl Jit {
                     | (Ret::Float(_), Ty::Float)
                     | (Ret::Bool(_), Ty::Bool)
                     | (Ret::Str(_), Ty::Str)
+                    | (Ret::List(_), Ty::ListI)
+                    | (Ret::Map(_), Ty::MapS)
             );
             if !ok {
                 return Err(NativeError::Unsupported(format!(
@@ -472,6 +478,27 @@ impl Jit {
                 Ret::OptInt(_) | Ret::OptFloat(_) | Ret::OptBool(_) => 0,
                 // results are never function parameters in native v1
                 Ret::ResInt(_) | Ret::ResFloat(_) | Ret::ResBool(_) | Ret::ResStr(_) => 0,
+                Ret::List(items) => {
+                    // the callee owns its parameters, so hand over one owned block
+                    let mut l = mdx_rt::mdx_rt_list_new();
+                    for v in items {
+                        let n = mdx_rt::mdx_rt_list_push(l, *v);
+                        mdx_rt::mdx_rt_str_decref(l);
+                        l = n;
+                    }
+                    l
+                }
+                Ret::Map(entries) => {
+                    let mut m = mdx_rt::mdx_rt_map_new();
+                    for (k, v) in entries {
+                        let ks = mdx_rt::mdx_rt_str_new(k.as_ptr(), k.len() as i64);
+                        let n = mdx_rt::mdx_rt_map_put(m, ks, *v);
+                        mdx_rt::mdx_rt_str_decref(ks);
+                        mdx_rt::mdx_rt_map_decref(m);
+                        m = n;
+                    }
+                    m
+                }
             })
             .collect();
         if sig.params.iter().any(|t| *t == Ty::Float) {
@@ -515,14 +542,24 @@ impl Jit {
                 ))
             }
             (Some(Ty::ListI), _) => {
-                return Err(NativeError::Unsupported(
-                    "list-returning functions are not callable through the JIT shim yet".into(),
-                ))
+                let r = unsafe { call_any(ptr, &ints) };
+                let n = mdx_rt::mdx_rt_list_len(r);
+                let items: Vec<i64> = (0..n).map(|i| mdx_rt::mdx_rt_list_at(r, i)).collect();
+                // the shared decref frees list blocks
+                mdx_rt::mdx_rt_str_decref(r);
+                Ret::List(items)
             }
             (Some(Ty::MapS), _) => {
-                return Err(NativeError::Unsupported(
-                    "map-returning functions are not callable through the JIT shim yet".into(),
-                ))
+                let r = unsafe { call_any(ptr, &ints) };
+                let n = mdx_rt::mdx_rt_map_len(r);
+                let mut entries = Vec::new();
+                for i in 0..n {
+                    let k = mdx_rt::mdx_rt_map_key_at(r, i);
+                    let v = mdx_rt::mdx_rt_map_val_at(r, i);
+                    entries.push((unsafe { String::from_utf8_lossy(mdx_rt::block_bytes(k)).into_owned() }, v));
+                }
+                mdx_rt::mdx_rt_map_decref(r);
+                Ret::Map(entries)
             }
             (Some(t @ (Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS)), _) => {
                 let r = unsafe { call_any(ptr, &ints) };
@@ -647,6 +684,9 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_map_get", mdx_rt::mdx_rt_map_get as *const u8);
     jb.symbol("mdx_rt_map_has", mdx_rt::mdx_rt_map_has as *const u8);
     jb.symbol("mdx_rt_map_decref", mdx_rt::mdx_rt_map_decref as *const u8);
+    jb.symbol("mdx_rt_map_len", mdx_rt::mdx_rt_map_len as *const u8);
+    jb.symbol("mdx_rt_map_key_at", mdx_rt::mdx_rt_map_key_at as *const u8);
+    jb.symbol("mdx_rt_map_val_at", mdx_rt::mdx_rt_map_val_at as *const u8);
     jb.symbol("mdx_rt_res_ok_i64", mdx_rt::mdx_rt_res_ok_i64 as *const u8);
     jb.symbol("mdx_rt_res_ok_str", mdx_rt::mdx_rt_res_ok_str as *const u8);
     jb.symbol("mdx_rt_res_err", mdx_rt::mdx_rt_res_err as *const u8);
@@ -939,6 +979,10 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
     c.push_str("extern long mdx_rt_list_len(long);\n");
     c.push_str("extern long mdx_rt_res_is_err(long);\n");
     c.push_str("extern long mdx_rt_res_payload(long);\n");
+    c.push_str("extern long mdx_rt_list_at(long, long);\n");
+    c.push_str("extern long mdx_rt_map_len(long);\n");
+    c.push_str("extern long mdx_rt_map_key_at(long, long);\n");
+    c.push_str("extern long mdx_rt_map_val_at(long, long);\n");
     let sig_params: Vec<String> = params
         .iter()
         .enumerate()
@@ -1013,14 +1057,30 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
             c.push_str("    puts(\"None\");\n");
             c.push_str("  }\n");
         }
+        // JSON shape, like the interpreter's display; one line
         Some(Ty::ListI) => {
             c.push_str(&format!("  long r = {call};\n"));
-            c.push_str("  printf(\"[%ld items]\\n\", mdx_rt_list_len(r));\n");
+            c.push_str("  putchar('[');\n");
+            c.push_str("  for (long i = 0; i < mdx_rt_list_len(r); i++) {\n");
+            c.push_str("    if (i) putchar(',');\n");
+            c.push_str("    printf(\"%ld\", mdx_rt_list_at(r, i));\n");
+            c.push_str("  }\n");
+            c.push_str("  puts(\"]\");\n");
         }
+        // note: insertion order; the interpreter's BTreeMap prints sorted keys
         Some(Ty::MapS) => {
             c.push_str(&format!("  long r = {call};\n"));
-            c.push_str("  puts(\"[map]\");\n");
-            c.push_str("  (void)r;\n");
+            c.push_str("  putchar('{');\n");
+            c.push_str("  for (long i = 0; i < mdx_rt_map_len(r); i++) {\n");
+            c.push_str("    if (i) putchar(',');\n");
+            c.push_str("    long k = mdx_rt_map_key_at(r, i);\n");
+            c.push_str("    putchar(34);\n");
+            c.push_str("    fwrite(mdx_rt_str_data(k), 1, (size_t)mdx_rt_strlen(k), stdout);\n");
+            c.push_str("    putchar(34);\n");
+            c.push_str("    putchar(':');\n");
+            c.push_str("    printf(\"%ld\", mdx_rt_map_val_at(r, i));\n");
+            c.push_str("  }\n");
+            c.push_str("  puts(\"}\");\n");
         }
         Some(Ty::ResI) => {
             c.push_str(&format!("  long r = {call};\n"));
