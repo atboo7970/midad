@@ -149,9 +149,14 @@ one owner.
 `html("view.page")` renders in the caller's scope, so a template used from two
 places has to be given its data through names both callers happen to have.
 
-Workaround: build HTML in functions, which is what `lib/view.md` does; keep
+Workaround: build HTML in functions, which is what `lib/view.md` did; keep
 `html:` templates for pages whose data is in scope.
-Fix: `html("page", {"notes": xs})` binding names for the holes.
+Fixed: `html("page", {"notes": xs})` binds names for the holes. The names are
+owned by the call (a `Cow` in `Scope`) rather than leaked, because a server
+renders a template per request and a leak would grow with traffic. The map's
+literal keys are bound in the checker too, so a misspelled hole is still
+`E0241` at check time; the values are `any` inside the template, which is the
+part still checked only at render time.
 
 ## 14. A parameter declared `any` refused everything
 

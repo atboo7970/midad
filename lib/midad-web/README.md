@@ -43,9 +43,9 @@ shape of the error, the wording of the check, the reading of the body.
 - **No package manager.** Using this from another directory means copying the
   four files into your project (`midad check` warns `W002` about imports that
   reach outside the project directory, and it is right to).
-- **Templates take no parameters.** `html("view.page")` renders in the caller's
-  scope, so `view.md` builds HTML with functions instead. That is why `page` and
-  `items` return strings rather than being `html:` blocks.
+- **Templates take a map, not typed parameters.** `html("view.page", {"title":
+  t, "body": b})` binds names for the holes, so `page` is a one-line wrapper
+  around a template. `items` stays a function because a template has no loops.
 
 ## Run it
 

@@ -227,6 +227,16 @@ print(html("page"));
 `{{ expr }}` escapes the value. `{{! expr }}` inserts it raw, for markup you built
 yourself.
 
+A template takes its data as a map, so one page can be rendered from anywhere:
+
+```exec
+let title = "Solaris";
+print(html("page", {"title": title}));
+```
+
+A hole the map does not bind is a static error (`E0241`), and a name the map
+binds shadows whatever the caller has in scope.
+
 ## Two routes
 
     permissions:

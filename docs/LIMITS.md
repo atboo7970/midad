@@ -76,7 +76,16 @@ blocks and `ai` intents, which the C backend already covers.
 
 `html:NAME` blocks are Pug-style: indentation is the nesting, `{{ expr }}`
 inserts a value with HTML escaping on, `{{! expr }}` inserts it raw, and
-`html("NAME")` renders the template to a string. What they do not have:
+`html("NAME")` renders the template to a string, and `html("NAME", {"k": v})`
+binds those names for the holes, so a template can be called from anywhere
+instead of only where its data happens to be in scope. What they do not have:
+
+- **No typed parameters.** The second argument is a map of values, so every
+  bound hole is typed `any` inside the template: a hole that expects a list and
+  gets a number fails at render time, not at check time. A misspelled hole name
+  is still a static error (`E0241`) when the map is written out at the call,
+  because its literal keys are bound for the hole check. Pass a map held in a
+  variable and the holes go unchecked entirely.
 
 - **No conditionals and no loops inside a template.** A loop belongs in the
   program around it: render a small template per item and insert the joined

@@ -153,3 +153,90 @@ fn an_unnamed_html_fence_stays_documentation() {
     let prog = prog.expect("program");
     assert!(prog.html.is_empty());
 }
+
+#[test]
+fn a_template_takes_arguments_as_a_map_of_holes() {
+    // `html("page", {"notes": xs})` binds `notes` for the holes, so a template
+    // can be a reusable view instead of reading whatever the caller happens to
+    // have in scope.
+    let out = run(
+        r#"```html:page
+p {{ greet(name) }} - {{ n }}
+```
+
+```fn
+function greet(n: string): string {
+  return "hi " + n;
+}
+```
+
+```exec
+let xs = [1, 2, 3];
+print(html("page", {"name": "world", "n": len(xs)}));
+print("|");
+print(html("page", {"name": "again", "n": 0}));
+```
+"#,
+    )
+    .expect("runs");
+    assert_eq!(out, "<p>hi world - 3</p>\n|\n<p>hi again - 0</p>\n");
+}
+
+#[test]
+fn a_bound_hole_shadows_the_callers_variable_and_does_not_leak_out() {
+    let out = run(
+        r#"```html:t
+p {{ x }}
+```
+
+```exec
+let x = "outer";
+print(html("t", {"x": "inner"}));
+print(x);
+```
+"#,
+    )
+    .expect("runs");
+    assert_eq!(out, "<p>inner</p>\nouter\n");
+}
+
+#[test]
+fn a_hole_outside_the_map_is_a_static_error() {
+    // The map is checked, so a misspelled hole is caught before the program
+    // runs instead of rendering "undefined" at request time.
+    let c = codes(
+        "```exec\nprint(html(\"page\", {\"name\": \"x\"}));\n```\n```html:page\np {{ other }}\n```\n",
+    );
+    assert_eq!(c, vec!["E0241"]);
+}
+
+#[test]
+fn the_second_argument_to_html_must_be_a_map() {
+    let c = codes("```exec\nprint(html(\"page\", 5));\n```\n```html:page\np hi\n```\n");
+    assert_eq!(c, vec!["E0230"]);
+}
+
+#[test]
+fn html_takes_at_most_a_name_and_a_map() {
+    let c = codes("```exec\nprint(html(\"page\", {}, 1));\n```\n```html:page\np hi\n```\n");
+    assert_eq!(c, vec!["E0243"]);
+}
+
+#[test]
+fn a_map_held_in_a_variable_is_accepted_even_though_its_names_are_unknown() {
+    // The names are only known when the map is a literal. Refusing a variable
+    // would punish the ordinary case of building the map first.
+    let out = run(
+        r#"```html:t
+p {{ who }}
+```
+
+```exec
+let m = {"who": "you"};
+print(html("t", m));
+```
+"#,
+    )
+    .expect("runs");
+    assert_eq!(out, "<p>you</p>\n");
+}

@@ -171,7 +171,7 @@ see one program and know nothing about imports.
 | `Par` | `par i in A..B with total { }`: independent iterations, summed accumulator | `Stmt::Par` (C backend runs it on threads; the interpreter runs it serially) |
 | `NativeBridge` | `native:` block | foreign symbol and signature |
 | `AiIntent` | `ai:intent` block | schema-constrained LLM call with optional deterministic fallback |
-| `HtmlTemplate` | `html:NAME` block | Pug-style indentation template, compiled to nodes at parse time; `html("NAME")` renders it to an escaped string (interpreter only) |
+| `HtmlTemplate` | `html:NAME` block | Pug-style indentation template, compiled to nodes at parse time; `html("NAME")` renders it to an escaped string, and `html("NAME", {"k": v})` binds the names its holes read (interpreter only) |
 
 Types: `number` (i64), `float`, `string`, `boolean`, `list`, `map` (string keys), `any`, `void`.
 No implicit conversions (`1` is not a `float`; write `1.0`). `any` is gradual
@@ -268,7 +268,7 @@ E0310-E0318 imports, modules and projects.
 | Faster than Go / safer than Rust | Not met and not claimed. See BENCHMARKS.md. |
 | Native code | In progress: Cranelift backend for all-`number` functions (AOT/JIT, no external toolchain). |
 | Multi-file projects | Met. `imports:` merges declarations before checking; `midad.toml` names the entry; imported permissions never flow. |
-| HTML output | A `html:NAME` block renders escaped HTML from a Pug-style indentation template (`html("NAME")`). No conditionals, loops or partials inside a template, and the C backend refuses it. |
+| HTML output | A `html:NAME` block renders escaped HTML from a Pug-style indentation template (`html("NAME")`, or `html("NAME", {"k": v})` to bind the holes). No conditionals, loops or partials inside a template, and the C backend refuses it. |
 | Small static binary | 3.5 MB static musl x86_64 builds. Other targets untested. |
 
 ## 9. Roadmap (not built)

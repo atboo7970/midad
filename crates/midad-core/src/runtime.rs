@@ -1,5 +1,6 @@
 //! Tree-walking interpreter. The static checker (`check`) must pass first;
 //! the runtime still re-checks types dynamically and enforces permissions.
+use std::borrow::Cow;
 use std::sync::Arc;
 use crate::ast::*;
 use crate::check::{has_perm, perm_ok};
@@ -174,7 +175,9 @@ type Scopes<'a> = Vec<Scope<'a>>;
 /// per iteration.
 #[derive(Default)]
 struct Scope<'a> {
-    vars: Vec<(&'a str, Value)>,
+    /// Names borrow from the program, except the ones a template call binds
+    /// from a map, which are owned because the map lives only for the call.
+    vars: Vec<(Cow<'a, str>, Value)>,
 }
 
 impl<'a> Scope<'a> {
@@ -183,25 +186,33 @@ impl<'a> Scope<'a> {
     }
 
     fn from_pair(name: &'a str, value: Value) -> Self {
-        Scope { vars: vec![(name, value)] }
+        Scope { vars: vec![(Cow::Borrowed(name), value)] }
     }
 
     fn get(&self, name: &str) -> Option<&Value> {
-        self.vars.iter().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+        self.vars.iter().rev().find(|(k, _)| k.as_ref() == name).map(|(_, v)| v)
     }
 
     fn get_mut(&mut self, name: &str) -> Option<&mut Value> {
-        self.vars.iter_mut().rev().find(|(k, _)| *k == name).map(|(_, v)| v)
+        self.vars.iter_mut().rev().find(|(k, _)| k.as_ref() == name).map(|(_, v)| v)
     }
 
     fn contains_key(&self, name: &str) -> bool {
-        self.vars.iter().any(|(k, _)| *k == name)
+        self.vars.iter().any(|(k, _)| k.as_ref() == name)
     }
 
     fn insert(&mut self, name: &'a str, value: Value) {
         match self.get_mut(name) {
             Some(slot) => *slot = value,
-            None => self.vars.push((name, value)),
+            None => self.vars.push((Cow::Borrowed(name), value)),
+        }
+    }
+
+    /// Bind a name the program does not own, such as a template argument.
+    fn insert_owned(&mut self, name: String, value: Value) {
+        match self.get_mut(&name) {
+            Some(slot) => *slot = value,
+            None => self.vars.push((Cow::Owned(name), value)),
         }
     }
 }
@@ -804,18 +815,50 @@ impl<'a> Runtime<'a> {
             let vals = args.iter().map(|a| self.eval(a, scopes)).collect::<R<Vec<_>>>()?;
             return self.call("html", vals, span);
         }
-        let tname = match (args.len(), args.first().map(|a| &a.kind)) {
-            (1, Some(ExprKind::Str(t))) => t.as_str(),
-            _ => return rt(span, "`html` takes one template name literal, e.g. html(\"page\")"),
+        let (tname, binding) = match (args.len(), args.first().map(|a| &a.kind)) {
+            (1, Some(ExprKind::Str(t))) => (t.as_str(), None),
+            (2, Some(ExprKind::Str(t))) => (t.as_str(), args.get(1)),
+            _ => {
+                return rt(
+                    span,
+                    "`html` takes a template name literal and, optionally, a map of names for its holes, e.g. html(\"page\", {\"notes\": xs})",
+                )
+            }
         };
         let prog = self.prog;
         let Some(t) = prog.html.iter().find(|t| t.name == tname) else {
             return rt(span, format!("no `html:{tname}` block in this file"));
         };
+        // A template argument map binds names for the holes. The names are
+        // owned: the map lives only for this call, and leaking them would grow
+        // with every request a server answers.
+        let mut bound = false;
+        if let Some(b) = binding {
+            match self.eval(b, scopes)? {
+                Value::Map(m) => {
+                    let mut scope = Scope::new();
+                    for (k, v) in m.iter() {
+                        scope.insert_owned(k.clone(), v.clone());
+                    }
+                    scopes.push(scope);
+                    bound = true;
+                }
+                _ => {
+                    return rt(
+                        b.span,
+                        "the second argument to `html` is a map of names for the template's holes",
+                    )
+                }
+            }
+        }
         let mut ev = |x: &'a Expr<'a>| -> Result<String, String> {
             self.eval(x, scopes).map(|v| v.display()).map_err(|d| d.message)
         };
-        match crate::html::render(&t.nodes, &mut ev) {
+        let out = crate::html::render(&t.nodes, &mut ev);
+        if bound {
+            scopes.pop();
+        }
+        match out {
             Ok(s) => Ok(Value::Str(s)),
             Err(m) => rt(span, m),
         }

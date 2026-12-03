@@ -18,7 +18,8 @@ function escape(s: string): string {
 }
 
 function page(title: string, body: string): string {
-  return "<!doctype html><html><head><title>" + escape(title) + "</title></head><body>" + body + "</body></html>";
+  // The template escapes `title` itself; `body` is markup the caller built.
+  return html("view.page", {"title": title, "body": body});
 }
 
 function items(rows: list, field: string): string {
@@ -34,4 +35,13 @@ function items(rows: list, field: string): string {
 function fragment(status: number, body: string): map {
   return respond_html(status, body);
 }
+```
+
+```html:page
+doctype html
+html
+  head
+    title {{ title }}
+  body
+    | {{! body }}
 ```

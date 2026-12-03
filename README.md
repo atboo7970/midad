@@ -264,6 +264,8 @@ Done:
 - HTTP server: routing, params, query, headers in and out, static files,
   catch-all routes, JSON bodies
 - `option`/`result` with `?`, `if let` and `unwrap_or`
+- `html:` templates that take their hole values as a map, so a view is callable
+  from anywhere (`html("view.page", {"title": t})`)
 - Multi-file projects: `imports:` with cycle, duplicate and missing-file
   errors, permissions that do not flow, and a `midad.toml` entry manifest
 - Measured benchmark suite against Go and Node

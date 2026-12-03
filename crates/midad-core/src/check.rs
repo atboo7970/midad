@@ -597,12 +597,50 @@ impl<'p, 'a> Ctx<'p, 'a> {
             // The template language lives in `crate::html`; the only thing the
             // checker does here is type-check its interpolations in the scope
             // where the template is rendered.
+            //
+            // `html("page", {"notes": xs})` binds those names for the holes.
+            // The keys are leaked: they come from the source, so the leak is
+            // bounded by the size of the program, and the hole check needs a
+            // name that outlives the call.
+            let mut bound: Vec<(&'a str, (Type, bool))> = Vec::new();
+            let mut check_holes = true;
+            if let Some(m) = args.get(1) {
+                if let Some(t) = self.expr(m, scope) {
+                    if !compat(Map, t) {
+                        self.mismatch(Map, t, m);
+                    }
+                }
+                match &m.kind {
+                    ExprKind::Map(pairs) => {
+                        for (k, _) in pairs {
+                            if let ExprKind::Str(key) = &k.kind {
+                                bound.push((Box::leak(key.clone().into_boxed_str()), (Any, true)));
+                            }
+                        }
+                    }
+                    // A map held in a variable: its names are not known here,
+                    // so the holes go unchecked rather than being reported as
+                    // unknown variables.
+                    _ => check_holes = false,
+                }
+            }
             if let Some(ExprKind::Str(t)) = args.first().map(|a| &a.kind) {
                 let prog = self.prog;
                 match prog.html.iter().find(|h| h.name == *t) {
                     Some(h) => {
-                        for (x, _raw) in crate::html::holes(&h.nodes) {
-                            self.expr(x, scope);
+                        // A bound hole is typed `any`: the value comes from a
+                        // map at runtime, so its type is checked there.
+                        let pushed = !bound.is_empty();
+                        if pushed {
+                            scope.push(bound.iter().cloned().collect::<HashMap<_, _>>());
+                        }
+                        if check_holes {
+                            for (x, _raw) in crate::html::holes(&h.nodes) {
+                                self.expr(x, scope);
+                            }
+                        }
+                        if pushed {
+                            scope.pop();
                         }
                     }
                     None => self.diags.push(
@@ -647,9 +685,16 @@ impl<'p, 'a> Ctx<'p, 'a> {
         }
         // `respond(status, body)` and `respond(status, body, headers)` are both valid
         let arity_ok = args.len() == params.len()
-            || (name == "respond" && args.len() == 3 && params.len() == 2);
+            || (name == "respond" && args.len() == 3 && params.len() == 2)
+            // `html("page", {"notes": xs})` binds names for the template's holes
+            || (name == "html" && args.len() == 2 && params.len() == 1);
         if !arity_ok {
-            self.diags.push(Diagnostic::new("E0243", format!("`{name}` takes {} argument(s), got {}", params.len(), args.len()), e.span.start, e.span.len));
+            let msg = if name == "html" {
+                format!("`html` takes a template name and an optional map of holes, got {} argument(s)", args.len())
+            } else {
+                format!("`{name}` takes {} argument(s), got {}", params.len(), args.len())
+            };
+            self.diags.push(Diagnostic::new("E0243", msg, e.span.start, e.span.len));
             return Some(ret);
         }
         for (i, (want, got)) in params.iter().zip(arg_types.iter()).enumerate() {

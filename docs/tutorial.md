@@ -270,6 +270,18 @@ escapes it; `{{! expr }}` inserts it raw, which is how the `items` string above
 becomes markup instead of text. The escaping default is deliberate: a title
 containing `<b>` stays text unless you say otherwise.
 
+A template can also take its data as a map, which is how one page gets rendered
+from more than one place:
+
+```exec
+let title = "Solaris";
+print(html("page", {"title": title, "items": "<li>Lem</li>"}));
+```
+
+A hole the map does not bind is caught by `midad check` (`E0241`), so a template
+called with the wrong names fails before the server starts rather than at the
+request that renders it.
+
 ## Step 10: two routes, and a real HTTP response
 
     ---
