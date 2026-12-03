@@ -105,22 +105,33 @@ fn opt_ty_of(p: Ty) -> Option<Ty> {
     })
 }
 
-/// Classify a scalar expression's native type from literals, parameters and
-/// arithmetic. Used to infer option payloads; unknown forms give None.
-fn scalar_ty(e: &Expr<'_>, params: &[(&str, Type)]) -> Option<Ty> {
+/// Resolved native return types: absent = not resolved yet / not native,
+/// Some(None) = void, Some(Some(t)) = returns t.
+type RetMap<'s> = HashMap<&'s str, Option<Ty>>;
+
+/// Classify a scalar expression's native type from literals, locals,
+/// arithmetic, calls to resolved functions and `?` unwrapping. Used to
+/// infer option payloads; unknown forms give None.
+fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option<Ty> {
     match &e.kind {
         ExprKind::Int(_) => Some(Ty::Int),
         ExprKind::Float(_) => Some(Ty::Float),
         ExprKind::Bool(_) => Some(Ty::Bool),
         ExprKind::Str(_) => Some(Ty::Str),
-        ExprKind::Ident(n) => params.iter().find(|(pn, _)| pn == n).and_then(|(_, t)| Ty::of(*t)),
-        ExprKind::Unary(UnOp::Neg, i) => scalar_ty(i, params),
+        ExprKind::Ident(n) => env.get(n).copied(),
+        ExprKind::Call(name, _) => match rets.get(name) {
+            Some(Some(t)) if !t.is_ptr() => Some(*t),
+            Some(Some(Ty::Str)) => Some(Ty::Str),
+            _ => None,
+        },
+        ExprKind::Try(inner) => opt_payload_ty(inner, env, rets),
+        ExprKind::Unary(UnOp::Neg, i) => scalar_ty(i, env, rets),
         ExprKind::Binary(op, l, r) => {
             use BinOp::*;
             match op {
                 Add | Sub | Mul | Div | Rem => {
-                    let lt = scalar_ty(l, params)?;
-                    let rt_ = scalar_ty(r, params)?;
+                    let lt = scalar_ty(l, env, rets)?;
+                    let rt_ = scalar_ty(r, env, rets)?;
                     match (lt, rt_) {
                         (Ty::Int, Ty::Int) => Some(Ty::Int),
                         (Ty::Float, Ty::Int | Ty::Float) | (Ty::Int, Ty::Float) => Some(Ty::Float),
@@ -134,32 +145,86 @@ fn scalar_ty(e: &Expr<'_>, params: &[(&str, Type)]) -> Option<Ty> {
     }
 }
 
+/// The payload type of an option expression, when statically known.
+fn opt_payload_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option<Ty> {
+    match &e.kind {
+        ExprKind::Call(name, args) => {
+            if *name == "Some" && args.len() == 1 {
+                return scalar_ty(&args[0], env, rets);
+            }
+            match rets.get(name) {
+                Some(Some(t)) if t.is_opt() => Some(match t {
+                    Ty::OptS => Ty::Str,
+                    Ty::OptI => Ty::Int,
+                    Ty::OptF => Ty::Float,
+                    Ty::OptB => Ty::Bool,
+                    _ => return None,
+                }),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Infer the payload type of a flat `option`-returning function from the
-/// `Some(...)` values it returns. None when unknown or mixed.
-fn infer_opt_payload(f: &FunctionBlock<'_>) -> Option<Ty> {
-    fn collect<'s>(stmts: &[Stmt<'s>], out: &mut Vec<Ty>, params: &[(&'s str, Type)]) {
+/// `Some(...)` values it returns. None when unknown or mixed. Tracks
+/// let-bound locals and `if let Some(v)` payloads so `?` chains infer.
+fn infer_opt_payload<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>) -> Option<Ty> {
+    fn collect<'s>(
+        stmts: &[Stmt<'s>],
+        env: &mut HashMap<&'s str, Ty>,
+        rets: &RetMap<'s>,
+        out: &mut Vec<Ty>,
+    ) {
         for st in stmts {
             match st {
                 Stmt::Return { expr: Some(e), .. } => {
                     if let ExprKind::Call("Some", args) = &e.kind {
                         if args.len() == 1 {
-                            if let Some(t) = scalar_ty(&args[0], params) {
+                            if let Some(t) = scalar_ty(&args[0], env, rets) {
                                 out.push(t);
                             }
                         }
                     }
                 }
-                Stmt::If { then, els, .. } | Stmt::IfLet { then, els, .. } => {
-                    collect(then, out, params);
-                    collect(els, out, params);
+                Stmt::Let { name, expr, .. } | Stmt::Set { name, expr, .. } => {
+                    if let Some(t) = scalar_ty(expr, env, rets) {
+                        env.insert(name, t);
+                    }
                 }
-                Stmt::While { body, .. } => collect(body, out, params),
+                Stmt::If { then, els, .. } => {
+                    let mut e1 = env.clone();
+                    collect(then, &mut e1, rets, out);
+                    let mut e2 = env.clone();
+                    collect(els, &mut e2, rets, out);
+                }
+                Stmt::IfLet { pat, name, expr, then, els, .. } => {
+                    let mut e1 = env.clone();
+                    if *pat == mdx_core::ast::IfLetPat::Some {
+                        if let Some(t) = opt_payload_ty(expr, env, rets) {
+                            e1.insert(name, t);
+                        }
+                    }
+                    collect(then, &mut e1, rets, out);
+                    let mut e2 = env.clone();
+                    collect(els, &mut e2, rets, out);
+                }
+                Stmt::While { body, .. } => {
+                    let mut e1 = env.clone();
+                    collect(body, &mut e1, rets, out);
+                }
                 _ => {}
             }
         }
     }
+    let mut env: HashMap<&str, Ty> = f
+        .params
+        .iter()
+        .filter_map(|(n, t)| Ty::of(*t).map(|t| (*n, t)))
+        .collect();
     let mut found = Vec::new();
-    collect(&f.body, &mut found, &f.params);
+    collect(&f.body, &mut env, rets, &mut found);
     let first = *found.first()?;
     if found.iter().all(|t| *t == first) {
         Some(first)
@@ -169,14 +234,36 @@ fn infer_opt_payload(f: &FunctionBlock<'_>) -> Option<Ty> {
 }
 
 /// The native return type of a function, inferring option payloads.
-fn fn_ret_ty(f: &FunctionBlock<'_>) -> Option<Option<Ty>> {
+fn fn_ret_ty<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>) -> Option<Option<Ty>> {
     if f.ret == Type::Void {
         return Some(None);
     }
     if f.ret == Type::Opt {
-        return infer_opt_payload(f).and_then(opt_ty_of).map(Some);
+        return infer_opt_payload(f, rets).and_then(opt_ty_of).map(Some);
     }
     Ty::of(f.ret).map(Some)
+}
+
+/// Resolve every function's native return type with a fixpoint, so
+/// cross-function option payloads and `?` chains infer.
+fn resolve_ret_tys<'s>(program: &Program<'s>) -> RetMap<'s> {
+    let mut rets: RetMap<'s> = HashMap::new();
+    loop {
+        let mut progress = false;
+        for f in &program.functions {
+            if rets.contains_key(f.name) {
+                continue;
+            }
+            if let Some(r) = fn_ret_ty(f, &rets) {
+                rets.insert(f.name, r);
+                progress = true;
+            }
+        }
+        if !progress {
+            break;
+        }
+    }
+    rets
 }
 
 impl Ty {
@@ -214,9 +301,15 @@ impl V {
     }
 }
 
-/// True when a function is inside the statically typed scalar subset.
+/// True when a function is inside the statically typed scalar subset,
+/// ignoring cross-function inference (a conservative single-function check).
 pub fn is_native_subset(f: &FunctionBlock<'_>) -> bool {
-    fn_ret_ty(f).is_some() && f.params.iter().all(|(_, t)| Ty::of(*t).is_some())
+    fn_ret_ty(f, &HashMap::new()).is_some() && f.params.iter().all(|(_, t)| Ty::of(*t).is_some())
+}
+
+/// True when a function is in the native subset under a resolved return map.
+fn native_with(rets: &RetMap<'_>, f: &FunctionBlock<'_>) -> bool {
+    rets.contains_key(f.name) && f.params.iter().all(|(_, t)| Ty::of(*t).is_some())
 }
 
 pub struct FuncSig {
@@ -454,7 +547,8 @@ pub fn compile_object(
     program: &Program<'_>,
     entry: &str,
 ) -> Result<(Vec<u8>, HashMap<String, FuncSig>), NativeError> {
-    if !program.functions.iter().any(|f| f.name == entry && is_native_subset(f)) {
+    let entry_rets = resolve_ret_tys(program);
+    if !program.functions.iter().any(|f| f.name == entry && native_with(&entry_rets, f)) {
         return Err(NativeError::UnknownFunction(format!(
             "no scalar-subset function named {entry}"
         )));
@@ -596,10 +690,12 @@ fn compile_into<M: Module>(
         Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref }
     };
 
+    let rets = resolve_ret_tys(program);
+
     // Pass 1: declare every scalar-subset function.
     let mut funcs: HashMap<String, FuncSig> = HashMap::new();
     for f in &program.functions {
-        if !is_native_subset(f) {
+        if !native_with(&rets, f) {
             continue;
         }
         let params: Vec<Ty> = f
@@ -611,8 +707,8 @@ fn compile_into<M: Module>(
         for t in &params {
             sig.params.push(AbiParam::new(t.cl()));
         }
-        let ret = match fn_ret_ty(f) {
-            Some(r) => r,
+        let ret = match rets.get(f.name) {
+            Some(r) => *r,
             None => continue,
         };
         if let Some(t) = ret {
@@ -644,7 +740,7 @@ fn compile_into<M: Module>(
     let mut ctx = module.make_context();
     let mut fb_ctx = FunctionBuilderContext::new();
     for f in &program.functions {
-        if !is_native_subset(f) {
+        if !native_with(&rets, f) {
             continue;
         }
         let sig = match funcs.get(f.name) {
@@ -817,6 +913,8 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
 struct BodyCx<'s, 'f, 'b> {
     vars: HashMap<&'s str, (Variable, Ty)>,
     builder: &'b mut FunctionBuilder<'f>,
+    /// Native return type of the function being compiled (for `?`).
+    fn_ret: Option<Ty>,
 }
 
 fn emit_incref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, helpers: &Helpers, module: &mut M) {
@@ -923,12 +1021,13 @@ fn build_body<'s, M: Module>(
         let pv = b.block_params(entry)[i];
         b.def_var(v, pv);
     }
-    let mut cx = BodyCx { vars, builder: b };
+    let fret = funcs.get(f.name).and_then(|s| s.ret);
+    let mut cx = BodyCx { vars, builder: b, fn_ret: fret };
     let terminated = build_stmts(&mut cx, &f.body, funcs, helpers, module)?;
     if !terminated {
         // Falling off the end: decref locals, then return a zero value of the
         // declared type.
-        let ret = fn_ret_ty(f).flatten();
+        let ret = fret;
         let z = match ret {
             None => None,
             Some(t) => Some(zero(&mut cx, t, helpers, module)?),
@@ -1656,10 +1755,72 @@ fn build_expr<'s, M: Module>(
                 }
             }
         }
-        ExprKind::Try(_) => {
-            return Err(NativeError::Unsupported(
-                "the `?` operator is interpreter-only for now".into(),
-            ))
+        ExprKind::Try(inner) => {
+            let v = build_expr(cx, inner, funcs, helpers, module)?;
+            if !v.ty.is_opt() {
+                return Err(NativeError::Unsupported(
+                    "native `?` only unwraps options for now".into(),
+                ));
+            }
+            match cx.fn_ret {
+                Some(t) if t.is_opt() => t,
+                _ => {
+                    return Err(NativeError::Unsupported(
+                        "native `?` needs the function to return an option".into(),
+                    ))
+                }
+            };
+            let callee = module.declare_func_in_func(helpers.opt_is_some, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[v.val]);
+            let results = cx.builder.inst_results(call);
+            let raw = match results.first() {
+                Some(r) => *r,
+                None => return Err(NativeError::Backend("is_some produced no value".into())),
+            };
+            let z = cx.builder.ins().iconst(types::I64, 0);
+            let is_none = cx.builder.ins().icmp(IntCC::Equal, raw, z);
+            let none_b = cx.builder.create_block();
+            let ok_b = cx.builder.create_block();
+            cx.builder.ins().brif(is_none, none_b, &[], ok_b, &[]);
+
+            // None: release every local and return the shared None sentinel.
+            // `v` itself is the sentinel on this path, so nothing leaks.
+            cx.builder.switch_to_block(none_b);
+            decref_all(cx, helpers, module);
+            let sentinel = emit_opt_none(cx, helpers, module)?;
+            cx.builder.ins().return_(&[sentinel]);
+            cx.builder.seal_block(none_b);
+
+            // Some: yield the payload, releasing the box for scalar options.
+            cx.builder.switch_to_block(ok_b);
+            cx.builder.seal_block(ok_b);
+            match v.ty {
+                // the payload IS the option's string block pointer
+                Ty::OptS => V { val: v.val, ty: Ty::Str, owned: v.owned },
+                Ty::OptI | Ty::OptF | Ty::OptB => {
+                    let owned_v = own(cx, v, helpers, module);
+                    let callee = module.declare_func_in_func(helpers.box_value, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[owned_v]);
+                    let results = cx.builder.inst_results(call);
+                    let raw = match results.first() {
+                        Some(r) => *r,
+                        None => return Err(NativeError::Backend("box_value produced no value".into())),
+                    };
+                    emit_decref(cx, owned_v, helpers, module);
+                    match v.ty {
+                        Ty::OptI => V::plain(raw, Ty::Int),
+                        Ty::OptF => V::plain(
+                            cx.builder.ins().bitcast(types::F64, cranelift_codegen::ir::MemFlags::new(), raw),
+                            Ty::Float,
+                        ),
+                        _ => {
+                            let z = cx.builder.ins().iconst(types::I64, 0);
+                            V::plain(cx.builder.ins().icmp(IntCC::NotEqual, raw, z), Ty::Bool)
+                        }
+                    }
+                }
+                _ => return Err(NativeError::Backend("unreachable `?` option".into())),
+            }
         }
         other => {
             return Err(NativeError::Unsupported(format!(

@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used)]
 //! Tests for the Cranelift native subset: ints, floats, booleans, early returns.
-use mdx_native::{compile, compile_object, Ret};
+use mdx_native::{compile, compile_object, NativeError, Ret};
 
 fn prog(body: &str) -> mdx_core::ast::Program<'static> {
     let src = format!("---\nmdx: \"0.1\"\nmodule: t\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
@@ -241,4 +241,39 @@ fn string_int_map_copy_on_write() {
     let mut j = compile(&p).expect("compile");
     // a = {x: 100}, b = {x: 1, y: n}
     assert_eq!(j.call("both", &[Ret::Int(7)]), Ok(Ret::Int(10_011)));
+}
+
+#[test]
+fn try_operator_unwraps_and_propagates_none() {
+    let p = prog("```fn\nfunction inner(a: number): number? {\n  if (a > 0) {\n    return Some(a);\n  }\n  return None;\n}\nfunction outer(a: number): number? {\n  let v = inner(a)?;\n  return Some(v * 2);\n}\nfunction use_it(a: number): number {\n  return unwrap_or(outer(a), -1);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("outer", &[Ret::Int(3)]), Ok(Ret::OptInt(Some(6))));
+    assert_eq!(j.call("outer", &[Ret::Int(-1)]), Ok(Ret::OptInt(None)));
+    assert_eq!(j.call("use_it", &[Ret::Int(3)]), Ok(Ret::Int(6)));
+    assert_eq!(j.call("use_it", &[Ret::Int(-1)]), Ok(Ret::Int(-1)));
+}
+
+#[test]
+fn try_operator_chains_through_two_calls() {
+    let p = prog("```fn\nfunction base(a: number): number? {\n  if (a > 10) {\n    return Some(a);\n  }\n  return None;\n}\nfunction mid(a: number): number? {\n  let v = base(a)?;\n  return Some(v + 1);\n}\nfunction top(a: number): number? {\n  let v = mid(a)?;\n  return Some(v * 10);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("top", &[Ret::Int(20)]), Ok(Ret::OptInt(Some(210))));
+    assert_eq!(j.call("top", &[Ret::Int(5)]), Ok(Ret::OptInt(None)));
+}
+
+#[test]
+fn try_operator_on_string_option() {
+    let p = prog("```fn\nfunction maybe_word(flag: number): string? {\n  if (flag > 0) {\n    return Some(\"hi\");\n  }\n  return None;\n}\nfunction shout(flag: number): string? {\n  let w = maybe_word(flag)?;\n  return Some(w);\n}\nfunction entry(flag: number): string {\n  return unwrap_or(shout(flag), \"none\");\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("entry", &[Ret::Int(1)]), Ok(Ret::Str("hi".into())));
+    assert_eq!(j.call("entry", &[Ret::Int(0)]), Ok(Ret::Str("none".into())));
+}
+
+#[test]
+fn try_operator_on_result_is_not_native_yet() {
+    let p = prog("```fn\nfunction inner(a: number): result {\n  return Ok(a);\n}\nfunction outer(a: number): result {\n  let v = inner(a)?;\n  return Ok(v);\n}\n```\n");
+    match compile(&p) {
+        Err(NativeError::Unsupported(_)) => {}
+        other => panic!("expected unsupported, got {}", other.err().map(|e| e.to_string()).unwrap_or_else(|| "compiled jit".into())),
+    }
 }
