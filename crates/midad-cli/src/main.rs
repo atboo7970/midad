@@ -51,19 +51,52 @@ fn report(path: &str, src: &str, d: &Diagnostic) {
 fn report_diag(sources: &Sources, d: &Diagnostic) {
     let (i, local) = sources.localize(d);
     let path = sources.files.get(i).map(|f| f.path.display().to_string()).unwrap_or_else(|| "<unknown>".to_string());
+    if d.is_warning() {
+        eprintln!("warning: {}: {}", local.code, local.message);
+        if let Some(h) = &local.help {
+            eprintln!("  help: {h}");
+        }
+        return;
+    }
     report(&path, sources.text(i), &local);
 }
 
 /// `midad run .` reads `midad.toml`; a file path is used as given.
-fn resolve_entry(path: &str) -> Result<PathBuf, String> {
+///
+/// A directory with exactly one `.md` file and no manifest is accepted with a
+/// warning rather than refused: the file is unambiguous, and refusing it would
+/// punish the very first thing a new user tries.
+fn resolve_entry(path: &str) -> Result<(PathBuf, Option<String>), String> {
     let p = Path::new(path);
     if !p.is_dir() {
-        return Ok(p.to_path_buf());
+        return Ok((p.to_path_buf(), None));
     }
     let manifest = p.join("midad.toml");
-    let text = std::fs::read_to_string(&manifest).map_err(|e| format!("{}: {e}", manifest.display()))?;
-    let entry = manifest_entry(&text).ok_or_else(|| format!("{}: no `entry` under `[project]`", manifest.display()))?;
-    Ok(p.join(entry))
+    if let Ok(text) = std::fs::read_to_string(&manifest) {
+        let entry = manifest_entry(&text).ok_or_else(|| format!("{}: no `entry` under `[project]`", manifest.display()))?;
+        return Ok((p.join(entry), None));
+    }
+    let mut mds: Vec<PathBuf> = std::fs::read_dir(p)
+        .map_err(|e| format!("{}: {e}", p.display()))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|q| q.extension().is_some_and(|x| x == "md"))
+        .collect();
+    mds.sort();
+    match mds.len() {
+        1 => {
+            let only = mds.remove(0);
+            let note = format!(
+                "W001: {} has no midad.toml; using `{}` as the entry",
+                p.display(),
+                only.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            );
+            Ok((only, Some(note)))
+        }
+        n => Err(format!(
+            "{} has no midad.toml and {n} .md files; add one with `[project]` and `entry = \"main.md\"`",
+            p.display()
+        )),
+    }
 }
 
 /// The one key a manifest needs. Written by hand rather than pulling a TOML
@@ -179,13 +212,16 @@ fn main() -> ExitCode {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
     };
-    let entry = match resolve_entry(path) {
+    let (entry, entry_warning) = match resolve_entry(path) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("{e}");
             return ExitCode::from(2);
         }
     };
+    if let Some(w) = &entry_warning {
+        eprintln!("{w}");
+    }
     let flags_owned: Vec<String> = rest.iter().enumerate().filter(|(i, _)| Some(*i) != path_idx).map(|(_, a)| a.clone()).collect();
     let flags = &flags_owned[..];
     match cmd {
@@ -199,12 +235,20 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let (prog, diags) = project::analyze(&sources);
-            for d in &diags {
+            let root = entry.parent().unwrap_or(Path::new("."));
+            let mut all = diags;
+            all.extend(project::lint(&sources, root));
+            let errors = all.iter().filter(|d| !d.is_warning()).count();
+            let warnings = all.len() - errors;
+            for d in &all {
                 report_diag(&sources, d);
             }
-            if !diags.is_empty() {
-                eprintln!("{} error(s)", diags.len());
+            if errors > 0 {
+                eprintln!("{errors} error(s), {warnings} warning(s)");
                 return ExitCode::FAILURE;
+            }
+            if warnings > 0 {
+                eprintln!("{warnings} warning(s)");
             }
             if cmd == "ast" {
                 println!("{prog:#?}");

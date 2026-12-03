@@ -308,3 +308,45 @@ fn merge_into<'a>(into: &mut Program<'a>, from: Program<'a>, diags: &mut Vec<Dia
         );
     }
 }
+
+/// Structural advice, printed and never fatal. These are the things a reader
+/// would call a mistake in a project's shape rather than a bug in a program:
+/// a module whose name does not match its file, and an import that reaches
+/// outside the project directory.
+pub fn lint(sources: &Sources, root: &Path) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for (i, f) in sources.files.iter().enumerate() {
+        let text = sources.text(i);
+        let Some(front) = frontmatter_of(text) else { continue };
+        // Only imported files: the entry file's module name is the program's
+        // name and may legitimately differ from its file name (`main.md` for
+        // module `ledger`). For a library, the module name is how a reader
+        // finds the file, so it has to match.
+        if i != sources.entry {
+            if let Some(stem) = f.path.file_stem().and_then(|s| s.to_str()) {
+                let want = stem.replace(['-', '.'], "_");
+                if front.module != want {
+                out.push(
+                    Diagnostic::warn("W004", format!("module `{}` does not match the file name `{stem}`", front.module), f.start, 1)
+                        .help(format!("name the module `{want}` so a reader can find a file by its module name")),
+                    );
+                }
+            }
+        }
+        for imp in &front.imports {
+            let joined = match f.path.parent() {
+                Some(dir) if !dir.as_os_str().is_empty() => dir.join(imp),
+                _ => PathBuf::from(imp),
+            };
+            let resolved = std::fs::canonicalize(&joined).unwrap_or(joined);
+            if !resolved.starts_with(&root) {
+                out.push(
+                    Diagnostic::warn("W002", format!("import `{imp}` reaches outside the project directory"), f.start, 1)
+                        .help("keep a project's files inside its own directory; an import that climbs out is a dependency that will not travel with the project"),
+                );
+            }
+        }
+    }
+    out
+}

@@ -409,3 +409,108 @@ print(str(twice(2)));
     let (line, _col) = local.line_col(sources.text(file));
     assert!(line > 1, "line {line} is not inside the imported file");
 }
+
+#[test]
+fn a_library_module_name_should_match_its_file() {
+    let t = temp("modname");
+    write(
+        &t.0,
+        "money.md",
+        r#"---
+midad: "0.1"
+module: cash
+---
+
+```fn
+function twice(n: number): number {
+  return n * 2;
+}
+```
+"#,
+    );
+    write(
+        &t.0,
+        "main.md",
+        r#"---
+midad: "0.1"
+module: main
+imports:
+  - ./money.md
+---
+
+```exec
+print(str(twice(2)));
+```
+"#,
+    );
+    let (sources, import_diags) = project::load(&t.0.join("main.md"));
+    assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
+    let warnings = project::lint(&sources, &t.0);
+    assert_eq!(codes(&warnings), vec!["W004"], "warnings: {warnings:?}");
+    assert!(warnings[0].is_warning(), "a naming rule must not be fatal");
+}
+
+#[test]
+fn an_import_that_climbs_out_of_the_project_is_a_warning() {
+    let outer = temp("escape");
+    std::fs::create_dir_all(outer.0.join("proj")).expect("mkdir");
+    write(
+        &outer.0,
+        "shared.md",
+        r#"---
+midad: "0.1"
+module: shared
+---
+
+```fn
+function twice(n: number): number {
+  return n * 2;
+}
+```
+"#,
+    );
+    write(
+        &outer.0,
+        "proj/main.md",
+        r#"---
+midad: "0.1"
+module: main
+imports:
+  - ../shared.md
+---
+
+```exec
+print(str(twice(2)));
+```
+"#,
+    );
+    let (sources, import_diags) = project::load(&outer.0.join("proj/main.md"));
+    assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
+    let warnings = project::lint(&sources, &outer.0.join("proj"));
+    assert_eq!(codes(&warnings), vec!["W002"], "warnings: {warnings:?}");
+}
+
+#[test]
+fn a_clean_project_produces_no_warnings() {
+    let t = temp("clean");
+    write(&t.0, "lib.md", LIB);
+    write(
+        &t.0,
+        "main.md",
+        r#"---
+midad: "0.1"
+module: main
+imports:
+  - ./lib.md
+---
+
+```exec
+print(str(twice(2)));
+```
+"#,
+    );
+    let (sources, import_diags) = project::load(&t.0.join("main.md"));
+    assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
+    let warnings = project::lint(&sources, &t.0);
+    assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+}
