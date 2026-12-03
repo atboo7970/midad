@@ -211,6 +211,15 @@ place it worse than Go does. What it still refuses, by name: options, results, `
 blocks, `ai` blocks, routes, commands and FFI. It also needs a C compiler at
 build time, and with no collector, allocation-heavy programs pay in memory.
 
+One question this raises is whether emitting C is wise compared with emitting
+Rust, given that C hands us no memory safety. The measured answer so far: the
+generated code has no pointer arithmetic of its own (it is calls into a small
+runtime plus typed locals), bounds and lookups are checked in every mode, and
+checked integer arithmetic costs 7.3% on `heavy` and nothing on the collection
+rows (see BENCHMARKS.md). If the checks ever start to show real safety gaps, the
+fallback is to emit Rust and let `rustc` own the same job; that alternative is
+not built yet, so nothing here claims it is slower or faster.
+
 So the standing phrasing is: "2.0x faster than Go on a sustained numeric loop
 and 30x on single-key JSON lookups, over the language constructs the backend
 covers; slower than Go where allocation dominates." Extending coverage to

@@ -2,6 +2,46 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Safety checks in generated code, off by default. `MX_CHECKS=1` in the
+   environment makes the backend emit the checked arithmetic below; the
+   benchmark in BENCHMARKS.md measures what they cost. */
+#ifndef MX_CHECKS
+#define MX_CHECKS 0
+#endif
+
+static void mx_trap(const char *what) {
+  fprintf(stderr, "mdx: %s\n", what);
+  exit(70);
+}
+
+#if MX_CHECKS
+static long mx_chk_add(long a, long b) {
+  long r;
+  if (__builtin_add_overflow(a, b, &r)) mx_trap("integer overflow in addition");
+  return r;
+}
+static long mx_chk_sub(long a, long b) {
+  long r;
+  if (__builtin_sub_overflow(a, b, &r)) mx_trap("integer overflow in subtraction");
+  return r;
+}
+static long mx_chk_mul(long a, long b) {
+  long r;
+  if (__builtin_mul_overflow(a, b, &r)) mx_trap("integer overflow in multiplication");
+  return r;
+}
+static long mx_chk_div(long a, long b) {
+  if (b == 0) mx_trap("division by zero");
+  if (a == (-9223372036854775807L - 1) && b == -1) mx_trap("integer overflow in division");
+  return a / b;
+}
+static long mx_chk_rem(long a, long b) {
+  if (b == 0) mx_trap("division by zero");
+  if (a == (-9223372036854775807LL - 1) && b == -1) return 0;
+  return a % b;
+}
+#endif
+
 typedef struct MxStr { long len, cap; char *p; int heap; } MxStr;
 typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP } MxTag;
 typedef struct MxVal MxVal;

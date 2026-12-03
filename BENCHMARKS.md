@@ -152,6 +152,33 @@ Two limits worth stating:
    buffers (`strcat` is 1.3 MB against Go's 8.3 MB) and higher where it cannot
    (`maps` 8.1 MB against 3.8 MB, `splitjoin` 6.0 MB against 3.0 MB).
 
+### Safety checks in generated code (measured)
+
+C gives no safety net of its own, so the question is what a net costs. The C
+backend can emit checked integer arithmetic (`MDX_C_CHECKS=1`, off by default):
+overflow traps instead of wrapping, and division by zero traps with a message
+instead of a hardware fault. Bounds on `at` and map lookups are checked in both
+modes already, by returning `None`.
+
+Min of three runs, whole process, same box:
+
+| workload | checks off | checks on | cost |
+| --- | --- | --- | --- |
+| heavy (2e9 iterations) | 780 ms | 837 ms | +7.3% |
+| fib(27) | 0.61 ms | 0.98 ms | +0.37 ms |
+| loops (20M adds) | 0.33 ms | 5.54 ms | the compiler can no longer fold the loop away |
+| lists (20k push) | 0.67 ms | 0.66 ms | none: bounds already checked |
+| maps (20k puts) | 5.94 ms | 5.78 ms | none: lookups already checked |
+
+So checked arithmetic costs about 7% on the one workload with seconds of real
+work, and nothing on the collection rows, where the checks were already there.
+The `loops` row is the interesting one: 5.54 ms is the honest cost of the loop
+actually running, and it is still faster than Go's 6.4 ms for the same work.
+
+`crates/mdx-native/tests/c_backend.rs` builds a division by zero with checks on
+and asserts it traps with a message and a non-zero exit, so the net is tested
+rather than asserted.
+
 ## HTTP server
 
 `bench/health.md` served by `mdx run`, against Go `net/http` and Node `http`

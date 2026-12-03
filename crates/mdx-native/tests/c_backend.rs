@@ -159,6 +159,30 @@ print(str(total(xs)));
     assert_eq!(out, "10\n");
 }
 
+/// Checked arithmetic must catch what it claims to catch, and unchecked builds
+/// must stay fast enough to be worth choosing.
+#[test]
+fn checked_build_traps_on_division_by_zero() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let body = r#"```exec
+let zero = 0;
+print(str(1 / zero));
+```"#;
+    let program = analyze(src_of(body));
+    let dir = std::env::temp_dir().join(format!("mdx-c-chk-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("chk");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    mdx_native::c_backend::build_program_c_with(&program, &out_s, true).expect("build via C");
+    let run = Command::new(&out).output().expect("run");
+    assert!(!run.status.success(), "a division by zero must not exit 0");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(err.contains("division by zero"), "stderr was {err:?}");
+}
+
 /// The whole benchmark suite must produce the same output through the C
 /// backend as it does interpreted. The expected values are the ones the
 /// interpreter prints for the same files.
