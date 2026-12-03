@@ -1,0 +1,181 @@
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
+    pub start: usize,
+    pub len: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Type {
+    Int,
+    Float,
+    Str,
+    Bool,
+    List,
+    Map,
+    Any,
+    Void,
+}
+
+impl Type {
+    pub fn parse(s: &str) -> Option<Type> {
+        Some(match s {
+            "int" => Type::Int,
+            "float" => Type::Float,
+            "string" => Type::Str,
+            "bool" => Type::Bool,
+            "list" => Type::List,
+            "map" => Type::Map,
+            "any" => Type::Any,
+            "void" => Type::Void,
+            _ => return None,
+        })
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Type::Int => "int",
+            Type::Float => "float",
+            Type::Str => "string",
+            Type::Bool => "bool",
+            Type::List => "list",
+            Type::Map => "map",
+            Type::Any => "any",
+            Type::Void => "void",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum BinOp { Add, Sub, Mul, Div, Rem, Eq, Ne, Lt, Le, Gt, Ge, And, Or }
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnOp { Neg, Not }
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ExprKind<'a> {
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Bool(bool),
+    Null,
+    Ident(&'a str),
+    List(Vec<Expr<'a>>),
+    Map(Vec<(Expr<'a>, Expr<'a>)>),
+    Unary(UnOp, Box<Expr<'a>>),
+    Binary(BinOp, Box<Expr<'a>>, Box<Expr<'a>>),
+    Call(&'a str, Vec<Expr<'a>>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Expr<'a> {
+    pub kind: ExprKind<'a>,
+    pub span: Span,
+}
+
+/// `ControlFlow` nodes are `If` and `While`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Stmt<'a> {
+    Let { name: &'a str, expr: Expr<'a>, span: Span },
+    Set { name: &'a str, expr: Expr<'a>, span: Span },
+    Return { expr: Option<Expr<'a>>, span: Span },
+    If { cond: Expr<'a>, then: Vec<Stmt<'a>>, els: Vec<Stmt<'a>>, span: Span },
+    While { cond: Expr<'a>, body: Vec<Stmt<'a>>, span: Span },
+    Call { expr: Expr<'a>, span: Span },
+}
+
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Permissions {
+    pub fs_read: Vec<String>,
+    pub fs_write: Vec<String>,
+    pub net: Vec<String>,
+    pub env: Vec<String>,
+    pub ffi: Vec<String>,
+    pub listen: Vec<String>,
+    pub ai: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FrontmatterConfig {
+    pub mdx: String,
+    pub module: String,
+    #[serde(default)]
+    pub entry: Option<String>,
+    #[serde(default)]
+    pub persist: Option<String>,
+    #[serde(default)]
+    pub dependencies: BTreeMap<String, String>,
+    #[serde(default)]
+    pub permissions: Permissions,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct StateDeclaration<'a> {
+    pub name: &'a str,
+    pub ty: Type,
+    pub init: Expr<'a>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FunctionBlock<'a> {
+    pub name: &'a str,
+    pub params: Vec<(&'a str, Type)>,
+    pub ret: Type,
+    pub body: Vec<Stmt<'a>>,
+    pub span: Span,
+}
+
+/// Declares a foreign function; requires the `ffi` permission for `lib`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NativeBridge<'a> {
+    pub name: &'a str,
+    pub lib: &'a str,
+    pub symbol: &'a str,
+    pub params: Vec<Type>,
+    pub ret: Type,
+    pub span: Span,
+}
+
+/// `ai:intent` directive. Requires `permissions.ai: true`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AiIntent<'a> {
+    pub name: &'a str,
+    pub params: Vec<(&'a str, Type)>,
+    pub output: Type,
+    pub prompt: &'a str,
+    pub fallback: Option<Expr<'a>>,
+    pub span: Span,
+}
+
+/// HTTP route: ```route:GET /items/:id```. Body runs with `req: map` in scope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteBlock<'a> {
+    pub method: &'a str,
+    pub path: &'a str,
+    pub body: Vec<Stmt<'a>>,
+    pub span: Span,
+}
+
+/// CLI command: ```command:NAME```. Body runs with `args: list` in scope.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CommandBlock<'a> {
+    pub name: &'a str,
+    pub body: Vec<Stmt<'a>>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Program<'a> {
+    pub front: FrontmatterConfig,
+    pub front_span: Span,
+    pub states: Vec<StateDeclaration<'a>>,
+    pub functions: Vec<FunctionBlock<'a>>,
+    pub natives: Vec<NativeBridge<'a>>,
+    pub intents: Vec<AiIntent<'a>>,
+    pub exec: Vec<Stmt<'a>>,
+    pub routes: Vec<RouteBlock<'a>>,
+    pub commands: Vec<CommandBlock<'a>>,
+}

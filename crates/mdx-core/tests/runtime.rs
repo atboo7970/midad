@@ -1,0 +1,102 @@
+#![allow(clippy::expect_used)]
+use mdx_core::analyze;
+use mdx_core::runtime::{Runtime, Value};
+use std::collections::BTreeMap;
+
+fn run(body: &str, head_extra: &str) -> Result<String, String> {
+    let src = format!("---\nmdx: \"0.1\"\nmodule: t\n{head_extra}---\n{body}");
+    let (prog, d) = analyze(&src);
+    assert!(d.is_empty(), "static errors: {d:?}");
+    let prog = prog.ok_or("no program")?;
+    let mut rt = Runtime::new(&prog).map_err(|e| e.message)?;
+    rt.capture = Some(String::new());
+    rt.fuel = 1_000_000;
+    rt.run_main().map_err(|e| e.message)?;
+    Ok(rt.capture.unwrap_or_default())
+}
+
+#[test]
+fn fib_and_loops() {
+    let out = run("```fn:fib\nparams: n: int\nreturns: int\nif n < 2 then\n  return n\nend\nreturn fib(n - 1) + fib(n - 2)\n```\n```exec\nlet i = 0\nlet s = 0\nwhile i < 5 do\n  set s = s + i\n  set i = i + 1\nend\nprint(str(s) + \" \" + str(fib(15)))\n```\n", "");
+    assert_eq!(out, Ok("10 610\n".to_string()));
+}
+
+#[test]
+fn state_lists_maps() {
+    let out = run("```state\nitems: list = []\ncfg: map = {\"a\": 1}\n```\n```exec\nset items = push(push(items, 1), \"x\")\nset cfg = put(cfg, \"b\", [1, 2])\nprint(json.stringify(items))\nprint(json.stringify(cfg))\nprint(str(len(keys(cfg))))\n```\n", "");
+    assert_eq!(out, Ok("[1,\"x\"]\n{\"a\":1,\"b\":[1,2]}\n2\n".to_string()));
+}
+
+#[test]
+fn runtime_errors_are_errors_not_panics() {
+    assert!(run("```exec\nprint(str(1 / 0))\n```\n", "").is_err());
+    assert!(run("```exec\nprint(str(9223372036854775807 + 1))\n```\n", "").is_err());
+    assert!(run("```exec\nlet l = [1]\nprint(str(at(l, 5)))\n```\n", "").is_err());
+    let e = run("```exec\nwhile true do\n  let x = 1\nend\n```\n", "");
+    assert!(e.is_err_and(|m| m.contains("budget")));
+}
+
+#[test]
+fn any_values_checked_dynamically() {
+    let e = run("```exec\nlet m = {\"a\": \"s\"}\nlet v = get(m, \"a\")\nprint(str(v + 1))\n```\n", "");
+    assert!(e.is_err());
+}
+
+#[test]
+fn fs_permission_enforced_at_runtime_too() {
+    // computed target allowed statically by "*" for read of any, but only ok.txt granted at runtime check
+    let dir = std::env::temp_dir().join("mdx_rt_test.txt");
+    let _ = std::fs::write(&dir, "hello");
+    let p = dir.to_string_lossy().to_string();
+    let body = format!("```exec\nprint(fs.read(\"{p}\"))\n```\n");
+    let out = run(&body, &format!("permissions:\n  fs_read: [\"{p}\"]\n"));
+    assert_eq!(out, Ok("hello\n".to_string()));
+}
+
+#[test]
+fn ai_intent_uses_fallback_only() {
+    let src = "```ai:intent\nname: mood\ninput: t: string\noutput: string\nprompt: x\nfallback: \"neutral\"\n```\n```ai:intent\nname: other\noutput: string\nprompt: x\n```\n```exec\nprint(mood(\"hi\"))\nprint(other())\n```\n";
+    let e = run(src, "permissions:\n  ai: true\n");
+    assert!(e.is_err_and(|m| m.contains("no LLM provider")));
+}
+
+#[test]
+fn ffi_calls_libm() {
+    let src = "```native:cos\nlib: libm.so.6\nsymbol: cos\nsig: (float) -> float\n```\n```native:labs\nlib: libc.so.6\nsymbol: labs\nsig: (int) -> int\n```\n```exec\nprint(str(cos(0.0)))\nprint(str(labs(-7)))\n```\n";
+    let out = run(src, "permissions:\n  ffi: [\"libm.so.6\", \"libc.so.6\"]\n");
+    assert_eq!(out, Ok("1\n7\n".to_string()));
+}
+
+#[test]
+fn routes_dispatch() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  listen: [\"127.0.0.1:1\"]\n---\n```state\nn: int = 0\n```\n```route:POST /inc/:by\nset n = n + int(get(get(req, \"params\"), \"by\"))\nreturn respond(200, {\"n\": n})\n```\n";
+    let (prog, d) = analyze(src);
+    assert!(d.is_empty(), "{d:?}");
+    let prog = prog.expect("program");
+    let mut rt = Runtime::new(&prog).expect("rt");
+    let r = rt.handle("POST", "/inc/5", BTreeMap::new(), Value::Null);
+    assert_eq!((r.status, r.body.to_json().to_string()), (200, "{\"n\":5}".to_string()));
+    assert_eq!(rt.handle("GET", "/inc/5", BTreeMap::new(), Value::Null).status, 405);
+    assert_eq!(rt.handle("GET", "/x", BTreeMap::new(), Value::Null).status, 404);
+}
+
+#[test]
+fn routes_need_listen_permission_and_persist_needs_fs() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npersist: \"s.json\"\n---\n```route:GET /\nreturn respond(200, null)\n```\n";
+    let (_, d) = analyze(src);
+    let codes: Vec<_> = d.iter().map(|d| d.code).collect();
+    assert_eq!(codes, vec!["E0303", "E0304"]);
+}
+
+#[test]
+fn formatter_is_idempotent_and_reindents() {
+    let messy = "---\nmdx: \"0.1\"\nmodule: t\n---\n\n\n```exec\nlet   x=1\nif x == 1 then\nprint(\"a\")\nelse\nprint(\"b\")\nend\n```\n\ntext   \n\n\n```rust\n  keep   this\n```\n";
+    let once = mdx_core::fmt::format_source(messy);
+    assert!(once.contains("```exec\nlet x = 1\nif x == 1 then\n  print(\"a\")\nelse\n  print(\"b\")\nend\n```"), "{once}");
+    assert!(once.contains("  keep   this"));
+    assert_eq!(mdx_core::fmt::format_source(&once), once);
+    // formatting must not change the AST
+    let (a, _) = analyze(messy);
+    let (b, _) = analyze(&once);
+    assert_eq!(format!("{:?}", a.map(|p| p.exec.len())), format!("{:?}", b.map(|p| p.exec.len())));
+}

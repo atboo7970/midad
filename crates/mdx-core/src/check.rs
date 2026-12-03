@@ -1,0 +1,418 @@
+//! Static analysis: name resolution, gradual type checking, capability checking.
+//! `any` is compatible with every type; the runtime checks it dynamically.
+use crate::ast::*;
+use crate::diag::Diagnostic;
+use std::collections::HashMap;
+
+struct Sig {
+    params: Vec<Type>,
+    ret: Type,
+}
+
+struct Ctx<'p, 'a> {
+    prog: &'p Program<'a>,
+    fns: HashMap<&'a str, Sig>,
+    globals: HashMap<&'a str, Type>,
+    diags: Vec<Diagnostic>,
+}
+
+use Type::*;
+const ALL: &[Type] = &[Int, Float, Str, Bool, List, Map, Any];
+
+/// (parameter type sets, return type). `None` if `name` is not a builtin.
+pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
+    Some(match name {
+        "len" => (vec![&[List, Str, Map]], Int),
+        "str" => (vec![ALL], Str),
+        "int" => (vec![&[Int, Float, Str]], Int),
+        "float" => (vec![&[Int, Float, Str]], Float),
+        "print" => (vec![ALL], Void),
+        "push" => (vec![&[List], ALL], List),
+        "at" => (vec![&[List], &[Int]], Any),
+        "set_at" => (vec![&[List], &[Int], ALL], List),
+        "remove_at" => (vec![&[List], &[Int]], List),
+        "get" => (vec![&[Map], &[Str]], Any),
+        "has" => (vec![&[Map], &[Str]], Bool),
+        "put" => (vec![&[Map], &[Str], ALL], Map),
+        "del" => (vec![&[Map], &[Str]], Map),
+        "keys" => (vec![&[Map]], List),
+        "json.parse" => (vec![&[Str]], Any),
+        "json.stringify" => (vec![ALL], Str),
+        "respond" => (vec![&[Int], ALL], Map),
+        "split" => (vec![&[Str], &[Str]], List),
+        "trim" => (vec![&[Str]], Str),
+        "contains" => (vec![&[Str, List], ALL], Bool),
+        "is_null" => (vec![ALL], Bool),
+        "type_of" => (vec![ALL], Str),
+        "chars" => (vec![&[Str]], List),
+        "join" => (vec![&[List], &[Str]], Str),
+        "upper" | "lower" => (vec![&[Str]], Str),
+        "replace" => (vec![&[Str], &[Str], &[Str]], Str),
+        "substr" => (vec![&[Str], &[Int], &[Int]], Str),
+        "sort" => (vec![&[List]], List),
+        "starts_with" => (vec![&[Str], &[Str]], Bool),
+        "time.now" => (vec![], Int),
+        "fs.read" => (vec![&[Str]], Str),
+        "fs.write" => (vec![&[Str], &[Str]], Bool),
+        "env.get" => (vec![&[Str]], Str),
+        _ => return None,
+    })
+}
+
+fn capability(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "fs.read" => "fs_read",
+        "fs.write" => "fs_write",
+        "env.get" => "env",
+        _ => return None,
+    })
+}
+
+fn compat(want: Type, got: Type) -> bool {
+    want == got || want == Any || got == Any
+}
+
+pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
+    let mut cx = Ctx { prog, fns: HashMap::new(), globals: HashMap::new(), diags: vec![] };
+    let perms = &prog.front.permissions;
+
+    for n in &prog.natives {
+        if !has_perm(&perms.ffi, n.lib) {
+            cx.diags.push(
+                Diagnostic::new("E0301", format!("native library `{}` requires the `ffi` permission", n.lib), n.span.start, n.span.len)
+                    .help(format!("add `ffi: [\"{}\"]` under `permissions:` in the frontmatter", n.lib)),
+            );
+        }
+        cx.define(n.name, Sig { params: n.params.clone(), ret: n.ret }, n.span);
+    }
+    for i in &prog.intents {
+        if !perms.ai {
+            cx.diags.push(
+                Diagnostic::new("E0302", format!("ai:intent `{}` requires `ai: true` in permissions", i.name), i.span.start, i.span.len)
+                    .help("add `ai: true` under `permissions:` in the frontmatter"),
+            );
+        }
+        cx.define(i.name, Sig { params: i.params.iter().map(|p| p.1).collect(), ret: i.output }, i.span);
+    }
+    for f in &prog.functions {
+        cx.define(f.name, Sig { params: f.params.iter().map(|p| p.1).collect(), ret: f.ret }, f.span);
+    }
+    for s in &prog.states {
+        if cx.globals.insert(s.name, s.ty).is_some() {
+            cx.diags.push(Diagnostic::new("E0201", format!("state `{}` is declared twice", s.name), s.span.start, s.span.len));
+        }
+    }
+    for s in &prog.states {
+        let mut scope = vec![HashMap::new()];
+        if let Some(t) = cx.expr(&s.init, &mut scope) {
+            if !compat(s.ty, t) {
+                cx.mismatch(s.ty, t, &s.init);
+            }
+        }
+        if !is_const(&s.init) {
+            cx.diags.push(Diagnostic::new("E0202", "state initializers must be constant literals", s.init.span.start, s.init.span.len));
+        }
+    }
+    for f in &prog.functions {
+        let mut scope = vec![f.params.iter().cloned().collect::<HashMap<_, _>>()];
+        cx.stmts(&f.body, &mut scope, f.ret);
+        if f.ret != Void && !always_returns(&f.body) {
+            cx.diags.push(Diagnostic::new("E0210", format!("function `{}` returns {} but not every path returns a value", f.name, f.ret.name()), f.span.start, f.span.len));
+        }
+    }
+    for i in &prog.intents {
+        if let Some(fb) = &i.fallback {
+            let mut scope = vec![i.params.iter().cloned().collect::<HashMap<_, _>>()];
+            if let Some(t) = cx.expr(fb, &mut scope) {
+                if !compat(i.output, t) {
+                    cx.mismatch(i.output, t, fb);
+                }
+            }
+        }
+    }
+    let mut scope = vec![HashMap::new()];
+    cx.stmts(&prog.exec, &mut scope, Void);
+
+    let mut seen_routes: Vec<(&str, &str)> = vec![];
+    for r in &prog.routes {
+        if seen_routes.contains(&(r.method, r.path)) {
+            cx.diags.push(Diagnostic::new("E0204", format!("route {} {} is defined twice", r.method, r.path), r.span.start, r.span.len));
+        }
+        seen_routes.push((r.method, r.path));
+        let mut scope = vec![HashMap::from([("req", Map)])];
+        cx.stmts(&r.body, &mut scope, Map);
+        if !always_returns(&r.body) {
+            cx.diags.push(Diagnostic::new("E0210", format!("route {} {} must return a response (use `return respond(status, body)`)", r.method, r.path), r.span.start, r.span.len));
+        }
+    }
+    let mut seen_cmds: Vec<&str> = vec![];
+    for c in &prog.commands {
+        if seen_cmds.contains(&c.name) {
+            cx.diags.push(Diagnostic::new("E0204", format!("command `{}` is defined twice", c.name), c.span.start, c.span.len));
+        }
+        seen_cmds.push(c.name);
+        let mut scope = vec![HashMap::from([("args", List)])];
+        cx.stmts(&c.body, &mut scope, Void);
+    }
+    if let Some(r) = prog.routes.first() {
+        if perms.listen.is_empty() {
+            cx.diags.push(
+                Diagnostic::new("E0303", "routes require the `listen` permission", r.span.start, r.span.len)
+                    .help("add `listen: [\"127.0.0.1:8080\"]` under `permissions:` in the frontmatter"),
+            );
+        }
+    }
+    if let Some(p) = &prog.front.persist {
+        if !has_perm(&perms.fs_read, p) || !has_perm(&perms.fs_write, p) {
+            cx.diags.push(
+                Diagnostic::new("E0304", format!("`persist: {p}` needs both `fs_read` and `fs_write` permission for that path"), 0, 3)
+                    .help(format!("add \"{p}\" to `fs_read` and `fs_write`")),
+            );
+        }
+    }
+
+    match &prog.front.entry {
+        Some(e) => match prog.functions.iter().find(|f| f.name == e) {
+            None => cx.diags.push(Diagnostic::new("E0220", format!("entry point `{e}` is not defined by any fn block"), 0, 3)),
+            Some(f) if !f.params.is_empty() => cx.diags.push(Diagnostic::new("E0221", format!("entry point `{e}` must take no parameters"), f.span.start, f.span.len)),
+            _ => {}
+        },
+        None => {
+            if prog.exec.is_empty() && prog.routes.is_empty() && prog.commands.is_empty() && !prog.functions.iter().any(|f| f.name == "main") {
+                cx.diags.push(Diagnostic::new("E0222", "no entry point: set `entry:` in the frontmatter, define fn:main, a route, a command, or an exec block", 0, 3));
+            }
+        }
+    }
+    cx.diags
+}
+
+pub fn has_perm(list: &[String], target: &str) -> bool {
+    list.iter().any(|p| p == "*" || p == target)
+}
+
+fn is_const(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null => true,
+        ExprKind::List(v) => v.iter().all(is_const),
+        ExprKind::Map(v) => v.iter().all(|(k, x)| is_const(k) && is_const(x)),
+        ExprKind::Unary(UnOp::Neg, i) => is_const(i),
+        _ => false,
+    }
+}
+
+fn always_returns(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match s {
+        Stmt::Return { .. } => true,
+        Stmt::If { then, els, .. } => always_returns(then) && always_returns(els),
+        _ => false,
+    })
+}
+
+type Scope<'a> = Vec<HashMap<&'a str, Type>>;
+
+impl<'p, 'a> Ctx<'p, 'a> {
+    fn define(&mut self, name: &'a str, sig: Sig, span: Span) {
+        if self.fns.contains_key(name) || builtin(name).is_some() {
+            self.diags.push(Diagnostic::new("E0200", format!("`{name}` is already defined"), span.start, span.len));
+        } else {
+            self.fns.insert(name, sig);
+        }
+    }
+    fn mismatch(&mut self, want: Type, got: Type, e: &Expr) {
+        let mut d = Diagnostic::new("E0230", format!("type mismatch: expected {}, found {}", want.name(), got.name()), e.span.start, e.span.len);
+        if want == Float && got == Int {
+            d = d.help("write the literal with a decimal point, e.g. `1.0`");
+        }
+        self.diags.push(d);
+    }
+    fn lookup(&self, scope: &Scope<'a>, n: &str) -> Option<Type> {
+        scope.iter().rev().find_map(|m| m.get(n).copied()).or_else(|| self.globals.get(n).copied())
+    }
+
+    fn stmts(&mut self, body: &[Stmt<'a>], scope: &mut Scope<'a>, ret: Type) {
+        for s in body {
+            match s {
+                Stmt::Let { name, expr, span } => {
+                    if let Some(t) = self.expr(expr, scope) {
+                        if t == Void {
+                            self.diags.push(Diagnostic::new("E0231", "cannot bind a void value", expr.span.start, expr.span.len));
+                        }
+                        if scope.last().is_some_and(|m| m.contains_key(name)) {
+                            self.diags.push(Diagnostic::new("E0203", format!("`{name}` is already declared in this scope"), span.start, span.len));
+                        }
+                        if let Some(m) = scope.last_mut() {
+                            m.insert(name, t);
+                        }
+                    }
+                }
+                Stmt::Set { name, expr, span } => {
+                    let want = self.lookup(scope, name);
+                    let got = self.expr(expr, scope);
+                    match (want, got) {
+                        (None, _) => self.diags.push(Diagnostic::new("E0240", format!("assignment to undeclared variable `{name}`"), span.start, span.len).help(format!("declare it first with `let {name} = ...`"))),
+                        (Some(w), Some(g)) if !compat(w, g) => self.mismatch(w, g, expr),
+                        _ => {}
+                    }
+                }
+                Stmt::Return { expr, span } => match (expr, ret) {
+                    (None, Void) => {}
+                    (None, r) => self.diags.push(Diagnostic::new("E0232", format!("`return` needs a {} value", r.name()), span.start, span.len)),
+                    (Some(e), Void) => self.diags.push(Diagnostic::new("E0233", "this block returns no value", e.span.start, e.span.len)),
+                    (Some(e), r) => {
+                        if let Some(t) = self.expr(e, scope) {
+                            if !compat(r, t) {
+                                self.mismatch(r, t, e);
+                            }
+                        }
+                    }
+                },
+                Stmt::If { cond, then, els, .. } => {
+                    self.cond(cond, scope);
+                    scope.push(HashMap::new());
+                    self.stmts(then, scope, ret);
+                    scope.pop();
+                    scope.push(HashMap::new());
+                    self.stmts(els, scope, ret);
+                    scope.pop();
+                }
+                Stmt::While { cond, body, .. } => {
+                    self.cond(cond, scope);
+                    scope.push(HashMap::new());
+                    self.stmts(body, scope, ret);
+                    scope.pop();
+                }
+                Stmt::Call { expr, .. } => {
+                    self.expr(expr, scope);
+                }
+            }
+        }
+    }
+
+    fn cond(&mut self, e: &Expr<'a>, scope: &mut Scope<'a>) {
+        if let Some(t) = self.expr(e, scope) {
+            if !compat(Bool, t) {
+                self.mismatch(Bool, t, e);
+            }
+        }
+    }
+
+    /// Returns None when an error was already reported inside the expression.
+    fn expr(&mut self, e: &Expr<'a>, scope: &mut Scope<'a>) -> Option<Type> {
+        let err = |cx: &mut Self, code: &'static str, msg: String| {
+            cx.diags.push(Diagnostic::new(code, msg, e.span.start, e.span.len));
+            None
+        };
+        match &e.kind {
+            ExprKind::Int(_) => Some(Int),
+            ExprKind::Float(_) => Some(Float),
+            ExprKind::Str(_) => Some(Str),
+            ExprKind::Bool(_) => Some(Bool),
+            ExprKind::Null => Some(Any),
+            ExprKind::Ident(n) => match self.lookup(scope, n) {
+                Some(t) => Some(t),
+                None => err(self, "E0241", format!("unknown variable `{n}`")),
+            },
+            ExprKind::List(items) => {
+                let mut ok = true;
+                for i in items {
+                    ok &= self.expr(i, scope).is_some();
+                }
+                ok.then_some(List)
+            }
+            ExprKind::Map(pairs) => {
+                let mut ok = true;
+                for (k, v) in pairs {
+                    match self.expr(k, scope) {
+                        Some(t) if compat(Str, t) => {}
+                        Some(t) => {
+                            self.mismatch(Str, t, k);
+                            ok = false;
+                        }
+                        None => ok = false,
+                    }
+                    ok &= self.expr(v, scope).is_some();
+                }
+                ok.then_some(Map)
+            }
+            ExprKind::Unary(op, inner) => {
+                let t = self.expr(inner, scope)?;
+                match (op, t) {
+                    (UnOp::Neg, Int | Float | Any) => Some(t),
+                    (UnOp::Not, Bool | Any) => Some(Bool),
+                    _ => err(self, "E0230", format!("operator cannot be applied to {}", t.name())),
+                }
+            }
+            ExprKind::Binary(op, l, r) => {
+                let lt = self.expr(l, scope);
+                let rt = self.expr(r, scope);
+                let (lt, rt) = (lt?, rt?);
+                use BinOp::*;
+                let any = lt == Any || rt == Any;
+                let num = |t: Type| matches!(t, Int | Float);
+                match op {
+                    Add if lt == Str && rt == Str => Some(Str),
+                    Add | Sub | Mul | Div | Rem if lt == rt && num(lt) => Some(lt),
+                    Add | Sub | Mul | Div | Rem if any && (num(lt) || num(rt) || lt == Str || rt == Str || (lt == Any && rt == Any)) => Some(Any),
+                    Eq | Ne if (lt == rt && !matches!(lt, List | Map | Void)) || any => Some(Bool),
+                    Lt | Le | Gt | Ge if (lt == rt && num(lt)) || (any && (num(lt) || num(rt) || (lt == Any && rt == Any))) => Some(Bool),
+                    And | Or if compat(Bool, lt) && compat(Bool, rt) => Some(Bool),
+                    _ => err(self, "E0230", format!("operator cannot combine {} and {}", lt.name(), rt.name())),
+                }
+            }
+            ExprKind::Call(name, args) => self.call(e, name, args, scope),
+        }
+    }
+
+    fn call(&mut self, e: &Expr<'a>, name: &str, args: &[Expr<'a>], scope: &mut Scope<'a>) -> Option<Type> {
+        let arg_types: Vec<Option<Type>> = args.iter().map(|a| self.expr(a, scope)).collect();
+        // (accepts, ret) per parameter
+        let (params, ret): (Vec<Vec<Type>>, Type) = if let Some(s) = self.fns.get(name) {
+            (s.params.iter().map(|t| vec![*t]).collect(), s.ret)
+        } else if let Some((p, r)) = builtin(name) {
+            (p.iter().map(|s| s.to_vec()).collect(), r)
+        } else {
+            self.diags.push(Diagnostic::new("E0242", format!("unknown function `{name}`"), e.span.start, e.span.len));
+            return None;
+        };
+        if let Some(cap) = capability(name) {
+            let perms = &self.prog.front.permissions;
+            let list = match cap {
+                "fs_read" => &perms.fs_read,
+                "fs_write" => &perms.fs_write,
+                _ => &perms.env,
+            };
+            match args.first().map(|a| &a.kind) {
+                Some(ExprKind::Str(t)) => {
+                    if !has_perm(list, t) {
+                        self.diags.push(
+                            Diagnostic::new("E0300", format!("`{name}` on \"{t}\" is not permitted: missing `{cap}` permission"), e.span.start, e.span.len)
+                                .help(format!("add `{cap}: [\"{t}\"]` under `permissions:` in the frontmatter")),
+                        );
+                    }
+                }
+                _ => {
+                    if !list.iter().any(|p| p == "*") {
+                        self.diags.push(
+                            Diagnostic::new("E0300", format!("`{name}` with a computed target needs `{cap}: [\"*\"]`"), e.span.start, e.span.len)
+                                .help("either use a literal target or grant the wildcard explicitly"),
+                        );
+                    }
+                }
+            }
+        }
+        if args.len() != params.len() {
+            self.diags.push(Diagnostic::new("E0243", format!("`{name}` takes {} argument(s), got {}", params.len(), args.len()), e.span.start, e.span.len));
+            return Some(ret);
+        }
+        for (i, (want, got)) in params.iter().zip(arg_types.iter()).enumerate() {
+            let Some(got) = got else { continue };
+            if *got == Any || want.contains(got) {
+                continue;
+            }
+            if let Some(a) = args.get(i) {
+                self.mismatch(want.first().copied().unwrap_or(Any), *got, a);
+            }
+        }
+        Some(ret)
+    }
+}
