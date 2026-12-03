@@ -5,6 +5,21 @@ in this repository and from what the toolchain documents; no part of it has been
 run on macOS. The list at the end says exactly what is unverified, so you can
 tell a real problem from an untested path.
 
+## One command
+
+```
+git clone https://github.com/mdexec/midad.git && cd midad && sh install.sh
+```
+
+`install.sh` builds the release binary, copies it to `~/.local/bin/midad`, runs
+`midad --version` to prove the copy works, and tells you the one `export PATH`
+line if that directory is not already on your path. `PREFIX=/usr/local sh
+install.sh` installs somewhere else. It needs Rust and the Xcode Command Line
+Tools first (below); it does not install either for you.
+
+The script is verified on Linux (same POSIX `sh`, same steps). The parts that
+are macOS-specific are the paths and the toolchain, not the script.
+
 ## What you need
 
 1. **Xcode Command Line Tools** (gives you `cc`, which is Apple clang):

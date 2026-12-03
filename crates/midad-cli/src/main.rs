@@ -71,6 +71,19 @@ fn embedded_source() -> Option<String> {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    // `--version` and `--help` before anything else: an install script checks
+    // the version to prove the binary it copied runs.
+    match args.first().map(String::as_str) {
+        Some("--version" | "-V" | "version") => {
+            println!("midad {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        Some("--help" | "-h" | "help") => {
+            println!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        _ => {}
+    }
     if let Some(src) = embedded_source() {
         return run(src, "<embedded>", &args);
     }

@@ -9,14 +9,34 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The two Macs a user is likely to have, plus Linux for CI parity.
+          - os: macos-14
+            name: midad-macos-aarch64
+          - os: macos-13
+            name: midad-macos-x86_64
+          - os: ubuntu-latest
+            name: midad-linux-x86_64
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --release --locked
-      - run: ./target/release/midad --version
+      - name: the binary runs and reports its version
+        run: ./target/release/midad --version
+      - name: it executes a program
+        run: ./target/release/midad run examples/greeter.md
+      - name: package
+        run: |
+          mkdir -p dist
+          cp target/release/midad dist/midad
+          shasum -a 256 dist/midad > dist/midad.sha256 || sha256sum dist/midad > dist/midad.sha256
+          tar -czf ${{ matrix.name }}.tar.gz -C dist midad midad.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: midad-linux-x86_64
-          path: target/release/midad
+          name: ${{ matrix.name }}
+          path: ${{ matrix.name }}.tar.gz
