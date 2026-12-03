@@ -374,6 +374,12 @@ fn examples_match_the_interpreter() {
             continue;
         }
         let text = std::fs::read_to_string(&path).expect("read example");
+        // A server example never exits, so comparing its output means killing
+        // it, which is what bench/examples_parity.py does with a timeout. This
+        // test compares whole-program output, so it only takes programs.
+        if text.contains("```route:") || text.contains("\nstatic:") || !text.contains("```exec") {
+            continue;
+        }
         let leaked: &'static str = Box::leak(text.into_boxed_str());
         let (program, diags) = midad_core::analyze(leaked);
         let Some(program) = program else { continue };

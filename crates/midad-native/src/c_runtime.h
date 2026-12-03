@@ -611,38 +611,131 @@ static long mx_len_val(MxVal v) {
 /* Minimal JSON object lookup: finds "key" and returns its value as a string
    (string contents without quotes, or the number text). Returns None when the
    key is absent or the document is not an object we can scan. */
-static MxVal mx_json_get(MxStr *doc, MxStr *key) {
-  const char *p = doc->p;
-  const char *end = doc->p + doc->len;
-  while (p < end) {
-    if (*p != '"') { p++; continue; }
-    const char *ks = ++p;
+/* JSON path lookup: "a.b.0.c" walks objects by key and arrays by index.
+   Objects and arrays come back as their raw text, strings as their contents,
+   numbers and literals as written - the same answers the interpreter gives. */
+static const char *mx_json_ws(const char *p, const char *end) {
+  while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+  return p;
+}
+
+/* One past the end of the value that starts at p. */
+static const char *mx_json_skip_value(const char *p, const char *end) {
+  p = mx_json_ws(p, end);
+  if (p >= end) return p;
+  if (*p == '"') {
+    p++;
     while (p < end && *p != '"') {
       if (*p == '\\' && p + 1 < end) p++;
       p++;
     }
-    const char *ke = p;
-    if (p < end) p++;
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-    if (p >= end || *p != ':') continue;
-    p++;
-    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
-    int is_key = (ke - ks) == key->len && memcmp(ks, key->p, (size_t)key->len) == 0;
-    if (p < end && *p == '"') {
-      const char *vs = ++p;
-      while (p < end && *p != '"') {
-        if (*p == '\\' && p + 1 < end) p++;
-        p++;
-      }
-      if (is_key) return mx_some(mx_str(mx_str_new(vs, (long)(p - vs))));
-      if (p < end) p++;
-      continue;
-    }
-    const char *vs = p;
-    while (p < end && *p != ',' && *p != '}' && *p != ' ' && *p != '\n') p++;
-    if (is_key) return mx_some(mx_str(mx_str_new(vs, (long)(p - vs))));
+    return p < end ? p + 1 : end;
   }
-  return mx_none();
+  if (*p == '{' || *p == '[') {
+    int depth = 0;
+    while (p < end) {
+      if (*p == '"') {
+        p++;
+        while (p < end && *p != '"') {
+          if (*p == '\\' && p + 1 < end) p++;
+          p++;
+        }
+        if (p < end) p++;
+        continue;
+      }
+      if (*p == '{' || *p == '[') depth++;
+      else if (*p == '}' || *p == ']') {
+        depth--;
+        if (depth == 0) return p + 1;
+      }
+      p++;
+    }
+    return end;
+  }
+  while (p < end && *p != ',' && *p != '}' && *p != ']' && *p != ' ' && *p != '\n' && *p != '\r' &&
+         *p != '\t')
+    p++;
+  return p;
+}
+
+static MxVal mx_json_get(MxStr *doc, MxStr *key) {
+  const char *p = mx_json_ws(doc->p, doc->p + doc->len);
+  const char *end = doc->p + doc->len;
+  const char *kp = key->p;
+  long klen = key->len;
+  if (klen == 0) return mx_none();
+  while (klen > 0) {
+    long seglen = 0;
+    while (seglen < klen && kp[seglen] != '.') seglen++;
+    if (seglen == 0 || p >= end) return mx_none();
+    if (*p == '{') {
+      int found = 0;
+      p = mx_json_ws(p + 1, end);
+      while (p < end && *p != '}') {
+        if (*p != '"') return mx_none();
+        const char *ks = ++p;
+        while (p < end && *p != '"') {
+          if (*p == '\\' && p + 1 < end) p++;
+          p++;
+        }
+        const char *ke = p;
+        if (p < end) p++;
+        p = mx_json_ws(p, end);
+        if (p >= end || *p != ':') return mx_none();
+        p = mx_json_ws(p + 1, end);
+        if ((ke - ks) == seglen && memcmp(ks, kp, (size_t)seglen) == 0) {
+          found = 1;
+          break;
+        }
+        p = mx_json_ws(mx_json_skip_value(p, end), end);
+        if (p < end && *p == ',') p = mx_json_ws(p + 1, end);
+        else break;
+      }
+      if (!found) return mx_none();
+    } else if (*p == '[') {
+      long want = 0;
+      for (long i = 0; i < seglen; i++) {
+        if (kp[i] < '0' || kp[i] > '9') return mx_none();
+        want = want * 10 + (kp[i] - '0');
+      }
+      int found = 0;
+      long idx = 0;
+      p = mx_json_ws(p + 1, end);
+      while (p < end && *p != ']') {
+        if (idx == want) {
+          found = 1;
+          break;
+        }
+        p = mx_json_ws(mx_json_skip_value(p, end), end);
+        if (p < end && *p == ',') p = mx_json_ws(p + 1, end);
+        else break;
+        idx++;
+      }
+      if (!found) return mx_none();
+    } else {
+      return mx_none();
+    }
+    kp += seglen;
+    klen -= seglen;
+    if (klen > 0) {
+      if (*kp != '.') return mx_none();
+      kp++;
+      klen--;
+    }
+  }
+  p = mx_json_ws(p, end);
+  if (p >= end) return mx_none();
+  if (*p == '"') {
+    const char *vs = ++p;
+    while (p < end && *p != '"') {
+      if (*p == '\\' && p + 1 < end) p++;
+      p++;
+    }
+    return mx_some(mx_str(mx_str_new(vs, (long)(p - vs))));
+  }
+  const char *ve = mx_json_skip_value(p, end);
+  while (ve > p && (ve[-1] == ' ' || ve[-1] == '\n' || ve[-1] == '\r' || ve[-1] == '\t')) ve--;
+  return mx_some(mx_str(mx_str_new(p, (long)(ve - p))));
 }
 
 static MxStr *mx_type_of(MxVal v) {

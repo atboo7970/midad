@@ -146,6 +146,13 @@ Static rules, enforced by `midad check`:
 - A `native:` block needs its `lib` in `ffi`. (`E0301`)
 - An `ai:intent` block needs `ai: true`. (`E0302`)
 
+A native build (`midad build --native-all`) bakes the allowed paths and hosts
+into the binary, so it refuses a `"*"` grant: a wildcard covers every file, and
+a compiled binary cannot check a path against a set that has no members. The
+interpreter honours `"*"` because it checks each call at runtime. Write the
+paths you need, or run the program interpreted. (`midad check` still accepts
+`"*"`; the refusal comes from the backend, with the reason in the message.)
+
 The runtime enforces fs/env/ffi/ai/listen dynamically as well; the static check
 alone is not a sandbox. Not a security boundary against hostile native libs:
 once `ffi` is granted, the callee runs with the process's full rights.

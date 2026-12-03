@@ -1,6 +1,6 @@
 {
   "examples": 7,
-  "covered": 0,
+  "covered": 1,
   "mismatched": [],
   "rows": [
     {
@@ -94,14 +94,18 @@
         "output": "Sales report: Medjool dates (EGP)\n- October: 120 units, revenue 8400\n- November: 95 units, revenue 7125\n- December: 143 units, revenue 10725\n\n"
       },
       "cranelift": {
-        "built": false,
-        "error": "native build failed: unsupported in native subset: a native build cannot enforce `fs_read: [\"*\"]`: grant exact paths or hosts, or run the program interpreted"
+        "built": true,
+        "exit": 0,
+        "stdout": "Sales report: Medjool dates (EGP)\n- October: 120 units, revenue 8400\n- November: 95 units, revenue 7125\n- December: 143 units, revenue 10725\n\n",
+        "stderr": ""
       },
       "c": {
-        "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: builtin `read_file` is not supported there"
+        "built": true,
+        "exit": 0,
+        "stdout": "Sales report: Medjool dates (EGP)\n- October: 120 units, revenue 8400\n- November: 95 units, revenue 7125\n- December: 143 units, revenue 10725\n\n",
+        "stderr": ""
       },
-      "match": false,
+      "match": true,
       "agree": true
     },
     {

@@ -123,3 +123,17 @@ inserts a value with HTML escaping on, `{{! expr }}` inserts it raw, and
 - A language server, editor integration, or a real formatter beyond `midad fmt`.
 - Incremental builds; every `--native-all` build calls `cc` on the whole program.
 - A license file: all rights reserved until one is chosen.
+
+## Wildcard permissions do not compile
+
+`fs_read: ["*"]` (and the same for `fs_write`, `net`, `env`) is honoured by the
+interpreter, which checks each call at runtime, and refused by the native
+backends, which bake the allowed paths into the binary and cannot enforce a set
+that has no members. The message is "a native build cannot enforce
+`fs_read: ["*"]`: grant exact paths or hosts, or run the program interpreted".
+
+The same rule reaches one level up: a computed target such as
+`read_file(path)` needs `"*"` to pass the static checker (`E0300`), so a program
+that reads a path chosen at runtime runs interpreted only. A literal path is
+what compiles. `examples/sales_report.md` is the worked example.
+
