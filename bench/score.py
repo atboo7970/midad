@@ -401,8 +401,13 @@ def area_scores(f, docs, doc_lines, speeds):
     dist = []
     if os.path.exists(os.path.join(ROOT, "docs", "getting-started.md")):
         dist.append("install walkthrough")
-    if os.path.isdir(os.path.join(ROOT, ".github", "workflows")):
-        dist.append("CI workflow")
+    wf = os.path.join(ROOT, ".github", "workflows")
+    if os.path.isdir(wf):
+        texts = {n: read(os.path.join(wf, n)) for n in os.listdir(wf) if n.endswith(".yml")}
+        if any("cargo test" in t for t in texts.values()):
+            dist.append("CI that runs the suite")
+        if any("upload-artifact" in t or "gh-release" in t for t in texts.values()):
+            dist.append("release build workflow")
     if os.path.exists(os.path.join(ROOT, "docs", "vps-deploy.md")):
         dist.append("deploy notes")
     a["Distribution readiness"] = (

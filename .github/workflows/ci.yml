@@ -1,0 +1,23 @@
+name: ci
+
+# The gate every change has to pass: clippy with warnings as errors, and the
+# whole test suite, which builds and runs programs through the interpreter, the
+# C backend and the Cranelift JIT.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: test
+        run: cargo test --workspace

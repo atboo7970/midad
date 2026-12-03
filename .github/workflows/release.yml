@@ -1,0 +1,22 @@
+name: release
+
+# A tag builds a binary and keeps it as a workflow artifact. Nothing is
+# published anywhere: this only proves the release build works from a clean
+# checkout, and leaves the binary where the maintainer can fetch it.
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked
+      - run: ./target/release/midad --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: midad-linux-x86_64
+          path: target/release/midad

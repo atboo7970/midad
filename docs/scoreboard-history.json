@@ -62,5 +62,37 @@
    "Distribution readiness": 75
   },
   "note": "interpreter: scopes are association lists (1.5x loops, 1.4x fib); speed basis now names the worst ratios"
+ },
+ {
+  "date": "2026-12-03 20:44",
+  "total": 80,
+  "areas": {
+   "Language features": 85,
+   "Checker": 92,
+   "Backends": 100,
+   "Tests": 71,
+   "Docs": 77,
+   "LLM-writability": 55,
+   "Speed": 70,
+   "Safety": 94,
+   "Distribution readiness": 75
+  },
+  "note": "docs: interpreter plan with profile and next design"
+ },
+ {
+  "date": "2026-12-03 20:44",
+  "total": 82,
+  "areas": {
+   "Language features": 85,
+   "Checker": 92,
+   "Backends": 100,
+   "Tests": 71,
+   "Docs": 77,
+   "LLM-writability": 55,
+   "Speed": 70,
+   "Safety": 94,
+   "Distribution readiness": 100
+  },
+  "note": "ci: real test gate and a release build workflow; stale one-shot workflow removed"
  }
 ]
