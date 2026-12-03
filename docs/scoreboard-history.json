@@ -446,5 +446,21 @@
    "Distribution readiness": 60
   },
   "note": ""
+ },
+ {
+  "date": "2026-12-04 00:44",
+  "total": 84,
+  "areas": {
+   "Language features": 89,
+   "Checker": 99,
+   "Backends": 100,
+   "Tests": 86,
+   "Docs": 94,
+   "LLM-writability": 55,
+   "Speed": 73,
+   "Safety": 99,
+   "Distribution readiness": 60
+  },
+  "note": ""
  }
 ]

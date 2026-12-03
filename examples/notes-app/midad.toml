@@ -1,0 +1,5 @@
+# A framework-sized project: routes, state, validation and views each in their
+# own file. `midad run .` reads this manifest.
+[project]
+name = "notes_app"
+entry = "main.md"

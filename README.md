@@ -144,6 +144,9 @@ cannot widen what the program that imports it is allowed to do. The files are
 merged before checking, so the interpreter and both native backends see one
 program. [examples/ledger](examples/ledger) is a working project, and it is in
 the parity gate: all three paths print the same output.
+[examples/notes-app](examples/notes-app) is a framework-sized one: routes in
+`main.md`, state in `lib/store.md`, validation in `lib/validate.md`, the HTML in
+`lib/view.md`, and the split is enforced by the checker rather than suggested.
 
 Full guide: [docs/getting-started.md](docs/getting-started.md).
 
