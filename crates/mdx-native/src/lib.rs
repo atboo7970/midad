@@ -79,6 +79,9 @@ pub enum Ty {
     OptB,
     /// List of numbers: an mdx_rt_list block (locals only in native v1).
     ListI,
+    /// List of strings: the same block layout, each slot holding a string
+    /// block pointer the list owns one reference to.
+    ListS,
     /// Map with string keys and number values (locals only in native v1).
     MapS,
     /// Result with a number Ok payload and a string Err: an mdx_rt_res block.
@@ -102,6 +105,7 @@ impl Ty {
                 | Ty::OptF
                 | Ty::OptB
                 | Ty::ListI
+                | Ty::ListS
                 | Ty::MapS
                 | Ty::ResI
                 | Ty::ResF
@@ -163,6 +167,15 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
                 return scalar_ty(&args[1], env, rets);
             }
             if *name == "str" && args.len() == 1 {
+                return Some(Ty::Str);
+            }
+            if *name == "split" && args.len() == 2 {
+                return Some(Ty::ListS);
+            }
+            if *name == "keys" && args.len() == 1 {
+                return Some(Ty::ListS);
+            }
+            if *name == "join" && args.len() == 2 {
                 return Some(Ty::Str);
             }
             match rets.get(name) {
@@ -946,7 +959,7 @@ impl Ty {
             Ty::Int => types::I64,
             Ty::Float => types::F64,
             Ty::Bool => types::I8,
-            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => types::I64, // block pointer / option sentinel / list / map / result block
+            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => types::I64, // block pointer / option sentinel / list / map / result block
         }
     }
 }
@@ -1055,6 +1068,10 @@ struct Helpers {
     list_set: FuncId,
     list_len: FuncId,
     list_at: FuncId,
+    split: FuncId,
+    join: FuncId,
+    str_list_decref: FuncId,
+    map_keys: FuncId,
     map_new: FuncId,
     map_put: FuncId,
     map_get: FuncId,
@@ -1097,6 +1114,7 @@ pub enum Ret {
     ResBool(Result<bool, ErrVal>),
     ResStr(Result<String, ErrVal>),
     List(Vec<i64>),
+    StrList(Vec<String>),
     Map(Vec<(String, i64)>),
     Void,
 }
@@ -1138,6 +1156,7 @@ impl Jit {
                     | (Ret::Bool(_), Ty::Bool)
                     | (Ret::Str(_), Ty::Str)
                     | (Ret::List(_), Ty::ListI)
+                    | (Ret::StrList(_), Ty::ListS)
                     | (Ret::Map(_), Ty::MapS)
                     | (Ret::ResInt(_), Ty::ResI)
                     | (Ret::ResFloat(_), Ty::ResF)
@@ -1191,6 +1210,19 @@ impl Jit {
                     Some(v) => mdx_rt::str_new(v.as_bytes()),
                     None => mdx_rt::mdx_rt_opt_none(),
                 },
+                // a list-of-strings argument becomes an owned list block whose
+                // elements are owned by the list, as the callee expects
+                Ret::StrList(items) => {
+                    let mut l = mdx_rt::mdx_rt_list_new();
+                    for v in items {
+                        let e = mdx_rt::str_new(v.as_bytes());
+                        let n = mdx_rt::mdx_rt_list_push(l, e);
+                        mdx_rt::mdx_rt_str_decref(l);
+                        mdx_rt::mdx_rt_str_decref(e);
+                        l = n;
+                    }
+                    l
+                }
                 // result arguments become result blocks; the callee owns them
                 Ret::ResInt(r) => match r {
                     Ok(v) => mdx_rt::mdx_rt_res_ok_i64(*v),
@@ -1273,6 +1305,20 @@ impl Jit {
                 let s = unsafe { String::from_utf8_lossy(mdx_rt::block_bytes(r)).into_owned() };
                 mdx_rt::mdx_rt_str_decref(r);
                 Ret::Str(s)
+            }
+            (Some(Ty::ListS), _) => {
+                // SAFETY: same contract as the Str arm; every element is a
+                // string block owned by the list, copied out before the list
+                // (and with it the elements) is released.
+                let r = unsafe { call_any(ptr, &ints) };
+                let n = mdx_rt::mdx_rt_list_len(r);
+                let mut items = Vec::with_capacity(n as usize);
+                for i in 0..n {
+                    let e = mdx_rt::mdx_rt_list_at(r, i);
+                    items.push(String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(e) }).into_owned());
+                }
+                mdx_rt::mdx_rt_str_list_decref(r);
+                Ret::StrList(items)
             }
             (Some(Ty::OptS), _) => {
                 let r = unsafe { call_any(ptr, &ints) };
@@ -1591,6 +1637,10 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_list_set", mdx_rt::mdx_rt_list_set as *const u8);
     jb.symbol("mdx_rt_list_len", mdx_rt::mdx_rt_list_len as *const u8);
     jb.symbol("mdx_rt_list_at", mdx_rt::mdx_rt_list_at as *const u8);
+    jb.symbol("mdx_rt_split", mdx_rt::mdx_rt_split as *const u8);
+    jb.symbol("mdx_rt_join", mdx_rt::mdx_rt_join as *const u8);
+    jb.symbol("mdx_rt_str_list_decref", mdx_rt::mdx_rt_str_list_decref as *const u8);
+    jb.symbol("mdx_rt_map_keys", mdx_rt::mdx_rt_map_keys as *const u8);
     jb.symbol("mdx_rt_map_new", mdx_rt::mdx_rt_map_new as *const u8);
     jb.symbol("mdx_rt_map_put", mdx_rt::mdx_rt_map_put as *const u8);
     jb.symbol("mdx_rt_map_get", mdx_rt::mdx_rt_map_get as *const u8);
@@ -1783,6 +1833,18 @@ fn compile_into<M: Module>(
         let list_at = module
             .declare_function("mdx_rt_list_at", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let split = module
+            .declare_function("mdx_rt_split", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let join = module
+            .declare_function("mdx_rt_join", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let str_list_decref = module
+            .declare_function("mdx_rt_str_list_decref", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let map_keys = module
+            .declare_function("mdx_rt_map_keys", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let map_new = module
             .declare_function("mdx_rt_map_new", Linkage::Import, &noarg)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1843,7 +1905,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("mdx_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_map, parse_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_map, parse_int }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -1946,7 +2008,7 @@ fn ctype(t: Ty) -> &'static str {
         Ty::Int => "long",
         Ty::Float => "double",
         Ty::Bool => "signed char",
-        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => "long", // block pointer / option sentinel / list / map / result block
+        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => "long", // block pointer / option sentinel / list / map / result block
     }
 }
 
@@ -1994,7 +2056,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
                 i = i + 1
             )),
             // lists/maps/results are never function parameters in native v1
-            Ty::ListI | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => c.push_str(&format!("  long {v} = 0;\n")),
+            Ty::ListI | Ty::ListS | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => c.push_str(&format!("  long {v} = 0;\n")),
         }
         call_args.push(v);
     }
@@ -2116,6 +2178,18 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("  for (long i = 0; i < mdx_rt_list_len(r); i++) {\n");
             c.push_str("    if (i) putchar(',');\n");
             c.push_str("    printf(\"%ld\", mdx_rt_list_at(r, i));\n");
+            c.push_str("  }\n");
+            c.push_str("  puts(\"]\");\n");
+        }
+        Some(Ty::ListS) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  putchar('[');\n");
+            c.push_str("  for (long i = 0; i < mdx_rt_list_len(r); i++) {\n");
+            c.push_str("    if (i) putchar(',');\n");
+            c.push_str("    long e = mdx_rt_list_at(r, i);\n");
+            c.push_str("    putchar(34);\n");
+            c.push_str("    fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
+            c.push_str("    putchar(34);\n");
             c.push_str("  }\n");
             c.push_str("  puts(\"]\");\n");
         }
@@ -2323,6 +2397,8 @@ fn emit_decref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::i
 fn emit_decref_ty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, ty: Ty, helpers: &Helpers, module: &mut M) {
     let id = if ty == Ty::MapS {
         helpers.map_decref
+    } else if ty == Ty::ListS {
+        helpers.str_list_decref
     } else if ty.is_res() {
         helpers.res_decref
     } else {
@@ -2513,7 +2589,7 @@ fn zero<M: Module>(
         // the shared static empty string (refcount -1, never freed)
         Ty::Str => emit_empty(cx, helpers, module),
         Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => emit_opt_none(cx, helpers, module),
-        Ty::ListI => emit_list_new(cx, helpers, module),
+        Ty::ListI | Ty::ListS => emit_list_new(cx, helpers, module),
         Ty::MapS => emit_map_new(cx, helpers, module),
         // a throwaway Ok(0) block; every declared variable holds a valid result
         Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
@@ -2634,7 +2710,7 @@ fn build_stmts<'s, M: Module>(
                     } else if v.ty.is_opt() {
                         let e = emit_opt_none(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
-                    } else if v.ty == Ty::ListI {
+                    } else if v.ty == Ty::ListI || v.ty == Ty::ListS {
                         let e = emit_list_new(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
                     } else if v.ty == Ty::MapS {
@@ -3043,7 +3119,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
-                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
+                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
                     ))
@@ -3278,6 +3354,59 @@ fn build_expr<'s, M: Module>(
             match results.first() {
                 Some(r) => V::plain(*r, Ty::Int),
                 None => return Err(NativeError::Backend("list_at produced no value".into())),
+            }
+        }
+        // split(s, sep): list of strings. Each element is a fresh string block
+        // owned by the list, so the list is released with str_list_decref.
+        ExprKind::Call("split", args) if args.len() == 2 => {
+            let s = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let sep = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if s.ty != Ty::Str || sep.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native split() needs (string, string)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.split, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[s.val, sep.val]);
+            drop_temp(cx, s, helpers, module);
+            drop_temp(cx, sep, helpers, module);
+            match cx.builder.inst_results(call).first() {
+                Some(r) => V { val: *r, ty: Ty::ListS, owned: true },
+                None => return Err(NativeError::Backend("split produced no value".into())),
+            }
+        }
+        // join(list of strings, sep): one new string.
+        ExprKind::Call("join", args) if args.len() == 2 => {
+            let l = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let sep = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if l.ty != Ty::ListS || sep.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native join() needs (list of strings, string)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.join, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[l.val, sep.val]);
+            drop_temp(cx, l, helpers, module);
+            drop_temp(cx, sep, helpers, module);
+            match cx.builder.inst_results(call).first() {
+                Some(r) => V { val: *r, ty: Ty::Str, owned: true },
+                None => return Err(NativeError::Backend("join produced no value".into())),
+            }
+        }
+        // keys(map): the map's keys as a list of strings, each owned by the list.
+        ExprKind::Call("keys", args) if args.len() == 1 => {
+            let m = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if m.ty != Ty::MapS {
+                return Err(NativeError::Unsupported(
+                    "native keys() needs a map".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.map_keys, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[m.val]);
+            drop_temp(cx, m, helpers, module);
+            match cx.builder.inst_results(call).first() {
+                Some(r) => V { val: *r, ty: Ty::ListS, owned: true },
+                None => return Err(NativeError::Backend("map_keys produced no value".into())),
             }
         }
         ExprKind::Call("push", args) if args.len() == 2 => {
@@ -3543,7 +3672,7 @@ fn build_expr<'s, M: Module>(
         }
         ExprKind::Call("len", args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
-            if v.ty == Ty::ListI {
+            if v.ty == Ty::ListI || v.ty == Ty::ListS {
                 let callee = module.declare_func_in_func(helpers.list_len, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[v.val]);
                 drop_temp(cx, v, helpers, module);
