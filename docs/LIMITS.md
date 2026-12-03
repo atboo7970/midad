@@ -40,6 +40,7 @@ subset and refuses the rest by name rather than miscompiling it:
 - `state` blocks, `ai` blocks, routes, commands, FFI
 - `read_file` and the other blocking builtins
 - `eval_source`
+- the `html` block (`html("NAME")`)
 - assigning a different type to an existing variable
 - a variable whose name is a C keyword (`short`, `int`, `free`, `main`, ...)
 
@@ -63,6 +64,28 @@ or plain `mdx run`. Cranelift in turn refuses `par`.
   and grows in loops that allocate (`maps` 8.1 MB, `splitjoin` 6.0 MB against
   Go's 3.8 and 3.0). A long-running native program that allocates will grow.
 - **No region or arena yet**, so there is no bounded-memory mode.
+
+## HTML templates
+
+`html:NAME` blocks are Pug-style: indentation is the nesting, `{{ expr }}`
+inserts a value with HTML escaping on, `{{! expr }}` inserts it raw, and
+`html("NAME")` renders the template to a string. What they do not have:
+
+- **No conditionals and no loops inside a template.** A loop belongs in the
+  program around it: render a small template per item and insert the joined
+  result with `{{! rows }}`, as `examples/html_page.md` does.
+- **No partials, includes or layout inheritance.** One template cannot use
+  another; `html("NAME")` is the only way in and only from program code.
+- **No filters or pipes.** `{{ ... }}` holds the language's own expression
+  syntax and nothing else.
+- **No unescaped-by-default mode.** `{{ expr }}` escapes `& < > " '`. Markup
+  you built yourself goes in through `{{! expr }}`.
+- **No whitespace control.** Text is emitted exactly as written: no trimming and
+  no pretty-printing, so nested elements come out on one line.
+- **Interpreter only.** The C backend refuses `html` by name, so `mdx build
+  --native-all` fails on a program that renders a template.
+- **Sibling lines must share one indentation.** A dedent that lands between two
+  levels is an error (`E0253`), not something to guess at.
 
 ## Runtime behaviour
 

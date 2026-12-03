@@ -11,7 +11,8 @@ subset is in progress (crates/mdx-native). No bytecode VM exists.
 2. Prose and ordinary code fences (` ```rust `, etc.) are documentation. The
    runtime ignores them.
 3. Only fences whose info string is `state`, `exec`, `fn`, `types`,
-   `native:NAME`, `ai:intent`, `route:METHOD PATH` or `command:NAME` are code.
+   `native:NAME`, `ai:intent`, `route:METHOD PATH`, `command:NAME` or
+   `html:NAME` are code.
 4. Everything is deny-by-default. Capabilities must be declared in the
    frontmatter and are checked statically.
 5. Every diagnostic carries a byte span into the original `.md` file, so
@@ -26,7 +27,7 @@ subset is in progress (crates/mdx-native). No bytecode VM exists.
 file        = frontmatter , { block | prose } ;
 frontmatter = "---" NL , yaml , "---" NL ;           (* must contain key `mdx` *)
 prose       = (* any Markdown; ignored *) ;
-block       = state | exec | fn | types | native | intent | route | command ;
+block       = state | exec | fn | types | native | intent | route | command | html ;
 
 state   = "```state" NL , { ident ":" type "=" const ";" NL } , "```" ;
 exec    = "```exec"  NL , { stmt } , "```" ;
@@ -39,6 +40,9 @@ intent  = "```ai:intent" NL , "name:" ident NL , [ "input:" param {"," param} NL
 
 route   = "```route:" METHOD path NL , { stmt } , "```" ;   (* `req: map` in scope; must return respond(...) *)
 command = "```command:" ident NL , { stmt } , "```" ;      (* `args: list` in scope *)
+html    = "```html:" ident NL , { template-line } , "```" ; (* indentation is nesting; rendered by html("NAME") *)
+template-line = indent , ( "doctype html" | "|" text | element ) NL ;
+element = ident { "." ident | "#" ident } [ "(" [ attr { [ "," ] attr } ] ")" ] [ text ] ;
 METHOD  = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" ;
 path    = "/" { segment "/" } ;                          (* `:name` segments are captured in req.params *)
 
@@ -87,6 +91,7 @@ call    = name "(" [ expr {"," expr} ] ")" ;               (* name may contain d
 | `Par` | `par i in A..B with total { }`: independent iterations, summed accumulator | `Stmt::Par` (C backend runs it on threads; the interpreter runs it serially) |
 | `NativeBridge` | `native:` block | foreign symbol and signature |
 | `AiIntent` | `ai:intent` block | schema-constrained LLM call with optional deterministic fallback |
+| `HtmlTemplate` | `html:NAME` block | Pug-style indentation template, compiled to nodes at parse time; `html("NAME")` renders it to an escaped string (interpreter only) |
 
 Types: `number` (i64), `float`, `string`, `boolean`, `list`, `map` (string keys), `any`, `void`.
 No implicit conversions (`1` is not a `float`; write `1.0`). `any` is gradual
@@ -148,7 +153,7 @@ E0001 not an mdx file, E0002-E0005 frontmatter, E0100 expression syntax,
 E0110-E0111 names/function declarations, E0120-E0182 block syntax,
 E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
-E0240-E0243 names/calls, E0300-E0304 permissions.
+E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions.
 
 ## 7. Runtime semantics (implemented)
 
@@ -174,6 +179,7 @@ E0240-E0243 names/calls, E0300-E0304 permissions.
 | Capability model | Met statically and at runtime (fs, env, ffi, ai, listen). |
 | Faster than Go / safer than Rust | Not met and not claimed. See BENCHMARKS.md. |
 | Native code | In progress: Cranelift backend for all-`number` functions (AOT/JIT, no external toolchain). |
+| HTML output | A `html:NAME` block renders escaped HTML from a Pug-style indentation template (`html("NAME")`). No conditionals, loops or partials inside a template, and the C backend refuses it. |
 | Small static binary | 3.5 MB static musl x86_64 builds. Other targets untested. |
 
 ## 9. Roadmap (not built)

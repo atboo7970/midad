@@ -92,6 +92,7 @@ examples/todo_api.md: ok
 $ target/release/mdx run examples/greeter.md        # prints: hello 55 neutral
 $ target/release/mdx run examples/sales_report.md   # run from the repo root
 $ target/release/mdx run examples/todo_api.md       # REST API on 127.0.0.1:8787
+$ target/release/mdx run examples/html_page.md      # an HTML page from an `html:` template
 $ target/release/mdx fmt examples/greeter.md        # format in place
 $ target/release/mdx build hello.md -o hello        # bundle interpreter + source
 $ target/release/mdx build hello.md --native-all -o hello-native   # C backend when cc is available

@@ -22,6 +22,31 @@ cargo build --release
 PATH=$HOME/.cargo/bin:/usr/local/go/bin:$PATH python3 bench/suite.py
 ```
 
+## What the `html` block cost
+
+The `html:NAME` template block is additive, so it was measured the same way: the
+same release build, the same workloads, before and after, interleaved on the same
+machine, minimum of eight runs each.
+
+| workload | before (main) | after | 
+| --- | --- | --- |
+| fib (393,000 calls) | 226 ms | 226 ms |
+| lists | 24 ms | 24 ms |
+| maps | 23 ms | 24 ms |
+| json | 19 ms | 19 ms |
+| loops | 4,736 ms | 4,694 ms |
+| strcat | 8 ms | 8 ms |
+| splitjoin | 9 ms | 9 ms |
+| `mdx build --native-all` (loops.md) | 81 ms | 53 ms |
+
+`fib` is the sensitive one: it makes one call expression per iteration, and the
+first version of the dispatch - the template check inlined into `eval` - cost
+5 ms there (+2.2%), reproducibly. Moving the renderer into a `#[inline(never)]`
+function and gating it on one boolean ("does this program have any template?")
+brought it back to the same minimum as before. The build-time number moves with
+page cache, not with this change; the two builds of `loops.md` compile the same
+C.
+
 ## CPU workloads (interpreted `mdx run`)
 
 | workload | what it does | mdx | Go | Node |
