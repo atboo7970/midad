@@ -226,56 +226,101 @@ fn payload_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Optio
 /// function from the `Some(...)`/`Ok(...)` values it returns. None when
 /// unknown or mixed. Tracks let-bound locals and `if let` payloads so
 /// `?` chains infer.
+/// The payload type of an option/result type.
+fn payload_of(t: Ty) -> Option<Ty> {
+    match t {
+        Ty::OptS | Ty::ResS => Some(Ty::Str),
+        Ty::OptI | Ty::ResI => Some(Ty::Int),
+        Ty::OptF | Ty::ResF => Some(Ty::Float),
+        Ty::OptB | Ty::ResB => Some(Ty::Bool),
+        _ => None,
+    }
+}
+
 fn infer_ctor_payload<'s>(f: &FunctionBlock<'s>, params: &[Ty], rets: &RetMap<'s>, ctor: &str) -> Option<Ty> {
     fn collect<'s>(
         stmts: &[Stmt<'s>],
         env: &mut HashMap<&'s str, Ty>,
+        renv: &mut HashMap<&'s str, Ty>,
         rets: &RetMap<'s>,
         ctor: &str,
         out: &mut Vec<Ty>,
     ) {
+        // does a resolved callee return type pass this ctor's payload through?
+        let passthrough = |t: Ty| -> Option<Ty> {
+            let matches_kind = (ctor == "Some" && t.is_opt()) || (ctor == "Ok" && t.is_res());
+            if matches_kind {
+                payload_of(t)
+            } else {
+                None
+            }
+        };
         for st in stmts {
             match st {
-                Stmt::Return { expr: Some(e), .. } => {
-                    if let ExprKind::Call(name, args) = &e.kind {
-                        if *name == ctor && args.len() == 1 {
-                            if let Some(t) = scalar_ty(&args[0], env, rets) {
-                                out.push(t);
+                Stmt::Return { expr: Some(e), .. } => match &e.kind {
+                    ExprKind::Call(name, args) if *name == ctor && args.len() == 1 => {
+                        if let Some(t) = scalar_ty(&args[0], env, rets) {
+                            out.push(t);
+                        }
+                    }
+                    ExprKind::Call(name, _) => {
+                        if let Some(Some(t)) = rets.get(name) {
+                            if let Some(p) = passthrough(*t) {
+                                out.push(p);
                             }
                         }
                     }
-                }
+                    ExprKind::Ident(n) => {
+                        if let Some(p) = renv.get(n) {
+                            out.push(*p);
+                        }
+                    }
+                    _ => {}
+                },
                 Stmt::Let { name, expr, .. } | Stmt::Set { name, expr, .. } => {
                     if let Some(t) = scalar_ty(expr, env, rets) {
                         env.insert(name, t);
                     }
+                    if let ExprKind::Call(cn, _) = &expr.kind {
+                        if let Some(Some(t)) = rets.get(cn) {
+                            if let Some(p) = passthrough(*t) {
+                                renv.insert(name, p);
+                            }
+                        }
+                    }
                 }
                 Stmt::If { then, els, .. } => {
                     let mut e1 = env.clone();
-                    collect(then, &mut e1, rets, ctor, out);
+                    let mut r1 = renv.clone();
+                    collect(then, &mut e1, &mut r1, rets, ctor, out);
                     let mut e2 = env.clone();
-                    collect(els, &mut e2, rets, ctor, out);
+                    let mut r2 = renv.clone();
+                    collect(els, &mut e2, &mut r2, rets, ctor, out);
                 }
                 Stmt::IfLet { pat, name, expr, then, els, .. } => {
                     let mut e1 = env.clone();
+                    let mut r1 = renv.clone();
                     match pat {
                         mdx_core::ast::IfLetPat::Some | mdx_core::ast::IfLetPat::Ok => {
                             if let Some(t) = payload_ty(expr, env, rets) {
                                 e1.insert(name, t);
                             }
                         }
-                        // Err payloads are always strings
+                        // Err bindings: string payload assumption (scalar Err
+                        // flows are inferred by fn_err_ty instead)
                         mdx_core::ast::IfLetPat::Err => {
                             e1.insert(name, Ty::Str);
                         }
                     }
-                    collect(then, &mut e1, rets, ctor, out);
+                    collect(then, &mut e1, &mut r1, rets, ctor, out);
                     let mut e2 = env.clone();
-                    collect(els, &mut e2, rets, ctor, out);
+                    let mut r2 = renv.clone();
+                    collect(els, &mut e2, &mut r2, rets, ctor, out);
                 }
                 Stmt::While { body, .. } => {
                     let mut e1 = env.clone();
-                    collect(body, &mut e1, rets, ctor, out);
+                    let mut r1 = renv.clone();
+                    collect(body, &mut e1, &mut r1, rets, ctor, out);
                 }
                 _ => {}
             }
@@ -287,8 +332,21 @@ fn infer_ctor_payload<'s>(f: &FunctionBlock<'s>, params: &[Ty], rets: &RetMap<'s
         .zip(params.iter())
         .map(|((n, _), t)| (*n, *t))
         .collect();
+    let mut renv: HashMap<&str, Ty> = f
+        .params
+        .iter()
+        .zip(params.iter())
+        .filter_map(|((n, _), t)| {
+            let matches_kind = (ctor == "Some" && t.is_opt()) || (ctor == "Ok" && t.is_res());
+            if matches_kind {
+                payload_of(*t).map(|p| (*n, p))
+            } else {
+                None
+            }
+        })
+        .collect();
     let mut found = Vec::new();
-    collect(&f.body, &mut env, rets, ctor, &mut found);
+    collect(&f.body, &mut env, &mut renv, rets, ctor, &mut found);
     let first = *found.first()?;
     if found.iter().all(|t| *t == first) {
         Some(first)
@@ -607,6 +665,16 @@ fn fn_err_ty<'s>(
                             match scalar_ty(&args[0], env, rets) {
                                 Some(t) => out.push(t),
                                 None => *waiting = true,
+                            }
+                        }
+                        ExprKind::Call(cn, _) => {
+                            match errs.get(cn) {
+                                Some(t) => out.push(*t),
+                                None => {
+                                    if matches!(rets.get(cn), Some(Some(t)) if t.is_res()) {
+                                        *waiting = true;
+                                    }
+                                }
                             }
                         }
                         ExprKind::Ident(n) => {
@@ -945,6 +1013,7 @@ pub enum Ret {
     OptInt(Option<i64>),
     OptFloat(Option<f64>),
     OptBool(Option<bool>),
+    OptStr(Option<String>),
     ResInt(Result<i64, ErrVal>),
     ResFloat(Result<f64, ErrVal>),
     ResBool(Result<bool, ErrVal>),
@@ -986,6 +1055,7 @@ impl Jit {
                     | (Ret::OptInt(_), Ty::OptI)
                     | (Ret::OptFloat(_), Ty::OptF)
                     | (Ret::OptBool(_), Ty::OptB)
+                    | (Ret::OptStr(_), Ty::OptS)
             );
             if !ok {
                 return Err(NativeError::Unsupported(format!(
@@ -1013,6 +1083,10 @@ impl Jit {
                 },
                 Ret::OptBool(o) => match o {
                     Some(v) => mdx_rt::mdx_rt_box_i64(i64::from(*v)),
+                    None => mdx_rt::mdx_rt_opt_none(),
+                },
+                Ret::OptStr(o) => match o {
+                    Some(v) => mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64),
                     None => mdx_rt::mdx_rt_opt_none(),
                 },
                 // result arguments become result blocks; the callee owns them
@@ -1094,9 +1168,14 @@ impl Jit {
             (Some(Ty::Str), 2) => Ret::Str(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1])) }).into_owned() }),
             (Some(Ty::Str), _) => Ret::Str(unsafe { let f: fn(i64, i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1], ints[2])) }).into_owned() }),
             (Some(Ty::OptS), _) => {
-                return Err(NativeError::Unsupported(
-                    "string-option-returning functions are not callable through the JIT shim yet".into(),
-                ))
+                let r = unsafe { call_any(ptr, &ints) };
+                if r == mdx_rt::mdx_rt_opt_none() {
+                    Ret::OptStr(None)
+                } else {
+                    let v = unsafe { String::from_utf8_lossy(mdx_rt::block_bytes(r)).into_owned() };
+                    mdx_rt::mdx_rt_str_decref(r);
+                    Ret::OptStr(Some(v))
+                }
             }
             (Some(Ty::ListI), _) => {
                 let r = unsafe { call_any(ptr, &ints) };
@@ -2834,11 +2913,12 @@ fn build_expr<'s, M: Module>(
                     "unwrap_or needs (option, string default)".into(),
                 ));
             }
+            // take our own references: when Some, the result IS o's block,
+            // and the caller's local still decrefs its own reference
+            let o_owned = own(cx, o, helpers, module);
             let d_owned = own(cx, d, helpers, module);
             let callee = module.declare_func_in_func(helpers.opt_unwrap_or, &mut cx.builder.func);
-            let call = cx.builder.ins().call(callee, &[o.val, d_owned]);
-            // no drop_temp(o): the option's reference transfers to the result
-            // (Some: o itself is the payload; None: the sentinel needs no free)
+            let call = cx.builder.ins().call(callee, &[o_owned, d_owned]);
             let results = cx.builder.inst_results(call);
             match results.first() {
                 Some(r) => Ok(V { val: *r, ty: Ty::Str, owned: true }),
