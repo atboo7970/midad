@@ -18,7 +18,7 @@ tell a real problem from an untested path.
 ## Build from source
 
 ```
-git clone https://github.com/mdexec/mdx.git
+git clone https://github.com/mdexec/midad.git
 cd midad
 cargo build --release
 ```
