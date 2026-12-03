@@ -21,3 +21,11 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: test
         run: cargo test --workspace
+      - name: examples parity across backends
+        # Every example through the interpreter and both native backends, with
+        # the outputs compared. Fails on a disagreement; examples a backend
+        # cannot build yet are reported, not hidden, and counted in
+        # bench/examples-parity.json.
+        run: |
+          cargo build --release
+          python3 bench/examples_parity.py --check

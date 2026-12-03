@@ -362,18 +362,31 @@ def area_scores(f, docs, doc_lines, speeds):
     ex_dir = os.path.join(ROOT, "examples")
     ex_names = ([n for n in os.listdir(ex_dir) if n.endswith(".md")]
                 if os.path.isdir(ex_dir) else [])
-    covered = [n for n in ex_names if n[:-3] in parity_txt]
+    # Coverage comes from the last run of bench/examples_parity.py, which builds
+    # and runs every example on every backend and compares the output. A test
+    # file mentioning an example is not evidence that it works.
+    covered, parity_report = [], None
+    rp = os.path.join(ROOT, "bench", "examples-parity.json")
+    if os.path.exists(rp):
+        parity_report = json.load(open(rp, encoding="utf-8"))
+        covered = [r["example"] for r in parity_report.get("rows", []) if r.get("match")]
     every_example = bool(ex_names) and len(covered) == len(ex_names)
     score = 25 * len(be) + (25 if parity else 0)
     if parity and not every_example:
-        score = min(score, 85)
+        # Both backends exist and have parity unit tests, which is the 50-75
+        # band. Above that the parity has to be shown on the examples; with no
+        # example building natively it cannot be.
+        score = min(score, 60 if not covered else 85)
     a["Backends"] = (
         min(100, score),
         ["backends: " + ", ".join(be),
          "cross-backend parity tests: " + ("yes" if parity else "no"),
-         "examples covered by the parity tests: %d of %d"
-         % (len(covered), len(ex_names)),
-         "capped at 85 because parity is not enforced on every example"
+         "examples built and run on every backend with matching output: %d of %d (%s)"
+         % (len(covered), len(ex_names),
+            "bench/examples_parity.py" if parity_report else "no parity report committed"),
+         ("capped at 60: no example builds on a native backend yet"
+          if parity and not covered else
+          "capped at 85 because parity is not enforced on every example")
          if parity and not every_example else
          "full marks need parity enforced on every example and each backend benchmarked"],
     )

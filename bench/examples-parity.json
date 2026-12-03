@@ -1,0 +1,107 @@
+{
+  "examples": 5,
+  "covered": 0,
+  "mismatched": [],
+  "rows": [
+    {
+      "example": "greeter.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "hello 55 neutral\n",
+        "stderr": "",
+        "output": "hello 55 neutral\n"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a whole-program native build does not support `state` blocks yet"
+      },
+      "c": {
+        "built": false,
+        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: a variable named `main`: it is a C keyword, so the C backend cannot emit it (rename it) is not supported there"
+      },
+      "match": false,
+      "agree": true
+    },
+    {
+      "example": "html_page.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "<!doctype html><html><head><title>Stock report</title></head><body><h1 id=\"top\" class=\"title\">Stock report</h1><ul class=\"items\"><li class=\"item\"><span class=\"name\">Bolt M8</span> - 12.5 EGP</li><li class=\"item\"><span class=\"name\">Nut M8</span> - 3.25 EGP</li></ul><p class=\"note\">&lt;b&gt;not bold&lt;/b&gt;</p></body></html>\n",
+        "stderr": "",
+        "output": "<!doctype html><html><head><title>Stock report</title></head><body><h1 id=\"top\" class=\"title\">Stock report</h1><ul class=\"items\"><li class=\"item\"><span class=\"name\">Bolt M8</span> - 12.5 EGP</li><li class=\"item\"><span class=\"name\">Nut M8</span> - 3.25 EGP</li></ul><p class=\"note\">&lt;b&gt;not bold&lt;/b&gt;</p></body></html>\n"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: native list literals only hold numbers for now"
+      },
+      "c": {
+        "built": false,
+        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: builtin `html` is not supported there"
+      },
+      "match": false,
+      "agree": true
+    },
+    {
+      "example": "plain.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "/home/sandbox/mdx/examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[/home/sandbox/mdx/examples/plain.md:1:1]\n 1 \u2502 # Just a R",
+        "output": ""
+      },
+      "cranelift": {
+        "built": false,
+        "error": "/home/sandbox/mdx/examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[/home/sandbox/mdx/examples/plain.md:1:1]\n 1 \u2502 # Just a R"
+      },
+      "c": {
+        "built": false,
+        "error": "/home/sandbox/mdx/examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[/home/sandbox/mdx/examples/plain.md:1:1]\n 1 \u2502 # Just a R"
+      },
+      "match": false,
+      "agree": true
+    },
+    {
+      "example": "sales_report.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "Sales report: Medjool dates (EGP)\n- October: 120 units, revenue 8400\n- November: 95 units, revenue 7125\n- December: 143 units, revenue 10725\n\n",
+        "stderr": "",
+        "output": "Sales report: Medjool dates (EGP)\n- October: 120 units, revenue 8400\n- November: 95 units, revenue 7125\n- December: 143 units, revenue 10725\n\n"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a native build cannot enforce `fs_read: [\"*\"]`: grant exact paths or hosts, or run the program interpreted"
+      },
+      "c": {
+        "built": false,
+        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: builtin `read_file` is not supported there"
+      },
+      "match": false,
+      "agree": true
+    },
+    {
+      "example": "todo_api.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": null,
+        "stdout": "",
+        "stderr": "timed out",
+        "output": ""
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a whole-program native build does not support `state` blocks yet"
+      },
+      "c": {
+        "built": false,
+        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: variable `todos` (it is not a local, and `state` blocks and `ai` blocks are not covered) is not supported there"
+      },
+      "match": false,
+      "agree": true
+    }
+  ]
+}
