@@ -19,7 +19,7 @@ BIN = os.path.join(ROOT, "target", "release", "midad")
 EX = os.path.join(ROOT, "examples")
 OUT = os.path.join(ROOT, "bench", "examples-parity.json")
 RUN_TIMEOUT = 10
-SERVER_MARKERS = ("route ", "static_dir", "listening on")
+SERVER_MARKERS = ("route:", "static:", "static_dir", "listening on")
 
 
 def run(cmd, timeout=RUN_TIMEOUT):

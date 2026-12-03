@@ -1,5 +1,5 @@
 {
-  "examples": 5,
+  "examples": 7,
   "covered": 0,
   "mismatched": [],
   "rows": [
@@ -39,6 +39,27 @@
       "c": {
         "built": false,
         "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: builtin `html` is not supported there"
+      },
+      "match": false,
+      "agree": true
+    },
+    {
+      "example": "http_routes.md",
+      "kind": "server",
+      "interpreter": {
+        "exit": null,
+        "stdout": "",
+        "stderr": "timed out"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a whole-program native build does not support `state` blocks yet"
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
       },
       "match": false,
       "agree": true
@@ -84,13 +105,33 @@
       "agree": true
     },
     {
-      "example": "todo_api.md",
-      "kind": "program",
+      "example": "static_files.md",
+      "kind": "server",
       "interpreter": {
         "exit": null,
         "stdout": "",
-        "stderr": "timed out",
-        "output": ""
+        "stderr": "timed out"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "match": false,
+      "agree": true
+    },
+    {
+      "example": "todo_api.md",
+      "kind": "server",
+      "interpreter": {
+        "exit": null,
+        "stdout": "",
+        "stderr": "timed out"
       },
       "cranelift": {
         "built": false,
