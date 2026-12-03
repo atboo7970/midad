@@ -56,10 +56,8 @@
         "error": "native build failed: unsupported in native subset: a whole-program native build does not support `state` blocks yet"
       },
       "c": {
-        "built": true,
-        "exit": 0,
-        "stdout": "",
-        "stderr": ""
+        "built": false,
+        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
       },
       "match": false,
       "agree": true
@@ -121,10 +119,8 @@
         "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
       },
       "c": {
-        "built": true,
-        "exit": 0,
-        "stdout": "",
-        "stderr": ""
+        "built": false,
+        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
       },
       "match": false,
       "agree": true
@@ -143,7 +139,7 @@
       },
       "c": {
         "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: variable `todos` (it is not a local, and `state` blocks and `ai` blocks are not covered) is not supported there"
+        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
       },
       "match": false,
       "agree": true
