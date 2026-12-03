@@ -3,8 +3,8 @@
 use mdx_native::{compile, compile_object, ErrVal, Ret};
 
 fn prog(body: &str) -> mdx_core::ast::Program<'static> {
-    let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"*\"]\n  fs_write: [\"*\"]\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
-    let leaked: &'static str = Box::leak(src.into_boxed_str());
+    let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"/tmp/mdx_stdlib_test.txt\"]\n  fs_write: [\"/tmp/mdx_stdlib_test.txt\"]\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
     let (p, d) = mdx_core::analyze(leaked);
     assert!(d.is_empty(), "static errors: {d:?}");
     p.expect("program")
@@ -124,10 +124,10 @@ fn string_memory_is_reclaimed() {
 
 #[test]
 fn stdlib_files_roundtrip() {
-    let p = prog("```fn\nfunction roundtrip(path: string, data: string): string {\n  if (write_file(path, data)) {\n    return unwrap_or(read_file(path), \"read failed\");\n  }\n  return \"write failed\";\n}\n```\n");
+    let p = prog("```fn\nfunction roundtrip(data: string): string {\n  if (write_file(\"/tmp/mdx_stdlib_test.txt\", data)) {\n    return unwrap_or(read_file(\"/tmp/mdx_stdlib_test.txt\"), \"read failed\");\n  }\n  return \"write failed\";\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(
-        j.call("roundtrip", &[Ret::Str("/tmp/mdx_stdlib_test.txt".to_string()), Ret::Str("hello mdx".to_string())]),
+        j.call("roundtrip", &[Ret::Str("hello mdx".to_string())]),
         Ok(Ret::Str("hello mdx".to_string()))
     );
 }
@@ -691,4 +691,17 @@ fn str_of_int_and_string_ordering() {
         j.call("newest", &[Ret::Str("2026-10-30".into()), Ret::Str("2026-11-12".into())]),
         Ok(Ret::Str("2026-11-12".to_string()))
     );
+}
+
+#[test]
+fn wildcard_grants_are_refused_by_native_builds() {
+    // the native runtime has no permission table, so a wildcard would compile
+    // into unbounded access; the build refuses it instead
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"*\"]\n---\n```fn\nfunction f(): string {\n  return unwrap_or(read_file(\"/etc/hostname\"), \"\");\n}\n```\n```exec\nprint(\"x\");\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = mdx_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    let err = format!("{:?}", compile(&p).err().expect("a wildcard grant must be refused"));
+    assert!(err.contains('*'), "{err}");
 }
