@@ -398,3 +398,39 @@ language. [SPEC.md](../SPEC.md) is the reference for those, and
 Two habits worth keeping from this tutorial: run `midad check` before `midad
 run`, and keep the permissions block as small as the program allows. Both are
 cheap, and both catch a class of mistake before it becomes a mystery at runtime.
+
+## Step 13: use a framework, or write one
+
+`lib/midad-web` is a small web framework written in midad, for midad. Four
+modules, each owning one decision:
+
+    responses.md   the shape of every answer, errors always {"error": "..."}
+    request.md     reading a param or a body field without nested get()
+    validate.md    one sentence per bad field, in the framework's words
+    view.md        escaping, a page layout, a list
+
+An app vendors those four files into its own `lib/web/` and imports them. This
+is a whole route from `examples/notes-app/main.md`:
+
+```route:POST /notes
+let problem = validate.check_text(req, "title", 200);
+if (problem != "") {
+  return responses.bad_request(problem);
+}
+return responses.created(store.add_note(request.text(req, "title")));
+```
+
+Three lines of work and one of guard. The error wording, the response shape and
+the reading of the body are not decided here, which is the point: a second route
+cannot invent a different answer.
+
+Two apps on the framework ship with the repo, and they are different shapes on
+purpose. `examples/notes-app` is JSON and HTML over a list.
+`examples/links-app` answers with a `302` and a `location` header, generates a
+short code, and counts visits. If the framework only fit the app it was written
+for, the second one would show it.
+
+Why vendor rather than import from `../../lib/midad-web`? Because a project that
+imports from outside its own directory does not travel, and `midad check` says so
+with `W002`. There is no package manager yet; copying four files is the honest
+answer until there is one.
