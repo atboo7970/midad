@@ -84,6 +84,7 @@ call    = name "(" [ expr {"," expr} ] ")" ;               (* name may contain d
 | `TypeDecl` | `types` block | alias or interface; recorded for tooling, not yet resolved by the checker |
 | `FunctionBlock` | `fn` block | name, typed params, return type, statements |
 | `ControlFlow` | `if` / `while` inside bodies | `Stmt::If`, `Stmt::While` |
+| `Par` | `par i in A..B with total { }`: independent iterations, summed accumulator | `Stmt::Par` (C backend runs it on threads; the interpreter runs it serially) |
 | `NativeBridge` | `native:` block | foreign symbol and signature |
 | `AiIntent` | `ai:intent` block | schema-constrained LLM call with optional deterministic fallback |
 

@@ -76,12 +76,19 @@ machine and is the number that would actually justify the change.
 Emit a pthread pool and split a loop with independent iterations across it. This
 is the only way a program uses more than one core. Expected effect on N cores:
 close to linear for arithmetic loops like `heavy` (no shared state, no
-allocation in the loop), bounded by memory bandwidth beyond that. Measurable
-here: only the overhead, by comparing `par` with one thread against the current
-serial code on the same box (expect a small loss, single-digit percent, from
-thread setup). The speedup itself cannot be measured on one vCPU, and saying
-"4x on 4 cores" without measuring it would be exactly the kind of claim this
-project does not make.
+allocation in the loop), bounded by memory bandwidth beyond that.
+
+Built. Measured on one vCPU, the overhead is **33%, not the single-digit percent
+this note expected**: `heavy` as a serial `while` loop takes 727 ms and the same
+work as a `par` loop with one thread takes 968-1013 ms. Thread setup is not the
+cause (a 1000-iteration `par` loop costs 0.34 ms end to end), and a hand-written
+C equivalent of the worker runs at 796-799 ms inline and threaded, so the loop
+body and the threading are both exonerated. The cause is an open question and is
+recorded in [BENCHMARKS.md](../BENCHMARKS.md).
+
+The speedup itself cannot be measured on one vCPU, and saying "4x on 4 cores"
+without measuring it would be exactly the kind of claim this project does not
+make.
 
 **3. Region memory instead of no memory management.**
 Give each request, and each native program run, an arena that is reset when the

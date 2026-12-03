@@ -128,6 +128,23 @@ path, and it ends the function there, so a body may return from inside an `if`
 and again from its last line. A path that can reach the closing `}` without
 returning is the error, and the usual fix is one more `return` after the block.
 
+## A parallel loop
+
+`par` runs independent iterations on worker threads and adds up one accumulator:
+
+```
+let total = 0;
+par i in 0..n with total {
+  total = total + i;
+}
+```
+
+The body may use `i`, the accumulator and its own locals, and nothing else from
+outside: the iterations must not share state. The accumulator must be a number
+and may only be updated as `total = total + something`. `return` and another
+`par` are not allowed inside the body. The interpreter runs the same loop
+serially and prints the same number.
+
 ## Operators
 
 `+ - * / %` for arithmetic, `+` also concatenates strings, `== != < <= > >=` for

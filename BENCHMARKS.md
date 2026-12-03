@@ -323,3 +323,40 @@ What this says, and what it does not:
   behind on most rows. All of it is measured on one vCPU, not projected.
 - Memory and CPU figures are one run of a 1 vCPU sandbox. Treat them as ratios
   between the four runtimes on identical conditions, not as absolute numbers.
+
+## `par`: what the parallel form costs on one core
+
+`par i in A..B with total { ... }` splits independent iterations across worker
+threads (pthreads in the C backend) and sums each worker's copy of the
+accumulator at the end. The interpreter runs the same loop serially and prints
+the same integer.
+
+The speedup cannot be measured here: this sandbox has one vCPU. What can be
+measured is what the parallel form costs when there is nothing to gain, and
+that is the number below. Same program both ways, `bench/workloads/heavy.md`
+against `bench/workloads/heavy_par.md`, C backend, `cc -O2`, whole process, min
+of three runs, one vCPU:
+
+| form | wall time | peak RSS |
+| --- | --- | --- |
+| `while` loop, constant bound, in `main` | 725-730 ms | 1.38 MB |
+| `while` loop, runtime bound, in `main` | 803-828 ms | 1.50 MB |
+| `while` loop, runtime bounds, in a function | 727-729 ms | 1.38 MB |
+| `par`, `MDX_THREADS=1` | 968-1013 ms | 1.76 MB |
+| `par`, `MDX_THREADS=8` | 1076-1091 ms | 1.89 MB |
+
+Every form prints `3428571430`. A `par` loop of 1000 iterations costs 0.34 ms
+end to end, so thread creation, the job array and the join are not where the
+difference lives.
+
+**The 33% is not explained yet, and it is not thread overhead.** A hand-written
+C equivalent of the same worker (job struct, `pthread_create`, the same loop
+body, `cc -O2 -pthread`) runs in 796-799 ms both inline and on a thread, and the
+generated worker's loop body is byte-for-byte the same as the serial function's.
+So the cost is not in the loop, not in the codegen of the loop, and not in
+starting the thread. It is recorded here as an open question rather than
+explained away, and it is larger than the "single-digit percent" that
+`docs/RESOURCES.md` expected before this was built.
+
+What this does not say: anything about speedup on more than one core. The only
+honest statement about that is that it has not been measured.

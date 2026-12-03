@@ -2826,6 +2826,11 @@ fn build_stmts<'s, M: Module>(
                 cx.builder.switch_to_block(exit);
                 cx.builder.seal_block(exit);
             }
+            Stmt::Par { .. } => {
+                return Err(NativeError::Unsupported(
+                    "`par` is only supported by the C backend; run with `--backend c`".into(),
+                ));
+            }
             Stmt::Call { expr, .. } => {
                 // `print(x)` is a statement: no value, straight to a runtime helper
                 if let ExprKind::Call("print", args) = &expr.kind {
