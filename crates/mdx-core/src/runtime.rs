@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
+    Option(Option<Box<Value>>),
     Int(i64),
     Float(f64),
     Str(String),
@@ -19,6 +20,7 @@ impl Value {
     pub fn type_name(&self) -> &'static str {
         match self {
             Value::Null => "null",
+            Value::Option(_) => "option",
             Value::Int(_) => "int",
             Value::Float(_) => "float",
             Value::Str(_) => "string",
@@ -31,6 +33,10 @@ impl Value {
         use serde_json::Value as J;
         match self {
             Value::Null => J::Null,
+            Value::Option(o) => match o {
+                Some(v) => v.to_json(),
+                None => J::Null,
+            },
             Value::Int(i) => J::from(*i),
             Value::Float(f) => serde_json::Number::from_f64(*f).map(J::Number).unwrap_or(J::Null),
             Value::Str(s) => J::String(s.clone()),
@@ -54,6 +60,10 @@ impl Value {
         match self {
             Value::Str(s) => s.clone(),
             Value::Null => "null".into(),
+            Value::Option(o) => match o {
+                Some(v) => format!("Some({})", v.display()).into(),
+                None => "None".into(),
+            },
             Value::Int(i) => i.to_string(),
             Value::Float(f) => format!("{f}"),
             Value::Bool(b) => b.to_string(),
@@ -317,6 +327,7 @@ impl<'a> Runtime<'a> {
             ExprKind::Float(f) => Value::Float(*f),
             ExprKind::Str(s) => Value::Str(s.clone()),
             ExprKind::Bool(b) => Value::Bool(*b),
+            ExprKind::OptNone => Value::Option(None),
             ExprKind::Null => Value::Null,
             ExprKind::Ident(n) => match self.lookup(scopes, n) {
                 Some(v) => v,
@@ -430,6 +441,32 @@ impl<'a> Runtime<'a> {
                 need(1)?;
                 Ok(Value::Str(a[0].display()))
             }
+            "Some" => {
+                need(1)?;
+                Ok(Value::Option(Some(Box::new(a[0].clone()))))
+            }
+            "is_some" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Option(o) => Ok(Value::Bool(o.is_some())),
+                    _ => bad("expected option"),
+                }
+            }
+            "is_none" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Option(o) => Ok(Value::Bool(o.is_none())),
+                    _ => bad("expected option"),
+                }
+            }
+            "unwrap_or" => {
+                need(2)?;
+                match &a[0] {
+                    Value::Option(Some(v)) => Ok((**v).clone()),
+                    Value::Option(None) => Ok(a[1].clone()),
+                    _ => bad("expected option"),
+                }
+            }
             // stdlib v1 error model: failures return "" / false (Result<T,E> TODO)
             "read_file" => {
                 need(1)?;
@@ -474,10 +511,27 @@ impl<'a> Runtime<'a> {
                             Ok(v) => v,
                             Err(_) => return Ok(Value::Str("".into())),
                         };
-                        match v.get(k.as_str()) {
-                            Some(serde_json::Value::String(s)) => Ok(Value::Str(s.clone().into())),
-                            Some(other) => Ok(Value::Str(other.to_string().into())),
-                            None => Ok(Value::Str("".into())),
+                        // dotted path: object keys and array indices ("a.b.0.c")
+                        let mut cur = &v;
+                        for part in k.as_str().split('.') {
+                            cur = match cur {
+                                serde_json::Value::Object(m) => match m.get(part) {
+                                    Some(x) => x,
+                                    None => return Ok(Value::Str("".into())),
+                                },
+                                serde_json::Value::Array(arr) => match part.parse::<usize>() {
+                                    Ok(i) => match arr.get(i) {
+                                        Some(x) => x,
+                                        None => return Ok(Value::Str("".into())),
+                                    },
+                                    Err(_) => return Ok(Value::Str("".into())),
+                                },
+                                _ => return Ok(Value::Str("".into())),
+                            };
+                        }
+                        match cur {
+                            serde_json::Value::String(s) => Ok(Value::Str(s.clone().into())),
+                            other => Ok(Value::Str(other.to_string().into())),
                         }
                     }
                     _ => bad("expected (string json, string key)"),
@@ -738,6 +792,7 @@ fn type_ok(t: Type, v: &Value) -> bool {
         (Type::Void, Value::Null) => true,
         (Type::Int, Value::Int(_)) | (Type::Float, Value::Float(_)) | (Type::Str, Value::Str(_)) => true,
         (Type::Bool, Value::Bool(_)) | (Type::List, Value::List(_)) | (Type::Map, Value::Map(_)) => true,
+        (Type::Opt, Value::Option(_)) => true,
         _ => false,
     }
 }

@@ -54,7 +54,7 @@ Available in both the interpreter and native builds:
     const ok = write_file("out.txt", "some text");   // boolean
     const text = read_file("out.txt");               // string
     const body = http_get("https://example.com");    // string (via curl, 30s cap)
-    const name = json_get(body, "title");            // top-level key as string
+    const name = json_get(body, "title");            // dotted path: keys and array indices
 
 v1 error model: failures return `""` / `false`. Proper `Result<T, E>` error
 handling is planned but not implemented yet — check for empty results where
@@ -69,13 +69,32 @@ it matters.
     mdx build file.md --native f -o app   # AOT-compile function f to machine code
     mdx fmt file.md                # format in place
 
+## Options (v1, interpreter only)
+
+`option` is a flat type (like `list`/`map`): `Some(x)` wraps a value, `None`
+is the empty option.
+
+    function pick(flag: boolean): option {
+      if (flag) {
+        return Some("mdx");
+      }
+      return None;
+    }
+
+    const a = pick(true);
+    print(str(is_some(a)));          // true
+    print(unwrap_or(a, "default"));  // mdx
+
+Builtins: `Some(x)`, `is_some(o)`, `is_none(o)`, `unwrap_or(o, default)`.
+Still to come: `if let` destructuring, the `?` propagation operator, native
+compilation of options, and `Result<T, E>` (see docs/option-result-design.md).
+
 ## Honest limits (as of Dec 3, 2026)
 
-- No `Result`/`Option` yet; there is also no `null` in the language.
+- `Option` v1 is interpreter-only; `Result` not implemented yet.
 - Native compilation covers the scalar subset only. Lists, maps, routes and
   commands still need the interpreter (`mdx run` / bundled builds).
 - `http_get` shells out to `curl`; native executables need curl installed.
-- `json_get` reads top-level keys only (no nesting, no arrays yet).
 - Integer division by zero traps the native path (the interpreter reports a
   proper error).
 - Benchmarks live in BENCHMARKS.md; everything claimed there was measured on

@@ -40,6 +40,10 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "put" => (vec![&[Map], &[Str], ALL], Map),
         "del" => (vec![&[Map], &[Str]], Map),
         "keys" => (vec![&[Map]], List),
+        "Some" => (vec![ALL], Opt),
+        "is_some" => (vec![&[Opt]], Bool),
+        "is_none" => (vec![&[Opt]], Bool),
+        "unwrap_or" => (vec![&[Opt], ALL], Any),
         "json.parse" => (vec![&[Str]], Any),
         "json.stringify" => (vec![ALL], Str),
         "respond" => (vec![&[Int], ALL], Map),
@@ -196,7 +200,7 @@ pub fn has_perm(list: &[String], target: &str) -> bool {
 
 fn is_const(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null => true,
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::OptNone => true,
         ExprKind::List(v) => v.iter().all(is_const),
         ExprKind::Map(v) => v.iter().all(|(k, x)| is_const(k) && is_const(x)),
         ExprKind::Unary(UnOp::Neg, i) => is_const(i),
@@ -314,6 +318,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
             ExprKind::Float(_) => Some(Float),
             ExprKind::Str(_) => Some(Str),
             ExprKind::Bool(_) => Some(Bool),
+            ExprKind::OptNone => Some(Opt),
             ExprKind::Null => Some(Any),
             ExprKind::Ident(n) => match self.lookup(scope, n) {
                 Some(t) => Some(t),

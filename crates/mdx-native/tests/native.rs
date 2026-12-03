@@ -141,3 +141,21 @@ fn stdlib_json_get() {
         Ok(Ret::Str("mdx".to_string()))
     );
 }
+
+#[test]
+fn stdlib_json_nested_path() {
+    let p = prog("```fn\nfunction city_of(doc: string): string {\n  return json_get(doc, \"user.address.city\");\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("city_of", &[Ret::Str("{\"user\": {\"address\": {\"city\": \"Cairo\"}}}".to_string())]),
+        Ok(Ret::Str("Cairo".to_string()))
+    );
+}
+
+#[test]
+fn int_division_works_and_zero_guard_compiles() {
+    let p = prog("```fn\nfunction div(a: number, b: number): number {\n  return a / b;\n}\nfunction rem(a: number, b: number): number {\n  return a % b;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("div", &[Ret::Int(20), Ret::Int(3)]), Ok(Ret::Int(6)));
+    assert_eq!(j.call("rem", &[Ret::Int(20), Ret::Int(3)]), Ok(Ret::Int(2)));
+}

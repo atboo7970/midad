@@ -14,6 +14,7 @@ pub enum Type {
     Bool,
     List,
     Map,
+    Opt,
     Any,
     Void,
 }
@@ -27,6 +28,7 @@ impl Type {
             "boolean" | "bool" => Type::Bool,
             "list" => Type::List,
             "map" => Type::Map,
+            "option" => Type::Opt,
             "any" => Type::Any,
             "void" => Type::Void,
             _ => return None,
@@ -40,6 +42,7 @@ impl Type {
             Type::Bool => "boolean",
             Type::List => "list",
             Type::Map => "map",
+            Type::Opt => "option",
             Type::Any => "any",
             Type::Void => "void",
         }
@@ -59,6 +62,8 @@ pub enum ExprKind<'a> {
     Str(String),
     Bool(bool),
     Null,
+    /// The `None` literal: an empty Option value.
+    OptNone,
     Ident(&'a str),
     List(Vec<Expr<'a>>),
     Map(Vec<(Expr<'a>, Expr<'a>)>),

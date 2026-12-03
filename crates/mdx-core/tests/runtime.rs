@@ -106,3 +106,9 @@ fn formatter_is_idempotent_and_reindents() {
     let (b, _) = analyze(&once);
     assert_eq!(format!("{:?}", a.map(|p| p.exec.len())), format!("{:?}", b.map(|p| p.exec.len())));
 }
+
+#[test]
+fn option_values_roundtrip() {
+    let out = run("```fn\nfunction pick(flag: boolean): option {\n  if (flag) {\n    return Some(\"mdx\");\n  }\n  return None;\n}\n```\n```exec\nconst a = pick(true);\nconst b = pick(false);\nprint(str(is_some(a)));\nprint(str(is_none(b)));\nprint(unwrap_or(a, \"x\"));\nprint(unwrap_or(b, \"x\"));\n```\n", "");
+    assert_eq!(out, Ok("true\ntrue\nmdx\nx\n".to_string()));
+}

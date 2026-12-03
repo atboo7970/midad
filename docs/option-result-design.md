@@ -1,0 +1,59 @@
+# Option/Result design proposal (not yet implemented)
+
+Status: partially implemented, Dec 3 2026. Landed (interpreter): flat `option` type (matching the existing flat `list`/`map`), `Some`/`None`, `is_some`/`is_none`/`unwrap_or`. Pending: `if let`, `?` propagation, stdlib signatures returning options, native lowering, `null` removal, `Result<T,E>`. Implements the "no null" goal: today the
+interpreter has `Value::Null` (it leaks in through `json.parse`), and stdlib
+failures return `""`/`false`. This design replaces both.
+
+## Syntax
+
+- `T?` is sugar for `Option<T>`: `string?`, `number?`.
+- `Some(x)` and `None` construct Option values.
+- `Result<T, E>` with `Ok(v)` / `Err(e)`.
+- Unwrap with `if let`:
+  ```fn
+  function head(path: string): string {
+    if let Some(text) = read_file(path) {
+      return text;
+    }
+    return "";
+  }
+  ```
+- `?` propagation in functions that return Option/Result:
+  ```fn
+  function title(url: string): string? {
+    const body = http_get(url)?;      // returns None early on failure
+    return json_get(body, "title");   // already string?
+  }
+  ```
+
+## Stdlib signatures after the change
+
+    read_file(path: string): string?
+    write_file(path: string, contents: string): boolean
+    http_get(url: string): string?
+    json_get(json: string, path: string): string?
+
+## Rules
+
+- No `null` literal. `Value::Null` is removed; `json.parse` of JSON null
+  becomes `None`.
+- `None` is only usable where the type is `T?`; the checker rejects passing
+  `T?` where `T` is expected without an `if let` / `?` unwrap.
+- Native compiler: `Option<T>` lowers to a tagged union (i8 tag + payload
+  slot); `None` for strings is tag 0 with the shared empty block so
+  refcounting stays uniform. Implemented only after the interpreter side
+  lands and the semantics are settled.
+
+## Implementation steps (in order)
+
+1. mdx-core ast: `Type::Optional(Box<Type>)` (Type stops being Copy) or a
+   flat `Type::OptInt/OptFloat/OptStr/OptBool` v1 to avoid the Copy refactor.
+   Decision point: flat v1 is 2x faster to build; generic is the right end
+   state.
+2. Parser: `T?` in type positions, `Some`/`None` expressions, `if let` stmt.
+3. Checker: option typing rules above.
+4. Runtime: `Value::Option(Option<Box<Value>>)`; remove `Value::Null`.
+5. Stdlib signature change + migration of docs/tests.
+6. `?` propagation operator.
+7. Native lowering.
+8. Result<T,E> follows the same pattern once Option is proven.

@@ -135,6 +135,7 @@ struct Helpers {
     write_file: FuncId,
     http_get: FuncId,
     json_get: FuncId,
+    div_zero: FuncId,
 }
 
 /// Return value from a native call.
@@ -256,6 +257,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_write_file", mdx_rt::mdx_rt_write_file as *const u8);
     jb.symbol("mdx_rt_http_get", mdx_rt::mdx_rt_http_get as *const u8);
     jb.symbol("mdx_rt_json_get", mdx_rt::mdx_rt_json_get as *const u8);
+    jb.symbol("mdx_rt_div_zero", mdx_rt::mdx_rt_div_zero as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -289,6 +291,12 @@ pub fn compile_object(
         .emit()
         .map_err(|e| NativeError::Backend(e.to_string()))?;
     Ok((bytes, funcs))
+}
+
+/// Symbol name an mdx function is exported under in AOT objects. Mangled to
+/// avoid collisions with C library symbols (e.g. `div`).
+pub fn export_name(name: &str) -> String {
+    format!("mdx_fn_{name}")
 }
 
 /// Shared compilation pipeline: declares helpers, then every scalar-subset
@@ -345,7 +353,12 @@ fn compile_into<M: Module>(
         let json_get = module
             .declare_function("mdx_rt_json_get", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get }
+        let mut noarg_void = Signature::new(CallConv::SystemV);
+        noarg_void.params.clear();
+        let div_zero = module
+            .declare_function("mdx_rt_div_zero", Linkage::Import, &noarg_void)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero }
     };
 
     // Pass 1: declare every scalar-subset function.
@@ -367,13 +380,19 @@ fn compile_into<M: Module>(
         if let Some(t) = ret {
             sig.returns.push(AbiParam::new(t.cl()));
         }
-        let linkage = if export == Some(f.name) {
+        let is_entry = export == Some(f.name);
+        let sym = if is_entry {
+            export_name(f.name)
+        } else {
+            f.name.to_string()
+        };
+        let linkage = if is_entry {
             Linkage::Export
         } else {
             Linkage::Local
         };
         let id = module
-            .declare_function(f.name, linkage, &sig)
+            .declare_function(&sym, linkage, &sig)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         funcs.insert(f.name.to_string(), FuncSig { id, params, ret });
     }
@@ -488,7 +507,7 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
     let obj_path = format!("{out}.o");
     let c_path = format!("{out}.main.c");
     std::fs::write(&obj_path, &obj).map_err(|e| NativeError::Backend(format!("write {obj_path}: {e}")))?;
-    std::fs::write(&c_path, c_main(entry, &sig.params, sig.ret))
+    std::fs::write(&c_path, c_main(&export_name(entry), &sig.params, sig.ret))
         .map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
     let rt = std::env::var("MDX_RT_A").unwrap_or_else(|_| "target/release/libmdx_rt.a".to_string());
     let status = std::process::Command::new("cc")
@@ -937,6 +956,38 @@ fn build_expr<'s, M: Module>(
     Ok(v)
 }
 
+/// Integer div/rem with a zero-divisor check: routes to mdx_rt_div_zero
+/// (clean exit 1) instead of trapping the process.
+fn guard_div<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    num: cranelift_codegen::ir::Value,
+    den: cranelift_codegen::ir::Value,
+    helpers: &Helpers,
+    module: &mut M,
+    rem: bool,
+) -> Result<cranelift_codegen::ir::Value, NativeError> {
+    let zero = cx.builder.ins().iconst(types::I64, 0);
+    let is_zero = cx.builder.ins().icmp(IntCC::Equal, den, zero);
+    let trap_b = cx.builder.create_block();
+    let ok_b = cx.builder.create_block();
+    cx.builder.ins().brif(is_zero, trap_b, &[], ok_b, &[]);
+
+    cx.builder.switch_to_block(trap_b);
+    let callee = module.declare_func_in_func(helpers.div_zero, &mut cx.builder.func);
+    cx.builder.ins().call(callee, &[]);
+    cx.builder.ins().trap(cranelift_codegen::ir::TrapCode::user(1).unwrap_or(cranelift_codegen::ir::TrapCode::STACK_OVERFLOW));
+    cx.builder.seal_block(trap_b);
+
+    cx.builder.switch_to_block(ok_b);
+    let v = if rem {
+        cx.builder.ins().srem(num, den)
+    } else {
+        cx.builder.ins().sdiv(num, den)
+    };
+    cx.builder.seal_block(ok_b);
+    Ok(v)
+}
+
 fn build_binary<'s, M: Module>(
     cx: &mut BodyCx<'s, '_, '_>,
     op: BinOp,
@@ -1006,8 +1057,8 @@ fn build_binary<'s, M: Module>(
         (BinOp::Add, Ty::Int) => V::plain(b.ins().iadd(lv.val, rv.val), Ty::Int),
         (BinOp::Sub, Ty::Int) => V::plain(b.ins().isub(lv.val, rv.val), Ty::Int),
         (BinOp::Mul, Ty::Int) => V::plain(b.ins().imul(lv.val, rv.val), Ty::Int),
-        (BinOp::Div, Ty::Int) => V::plain(b.ins().sdiv(lv.val, rv.val), Ty::Int),
-        (BinOp::Rem, Ty::Int) => V::plain(b.ins().srem(lv.val, rv.val), Ty::Int),
+        (BinOp::Div, Ty::Int) => V::plain(guard_div(cx, lv.val, rv.val, helpers, module, false)?, Ty::Int),
+        (BinOp::Rem, Ty::Int) => V::plain(guard_div(cx, lv.val, rv.val, helpers, module, true)?, Ty::Int),
         (BinOp::Add, Ty::Float) => V::plain(b.ins().fadd(lv.val, rv.val), Ty::Float),
         (BinOp::Sub, Ty::Float) => V::plain(b.ins().fsub(lv.val, rv.val), Ty::Float),
         (BinOp::Mul, Ty::Float) => V::plain(b.ins().fmul(lv.val, rv.val), Ty::Float),

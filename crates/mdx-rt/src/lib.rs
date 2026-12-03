@@ -158,9 +158,10 @@ pub extern "C" fn mdx_rt_http_get(url: i64) -> i64 {
     }
 }
 
-/// Get a top-level key from a JSON object as a new owned block.
-/// Strings are returned unquoted; numbers/bools/objects/arrays as JSON text.
-/// Missing keys and invalid JSON return the empty string.
+/// Get a value from a JSON document by dotted path ("a.b.0.c": object keys
+/// and array indices) as a new owned block. Strings are returned unquoted;
+/// numbers/bools/objects/arrays as JSON text. Missing paths and invalid JSON
+/// return the empty string.
 #[no_mangle]
 pub extern "C" fn mdx_rt_json_get(json: i64, key: i64) -> i64 {
     let j = block_to_string(json);
@@ -169,9 +170,28 @@ pub extern "C" fn mdx_rt_json_get(json: i64, key: i64) -> i64 {
         Ok(v) => v,
         Err(_) => return alloc_block(&[]),
     };
-    match v.get(&k) {
+    match json_path(&v, &k) {
         Some(serde_json::Value::String(s)) => alloc_block(s.as_bytes()),
         Some(other) => alloc_block(other.to_string().as_bytes()),
         None => alloc_block(&[]),
     }
+}
+
+fn json_path<'a>(mut v: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    for part in path.split('.') {
+        v = match v {
+            serde_json::Value::Object(m) => m.get(part)?,
+            serde_json::Value::Array(arr) => arr.get(part.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(v)
+}
+
+/// Report a fatal runtime error and exit (native has no error channel yet;
+/// the interpreter reports a proper diagnostic).
+#[no_mangle]
+pub extern "C" fn mdx_rt_div_zero() -> ! {
+    eprintln!("mdx runtime error: integer division by zero");
+    std::process::exit(1);
 }
