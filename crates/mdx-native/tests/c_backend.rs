@@ -159,6 +159,56 @@ print(str(total(xs)));
     assert_eq!(out, "10\n");
 }
 
+/// Options and results: constructors, `?`, and `if let` in both arms.
+#[test]
+fn options_results_and_question_mark() {
+    let body = r#"```fn
+function maybe(n: number): option {
+  if (n > 0) {
+    return Some(n * 2);
+  }
+  return None;
+}
+
+function twice(n: number): option {
+  let v = maybe(n)?;
+  return Some(int(v) + 1);
+}
+
+function checked(n: number): result {
+  if (n < 0) {
+    return Err("negative");
+  }
+  return Ok(n + 1);
+}
+```
+
+```exec
+if let Some(x) = twice(10) {
+  print(str(int(x)));
+} else {
+  print("none");
+}
+if let Some(y) = twice(-5) {
+  print(str(int(y)));
+} else {
+  print("none");
+}
+if let Ok(v) = checked(4) {
+  print(str(int(v)));
+}
+if let Err(e) = checked(-1) {
+  print(e);
+}
+print(str(is_some(maybe(1))));
+print(str(is_none(maybe(0))));
+print(str(is_ok(checked(1))));
+print(str(is_err(checked(-1))));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "21\nnone\n5\nnegative\n1\n1\n1\n1\n");
+}
+
 /// Checked arithmetic must catch what it claims to catch, and unchecked builds
 /// must stay fast enough to be worth choosing.
 #[test]

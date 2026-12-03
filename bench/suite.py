@@ -39,7 +39,7 @@ def main():
     nat_bins = {}
     for n in NAMES:
         out = os.path.join(BIN, "nat-" + n)
-        r = subprocess.run([MDX, "build", "--native-all", os.path.join(WORK, n + ".md"), "-o", out],
+        r = subprocess.run([MDX, "build", "--native-all", "--backend", "cranelift", os.path.join(WORK, n + ".md"), "-o", out],
                            capture_output=True, text=True)
         if r.returncode == 0:
             nat_bins[n] = out

@@ -192,7 +192,7 @@ def main():
     nat_bins = {}
     for n in NATIVE:
         out = os.path.join(BIN, "nat-" + n)
-        r = subprocess.run([MDX, "build", "--native-all", os.path.join(WORK, n + ".md"),
+        r = subprocess.run([MDX, "build", "--native-all", "--backend", "cranelift", os.path.join(WORK, n + ".md"),
                             "-o", out], capture_output=True, text=True)
         if r.returncode == 0:
             nat_bins[n] = out
@@ -235,7 +235,7 @@ def main():
     print("| mdx (interpreter) | %.1f ms | target/release/mdx | %.1f MB |"
           % (hello_mdx[0], os.path.getsize(MDX) / 1048576.0))
     nat_hello = os.path.join(BIN, "nat-hello")
-    r = subprocess.run([MDX, "build", "--native-all", os.path.join(ROOT, "bench", "hello.md"),
+    r = subprocess.run([MDX, "build", "--native-all", "--backend", "cranelift", os.path.join(ROOT, "bench", "hello.md"),
                         "-o", nat_hello], capture_output=True, text=True)
     if r.returncode == 0:
         hello_nat = run_measured([nat_hello], reps=11)

@@ -43,7 +43,7 @@ static long mx_chk_rem(long a, long b) {
 #endif
 
 typedef struct MxStr { long len, cap; char *p; int heap; } MxStr;
-typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP } MxTag;
+typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP, MX_ERR } MxTag;
 typedef struct MxVal MxVal;
 typedef struct MxList { long len, cap; MxVal *items; } MxList;
 typedef struct MxMap { long len, cap; MxStr **keys; MxVal *vals; unsigned char *state; } MxMap;
@@ -55,7 +55,12 @@ struct MxVal {
   MxStr *s;
   MxList *l;
   MxMap *m;
+  MxVal *inner; /* payload of an error value */
 };
+
+static MxVal mx_none(void);
+static MxList *mx_list_new(void);
+static MxMap *mx_map_new(void);
 
 static void *mx_alloc(size_t n) {
   void *p = calloc(1, n ? n : 1);
@@ -153,6 +158,19 @@ static int mx_streq(MxStr *a, MxStr *b) {
 static long mx_parse_long(MxStr *s) { return strtol(s->p, NULL, 10); }
 static double mx_parse_double(MxStr *s) { return strtod(s->p, NULL); }
 
+static MxVal mx_err(MxVal payload) {
+  MxVal v;
+  memset(&v, 0, sizeof v);
+  v.tag = MX_ERR;
+  v.inner = mx_alloc(sizeof(MxVal));
+  *v.inner = payload;
+  return v;
+}
+
+static MxVal mx_err_payload(MxVal v) {
+  return v.tag == MX_ERR && v.inner ? *v.inner : mx_none();
+}
+
 static MxVal mx_none(void) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_NONE; return v; }
 static MxVal mx_int(long i) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_INT; v.i = i; return v; }
 static MxVal mx_float(double f) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_FLOAT; v.f = f; return v; }
@@ -160,6 +178,14 @@ static MxVal mx_bool(long b) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_BOOL
 static MxVal mx_str(MxStr *s) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_STR; v.s = s; return v; }
 static MxVal mx_list_val(MxList *l) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_LIST; v.l = l; return v; }
 static MxVal mx_map_val(MxMap *m) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_MAP; v.m = m; return v; }
+
+static MxList *mx_as_list(MxVal v) {
+  return v.tag == MX_LIST ? v.l : mx_list_new();
+}
+
+static MxMap *mx_as_map(MxVal v) {
+  return v.tag == MX_MAP ? v.m : mx_map_new();
+}
 
 static long mx_as_long(MxVal v) {
   switch (v.tag) {
@@ -416,6 +442,11 @@ static void mx_print_val(MxVal v) {
     case MX_FLOAT: printf("%.17g", v.f); break;
     case MX_STR: printf("%s", v.s->p); break;
     case MX_NONE: printf("None"); break;
+    case MX_ERR:
+      printf("Err(");
+      mx_print_val(mx_err_payload(v));
+      printf(")");
+      break;
     case MX_LIST:
       printf("[");
       for (long i = 0; i < v.l->len; i++) {

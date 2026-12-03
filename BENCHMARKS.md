@@ -132,12 +132,15 @@ The `loops` row is not a runtime comparison: GCC proves the loop has no
 observable effect and folds it to a constant, so 0.4 ms is compile-time work,
 not execution. It is reported that way instead of as a win.
 
-Coverage: numbers, booleans, strings, lists, maps, `print`, `if`/`while`,
-assignment, calls between functions, and the builtins `len`, `str`, `int`,
-`float`, `split`, `join`, `push`, `at`, `put`, `get`, `keys`, `json_get` and
-`unwrap_or`. All eight CPU workloads compile whole-program. What is refused, by
-name and never silently miscompiled: options, results, `?`, `if let`, `state`
-blocks, `ai` blocks, routes, commands, and FFI.
+Coverage: numbers, booleans, strings, lists, maps, options, results, `print`,
+`if`/`while`, `if let`, `?`, assignment, calls between functions, and the
+builtins `len`, `str`, `int`, `float`, `split`, `join`, `push`, `at`, `put`,
+`get`, `keys`, `json_get`, `unwrap_or`, `Some`, `Ok`, `Err`, `is_some`,
+`is_none`, `is_ok` and `is_err`. All eight CPU workloads compile whole-program.
+What is refused, by name and never silently miscompiled: `state` blocks, `ai`
+blocks, routes, commands and FFI. A dynamic value (an option payload, `at`,
+`get`) coerces to the static type its use demands at a call boundary or in
+arithmetic.
 
 The in-place append is decided by a small dataflow pass over each function
 (`analyze_block` in `c_backend.rs`): a variable is a proved sole owner when it

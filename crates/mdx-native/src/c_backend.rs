@@ -57,6 +57,7 @@ fn ty_of_ast(t: mdx_core::ast::Type) -> Option<Cty> {
         mdx_core::ast::Type::Str => Some(Cty::Str),
         mdx_core::ast::Type::List => Some(Cty::List),
         mdx_core::ast::Type::Map => Some(Cty::Map),
+        mdx_core::ast::Type::Opt | mdx_core::ast::Type::Res | mdx_core::ast::Type::Any => Some(Cty::Val),
         _ => None,
     }
 }
@@ -67,6 +68,11 @@ struct Emitter<'a> {
     checks: bool,
     funcs: HashMap<&'a str, (Vec<Cty>, Option<Cty>)>,
     vars: HashMap<&'a str, Cty>,
+    /// String literals, emitted as file-scope `MxStr` objects. They must not be
+    /// compound literals: a literal's `MxStr *` can outlive the block it was
+    /// created in (stored in a list, a map, or an error payload), and an
+    /// automatic object would dangle there.
+    lits: &'a HashMap<String, usize>,
     /// `Set` statements (keyed by their address) that may append in place:
     /// `s = s + x` where a whole-function analysis proves `s` is the only
     /// holder of its buffer at that point. Any other read of `s` clears the
@@ -133,9 +139,38 @@ impl<'a> Emitter<'a> {
         }
     }
 
+    /// Convert an expression of type `from` into one of type `to`, where the
+    /// conversion is one the runtime can make without losing information we
+    /// rely on. Dynamic values (options, results, `at`, `get`) coerce to the
+    /// static type their use demands.
+    fn coerce(&self, from: Cty, to: Cty, code: String) -> Result<String, NativeError> {
+        if from == to {
+            return Ok(code);
+        }
+        Ok(match (from, to) {
+            (Cty::Val, Cty::Int) | (Cty::Val, Cty::Bool) => format!("mx_as_long({code})"),
+            (Cty::Val, Cty::Float) => format!("mx_as_double({code})"),
+            (Cty::Val, Cty::Str) => format!("mx_to_str({code})"),
+            (Cty::Val, Cty::List) => format!("mx_as_list({code})"),
+            (Cty::Val, Cty::Map) => format!("mx_as_map({code})"),
+            (Cty::Int, Cty::Val) | (Cty::Bool, Cty::Val) => format!("mx_int({code})"),
+            (Cty::Float, Cty::Val) => format!("mx_float({code})"),
+            (Cty::Str, Cty::Val) => format!("mx_str({code})"),
+            (Cty::List, Cty::Val) => format!("mx_list_val({code})"),
+            (Cty::Map, Cty::Val) => format!("mx_map_val({code})"),
+            (Cty::Int, Cty::Float) | (Cty::Bool, Cty::Float) => format!("((double)({code}))"),
+            (Cty::Float, Cty::Int) | (Cty::Float, Cty::Bool) => format!("((long)({code}))"),
+            (Cty::Int, Cty::Str) | (Cty::Bool, Cty::Str) => format!("mx_of_long({code})"),
+            (Cty::Float, Cty::Str) => format!("mx_of_double({code})"),
+            _ => return Err(refuse(&format!("converting {} to {}", from.c(), to.c()))),
+        })
+    }
+
     /// Result type of a builtin, or `None` when `name` is not a builtin we cover.
     fn builtin_ty(&self, name: &str, args: &[Expr<'a>]) -> Result<Option<Cty>, NativeError> {
         let t = match (name, args.len()) {
+            ("Some", 1) | ("Ok", 1) | ("Err", 1) => Cty::Val,
+            ("is_some", 1) | ("is_none", 1) | ("is_ok", 1) | ("is_err", 1) => Cty::Bool,
             ("print", _) => return Ok(None),
             ("len", 1) => Cty::Int,
             ("str", 1) => Cty::Str,
@@ -160,9 +195,10 @@ impl<'a> Emitter<'a> {
             ExprKind::Int(i) => format!("{i}L"),
             ExprKind::Float(f) => format!("{f:?}"),
             ExprKind::Bool(b) => (if *b { "1L" } else { "0L" }).to_string(),
-            ExprKind::Str(s) => {
-                format!("(&(MxStr){{{}, {}, (char *)\"{}\", 0}})", s.len(), s.len(), c_escape(s))
-            }
+            ExprKind::Str(text) => match self.lits.get(&text.to_string()) {
+                Some(i) => format!("(&mx_lit_{i})"),
+                None => return Err(NativeError::Backend("string literal missing from the table".into())),
+            },
             ExprKind::Ident(n) => n.to_string(),
             ExprKind::OptNone => "mx_none()".to_string(),
             ExprKind::Unary(UnOp::Neg, inner) => format!("(-{})", self.expr(inner)?),
@@ -204,8 +240,23 @@ impl<'a> Emitter<'a> {
                 }
             }
             ExprKind::Binary(op, l, r) => {
-                let lt = self.ty(l)?;
-                let (a, b) = (self.expr(l)?, self.expr(r)?);
+                let mut lt = self.ty(l)?;
+                let rt = self.ty(r)?;
+                let (mut a, mut b) = (self.expr(l)?, self.expr(r)?);
+                // a dynamic value (from `at`, `get`, an option binding) takes
+                // the type of the other side; two dynamic values are numbers
+                if lt == Cty::Val || rt == Cty::Val {
+                    let want = if lt != Cty::Val {
+                        lt
+                    } else if rt != Cty::Val {
+                        rt
+                    } else {
+                        Cty::Int
+                    };
+                    a = self.coerce(lt, want, a)?;
+                    b = self.coerce(rt, want, b)?;
+                    lt = want;
+                }
                 match op {
                     BinOp::Add if lt == Cty::Str => format!("mx_concat({a}, {b})"),
                     BinOp::Eq if lt == Cty::Str => format!("(mx_streq({a}, {b}))"),
@@ -258,10 +309,10 @@ impl<'a> Emitter<'a> {
                 let mut vals = Vec::new();
                 for (i, a) in args.iter().enumerate() {
                     let at = self.ty(a)?;
-                    if at != params[i] {
-                        return Err(refuse(&format!("argument {i} of `{name}` has the wrong type")));
-                    }
-                    vals.push(self.expr(a)?);
+                    let code = self.expr(a)?;
+                    vals.push(self.coerce(at, params[i], code).map_err(|_| {
+                        refuse(&format!("argument {} of `{name}` has the wrong type", i + 1))
+                    })?);
                 }
                 format!("{name}({})", vals.join(", "))
             }
@@ -352,6 +403,32 @@ impl<'a> Emitter<'a> {
                 self.require(args, 1, Cty::Str, "json_get")?;
                 format!("mx_json_get({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
             }
+            "Some" | "Ok" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                to_val(t, &v)
+            }
+            "Err" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                format!("mx_err({})", to_val(t, &v))
+            }
+            "is_some" => {
+                self.require(args, 0, Cty::Val, "is_some")?;
+                format!("({}.tag != MX_NONE)", self.expr(&args[0])?)
+            }
+            "is_none" => {
+                self.require(args, 0, Cty::Val, "is_none")?;
+                format!("({}.tag == MX_NONE)", self.expr(&args[0])?)
+            }
+            "is_ok" => {
+                self.require(args, 0, Cty::Val, "is_ok")?;
+                format!("({}.tag != MX_ERR)", self.expr(&args[0])?)
+            }
+            "is_err" => {
+                self.require(args, 0, Cty::Val, "is_err")?;
+                format!("({}.tag == MX_ERR)", self.expr(&args[0])?)
+            }
             "unwrap_or" => {
                 let t = self.ty(&args[1])?;
                 let (a, b) = (self.expr(&args[0])?, self.expr(&args[1])?);
@@ -385,6 +462,19 @@ impl<'a> Emitter<'a> {
         let pad = "  ".repeat(indent);
         match s {
             Stmt::Let { name, expr, .. } => {
+                if let ExprKind::Try(inner) = &expr.kind {
+                    // `let v = f()?;` unwraps, or returns the None/Err from here
+                    let it = self.ty(inner)?;
+                    let code = self.expr(inner)?;
+                    let t = it;
+                    let _ = writeln!(self.out, "{pad}MxVal mx_t_{name} = {code};");
+                    let _ = writeln!(self.out, "{pad}if (mx_t_{name}.tag == MX_NONE) return mx_none();");
+                    let _ = writeln!(self.out, "{pad}if (mx_t_{name}.tag == MX_ERR) return mx_t_{name};");
+                    let inner_code = self.coerce(it, t, format!("mx_t_{name}"))?;
+                    let _ = writeln!(self.out, "{pad}{} {name} = {inner_code};", t.c());
+                    self.vars.insert(name, t);
+                    return Ok(());
+                }
                 let t = self.ty(expr)?;
                 let v = self.expr(expr)?;
                 self.vars.insert(name, t);
@@ -448,9 +538,102 @@ impl<'a> Emitter<'a> {
                 let v = self.expr(expr)?;
                 let _ = writeln!(self.out, "{pad}(void)({v});");
             }
-            Stmt::IfLet { .. } => return Err(refuse("`if let`")),
+            Stmt::IfLet { pat, name, expr, then, els, .. } => {
+                let code = self.expr(expr)?;
+                let cond = match pat {
+                    mdx_core::ast::IfLetPat::Some => "mx_t.tag != MX_NONE",
+                    mdx_core::ast::IfLetPat::Ok => "mx_t.tag != MX_ERR",
+                    mdx_core::ast::IfLetPat::Err => "mx_t.tag == MX_ERR",
+                };
+                let bound = match pat {
+                    mdx_core::ast::IfLetPat::Some | mdx_core::ast::IfLetPat::Ok => "mx_t".to_string(),
+                    mdx_core::ast::IfLetPat::Err => "mx_err_payload(mx_t)".to_string(),
+                };
+                let cond = cond.replace("mx_t", &format!("mx_t_{name}"));
+                let bound = bound.replace("mx_t", &format!("mx_t_{name}"));
+                let _ = writeln!(self.out, "{pad}{{ MxVal mx_t_{name} = {code};");
+                let _ = writeln!(self.out, "{pad}  if ({cond}) {{");
+                let _ = writeln!(self.out, "{pad}    MxVal {name} = {bound};");
+                self.vars.insert(name, Cty::Val);
+                self.block(then, indent + 2)?;
+                if els.is_empty() {
+                    let _ = writeln!(self.out, "{pad}  }}");
+                } else {
+                    let _ = writeln!(self.out, "{pad}  }} else {{");
+                    self.block(els, indent + 2)?;
+                    let _ = writeln!(self.out, "{pad}  }}");
+                }
+                let _ = writeln!(self.out, "{pad}}}");
+            }
         }
         Ok(())
+    }
+}
+
+/// A value to return when control reaches the end of a non-void function.
+fn zero_of(t: Cty) -> &'static str {
+    match t {
+        Cty::Int | Cty::Bool => "0L",
+        Cty::Float => "0.0",
+        Cty::Str => "mx_str_new(\"\", 0)",
+        Cty::List => "mx_list_new()",
+        Cty::Map => "mx_map_new()",
+        Cty::Val => "mx_none()",
+    }
+}
+
+fn collect_lits<'a>(e: &Expr<'a>, out: &mut HashMap<String, usize>) {
+    match &e.kind {
+        ExprKind::Str(s) => {
+            let next = out.len();
+            out.entry((*s).to_string()).or_insert(next);
+        }
+        ExprKind::Unary(_, inner) | ExprKind::Try(inner) => collect_lits(inner, out),
+        ExprKind::Binary(_, l, r) => {
+            collect_lits(l, out);
+            collect_lits(r, out);
+        }
+        ExprKind::List(items) => {
+            for i in items {
+                collect_lits(i, out);
+            }
+        }
+        ExprKind::Map(entries) => {
+            for (k, v) in entries {
+                collect_lits(k, out);
+                collect_lits(v, out);
+            }
+        }
+        ExprKind::Call(_, args) => {
+            for a in args {
+                collect_lits(a, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn collect_lits_block<'a>(stmts: &[Stmt<'a>], out: &mut HashMap<String, usize>) {
+    for s in stmts {
+        match s {
+            Stmt::Let { expr, .. } | Stmt::Set { expr, .. } | Stmt::Call { expr, .. } => collect_lits(expr, out),
+            Stmt::Return { expr: Some(e), .. } => collect_lits(e, out),
+            Stmt::Return { expr: None, .. } => {}
+            Stmt::If { cond, then, els, .. } => {
+                collect_lits(cond, out);
+                collect_lits_block(then, out);
+                collect_lits_block(els, out);
+            }
+            Stmt::While { cond, body, .. } => {
+                collect_lits(cond, out);
+                collect_lits_block(body, out);
+            }
+            Stmt::IfLet { expr, then, els, .. } => {
+                collect_lits(expr, out);
+                collect_lits_block(then, out);
+                collect_lits_block(els, out);
+            }
+        }
     }
 }
 
@@ -607,12 +790,29 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     }
     let mut state: HashMap<&str, bool> = HashMap::new();
     analyze_block(&program.exec, &mut state, &mut grow);
-    let mut em = Emitter { out: String::new(), checks, funcs: funcs.clone(), vars: HashMap::new(), grow };
+    let mut lits: HashMap<String, usize> = HashMap::new();
+    for f in &program.functions {
+        collect_lits_block(&f.body, &mut lits);
+    }
+    collect_lits_block(&program.exec, &mut lits);
+    let mut em = Emitter { out: String::new(), checks, lits: &lits, funcs: funcs.clone(), vars: HashMap::new(), grow };
     em.out.push_str("/* generated by mdx: C backend */\n");
     if checks {
         em.out.push_str("#define MX_CHECKS 1\n");
     }
     em.out.push_str(RUNTIME);
+    em.out.push('\n');
+    let mut ordered: Vec<(&String, &usize)> = lits.iter().collect();
+    ordered.sort_by_key(|(_, i)| **i);
+    for (text, i) in ordered {
+        let _ = writeln!(
+            em.out,
+            "static MxStr mx_lit_{i} = {{{}, {}, (char *)\"{}\", 0}};",
+            text.len(),
+            text.len(),
+            c_escape(text)
+        );
+    }
     em.out.push('\n');
 
     // prototypes first, so functions can call each other in any order
@@ -657,8 +857,8 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
             em.vars.insert(p.0, params[i]);
         }
         em.block(&f.body, 1)?;
-        if ret.is_some() {
-            let _ = writeln!(em.out, "  return 0;");
+        if let Some(r) = ret {
+            let _ = writeln!(em.out, "  return {};", zero_of(r));
         }
         em.out.push_str("}\n\n");
     }

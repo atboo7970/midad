@@ -165,14 +165,13 @@ rebuilds the suite through it and checks the values.
 | 5,000 string appends | 0.6 ms | 6.4 ms | grown in place when the backend proves no aliasing |
 | `fib(27)` | 0.8 ms | 2.0 ms | |
 | 20,000 pushes into a list | 0.9 ms | 1.2 ms | |
-| 200 splits and joins | 3.2 ms | 2.0 ms | slower: more allocation per piece |
-| 20,000 puts into a map | 6.0 ms | 3.5 ms | slower: open addressing, string hash |
+| 200 splits and joins | 2.7 ms | 2.0 ms | slower: more allocation per piece |
+| 20,000 puts into a map | 4.8 ms | 3.5 ms | slower: open addressing, string hash |
 
 What those numbers do **not** say: the C backend needs a C compiler at build
 time, there is no collector (so programs that build many short-lived values pay
-in peak memory), and options, results,
-`?`, `if let`, `state` blocks, `ai` blocks, routes, commands and FFI are still
-refused by name rather than compiled. Those, plus the Cranelift path for the
+in peak memory), and `state` blocks, `ai` blocks, routes, commands and FFI are
+still refused by name rather than compiled. Those, plus the Cranelift path for the
 rest, are the honest boundary of "2.0x faster than Go on a sustained numeric
 loop".
 
