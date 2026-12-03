@@ -1348,6 +1348,9 @@ impl Jit {
                     entries.push((unsafe { String::from_utf8_lossy(mdx_rt::block_bytes(k)).into_owned() }, v));
                 }
                 mdx_rt::mdx_rt_map_decref(r);
+                // the map stores entries in hash order; sort so the value that
+                // crosses back matches the interpreter's BTreeMap order
+                entries.sort_by(|a, b| a.0.cmp(&b.0));
                 Ret::Map(entries)
             }
             (Some(t @ (Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS)), _) => {
@@ -1377,6 +1380,8 @@ impl Jit {
                             v,
                         ));
                     }
+                    // hash order -> sorted, to match the interpreter's BTreeMap
+                    entries.sort_by(|a: &(String, i64), b: &(String, i64)| a.0.cmp(&b.0));
                     Some(entries)
                 } else {
                     None
