@@ -131,6 +131,9 @@ pub struct Runtime<'a> {
     /// Deepest call stack allowed; a runaway recursion errors instead of
     /// overflowing the Rust stack.
     pub max_depth: u32,
+    /// Compiled blocks for the fast path, keyed by the statement list's address
+    /// and length. `None` means the block is outside the subset.
+    vm_cache: HashMap<(usize, usize), Option<std::sync::Arc<crate::vm::Program<'a>>>, std::hash::BuildHasherDefault<FastHash>>,
     depth: u32,
     /// Wall-clock deadline; `None` means no limit.
     pub deadline: Option<std::time::Instant>,
@@ -138,6 +141,26 @@ pub struct Runtime<'a> {
     /// `html` dispatch so programs without templates pay one boolean test per
     /// call and nothing else.
     has_html: bool,
+}
+
+/// A cheap hasher for the block cache key. The default hasher spends more time
+/// hashing a `(ptr, len)` pair than the lookup saves, and the fast path runs on
+/// every block entry, including blocks that fall back to the tree walker.
+#[derive(Default)]
+struct FastHash(u64);
+
+impl std::hash::Hasher for FastHash {
+    fn write(&mut self, bytes: &[u8]) {
+        for b in bytes {
+            self.0 = (self.0 ^ u64::from(*b)).wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
+    }
+    fn write_usize(&mut self, i: usize) {
+        self.0 = (self.0 ^ i as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+    fn finish(&self) -> u64 {
+        self.0
+    }
 }
 
 type Scopes<'a> = Vec<Scope<'a>>;
@@ -192,6 +215,7 @@ impl<'a> Runtime<'a> {
             dirty: false,
             pending: None,
             max_depth: 10_000,
+            vm_cache: HashMap::default(),
             depth: 0,
             deadline: None,
             has_html: !prog.html.is_empty(),
@@ -361,7 +385,121 @@ impl<'a> Runtime<'a> {
         Ok(())
     }
 
+
+    /// Run a block that the compiler accepted. The tree walker defines the
+    /// language; this produces the same values faster.
+    fn run_compiled(
+        &mut self,
+        p: &crate::vm::Program<'a>,
+        scopes: &mut Scopes<'a>,
+    ) -> R<Flow> {
+        use crate::vm::Instr;
+        let mut slots: Vec<Value> = p
+            .slots
+            .iter()
+            .map(|n| self.lookup(scopes, n).unwrap_or(Value::Null))
+            .collect();
+        let mut stack: Vec<Value> = Vec::with_capacity(16);
+        let mut ip = 0usize;
+        // Errors from the fast path report the enclosing statement's span.
+        let mut span = Span { start: 0, len: 0 };
+        while ip < p.code.len() {
+            let at = ip;
+            ip += 1;
+            match p.code[at] {
+                Instr::Tick(si) => {
+                    span = p.spans[si as usize];
+                    self.tick(span)?;
+                }
+                Instr::PushK(k) => stack.push(p.consts[k as usize].clone()),
+                Instr::Load(i) => stack.push(slots[i as usize].clone()),
+                Instr::Store(i) => {
+                    let v = stack.pop().unwrap_or(Value::Null);
+                    slots[i as usize] = v;
+                }
+                Instr::Pop => {
+                    stack.pop();
+                }
+                Instr::Jump(to) => ip = to as usize,
+                Instr::JumpIfFalse(to) => {
+                    let v = stack.pop().unwrap_or(Value::Bool(false));
+                    if !matches!(v, Value::Bool(true)) {
+                        if !matches!(v, Value::Bool(false)) {
+                            return rt(span, format!("condition must be bool, found {}", v.type_name()));
+                        }
+                        ip = to as usize;
+                    }
+                }
+                Instr::JumpIfTrue(to) => {
+                    let v = stack.pop().unwrap_or(Value::Bool(false));
+                    if matches!(v, Value::Bool(true)) {
+                        ip = to as usize;
+                    } else if !matches!(v, Value::Bool(false)) {
+                        return rt(span, format!("condition must be bool, found {}", v.type_name()));
+                    }
+                }
+                Instr::Neg => {
+                    let v = stack.pop().unwrap_or(Value::Null);
+                    stack.push(binop(&BinOp::Sub, Value::Int(0), v, span)?);
+                }
+                Instr::Not => {
+                    let v = stack.pop().unwrap_or(Value::Null);
+                    match v {
+                        Value::Bool(b) => stack.push(Value::Bool(!b)),
+                        other => return rt(span, format!("operator cannot be applied to {}", other.type_name())),
+                    }
+                }
+                Instr::Call(idx, argc) => {
+                    let n = argc as usize;
+                    let args = stack.split_off(stack.len().saturating_sub(n));
+                    let out = self.call(p.calls[idx as usize], args, span)?;
+                    stack.push(out);
+                }
+                op => {
+                    let b = stack.pop().unwrap_or(Value::Null);
+                    let a = stack.pop().unwrap_or(Value::Null);
+                    let bin = match op {
+                        Instr::Add => BinOp::Add,
+                        Instr::Sub => BinOp::Sub,
+                        Instr::Mul => BinOp::Mul,
+                        Instr::Div => BinOp::Div,
+                        Instr::Rem => BinOp::Rem,
+                        Instr::Eq => BinOp::Eq,
+                        Instr::Ne => BinOp::Ne,
+                        Instr::Lt => BinOp::Lt,
+                        Instr::Le => BinOp::Le,
+                        Instr::Gt => BinOp::Gt,
+                        Instr::Ge => BinOp::Ge,
+                        _ => return rt(span, "internal: bad instruction"),
+                    };
+                    stack.push(binop(&bin, a, b, span)?);
+                }
+            }
+        }
+        if let Some(m) = scopes.last_mut() {
+            for (name, value) in p.slots.iter().zip(slots) {
+                m.insert(name, value);
+            }
+        }
+        Ok(Flow::Next)
+    }
+
     fn block(&mut self, body: &'a [Stmt<'a>], scopes: &mut Scopes<'a>) -> R<Flow> {
+        // Fast path: a block inside the bytecode subset runs compiled. The tree
+        // walker below is the definition of the language; this only runs when
+        // the compiler accepted the block.
+        if body.is_empty() {
+            return Ok(Flow::Next);
+        }
+        let key = (body.as_ptr() as usize, body.len());
+        let compiled = self
+            .vm_cache
+            .entry(key)
+            .or_insert_with(|| crate::vm::compile(body).map(std::sync::Arc::new))
+            .clone();
+        if let Some(program) = compiled {
+            return self.run_compiled(&program, scopes);
+        }
         for s in body {
             match s {
                 Stmt::Let { name, expr, span, .. } => {

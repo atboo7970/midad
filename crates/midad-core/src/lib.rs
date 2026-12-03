@@ -10,6 +10,7 @@ pub mod html;
 pub mod parse;
 pub mod runtime;
 pub mod sandbox;
+mod vm;
 pub mod fmt;
 
 pub use diag::Diagnostic;
