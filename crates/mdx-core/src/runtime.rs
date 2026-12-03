@@ -4,7 +4,6 @@ use std::sync::Arc;
 use crate::ast::*;
 use crate::check::{has_perm, perm_ok};
 use std::collections::{BTreeMap, HashMap};
-use std::hash::{BuildHasherDefault, Hasher};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
@@ -121,7 +120,7 @@ pub struct Response {
 
 pub struct Runtime<'a> {
     pub prog: &'a Program<'a>,
-    pub state: Map<'a>,
+    pub state: HashMap<&'a str, Value>,
     /// Remaining step budget; each statement and call costs one.
     pub fuel: u64,
     /// When set, `print` appends here instead of writing to stdout.
@@ -137,50 +136,13 @@ pub struct Runtime<'a> {
     pub deadline: Option<std::time::Instant>,
 }
 
-/// FxHash: multiply-xor, the hasher rustc uses for its own maps. Scope keys are
-/// short identifiers and every variable read hashes one, so SipHash's
-/// per-lookup cost shows up directly in loop benchmarks.
-#[derive(Default)]
-pub struct FxHasher {
-    hash: u64,
-}
-
-impl FxHasher {
-    const SEED: u64 = 0x51_7c_c1_b7_27_22_0a_95;
-    fn add(&mut self, word: u64) {
-        self.hash = (self.hash.rotate_left(5) ^ word).wrapping_mul(Self::SEED);
-    }
-}
-
-impl Hasher for FxHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for chunk in bytes.chunks(8) {
-            let mut buf = [0u8; 8];
-            buf[..chunk.len()].copy_from_slice(chunk);
-            self.add(u64::from_le_bytes(buf));
-        }
-    }
-    fn write_u8(&mut self, n: u8) {
-        self.add(u64::from(n));
-    }
-    fn write_usize(&mut self, n: usize) {
-        self.add(n as u64);
-    }
-    fn finish(&self) -> u64 {
-        self.hash
-    }
-}
-
-/// A scope map: string keys, FxHash.
-type Map<'a> = HashMap<&'a str, Value, BuildHasherDefault<FxHasher>>;
-
-type Scopes<'a> = Vec<Map<'a>>;
+type Scopes<'a> = Vec<HashMap<&'a str, Value>>;
 
 impl<'a> Runtime<'a> {
     pub fn new(prog: &'a Program<'a>) -> R<Self> {
         let mut rt_ = Runtime {
             prog,
-            state: Map::default(),
+            state: HashMap::new(),
             fuel: u64::MAX,
             capture: None,
             dirty: false,
@@ -190,7 +152,7 @@ impl<'a> Runtime<'a> {
             deadline: None,
         };
         for s in &prog.states {
-            let v = rt_.eval(&s.init, &mut vec![Map::default()])?;
+            let v = rt_.eval(&s.init, &mut vec![HashMap::new()])?;
             rt_.state.insert(s.name, v);
         }
         if let Some(p) = &prog.front.persist {
@@ -227,7 +189,7 @@ impl<'a> Runtime<'a> {
     /// Run exec blocks, then the entry function (`entry:` or `main`).
     pub fn run_main(&mut self) -> R<()> {
         let prog = self.prog;
-        let mut scopes = vec![Map::default()];
+        let mut scopes = vec![HashMap::new()];
         self.block(&prog.exec, &mut scopes)?;
         let entry = prog.front.entry.as_deref().unwrap_or("main");
         if prog.functions.iter().any(|f| f.name == entry) {
@@ -242,9 +204,7 @@ impl<'a> Runtime<'a> {
     pub fn run_command(&mut self, name: &str, args: Vec<String>) -> R<bool> {
         let prog = self.prog;
         let Some(c) = prog.commands.iter().find(|c| c.name == name) else { return Ok(false) };
-        let mut frame = Map::default();
-        frame.insert("args", Value::List(Arc::new(args.into_iter().map(Value::Str).collect())));
-        let mut scopes = vec![frame];
+        let mut scopes = vec![HashMap::from([("args", Value::List(Arc::new(args.into_iter().map(Value::Str).collect())))])];
         self.block(&c.body, &mut scopes)?;
         if self.dirty {
             self.persist()?;
@@ -268,7 +228,7 @@ impl<'a> Runtime<'a> {
             if (!star && rsegs.len() != segs.len()) || (star && segs.len() < rsegs.len()) {
                 continue;
             }
-            let mut params = BTreeMap::default();
+            let mut params = BTreeMap::new();
             let ok = rsegs.iter().zip(&segs).all(|(rs, s)| match rs.strip_prefix(':') {
                 Some(n) => {
                     params.insert(n.to_string(), Value::Str((*s).to_string()));
@@ -294,9 +254,7 @@ impl<'a> Runtime<'a> {
                 ("headers".to_string(), Value::Map(Arc::new(headers))),
                 ("body".to_string(), body),
             ])));
-            let mut frame = Map::default();
-            frame.insert("req", req);
-            let mut scopes = vec![frame];
+            let mut scopes = vec![HashMap::from([("req", req)])];
             return match self.block(&r.body, &mut scopes) {
                 Ok(Flow::Return(Value::Map(m))) => {
                     let status = match m.get("status") {
@@ -397,7 +355,7 @@ impl<'a> Runtime<'a> {
                 Stmt::If { cond, then, els, span } => {
                     self.tick(*span)?;
                     let c = self.truthy(cond, scopes)?;
-                    scopes.push(Map::default());
+                    scopes.push(HashMap::new());
                     let f = self.block(if c { then } else { els }, scopes);
                     scopes.pop();
                     if let Flow::Return(v) = f? {
@@ -424,7 +382,7 @@ impl<'a> Runtime<'a> {
                     };
                     match unwrapped {
                         Some(inner) => {
-                            scopes.push(Map::default());
+                            scopes.push(HashMap::new());
                             if let Some(m) = scopes.last_mut() {
                                 m.insert(name, inner);
                             }
@@ -435,7 +393,7 @@ impl<'a> Runtime<'a> {
                             }
                         }
                         None => {
-                            scopes.push(Map::default());
+                            scopes.push(HashMap::new());
                             let f = self.block(els, scopes);
                             scopes.pop();
                             if let Flow::Return(v) = f? {
@@ -449,7 +407,7 @@ impl<'a> Runtime<'a> {
                     if !self.truthy(cond, scopes)? {
                         break;
                     }
-                    scopes.push(Map::default());
+                    scopes.push(HashMap::new());
                     let f = self.block(body, scopes);
                     scopes.pop();
                     if let Flow::Return(v) = f? {
@@ -502,7 +460,7 @@ impl<'a> Runtime<'a> {
             },
             ExprKind::List(items) => Value::List(Arc::new(items.iter().map(|i| self.eval(i, scopes)).collect::<R<Vec<_>>>()?)),
             ExprKind::Map(pairs) => {
-                let mut m = BTreeMap::default();
+                let mut m = BTreeMap::new();
                 for (k, v) in pairs {
                     let k = match self.eval(k, scopes)? {
                         Value::Str(s) => s,
@@ -595,7 +553,7 @@ impl<'a> Runtime<'a> {
         if f.params.len() != args.len() {
             return rt(span, format!("`{name}` expects {} argument(s)", f.params.len()));
         }
-        let mut frame = Map::default();
+        let mut frame = HashMap::new();
         for ((pn, pt), v) in f.params.iter().zip(args) {
             if !type_ok(*pt, &v) {
                 return rt(span, format!("argument `{pn}` of `{name}` must be {}, found {}", pt.name(), v.type_name()));
@@ -640,7 +598,7 @@ impl<'a> Runtime<'a> {
             }
             return match &i.fallback {
                 Some(fb) => {
-                    let mut sc = vec![i.params.iter().zip(a).map(|((n, _), v)| (*n, v)).collect::<Map<'_>>()];
+                    let mut sc = vec![i.params.iter().zip(a).map(|((n, _), v)| (*n, v)).collect::<HashMap<_, _>>()];
                     self.eval(fb, &mut sc)
                 }
                 None => rt(span, format!("ai:intent `{name}` has no LLM provider configured in this build and no `fallback:`")),
@@ -1008,7 +966,7 @@ impl<'a> Runtime<'a> {
                 let extra = if a.len() == 3 {
                     match a.pop() {
                         Some(Value::Map(m)) => {
-                            let mut hs = BTreeMap::default();
+                            let mut hs = BTreeMap::new();
                             for (k, v) in m.iter() {
                                 match v {
                                     Value::Str(s) => {
