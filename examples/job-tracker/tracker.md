@@ -1,5 +1,5 @@
 ---
-mdx: "0.1"
+midad: "0.1"
 module: job_tracker
 permissions:
   fs_read: ["applications.json"]

@@ -1,6 +1,6 @@
 # Job application tracker
 
-A first real mdx program: read `applications.json`, print counts by status and
+A first real midad program: read `applications.json`, print counts by status and
 the applications that need a follow-up, and compile the whole thing to a
 standalone AOT binary.
 
@@ -44,7 +44,7 @@ binary against it:
 
 ```sh
 cd examples/job-tracker
-cargo run -q --manifest-path ../../Cargo.toml -p mdx -- run tracker.md
+cargo run -q --manifest-path ../../Cargo.toml -p midad -- run tracker.md
 ```
 
 Both engines print identical output. Missing file prints

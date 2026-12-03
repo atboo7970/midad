@@ -1,12 +1,12 @@
 ---
-mdx: "0.1"
+midad: "0.1"
 module: inventory_check
 ---
 
 # Stock check
 
 The second program of the example project. It reads the same document as
-`report.md` (mdx has no imports yet, so each program carries its own copy) and
+`report.md` (midad has no imports yet, so each program carries its own copy) and
 answers one question per item: is there enough, and what should we order.
 
 It uses an option for "we do not stock that", a result for a bad floor, and the
