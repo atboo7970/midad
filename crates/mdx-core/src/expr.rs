@@ -219,9 +219,7 @@ impl<'a> P<'a> {
             // still run; new code should write None
             Tok::Ident("null") => Ok(Expr { kind: ExprKind::OptNone, span }),
             Tok::Ident("None") => Ok(Expr { kind: ExprKind::OptNone, span }),
-            Tok::Ident(name) if matches!(name, "and" | "or" | "not") => {
-                Err(bad(st, ln, "operator used where a value was expected"))
-            }
+            Tok::Ident("and" | "or" | "not") => Err(bad(st, ln, "operator used where a value was expected")),
             Tok::Ident(name) => {
                 if self.is_op("(") {
                     self.pos += 1;

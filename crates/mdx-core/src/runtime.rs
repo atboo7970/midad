@@ -67,7 +67,7 @@ impl Value {
             Value::Str(s) => s.clone(),
             Value::Null => "null".into(),
             Value::Option(o) => match o {
-                Some(v) => format!("Some({})", v.display()).into(),
+                Some(v) => format!("Some({})", v.display()),
                 None => "None".into(),
             },
             Value::Res(r) => match r {
@@ -279,7 +279,7 @@ impl<'a> Runtime<'a> {
         }
         self.fuel -= 1;
         if let Some(d) = self.deadline {
-            if self.fuel % 512 == 0 && std::time::Instant::now() > d {
+            if self.fuel.is_multiple_of(512) && std::time::Instant::now() > d {
                 return rt(span, "time budget exhausted");
             }
         }
@@ -613,7 +613,7 @@ impl<'a> Runtime<'a> {
                             return rt(span, format!("`read_file` on \"{p}\" denied: missing `fs_read` permission"));
                         }
                         Ok(match std::fs::read_to_string(p.as_str()) {
-                            Ok(s) => Value::Option(Some(Box::new(Value::Str(s.into())))),
+                            Ok(s) => Value::Option(Some(Box::new(Value::Str(s)))),
                             Err(_) => Value::Option(None),
                         })
                     }
@@ -635,32 +635,10 @@ impl<'a> Runtime<'a> {
             "http_get" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Str(u) => {
-                        if !perm_ok("net", &perms.net, u) {
-                            return rt(span, format!("`http_get` on \"{u}\" denied: missing `net` permission"));
-                        }
-                        // `--` ends option parsing: a URL that starts with `-`
-                        // must never reach curl as a flag.
-                        let out = std::process::Command::new("curl")
-                            .args([
-                                "-fsSL",
-                                "--proto",
-                                "=http,https",
-                                "--max-filesize",
-                                "16777216",
-                                "--max-time",
-                                "30",
-                                "--",
-                                u.as_str(),
-                            ])
-                            .output();
-                        match out {
-                            Ok(o) if o.status.success() => Ok(Value::Option(Some(Box::new(
-                                Value::Str(String::from_utf8_lossy(&o.stdout).into_owned().into()),
-                            )))),
-                            _ => Ok(Value::Option(None)),
-                        }
-                    }
+                    Value::Str(u) => Ok(match http_get_follow(u, &perms.net, span)? {
+                        Some(s) => Value::Option(Some(Box::new(Value::Str(s)))),
+                        None => Value::Option(None),
+                    }),
                     _ => bad("expected string url"),
                 }
             }
@@ -695,10 +673,10 @@ impl<'a> Runtime<'a> {
                         }
                         match cur {
                             serde_json::Value::String(s) => Ok(Value::Option(Some(Box::new(
-                                Value::Str(s.clone().into()),
+                                Value::Str(s.clone()),
                             )))),
                             other => Ok(Value::Option(Some(Box::new(Value::Str(
-                                other.to_string().into(),
+                                other.to_string(),
                             ))))),
                         }
                     }
@@ -986,6 +964,59 @@ impl<'a> Runtime<'a> {
     }
 }
 
+/// Hop limit for `http_get`: a redirect chain is followed, but every hop is
+/// checked against the `net` grant, so a granted host cannot bounce the request
+/// to a host the program was never given.
+const MAX_REDIRECTS: usize = 3;
+
+fn http_get_follow(url: &str, net: &[String], span: Span) -> R<Option<String>> {
+    let mut current = url.to_string();
+    for _ in 0..=MAX_REDIRECTS {
+        if !perm_ok("net", net, &current) {
+            return rt(span, format!("`http_get` on \"{current}\" denied: missing `net` permission"));
+        }
+        // `--` ends option parsing: a URL that starts with `-` must never reach
+        // curl as a flag. The last output line carries the status and any
+        // redirect target.
+        let out = std::process::Command::new("curl")
+            .args([
+                "-sS",
+                "--proto",
+                "=http,https",
+                "--max-filesize",
+                "16777216",
+                "--max-time",
+                "30",
+                "-w",
+                "\n%{http_code} %{redirect_url}",
+                "--",
+                &current,
+            ])
+            .output();
+        let Ok(o) = out else { return Ok(None) };
+        if !o.status.success() {
+            return Ok(None);
+        }
+        let text = String::from_utf8_lossy(&o.stdout).into_owned();
+        let (body, meta) = match text.rfind('\n') {
+            Some(i) => (text[..i].to_string(), text[i + 1..].to_string()),
+            None => (String::new(), text.clone()),
+        };
+        let mut parts = meta.split(' ');
+        let status: u16 = parts.next().and_then(|x| x.trim().parse().ok()).unwrap_or(0);
+        let location = parts.next().unwrap_or("").trim().to_string();
+        if (300..400).contains(&status) && !location.is_empty() {
+            current = location;
+            continue;
+        }
+        if (200..300).contains(&status) {
+            return Ok(Some(body));
+        }
+        return Ok(None);
+    }
+    Ok(None)
+}
+
 fn err_response(status: i64, msg: &str) -> Response {
     Response {
         status,
@@ -995,15 +1026,19 @@ fn err_response(status: i64, msg: &str) -> Response {
 }
 
 fn type_ok(t: Type, v: &Value) -> bool {
-    match (t, v) {
-        (Type::Any, _) => true,
-        (Type::Void, Value::Null) => true,
-        (Type::Int, Value::Int(_)) | (Type::Float, Value::Float(_)) | (Type::Str, Value::Str(_)) => true,
-        (Type::Bool, Value::Bool(_)) | (Type::List, Value::List(_)) | (Type::Map, Value::Map(_)) => true,
-        (Type::Opt, Value::Option(_)) => true,
-        (Type::Res, Value::Res(_)) => true,
-        _ => false,
-    }
+    matches!(
+        (t, v),
+        (Type::Any, _)
+            | (Type::Void, Value::Null)
+            | (Type::Int, Value::Int(_))
+            | (Type::Float, Value::Float(_))
+            | (Type::Str, Value::Str(_))
+            | (Type::Bool, Value::Bool(_))
+            | (Type::List, Value::List(_))
+            | (Type::Map, Value::Map(_))
+            | (Type::Opt, Value::Option(_))
+            | (Type::Res, Value::Res(_))
+    )
 }
 
 fn binop(op: &BinOp, a: Value, b: Value, span: Span) -> R<Value> {

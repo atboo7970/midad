@@ -8,18 +8,18 @@ fn result_blocks_roundtrip_and_free() {
     assert_eq!(mdx_rt_res_unwrap_or_i64(ok, -1), 42);
     mdx_rt_res_decref(ok);
 
-    let err = mdx_rt_res_err(mdx_rt_str_new(b"bad".as_ptr(), 3));
+    let err = mdx_rt_res_err(mdx_rt::str_new(b"bad"));
     assert_eq!(mdx_rt_res_is_err(err), 1);
     assert_eq!(mdx_rt_res_unwrap_or_i64(err, -1), -1);
     mdx_rt_res_decref(err); // releases the payload string too
 
-    let ok_s = mdx_rt_res_ok_str(mdx_rt_str_new(b"hello".as_ptr(), 5));
+    let ok_s = mdx_rt_res_ok_str(mdx_rt::str_new(b"hello"));
     let out = mdx_rt_res_unwrap_or_str(ok_s, mdx_rt_empty());
     unsafe { assert_eq!(block_bytes(out), b"hello") };
     mdx_rt_str_decref(out);
 
-    let err2 = mdx_rt_res_err(mdx_rt_str_new(b"x".as_ptr(), 1));
-    let out2 = mdx_rt_res_unwrap_or_str(err2, mdx_rt_str_new(b"def".as_ptr(), 3));
+    let err2 = mdx_rt_res_err(mdx_rt::str_new(b"x"));
+    let out2 = mdx_rt_res_unwrap_or_str(err2, mdx_rt::str_new(b"def"));
     unsafe { assert_eq!(block_bytes(out2), b"def") };
     mdx_rt_str_decref(out2);
 }
@@ -61,4 +61,22 @@ fn result_block_err_payloads_roundtrip() {
     let r = mdx_rt_res_err_opt(mdx_rt_box_i64(9));
     assert_eq!(mdx_rt_res_tag(r), 6);
     mdx_rt_res_decref(r);
+}
+
+#[test]
+fn str_cmp_and_int_to_str() {
+    let a = mdx_rt::str_new(b"2026-11-01");
+    let b = mdx_rt::str_new(b"2026-11-03");
+    assert_eq!(mdx_rt::mdx_rt_str_cmp(a, b), -1);
+    assert_eq!(mdx_rt::mdx_rt_str_cmp(b, a), 1);
+    assert_eq!(mdx_rt::mdx_rt_str_cmp(a, a), 0);
+    mdx_rt::mdx_rt_str_decref(a);
+    mdx_rt::mdx_rt_str_decref(b);
+
+    let n = mdx_rt::mdx_rt_int_to_str(-42);
+    assert_eq!(unsafe { mdx_rt::block_bytes(n) }, b"-42");
+    mdx_rt::mdx_rt_str_decref(n);
+    let t = mdx_rt::mdx_rt_bool_to_str(1);
+    assert_eq!(unsafe { mdx_rt::block_bytes(t) }, b"true");
+    mdx_rt::mdx_rt_str_decref(t);
 }

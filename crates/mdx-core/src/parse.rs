@@ -10,6 +10,9 @@ use crate::diag::Diagnostic;
 use crate::expr::parse_expr;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
 
+/// A parsed signature: name, parameters and return type.
+type Sig<'a> = (&'a str, Vec<(&'a str, Type)>, Type);
+
 type Line<'a> = (usize, &'a str); // (absolute byte offset of trimmed text, trimmed text)
 
 fn lines_of(src: &str, start: usize, end: usize) -> Vec<Line<'_>> {
@@ -237,7 +240,7 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
     }
 }
 
-fn split_kv<'a>(l: &'a str) -> Option<(&'a str, &'a str, usize)> {
+fn split_kv(l: &str) -> Option<(&str, &str, usize)> {
     let p = l.find(':')?;
     let key = l[..p].trim();
     let rest = &l[p + 1..];
@@ -353,9 +356,8 @@ impl<'x, 'a> BP<'x, 'a> {
 
     fn stmt(&mut self, o: usize, t: &'a str) -> Option<Stmt<'a>> {
         let span = Span { start: o, len: t.len() };
-        if t.starts_with("if let ") {
+        if let Some(body) = t.strip_prefix("if let ") {
             // `if let Some(name) = expr {`, `if let Ok(name) = ...`, `if let Err(name) = ...`
-            let body = &t["if let ".len()..];
             let (pat, after_some) = if let Some(rest) = body.strip_prefix("Some(") {
                 (IfLetPat::Some, rest)
             } else if let Some(rest) = body.strip_prefix("Ok(") {
@@ -619,7 +621,7 @@ impl<'x, 'a> BP<'x, 'a> {
     }
 
     /// `name(p: type, q: type): ret {`
-    fn signature(&mut self, t: &'a str, o: usize) -> Option<(&'a str, Vec<(&'a str, Type)>, Type)> {
+    fn signature(&mut self, t: &'a str, o: usize) -> Option<Sig<'a>> {
         let p_open = t.find('(')?;
         let name = t[..p_open].trim();
         if !is_ident(name) {
@@ -827,7 +829,7 @@ fn parse_intent<'a>(lines: &[Line<'a>], span: Span, prog: &mut Program<'a>, diag
     }
 }
 
-fn parse_params<'a>(s: &'a str, off: usize) -> Result<Vec<(&'a str, Type)>, Diagnostic> {
+fn parse_params(s: &str, off: usize) -> Result<Vec<(&str, Type)>, Diagnostic> {
     let mut v = Vec::new();
     if s.trim().is_empty() {
         return Ok(v);

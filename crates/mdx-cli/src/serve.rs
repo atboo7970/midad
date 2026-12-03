@@ -5,11 +5,16 @@ use axum::response::Response;
 use axum::Router;
 use mdx_core::runtime::{Runtime, Value};
 use std::collections::BTreeMap;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
-type Shared = Arc<Mutex<Runtime<'static>>>;
+type Shared = Arc<tokio::sync::Mutex<Runtime<'static>>>;
 
 const REQUEST_FUEL: u64 = 50_000_000;
+/// How long one request may hold the runtime.
+const REQUEST_BUDGET: Duration = Duration::from_secs(2);
+/// How long a request may wait for the runtime before it is refused.
+const QUEUE_WAIT: Duration = Duration::from_secs(5);
 
 fn pct_decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -65,8 +70,19 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
         }
     };
     let resp = {
-        let mut guard = rt.lock().unwrap_or_else(|e| e.into_inner());
+        // One runtime is shared by every request, so a request that waits too
+        // long for it is refused instead of piling up behind it.
+        let mut guard = match tokio::time::timeout(QUEUE_WAIT, rt.lock()).await {
+            Ok(g) => g,
+            Err(_) => {
+                return json_response(
+                    503,
+                    &Value::Map(BTreeMap::from([("error".to_string(), Value::Str("server busy".to_string()))])),
+                )
+            }
+        };
         guard.fuel = REQUEST_FUEL;
+        guard.deadline = Some(Instant::now() + REQUEST_BUDGET);
         guard.handle(&method, &path, query, body)
     };
     // a route can ask for a non-JSON body (respond_html sets this);
@@ -79,11 +95,8 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
         let mut r = Response::new(Body::from(text));
         *r.status_mut() = StatusCode::from_u16(u16::try_from(resp.status).unwrap_or(500))
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-        match header::HeaderValue::from_str(&ct) {
-            Ok(v) => {
-                r.headers_mut().insert(header::CONTENT_TYPE, v);
-            }
-            Err(_) => {}
+        if let Ok(v) = header::HeaderValue::from_str(&ct) {
+            r.headers_mut().insert(header::CONTENT_TYPE, v);
         }
         return r;
     }
@@ -91,7 +104,7 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
 }
 
 pub fn serve(rt: Runtime<'static>, addr: &str) -> Result<(), String> {
-    let shared: Shared = Arc::new(Mutex::new(rt));
+    let shared: Shared = Arc::new(tokio::sync::Mutex::new(rt));
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;

@@ -1,3 +1,4 @@
+#![allow(clippy::expect_used)]
 use mdx_core::analyze;
 
 fn codes(src: &str) -> Vec<(&'static str, usize)> {

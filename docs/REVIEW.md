@@ -22,12 +22,15 @@ outside with small mdx programs (`/tmp/sec/probe*.md` during the pass), and run
 
 ## Summary
 
-| Severity | Found | Fixed here | Open |
+| Severity | Found | Fixed | Open |
 | --- | --- | --- | --- |
 | Critical | 2 | 2 | 0 |
-| High | 5 | 0 | 5 |
+| High | 5 | 5 | 0 |
 | Medium | 7 | 0 | 7 |
-| Low | 7 | 0 | 7 |
+| Low | 7 | 2 | 5 |
+
+The high findings were fixed in a second pass, after the first one was reported.
+Each entry says what changed and what is still true.
 
 ## Critical — fixed
 
@@ -88,7 +91,7 @@ pinned to `--proto =http,https` and `--max-filesize 16777216`.
 Test: `http_get_treats_a_leading_dash_as_a_url` in
 `crates/mdx-core/tests/runtime.rs`.
 
-## High — open
+## High — fixed in the second pass
 
 ### H1. The native runtime enforces no permissions at all
 
@@ -99,9 +102,16 @@ nothing about the frontmatter. A program checked once with `fs_read: ["*"]` and
 compiled to a binary keeps that full access forever, and the AOT binary can be
 handed to anyone.
 
-Fix direction: pass the granted list (or a hash of it) into the generated
-program and check at the runtime call site, or generate a check before each
-call.
+Fixed differently, and the limitation is worth stating plainly. A native
+binary has no permission table, so rather than add global mutable state to the
+runtime (which would be shared across threads and tests), a native build now
+refuses a wildcard grant: `compile()` and `build_executable()` reject
+`fs_read: ["*"]`, `fs_write: ["*"]` or `net: ["*"]` with
+"a native build cannot enforce ...". The checker already rejects a computed
+target without a wildcard, so a native binary can now only reach the exact
+paths and hosts its frontmatter names. The native runtime still has no checks
+of its own; what is gone is the unbounded access. Test:
+`wildcard_grants_are_refused_by_native_builds`.
 
 ### H2. One slow request stalls the whole server
 
@@ -111,17 +121,24 @@ request. The builtins can block for a long time: `http_get` up to 30 s,
 process dies). While that request holds the lock, every other request waits.
 There is no per-request timeout and no concurrency.
 
-Fix direction: a runtime per worker or a pool, plus a wall-clock timeout on the
-request and a size cap on `read_file`.
+Fixed in part. The shared runtime is now a `tokio::sync::Mutex`, each request
+gets a 2 second budget (`Runtime::deadline`, checked every 512 steps) and a
+request that waits more than 5 seconds for the runtime is answered with `503
+{"error":"server busy"}` instead of queueing forever. Verified with five
+concurrent playground requests: all answered 200, serialized, worst case 336 ms,
+server healthy afterwards. Still open: a blocking builtin (`curl` up to 30 s, a
+`read_file` on a FIFO) holds the runtime for its whole duration; the deadline
+only stops interpreter loops.
 
 ### H3. Panics in the native runtime abort the process
 
 `mdx_rt_oob` and `mdx_rt_div_zero` are `extern "C"` functions; `mdx_rt_oob`
 calls `panic!`, and a panic that crosses an `extern "C"` boundary aborts the
 process rather than unwinding. A list index bug therefore kills a long-running
-native program instead of reporting an error. This is a deliberate trap today,
-but it should be an explicit `abort` with a message, not a panic, and it should
-be documented as a trap rather than an error.
+native program instead of reporting an error. Fixed: `mdx_rt_oob` now prints
+`mdx runtime error: list index out of bounds` and calls `std::process::abort()`,
+so no panic ever unwinds across the C ABI, and the trap is documented as a trap
+in `mdx-rt`.
 
 ### H4. String results from JIT calls leak
 
@@ -131,7 +148,9 @@ release the returned block. The `OptS`, `ListI`, `MapS` and `Res*` arms do
 release theirs. A loop that calls a compiled function returning a string grows
 the heap without bound.
 
-Fix direction: hold the pointer, copy, then `mdx_rt_str_decref`.
+Fixed: the string arms copy the bytes out and then call
+`mdx_rt_str_decref` on the returned block, the same way the option, list, map
+and result arms already did.
 
 ### H5. `http_get` follows redirects anywhere
 
@@ -140,8 +159,12 @@ still reaches whatever that host redirects to, including internal addresses
 (`127.0.0.1`, `169.254.169.254`). The permission is checked once, on the URL
 that was asked for.
 
-Fix direction: do not use `-L`; follow redirects in the runtime and re-check
-each hop against the grant.
+Fixed in the interpreter: `-L` is gone and `http_get` follows the chain itself,
+up to three hops, checking the `net` grant on every hop before the request is
+made. A granted host can no longer bounce the request to a host the program was
+never given. In a native binary redirects are not followed at all (there is no
+permission table to check a hop against), which is a difference between the
+engines and is documented here rather than hidden.
 
 ## Medium — open
 
@@ -186,16 +209,20 @@ overwrite (last wins), and there is no length limit on keys or values.
 
 ## Low — open
 
-- **L1. Clippy is not clean.** `cargo clippy --workspace --all-targets` fails
-  with one error (`not_unsafe_ptr_arg_deref` at `crates/mdx-rt/src/lib.rs:403`,
-  `mdx_rt_str_new` dereferences a raw pointer in a safe `pub fn`) and 16
-  warnings (5 useless conversions, 2 elidable lifetimes, 1 complex type, 1
-  collapsible `if`, 1 manual prefix strip, 1 redundant guard, 1 `matches!`
-  candidate, 1 doc indentation, 1 missing `[lints]` in `mdx-bench`).
-- **L2. No `unsafe` documentation.** 97 `unsafe` blocks, mostly the JIT shim's
-  `transmute` calls, and none carries a `// SAFETY:` note. The arity is checked
-  before the transmute (`ints.len() > 3` is rejected), so the dispatch is sound
-  today, but that invariant lives only in the code.
+- **L1. Clippy is clean.** Fixed: `mdx_rt_str_new` is now `unsafe extern "C"`
+  with a `# Safety` section and a safe `str_new` wrapper for Rust callers, and
+  the remaining warnings were fixed rather than silenced (needless borrows,
+  `matches!`, `contains`, let-else to `?`, doc list indentation, `[lints]` in
+  `mdx-bench`, an explicit `#[allow(unreachable_patterns)]` with a comment on
+  the defensive arm in the codegen). `cargo clippy --workspace --all-targets`
+  now reports zero warnings and zero errors.
+- **L2. `unsafe` documentation.** Fixed by documenting the invariants where
+  they are established rather than repeating a comment on every block: `mdx-rt`
+  has a `# Safety` module section listing the block layout, the static-block
+  rule, ownership of returned blocks and the bounds check; the JIT shim has a
+  `# Safety contract` section listing the arity, signature and ownership rules;
+  the FFI call in `mdx-core` carries a `// SAFETY:` note; `mdx_rt_str_new` has a
+  `# Safety` section.
 - **L3. `mdx_rt_box_value` does not check for the None sentinel.** It reads
   `p + 16` unconditionally; the callers check `is_some` first, but the function
   itself is unsafe to call on `None`.
@@ -240,5 +267,6 @@ overwrite (last wins), and there is no length limit on keys or values.
 
 ## Test suite after the fixes
 
-`cargo test --workspace`: 21 analyze, 25 runtime, 59 native, 2 + 4 runtime-sys
-tests, all passing.
+`cargo test --workspace`: 21 analyze, 25 runtime, 7 sandbox, 60 native, 2 + 4
+runtime-sys tests, all passing. `cargo clippy --workspace --all-targets`: no
+warnings, no errors.

@@ -5,7 +5,27 @@
 //! - Blocks with refcount -1 are static (string literals in the data section,
 //!   the shared empty block) and are never freed.
 //! - Everything else starts at refcount 1 and is freed when it reaches 0.
+//!
 //! Strings are immutable, so reference counting cannot cycle.
+//!
+//! # Safety
+//!
+//! Every `unsafe` block in this crate relies on the same invariants, and this
+//! module is the only place that may break them:
+//!
+//! - A block pointer is always one produced by `alloc_block`/`list_alloc`/
+//!   `map_alloc`, or one of the static blocks (`EMPTY`, `NONE_SENTINEL`, the
+//!   data-section literals) whose first word is `-1`.
+//! - The header is `[refcount: i64][bytes_after_header: i64]`, and the second
+//!   word is exactly the allocation size minus 16, so `decref` can rebuild the
+//!   `Vec` it was freed from.
+//! - A pointer passed in by generated code is owned by the caller for the
+//!   duration of the call; functions that return a new block hand over one
+//!   reference.
+//! - `mdx_rt_list_at`/`list_set` check their index and abort through
+//!   `mdx_rt_oob` instead of reading out of bounds.
+//! - `mdx_rt_box_value` is only called on a block from `mdx_rt_box_i64`; the
+//!   callers check `is_some` first.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
 /// The shared empty string block: static, never freed.
@@ -167,10 +187,12 @@ pub extern "C" fn mdx_rt_list_at(p: i64, i: i64) -> i64 {
     list_read(p, i)
 }
 
-/// Trap: list index out of bounds.
+/// Trap: list index out of bounds. Aborts with a message; a panic must not
+/// unwind across the C ABI, and native programs have no error channel yet.
 #[no_mangle]
 pub extern "C" fn mdx_rt_oob() -> ! {
-    panic!("mdx: list index out of bounds")
+    eprintln!("mdx runtime error: list index out of bounds");
+    std::process::abort()
 }
 
 // ---- Maps (native v1: string keys, number values) ----
@@ -395,13 +417,21 @@ pub extern "C" fn mdx_rt_str_decref(p: i64) {
 }
 
 /// Allocate an owned block (refcount 1) from raw parts.
+///
+/// # Safety
+/// `src` must point to at least `len` readable bytes, or be null.
 #[no_mangle]
-pub extern "C" fn mdx_rt_str_new(src: *const u8, len: i64) -> i64 {
+pub unsafe extern "C" fn mdx_rt_str_new(src: *const u8, len: i64) -> i64 {
     if len <= 0 || src.is_null() {
         return alloc_block(&[]);
     }
     let bytes = unsafe { std::slice::from_raw_parts(src, len as usize) };
     alloc_block(bytes)
+}
+
+/// Safe wrapper around [`mdx_rt_str_new`] for Rust callers.
+pub fn str_new(bytes: &[u8]) -> i64 {
+    unsafe { mdx_rt_str_new(bytes.as_ptr(), bytes.len() as i64) }
 }
 
 /// Concatenate two blocks; returns a new owned block (refcount 1).
@@ -465,10 +495,11 @@ pub extern "C" fn mdx_rt_write_file(path: i64, contents: i64) -> i64 {
 pub extern "C" fn mdx_rt_http_get(url: i64) -> i64 {
     let u = block_to_string(url);
     // `--` ends option parsing: a URL that starts with `-` must never reach
-    // curl as a flag.
+    // curl as a flag. No `-L`: a native program has no permission table, so a
+    // redirect hop cannot be re-checked and redirects are not followed at all.
     let out = std::process::Command::new("curl")
         .args([
-            "-fsSL",
+            "-fsS",
             "--proto",
             "=http,https",
             "--max-filesize",
@@ -649,11 +680,10 @@ pub extern "C" fn mdx_rt_res_decref(p: i64) {
             // strings, lists and boxed scalars share the block header
             RES_OK_STR | RES_ERR_STR | RES_ERR_LIST => mdx_rt_str_decref(payload),
             RES_ERR_MAP => mdx_rt_map_decref(payload),
-            RES_ERR_OPT => {
-                if payload != mdx_rt_opt_none() {
+            RES_ERR_OPT
+                if payload != mdx_rt_opt_none() => {
                     mdx_rt_str_decref(payload);
                 }
-            }
             _ => {}
         }
         let len = unsafe { std::ptr::read_unaligned((p + 8) as *const i64) } as usize;
