@@ -7,7 +7,7 @@
 //! the same program about 2x faster than Go.
 //!
 //! Coverage: numbers, booleans, strings, lists, maps, `print`, `if`/`while`,
-//! assignment, calls between functions, and the builtins `len`, `str`, `int`,
+//! `par` loops (pthreads), assignment, calls between functions, and the builtins `len`, `str`, `int`,
 //! `float`, `split`, `join`, `push`, `at`, `put`, `get`, `keys`, `json_get` and
 //! `unwrap_or`. Options, results, `?`, `if let`, `state` blocks, routes and
 //! commands are refused by name, never silently miscompiled.
@@ -78,6 +78,16 @@ struct Emitter<'a> {
     /// holder of its buffer at that point. Any other read of `s` clears the
     /// proof, so `let t = s; s = s + "x";` keeps `t`'s value intact.
     grow: HashSet<usize>,
+    /// Forward declarations for the `par` worker functions, emitted before any
+    /// function body so a `par` inside one can call its worker.
+    par_decls: String,
+    /// Worker function definitions, emitted after `main`.
+    par_defs: String,
+    /// `par` statement address to its worker id.
+    par_ids: HashMap<usize, usize>,
+    par_next: usize,
+    /// Worker bodies collected while emitting, defined after `main`.
+    par_work: Vec<(usize, &'a str, &'a str, Cty, &'a [Stmt<'a>])>,
 }
 
 fn refuse(what: &str) -> NativeError {
@@ -504,14 +514,14 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
-    fn block(&mut self, stmts: &[Stmt<'a>], indent: usize) -> Result<(), NativeError> {
+    fn block(&mut self, stmts: &'a [Stmt<'a>], indent: usize) -> Result<(), NativeError> {
         for s in stmts {
             self.stmt(s, indent)?;
         }
         Ok(())
     }
 
-    fn stmt(&mut self, s: &Stmt<'a>, indent: usize) -> Result<(), NativeError> {
+    fn stmt(&mut self, s: &'a Stmt<'a>, indent: usize) -> Result<(), NativeError> {
         let pad = "  ".repeat(indent);
         match s {
             Stmt::Let { name, expr, .. } => {
@@ -588,6 +598,53 @@ impl<'a> Emitter<'a> {
                 self.block(body, indent + 1)?;
                 let _ = writeln!(self.out, "{pad}}}");
             }
+            Stmt::Par { var, lo, hi, acc, body, .. } => {
+                let site = s as *const Stmt as usize;
+                let k = *self
+                    .par_ids
+                    .get(&site)
+                    .ok_or_else(|| NativeError::Backend("a `par` loop reached codegen without an id".into()))?;
+                let acc_ty = *self
+                    .vars
+                    .get(acc)
+                    .ok_or_else(|| refuse(&format!("a `par` accumulator `{acc}` that is not a local number")))?;
+                if !matches!(acc_ty, Cty::Int | Cty::Float) {
+                    return Err(refuse("a `par` accumulator that is not a number"));
+                }
+                let lo_c = self.expr(lo)?;
+                let hi_c = self.expr(hi)?;
+                let (job, aty) = if acc_ty == Cty::Float { ("MxParJobD", "double") } else { ("MxParJobL", "long") };
+                let _ = writeln!(self.out, "{pad}{{");
+                let _ = writeln!(self.out, "{pad}  long mx_lo_{k} = {lo_c};");
+                let _ = writeln!(self.out, "{pad}  long mx_hi_{k} = {hi_c};");
+                let _ = writeln!(self.out, "{pad}  long mx_n_{k} = mx_threads(mx_hi_{k} - mx_lo_{k});");
+                let _ = writeln!(self.out, "{pad}  long mx_chunk_{k} = (mx_hi_{k} - mx_lo_{k} + mx_n_{k} - 1) / mx_n_{k};");
+                let _ = writeln!(self.out, "{pad}  {job} *mx_jobs_{k} = ({job} *)mx_alloc(sizeof({job}) * (size_t)mx_n_{k});");
+                let _ = writeln!(self.out, "{pad}  pthread_t *mx_th_{k} = (pthread_t *)mx_alloc(sizeof(pthread_t) * (size_t)mx_n_{k});");
+                let _ = writeln!(self.out, "{pad}  unsigned char *mx_ran_{k} = (unsigned char *)mx_alloc((size_t)mx_n_{k});");
+                let _ = writeln!(self.out, "{pad}  for (long mx_t_{k} = 0; mx_t_{k} < mx_n_{k}; mx_t_{k}++) {{");
+                let _ = writeln!(self.out, "{pad}    long mx_a_{k} = mx_lo_{k} + mx_t_{k} * mx_chunk_{k};");
+                let _ = writeln!(self.out, "{pad}    long mx_b_{k} = mx_a_{k} + mx_chunk_{k};");
+                let _ = writeln!(self.out, "{pad}    if (mx_a_{k} > mx_hi_{k}) mx_a_{k} = mx_hi_{k};");
+                let _ = writeln!(self.out, "{pad}    if (mx_b_{k} > mx_hi_{k}) mx_b_{k} = mx_hi_{k};");
+                let _ = writeln!(self.out, "{pad}    mx_jobs_{k}[mx_t_{k}].lo = mx_a_{k};");
+                let _ = writeln!(self.out, "{pad}    mx_jobs_{k}[mx_t_{k}].hi = mx_b_{k};");
+                let _ = writeln!(self.out, "{pad}    mx_jobs_{k}[mx_t_{k}].acc = ({aty})0;");
+                let _ = writeln!(self.out, "{pad}    if (pthread_create(&mx_th_{k}[mx_t_{k}], NULL, mx_par_worker_{k}, &mx_jobs_{k}[mx_t_{k}]) == 0) {{");
+                let _ = writeln!(self.out, "{pad}      mx_ran_{k}[mx_t_{k}] = 1;");
+                let _ = writeln!(self.out, "{pad}    }} else {{");
+                let _ = writeln!(self.out, "{pad}      /* no thread: run the chunk here rather than drop it */");
+                let _ = writeln!(self.out, "{pad}      mx_par_worker_{k}(&mx_jobs_{k}[mx_t_{k}]);");
+                let _ = writeln!(self.out, "{pad}    }}");
+                let _ = writeln!(self.out, "{pad}  }}");
+                let _ = writeln!(self.out, "{pad}  for (long mx_t_{k} = 0; mx_t_{k} < mx_n_{k}; mx_t_{k}++) {{");
+                let _ = writeln!(self.out, "{pad}    if (mx_ran_{k}[mx_t_{k}]) pthread_join(mx_th_{k}[mx_t_{k}], NULL);");
+                let _ = writeln!(self.out, "{pad}    {acc} = {acc} + mx_jobs_{k}[mx_t_{k}].acc;");
+                let _ = writeln!(self.out, "{pad}  }}");
+                let _ = writeln!(self.out, "{pad}  free(mx_jobs_{k}); free(mx_th_{k}); free(mx_ran_{k});");
+                let _ = writeln!(self.out, "{pad}}}");
+                self.par_work.push((k, var, acc, acc_ty, body.as_slice()));
+            }
             Stmt::Call { expr, .. } => {
                 let v = self.expr(expr)?;
                 let _ = writeln!(self.out, "{pad}(void)({v});");
@@ -623,6 +680,56 @@ impl<'a> Emitter<'a> {
         }
         Ok(())
     }
+
+    /// Emit the worker functions for every `par` loop met while walking the
+    /// program. They go after `main`; their forward declarations were already
+    /// emitted before the function bodies.
+    fn emit_par_workers(&mut self) -> Result<(), NativeError> {
+        let work = std::mem::take(&mut self.par_work);
+        for (k, var, acc, acc_ty, body) in work {
+            let (job, ty) = if acc_ty == Cty::Float { ("MxParJobD", "double") } else { ("MxParJobL", "long") };
+            let saved_vars = std::mem::take(&mut self.vars);
+            let saved_out = std::mem::take(&mut self.out);
+            let _ = writeln!(self.out, "static void *mx_par_worker_{k}(void *arg) {{");
+            let _ = writeln!(self.out, "  {job} *mx_job = ({job} *)arg;");
+            let _ = writeln!(self.out, "  {ty} {acc} = ({ty})0;");
+            let _ = writeln!(self.out, "  long mx_end = mx_job->hi;");
+            let _ = writeln!(self.out, "  for (long {var} = mx_job->lo; {var} < mx_end; {var}++) {{");
+            self.vars.insert(var, Cty::Int);
+            self.vars.insert(acc, acc_ty);
+            self.block(body, 2)?;
+            let _ = writeln!(self.out, "  }}");
+            let _ = writeln!(self.out, "  mx_job->acc = {acc};");
+            let _ = writeln!(self.out, "  return NULL;");
+            let _ = writeln!(self.out, "}}\n");
+            let code = std::mem::replace(&mut self.out, saved_out);
+            self.vars = saved_vars;
+            self.par_defs.push_str(&code);
+        }
+        Ok(())
+    }
+}
+
+/// Give every `par` statement an id and emit its worker's forward declaration.
+fn register_pars<'a>(em: &mut Emitter<'a>, stmts: &[Stmt<'a>]) -> Result<(), NativeError> {
+    for s in stmts {
+        match s {
+            Stmt::Par { body, .. } => {
+                let k = em.par_next;
+                em.par_next += 1;
+                em.par_ids.insert(s as *const Stmt as usize, k);
+                let _ = writeln!(em.par_decls, "static void *mx_par_worker_{k}(void *arg);");
+                register_pars(em, body)?;
+            }
+            Stmt::If { then, els, .. } | Stmt::IfLet { then, els, .. } => {
+                register_pars(em, then)?;
+                register_pars(em, els)?;
+            }
+            Stmt::While { body, .. } => register_pars(em, body)?,
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 /// A value to return when control reaches the end of a non-void function.
@@ -687,6 +794,11 @@ fn collect_lits_block<'a>(stmts: &[Stmt<'a>], out: &mut HashMap<String, usize>) 
                 collect_lits(expr, out);
                 collect_lits_block(then, out);
                 collect_lits_block(els, out);
+            }
+            Stmt::Par { lo, hi, body, .. } => {
+                collect_lits(lo, out);
+                collect_lits(hi, out);
+                collect_lits_block(body, out);
             }
         }
     }
@@ -789,6 +901,11 @@ fn analyze_block<'a>(stmts: &[Stmt<'a>], state: &mut HashMap<&'a str, bool>, gro
                 *state = merged;
             }
             Stmt::Call { expr, .. } => note_reads(expr, state),
+            Stmt::Par { lo, hi, body, .. } => {
+                note_reads(lo, state);
+                note_reads(hi, state);
+                analyze_block(body, state, grow);
+            }
             Stmt::Return { expr: Some(e), .. } => note_reads(e, state),
             Stmt::Return { expr: None, .. } => {}
             Stmt::IfLet { .. } => {}
@@ -850,7 +967,23 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         collect_lits_block(&f.body, &mut lits);
     }
     collect_lits_block(&program.exec, &mut lits);
-    let mut em = Emitter { out: String::new(), checks, lits: &lits, funcs: funcs.clone(), vars: HashMap::new(), grow };
+    let mut em = Emitter {
+        out: String::new(),
+        checks,
+        lits: &lits,
+        funcs: funcs.clone(),
+        vars: HashMap::new(),
+        grow,
+        par_decls: String::new(),
+        par_defs: String::new(),
+        par_ids: HashMap::new(),
+        par_next: 0,
+        par_work: Vec::new(),
+    };
+    for f in &program.functions {
+        register_pars(&mut em, &f.body)?;
+    }
+    register_pars(&mut em, &program.exec)?;
     em.out.push_str("/* generated by mdx: C backend */\n");
     if checks {
         em.out.push_str("#define MX_CHECKS 1\n");
@@ -889,6 +1022,8 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         );
     }
     em.out.push('\n');
+    em.out.push_str(&em.par_decls);
+    em.out.push('\n');
 
     for f in &program.functions {
         let (params, ret) = funcs
@@ -923,11 +1058,13 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     em.out.push_str("int main(void) {\n");
     em.block(&program.exec, 1)?;
     em.out.push_str("  return 0;\n}\n");
+    em.emit_par_workers()?;
+    em.out.push_str(&em.par_defs);
 
     let c_path = format!("{out}.c");
     std::fs::write(&c_path, &em.out).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
     let status = std::process::Command::new("cc")
-        .args(["-O2", "-fno-math-errno", &c_path, "-o", out])
+        .args(["-O2", "-fno-math-errno", "-pthread", &c_path, "-o", out])
         .status();
     match status {
         Ok(s) if s.success() => {

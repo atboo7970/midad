@@ -1,6 +1,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <pthread.h>
+#include <unistd.h>
+
+/* `par` jobs: one per worker thread, with its own partial accumulator. */
+typedef struct { long lo, hi, acc; } MxParJobL;
+typedef struct { long lo, hi; double acc; } MxParJobD;
 
 /* Safety checks in generated code, off by default. `MX_CHECKS=1` in the
    environment makes the backend emit the checked arithmetic below; the
@@ -8,6 +14,25 @@
 #ifndef MX_CHECKS
 #define MX_CHECKS 0
 #endif
+
+/* How many threads a `par` loop should use: MDX_THREADS if it is set to a
+   positive number, otherwise the machine's online CPUs, never more than the
+   loop has iterations. */
+static long mx_threads(long iters) {
+  long n = 1;
+  const char *e = getenv("MDX_THREADS");
+  if (e && *e) {
+    n = strtol(e, NULL, 10);
+    if (n < 1) n = 1;
+  } else {
+    long c = sysconf(_SC_NPROCESSORS_ONLN);
+    n = c > 0 ? c : 1;
+  }
+  if (n > 256) n = 256;
+  if (iters < 1) return 1;
+  if (n > iters) n = iters;
+  return n;
+}
 
 static void mx_trap(const char *what) {
   fprintf(stderr, "mdx: %s\n", what);

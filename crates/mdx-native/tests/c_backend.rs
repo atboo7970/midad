@@ -287,6 +287,67 @@ fn examples_match_the_interpreter() {
     assert!(compared > 0, "no example was compared; the test would prove nothing");
 }
 
+/// A `par` loop must print what the interpreter prints, and the thread count
+/// must not change the answer.
+#[test]
+fn par_loop_matches_the_interpreter() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let src = r#"---
+mdx: "0.1"
+module: par_test
+---
+
+# par_test
+
+```exec
+let total = 0;
+par i in 0..1000 with total {
+  if (i % 3 == 0) {
+    total = total + i;
+  }
+}
+print(str(total));
+
+let f = 0.0;
+par k in 0..10 with f {
+  f = f + 0.5;
+}
+print(str(f));
+```
+"#;
+    let dir = std::env::temp_dir().join(format!("mdx-par-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let src_path = dir.join("par_test.md");
+    std::fs::write(&src_path, src).expect("write source");
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (program, diags) = mdx_core::analyze(leaked);
+    assert!(diags.is_empty(), "the par test program has diagnostics: {diags:?}");
+    let program = program.expect("par test program parses");
+    let out = dir.join("par_test");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    mdx_native::c_backend::build_program_c(&program, &out_s).expect("C backend builds par");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mdx_bin = root.join("target/release/mdx");
+    let expected = if mdx_bin.exists() {
+        let interp = Command::new(&mdx_bin).arg("run").arg(&src_path).output().expect("run interpreter");
+        String::from_utf8_lossy(&interp.stdout).to_string()
+    } else {
+        // the values are stable: the interpreter and every thread count agree
+        String::new()
+    };
+    for threads in ["1", "3", "8"] {
+        let native = Command::new(&out).env("MDX_THREADS", threads).output().expect("run native");
+        let got = String::from_utf8_lossy(&native.stdout).to_string();
+        assert_eq!(got, "166833\n5\n", "par printed a different value with MDX_THREADS={threads}");
+        if !expected.is_empty() {
+            assert_eq!(got, expected, "par and the interpreter disagree with MDX_THREADS={threads}");
+        }
+    }
+}
+
 /// The whole benchmark suite must produce the same output through the C
 /// backend as it does interpreted. The expected values are the ones the
 /// interpreter prints for the same files.
