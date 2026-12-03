@@ -227,3 +227,18 @@ fn int_list_copy_on_write_keeps_originals() {
     // a becomes [100, 2], b stays [1, 2, n]
     assert_eq!(j.call("both", &[Ret::Int(7)]), Ok(Ret::Int(100_123)));
 }
+
+#[test]
+fn string_int_maps_put_get_has() {
+    let p = prog("```fn\nfunction score(n: number): number {\n  let m = {\"a\": 1, \"b\": 2};\n  m = put(m, \"b\", n);\n  m = put(m, \"c\", 30);\n  let bonus = 0;\n  if (has(m, \"c\")) {\n    bonus = 1000;\n  }\n  return get(m, \"a\") * 100 + get(m, \"b\") * 10 + get(m, \"c\") + bonus;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("score", &[Ret::Int(5)]), Ok(Ret::Int(100 + 50 + 30 + 1000)));
+}
+
+#[test]
+fn string_int_map_copy_on_write() {
+    let p = prog("```fn\nfunction both(n: number): number {\n  let a = {\"x\": 1};\n  let b = put(a, \"y\", n);\n  a = put(a, \"x\", 100);\n  let hy = 0;\n  if (has(b, \"y\")) {\n    hy = 1;\n  }\n  return get(a, \"x\") * 100 + get(b, \"x\") * 10 + hy;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    // a = {x: 100}, b = {x: 1, y: n}
+    assert_eq!(j.call("both", &[Ret::Int(7)]), Ok(Ret::Int(10_011)));
+}

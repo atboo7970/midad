@@ -79,12 +79,14 @@ pub enum Ty {
     OptB,
     /// List of numbers: an mdx_rt_list block (locals only in native v1).
     ListI,
+    /// Map with string keys and number values (locals only in native v1).
+    MapS,
 }
 
 impl Ty {
     /// Pointer-with-refcount types managed by incref/decref.
     fn is_ptr(self) -> bool {
-        matches!(self, Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI)
+        matches!(self, Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS)
     }
     /// Option types (None sentinel or payload block).
     fn is_opt(self) -> bool {
@@ -192,7 +194,7 @@ impl Ty {
             Ty::Int => types::I64,
             Ty::Float => types::F64,
             Ty::Bool => types::I8,
-            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI => types::I64, // block pointer / option sentinel / list block
+            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS => types::I64, // block pointer / option sentinel / list / map block
         }
     }
 }
@@ -254,6 +256,11 @@ struct Helpers {
     list_set: FuncId,
     list_len: FuncId,
     list_at: FuncId,
+    map_new: FuncId,
+    map_put: FuncId,
+    map_get: FuncId,
+    map_has: FuncId,
+    map_decref: FuncId,
 }
 
 /// Return value from a native call.
@@ -357,6 +364,11 @@ impl Jit {
                     "list-returning functions are not callable through the JIT shim yet".into(),
                 ))
             }
+            (Some(Ty::MapS), _) => {
+                return Err(NativeError::Unsupported(
+                    "map-returning functions are not callable through the JIT shim yet".into(),
+                ))
+            }
             (Some(Ty::OptI), 0) => Ret::OptInt(opt_i64(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); f() })),
             (Some(Ty::OptI), 1) => Ret::OptInt(opt_i64(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); f(ints[0]) })),
             (Some(Ty::OptI), _) => Ret::OptInt(opt_i64(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); f(ints[0], ints[1]) })),
@@ -423,6 +435,11 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_list_set", mdx_rt::mdx_rt_list_set as *const u8);
     jb.symbol("mdx_rt_list_len", mdx_rt::mdx_rt_list_len as *const u8);
     jb.symbol("mdx_rt_list_at", mdx_rt::mdx_rt_list_at as *const u8);
+    jb.symbol("mdx_rt_map_new", mdx_rt::mdx_rt_map_new as *const u8);
+    jb.symbol("mdx_rt_map_put", mdx_rt::mdx_rt_map_put as *const u8);
+    jb.symbol("mdx_rt_map_get", mdx_rt::mdx_rt_map_get as *const u8);
+    jb.symbol("mdx_rt_map_has", mdx_rt::mdx_rt_map_has as *const u8);
+    jb.symbol("mdx_rt_map_decref", mdx_rt::mdx_rt_map_decref as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -561,7 +578,22 @@ fn compile_into<M: Module>(
         let list_at = module
             .declare_function("mdx_rt_list_at", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at }
+        let map_new = module
+            .declare_function("mdx_rt_map_new", Linkage::Import, &noarg)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let map_put = module
+            .declare_function("mdx_rt_map_put", Linkage::Import, &three)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let map_get = module
+            .declare_function("mdx_rt_map_get", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let map_has = module
+            .declare_function("mdx_rt_map_has", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let map_decref = module
+            .declare_function("mdx_rt_map_decref", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref }
     };
 
     // Pass 1: declare every scalar-subset function.
@@ -648,7 +680,7 @@ fn ctype(t: Ty) -> &'static str {
         Ty::Int => "long",
         Ty::Float => "double",
         Ty::Bool => "signed char",
-        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI => "long", // block pointer / option sentinel / list block
+        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS => "long", // block pointer / option sentinel / list / map block
     }
 }
 
@@ -687,8 +719,8 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
                 "  long {v} = mdx_rt_str_new((const unsigned char*)argv[{i}], (long)strlen(argv[{i}]));\n",
                 i = i + 1
             )),
-            // lists are never function parameters in native v1
-            Ty::ListI => c.push_str(&format!("  long {v} = 0;\n")),
+            // lists/maps are never function parameters in native v1
+            Ty::ListI | Ty::MapS => c.push_str(&format!("  long {v} = 0;\n")),
         }
         call_args.push(v);
     }
@@ -741,6 +773,11 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
             c.push_str(&format!("  long r = {call};\n"));
             c.push_str("  printf(\"[%ld items]\\n\", mdx_rt_list_len(r));\n");
         }
+        Some(Ty::MapS) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  puts(\"[map]\");\n");
+            c.push_str("  (void)r;\n");
+        }
     }
     c.push_str("  return 0;\n}\n");
     c
@@ -792,6 +829,14 @@ fn emit_decref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::i
     cx.builder.ins().call(callee, &[val]);
 }
 
+/// Decrement a block whose layout needs its own release path (maps release
+/// the keys they own; everything else uses the plain block decref).
+fn emit_decref_ty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, ty: Ty, helpers: &Helpers, module: &mut M) {
+    let id = if ty == Ty::MapS { helpers.map_decref } else { helpers.decref };
+    let callee = module.declare_func_in_func(id, &mut cx.builder.func);
+    cx.builder.ins().call(callee, &[val]);
+}
+
 fn emit_empty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
     let callee = module.declare_func_in_func(helpers.empty, &mut cx.builder.func);
     let call = cx.builder.ins().call(callee, &[]);
@@ -823,22 +868,22 @@ fn own<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: 
 /// at declaration (empty string) or as params, so every var in the map is
 /// defined on every path that reaches this point.
 fn decref_all<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) {
-    let str_vars: Vec<Variable> = cx
+    let ptr_vars: Vec<(Variable, Ty)> = cx
         .vars
         .values()
         .filter(|(_, t)| t.is_ptr())
-        .map(|(v, _)| *v)
+        .map(|(v, t)| (*v, *t))
         .collect();
-    for var in str_vars {
+    for (var, ty) in ptr_vars {
         let val = cx.builder.use_var(var);
-        emit_decref(cx, val, helpers, module);
+        emit_decref_ty(cx, val, ty, helpers, module);
     }
 }
 
 /// Decref an owned temporary that was consumed but not stored.
 fn drop_temp<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: &mut M) {
     if v.ty.is_ptr() && v.owned {
-        emit_decref(cx, v.val, helpers, module);
+        emit_decref_ty(cx, v.val, v.ty, helpers, module);
     }
 }
 
@@ -914,6 +959,17 @@ fn zero<M: Module>(
         Ty::Str => emit_empty(cx, helpers, module),
         Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => emit_opt_none(cx, helpers, module),
         Ty::ListI => emit_list_new(cx, helpers, module),
+        Ty::MapS => emit_map_new(cx, helpers, module),
+    }
+}
+
+fn emit_map_new<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
+    let callee = module.declare_func_in_func(helpers.map_new, &mut cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[]);
+    let results = cx.builder.inst_results(call);
+    match results.first() {
+        Some(r) => Ok(*r),
+        None => Err(NativeError::Backend("map_new produced no value".into())),
     }
 }
 
@@ -964,13 +1020,16 @@ fn build_stmts<'s, M: Module>(
                     } else if v.ty == Ty::ListI {
                         let e = emit_list_new(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
+                    } else if v.ty == Ty::MapS {
+                        let e = emit_map_new(cx, helpers, module)?;
+                        cx.builder.def_var(var, e);
                     }
                     var
                 };
                 let stored = own(cx, v, helpers, module);
                 if v.ty.is_ptr() {
                     let old = cx.builder.use_var(var);
-                    emit_decref(cx, old, helpers, module);
+                    emit_decref_ty(cx, old, v.ty, helpers, module);
                 }
                 cx.builder.def_var(var, stored);
             }
@@ -1214,7 +1273,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
-                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI => {
+                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::MapS => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
                     ))
@@ -1448,6 +1507,88 @@ fn build_expr<'s, M: Module>(
                 Some(r) => Ok(V { val: *r, ty: Ty::Str, owned: true }),
                 None => Err(NativeError::Backend("unwrap_or produced no value".into())),
             }?
+        }
+        ExprKind::Map(pairs) => {
+            let base = emit_map_new(cx, helpers, module)?;
+            let mut cur = V { val: base, ty: Ty::MapS, owned: true };
+            for (k, x) in pairs {
+                let kv = build_expr(cx, k, funcs, helpers, module)?;
+                let vv = build_expr(cx, x, funcs, helpers, module)?;
+                if kv.ty != Ty::Str || vv.ty != Ty::Int {
+                    return Err(NativeError::Unsupported(
+                        "native map literals only hold string keys and number values for now".into(),
+                    ));
+                }
+                let k_owned = own(cx, kv, helpers, module);
+                let callee = module.declare_func_in_func(helpers.map_put, &mut cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[cur.val, k_owned, vv.val]);
+                let results = cx.builder.inst_results(call);
+                let raw = match results.first() {
+                    Some(r) => *r,
+                    None => return Err(NativeError::Backend("map_put produced no value".into())),
+                };
+                // the map now owns the key reference
+                cur = V { val: raw, ty: Ty::MapS, owned: true };
+            }
+            cur
+        }
+        ExprKind::Call("put", args) if args.len() == 3 => {
+            let m = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let k = build_expr(cx, &args[1], funcs, helpers, module)?;
+            let v = build_expr(cx, &args[2], funcs, helpers, module)?;
+            if m.ty != Ty::MapS || k.ty != Ty::Str || v.ty != Ty::Int {
+                return Err(NativeError::Unsupported(
+                    "native put() needs (map, string key, number value)".into(),
+                ));
+            }
+            let k_owned = own(cx, k, helpers, module);
+            let callee = module.declare_func_in_func(helpers.map_put, &mut cx.builder.func);
+            // put borrows the map and returns an owned reference; the
+            // assignment path decrefs the old binding.
+            let call = cx.builder.ins().call(callee, &[m.val, k_owned, v.val]);
+            let results = cx.builder.inst_results(call);
+            match results.first() {
+                Some(r) => V { val: *r, ty: Ty::MapS, owned: true },
+                None => return Err(NativeError::Backend("map_put produced no value".into())),
+            }
+        }
+        ExprKind::Call("get", args) if args.len() == 2 => {
+            let m = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let k = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if m.ty != Ty::MapS || k.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native get() needs (map, string key)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.map_get, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[m.val, k.val]);
+            drop_temp(cx, m, helpers, module);
+            drop_temp(cx, k, helpers, module);
+            let results = cx.builder.inst_results(call);
+            match results.first() {
+                Some(r) => V::plain(*r, Ty::Int),
+                None => return Err(NativeError::Backend("map_get produced no value".into())),
+            }
+        }
+        ExprKind::Call("has", args) if args.len() == 2 => {
+            let m = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let k = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if m.ty != Ty::MapS || k.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native has() needs (map, string key)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.map_has, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[m.val, k.val]);
+            drop_temp(cx, m, helpers, module);
+            drop_temp(cx, k, helpers, module);
+            let results = cx.builder.inst_results(call);
+            let raw = match results.first() {
+                Some(r) => *r,
+                None => return Err(NativeError::Backend("map_has produced no value".into())),
+            };
+            let z = cx.builder.ins().iconst(types::I64, 0);
+            V::plain(cx.builder.ins().icmp(IntCC::NotEqual, raw, z), Ty::Bool)
         }
         ExprKind::Call("len", args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;

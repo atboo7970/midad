@@ -173,6 +173,135 @@ pub extern "C" fn mdx_rt_oob() -> ! {
     panic!("mdx: list index out of bounds")
 }
 
+// ---- Maps (native v1: string keys, number values) ----
+//
+// Layout: [refcount: i64][bytes_after_header: i64][len: i64][cap: i64]
+//         then `cap` entries of [key_block_ptr: i64][value: i64].
+// A map owns one reference to each key it holds. Because of those interior
+// pointers, maps are released by mdx_rt_map_decref, not the plain decref.
+
+const MAP_HDR: usize = 32;
+
+unsafe fn map_parts(p: i64) -> (i64, i64) {
+    let len = unsafe { std::ptr::read_unaligned((p + 16) as *const i64) };
+    let cap = unsafe { std::ptr::read_unaligned((p + 24) as *const i64) };
+    (len, cap)
+}
+
+fn map_alloc(len: i64, cap: i64) -> i64 {
+    let total = MAP_HDR + 16 * cap as usize;
+    let mut block: Vec<u8> = Vec::with_capacity(total);
+    block.extend_from_slice(&1i64.to_le_bytes());
+    block.extend_from_slice(&((total - 16) as i64).to_le_bytes());
+    block.extend_from_slice(&len.to_le_bytes());
+    block.extend_from_slice(&cap.to_le_bytes());
+    block.resize(total, 0);
+    debug_assert_eq!(block.len(), block.capacity());
+    let ptr = block.as_ptr() as i64;
+    std::mem::forget(block);
+    ptr
+}
+
+fn map_entry(p: i64, i: i64) -> (i64, i64) {
+    let base = p + MAP_HDR as i64 + 16 * i;
+    unsafe { (std::ptr::read_unaligned(base as *const i64), std::ptr::read_unaligned((base + 8) as *const i64)) }
+}
+
+fn map_set_entry(p: i64, i: i64, k: i64, v: i64) {
+    let base = p + MAP_HDR as i64 + 16 * i;
+    unsafe {
+        std::ptr::write_unaligned(base as *mut i64, k);
+        std::ptr::write_unaligned((base + 8) as *mut i64, v);
+    }
+}
+
+fn map_find(p: i64, key: i64) -> Option<i64> {
+    let (len, _) = unsafe { map_parts(p) };
+    for i in 0..len {
+        let (k, _) = map_entry(p, i);
+        if mdx_rt_streq(k, key) == 1 {
+            return Some(i);
+        }
+    }
+    None
+}
+
+/// A new empty map (refcount 1).
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_new() -> i64 {
+    map_alloc(0, 0)
+}
+
+/// A uniquely owned copy of `m` with capacity for one more entry if needed.
+/// The input reference is never consumed.
+fn map_reserve_owned(m: i64) -> i64 {
+    let rc = refcount(m);
+    let (len, cap) = unsafe { map_parts(m) };
+    if rc == 1 && len < cap {
+        mdx_rt_str_incref(m);
+        return m;
+    }
+    let new_cap = if rc == 1 { cap.max(4) * 2 } else { cap.max(len + 1) };
+    let nm = map_alloc(len, new_cap);
+    for i in 0..len {
+        let (k, v) = map_entry(m, i);
+        mdx_rt_str_incref(k);
+        map_set_entry(nm, i, k, v);
+    }
+    nm
+}
+
+/// Insert or overwrite `key` -> `v`. Borrows `m` and `key`; returns an owned map.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_put(m: i64, key: i64, v: i64) -> i64 {
+    let m = map_reserve_owned(m);
+    if let Some(i) = map_find(m, key) {
+        let (k, _) = map_entry(m, i);
+        map_set_entry(m, i, k, v);
+        return m;
+    }
+    let (len, _) = unsafe { map_parts(m) };
+    mdx_rt_str_incref(key);
+    map_set_entry(m, len, key, v);
+    unsafe { std::ptr::write_unaligned((m + 16) as *mut i64, len + 1) };
+    m
+}
+
+/// The value for `key`; traps when the key is missing.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_get(m: i64, key: i64) -> i64 {
+    match map_find(m, key) {
+        Some(i) => map_entry(m, i).1,
+        None => panic!("mdx: map key not found"),
+    }
+}
+
+/// 1 when `key` is present, else 0.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_has(m: i64, key: i64) -> i64 {
+    i64::from(map_find(m, key).is_some())
+}
+
+/// Decrement the map's refcount; at 0, release every key and free the block.
+#[no_mangle]
+pub extern "C" fn mdx_rt_map_decref(m: i64) {
+    let rc = refcount(m);
+    if rc == -1 {
+        return;
+    }
+    if rc > 1 {
+        unsafe { std::ptr::write_unaligned(m as *mut i64, rc - 1) };
+        return;
+    }
+    let (len, cap) = unsafe { map_parts(m) };
+    for i in 0..len {
+        let (k, _) = map_entry(m, i);
+        mdx_rt_str_decref(k);
+    }
+    let total = MAP_HDR + 16 * cap as usize;
+    drop(unsafe { Vec::from_raw_parts(m as *mut u8, total, total) });
+}
+
 /// Pointer to the shared empty string block.
 #[no_mangle]
 pub extern "C" fn mdx_rt_empty() -> i64 {
