@@ -196,3 +196,44 @@ fn e0252_html_block_defined_twice() {
 fn e0254_missing_html_template() {
     expect("E0254", &format!("{HEAD}\n```exec\nprint(html(\"nope\"));\n```\n"));
 }
+
+#[test]
+fn e0172_par_without_a_range() {
+    expect(
+        "E0172",
+        &format!("{HEAD}\n```exec\nlet total = 0;\npar i in 3 with total {{\n  total = total + 1;\n}}\nprint(str(total));\n```\n"),
+    );
+}
+
+#[test]
+fn e0250_par_inside_par() {
+    expect(
+        "E0250",
+        &format!("{HEAD}\n```exec\nlet total = 0;\npar i in 0..2 with total {{\n  par j in 0..2 with total {{\n    total = total + 1;\n  }}\n}}\nprint(str(total));\n```\n"),
+    );
+}
+
+#[test]
+fn e0246_try_outside_an_option_function() {
+    expect(
+        "E0246",
+        &format!("{HEAD}\n```fn\nfunction f(): number {{\n  let v = int.parse(\"1\")?;\n  return v;\n}}\n```\n"),
+    );
+}
+
+#[test]
+fn e0302_intent_without_ai_permission() {
+    expect(
+        "E0302",
+        &format!("{HEAD}\n```ai:intent\nname: mood\ninput: text: string\noutput: string\nprompt: say the mood\nfallback: \"neutral\"\n```\n"),
+    );
+}
+
+#[test]
+fn e0221_entry_point_with_parameters() {
+    expect(
+        "E0221",
+        "---\nmidad: \"0.1\"\nmodule: t\nentry: main\n---\n\n```fn\nfunction main(a: number) {\n  print(str(a));\n}\n```\n",
+    );
+}
+
