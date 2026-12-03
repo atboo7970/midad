@@ -1,0 +1,626 @@
+[
+ {
+  "name": "sum_list",
+  "description": "Return the sum of a list of integers (0 for an empty list).",
+  "signature": "solve(nums: list) -> int",
+  "tests": [
+   {
+    "args": [
+     [
+      1,
+      2,
+      3
+     ]
+    ],
+    "expected": 6
+   },
+   {
+    "args": [
+     []
+    ],
+    "expected": 0
+   },
+   {
+    "args": [
+     [
+      -5,
+      5,
+      10
+     ]
+    ],
+    "expected": 10
+   }
+  ]
+ },
+ {
+  "name": "max_of",
+  "description": "Return the largest integer in a non-empty list.",
+  "signature": "solve(nums: list) -> int",
+  "tests": [
+   {
+    "args": [
+     [
+      3,
+      9,
+      2
+     ]
+    ],
+    "expected": 9
+   },
+   {
+    "args": [
+     [
+      -4,
+      -2,
+      -9
+     ]
+    ],
+    "expected": -2
+   },
+   {
+    "args": [
+     [
+      7
+     ]
+    ],
+    "expected": 7
+   }
+  ]
+ },
+ {
+  "name": "reverse_string",
+  "description": "Return the string reversed.",
+  "signature": "solve(s: string) -> string",
+  "tests": [
+   {
+    "args": [
+     "abc"
+    ],
+    "expected": "cba"
+   },
+   {
+    "args": [
+     ""
+    ],
+    "expected": ""
+   },
+   {
+    "args": [
+     "hello world"
+    ],
+    "expected": "dlrow olleh"
+   }
+  ]
+ },
+ {
+  "name": "is_palindrome",
+  "description": "Return true if the string reads the same forwards and backwards (exact characters, case-sensitive).",
+  "signature": "solve(s: string) -> bool",
+  "tests": [
+   {
+    "args": [
+     "level"
+    ],
+    "expected": true
+   },
+   {
+    "args": [
+     "abca"
+    ],
+    "expected": false
+   },
+   {
+    "args": [
+     ""
+    ],
+    "expected": true
+   },
+   {
+    "args": [
+     "Aa"
+    ],
+    "expected": false
+   }
+  ]
+ },
+ {
+  "name": "fizzbuzz",
+  "description": "Return a list of strings for 1..n: 'FizzBuzz' if divisible by 15, 'Fizz' by 3, 'Buzz' by 5, else the number as a string.",
+  "signature": "solve(n: int) -> list",
+  "tests": [
+   {
+    "args": [
+     5
+    ],
+    "expected": [
+     "1",
+     "2",
+     "Fizz",
+     "4",
+     "Buzz"
+    ]
+   },
+   {
+    "args": [
+     15
+    ],
+    "expected": [
+     "1",
+     "2",
+     "Fizz",
+     "4",
+     "Buzz",
+     "Fizz",
+     "7",
+     "8",
+     "Fizz",
+     "Buzz",
+     "11",
+     "Fizz",
+     "13",
+     "14",
+     "FizzBuzz"
+    ]
+   },
+   {
+    "args": [
+     0
+    ],
+    "expected": []
+   }
+  ]
+ },
+ {
+  "name": "count_vowels",
+  "description": "Count the vowels a, e, i, o, u (case-insensitive) in the string.",
+  "signature": "solve(s: string) -> int",
+  "tests": [
+   {
+    "args": [
+     "Hello World"
+    ],
+    "expected": 3
+   },
+   {
+    "args": [
+     "xyz"
+    ],
+    "expected": 0
+   },
+   {
+    "args": [
+     "AEIOU"
+    ],
+    "expected": 5
+   }
+  ]
+ },
+ {
+  "name": "factorial",
+  "description": "Return n! for 0 <= n <= 20.",
+  "signature": "solve(n: int) -> int",
+  "tests": [
+   {
+    "args": [
+     0
+    ],
+    "expected": 1
+   },
+   {
+    "args": [
+     5
+    ],
+    "expected": 120
+   },
+   {
+    "args": [
+     20
+    ],
+    "expected": 2432902008176640000
+   }
+  ]
+ },
+ {
+  "name": "gcd",
+  "description": "Return the greatest common divisor of two positive integers.",
+  "signature": "solve(a: int, b: int) -> int",
+  "tests": [
+   {
+    "args": [
+     12,
+     18
+    ],
+    "expected": 6
+   },
+   {
+    "args": [
+     17,
+     5
+    ],
+    "expected": 1
+   },
+   {
+    "args": [
+     100,
+     25
+    ],
+    "expected": 25
+   }
+  ]
+ },
+ {
+  "name": "is_prime",
+  "description": "Return true if n is a prime number (n >= 0).",
+  "signature": "solve(n: int) -> bool",
+  "tests": [
+   {
+    "args": [
+     0
+    ],
+    "expected": false
+   },
+   {
+    "args": [
+     2
+    ],
+    "expected": true
+   },
+   {
+    "args": [
+     15
+    ],
+    "expected": false
+   },
+   {
+    "args": [
+     97
+    ],
+    "expected": true
+   }
+  ]
+ },
+ {
+  "name": "fib",
+  "description": "Return the n-th Fibonacci number with fib(0)=0, fib(1)=1, for 0 <= n <= 90.",
+  "signature": "solve(n: int) -> int",
+  "tests": [
+   {
+    "args": [
+     0
+    ],
+    "expected": 0
+   },
+   {
+    "args": [
+     1
+    ],
+    "expected": 1
+   },
+   {
+    "args": [
+     10
+    ],
+    "expected": 55
+   },
+   {
+    "args": [
+     90
+    ],
+    "expected": 2880067194370816120
+   }
+  ]
+ },
+ {
+  "name": "word_count",
+  "description": "Count the words in a string; words are separated by one or more spaces.",
+  "signature": "solve(s: string) -> int",
+  "tests": [
+   {
+    "args": [
+     "a b  c"
+    ],
+    "expected": 3
+   },
+   {
+    "args": [
+     ""
+    ],
+    "expected": 0
+   },
+   {
+    "args": [
+     "  hi  "
+    ],
+    "expected": 1
+   }
+  ]
+ },
+ {
+  "name": "unique",
+  "description": "Return the list with duplicates removed, keeping the first occurrence order.",
+  "signature": "solve(nums: list) -> list",
+  "tests": [
+   {
+    "args": [
+     [
+      1,
+      2,
+      1,
+      3,
+      2
+     ]
+    ],
+    "expected": [
+     1,
+     2,
+     3
+    ]
+   },
+   {
+    "args": [
+     []
+    ],
+    "expected": []
+   },
+   {
+    "args": [
+     [
+      5,
+      5,
+      5
+     ]
+    ],
+    "expected": [
+     5
+    ]
+   }
+  ]
+ },
+ {
+  "name": "clamp",
+  "description": "Return x limited to the range lo..hi.",
+  "signature": "solve(x: int, lo: int, hi: int) -> int",
+  "tests": [
+   {
+    "args": [
+     5,
+     0,
+     3
+    ],
+    "expected": 3
+   },
+   {
+    "args": [
+     -1,
+     0,
+     3
+    ],
+    "expected": 0
+   },
+   {
+    "args": [
+     2,
+     0,
+     3
+    ],
+    "expected": 2
+   }
+  ]
+ },
+ {
+  "name": "capitalize_words",
+  "description": "Upper-case the first letter of each space-separated word and lower-case the rest. Keep single spaces.",
+  "signature": "solve(s: string) -> string",
+  "tests": [
+   {
+    "args": [
+     "hello wORLD"
+    ],
+    "expected": "Hello World"
+   },
+   {
+    "args": [
+     "a"
+    ],
+    "expected": "A"
+   },
+   {
+    "args": [
+     "one two three"
+    ],
+    "expected": "One Two Three"
+   }
+  ]
+ },
+ {
+  "name": "second_largest",
+  "description": "Return the second largest distinct integer in the list, or -1 if there is none.",
+  "signature": "solve(nums: list) -> int",
+  "tests": [
+   {
+    "args": [
+     [
+      1,
+      5,
+      3
+     ]
+    ],
+    "expected": 3
+   },
+   {
+    "args": [
+     [
+      2,
+      2
+     ]
+    ],
+    "expected": -1
+   },
+   {
+    "args": [
+     [
+      9,
+      9,
+      8
+     ]
+    ],
+    "expected": 8
+   }
+  ]
+ },
+ {
+  "name": "binary_search",
+  "description": "The list is sorted ascending. Return the index of target, or -1 if absent.",
+  "signature": "solve(nums: list, target: int) -> int",
+  "tests": [
+   {
+    "args": [
+     [
+      1,
+      3,
+      5,
+      7
+     ],
+     5
+    ],
+    "expected": 2
+   },
+   {
+    "args": [
+     [
+      1,
+      3,
+      5,
+      7
+     ],
+     4
+    ],
+    "expected": -1
+   },
+   {
+    "args": [
+     [],
+     1
+    ],
+    "expected": -1
+   }
+  ]
+ },
+ {
+  "name": "sorted_unique",
+  "description": "Return the distinct integers sorted ascending.",
+  "signature": "solve(nums: list) -> list",
+  "tests": [
+   {
+    "args": [
+     [
+      3,
+      1,
+      3,
+      2
+     ]
+    ],
+    "expected": [
+     1,
+     2,
+     3
+    ]
+   },
+   {
+    "args": [
+     []
+    ],
+    "expected": []
+   },
+   {
+    "args": [
+     [
+      0,
+      0
+     ]
+    ],
+    "expected": [
+     0
+    ]
+   }
+  ]
+ },
+ {
+  "name": "rle_encode",
+  "description": "Run-length encode: 'aaabb' -> 'a3b2'. Every run gets its count, even length 1 ('abc' -> 'a1b1c1'). Empty string gives empty string.",
+  "signature": "solve(s: string) -> string",
+  "tests": [
+   {
+    "args": [
+     "aaabb"
+    ],
+    "expected": "a3b2"
+   },
+   {
+    "args": [
+     "abc"
+    ],
+    "expected": "a1b1c1"
+   },
+   {
+    "args": [
+     ""
+    ],
+    "expected": ""
+   }
+  ]
+ },
+ {
+  "name": "is_anagram",
+  "description": "Return true if the two strings contain the same letters with the same counts, ignoring case.",
+  "signature": "solve(a: string, b: string) -> bool",
+  "tests": [
+   {
+    "args": [
+     "Listen",
+     "Silent"
+    ],
+    "expected": true
+   },
+   {
+    "args": [
+     "abc",
+     "abd"
+    ],
+    "expected": false
+   },
+   {
+    "args": [
+     "",
+     ""
+    ],
+    "expected": true
+   }
+  ]
+ },
+ {
+  "name": "collatz_steps",
+  "description": "Number of Collatz steps to reach 1 from n >= 1 (n even: n/2, odd: 3n+1). collatz(1) = 0.",
+  "signature": "solve(n: int) -> int",
+  "tests": [
+   {
+    "args": [
+     1
+    ],
+    "expected": 0
+   },
+   {
+    "args": [
+     6
+    ],
+    "expected": 8
+   },
+   {
+    "args": [
+     27
+    ],
+    "expected": 111
+   }
+  ]
+ }
+]

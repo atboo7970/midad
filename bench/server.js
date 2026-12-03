@@ -1,0 +1,1 @@
+require('http').createServer((q,r)=>{ if(q.url==='/health'){const b=JSON.stringify({ok:true});r.writeHead(200,{'Content-Type':'application/json','Content-Length':Buffer.byteLength(b)});r.end(b);} else {r.writeHead(404);r.end();}}).listen(9102,'127.0.0.1');

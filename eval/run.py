@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""First-try success harness: mdx vs Python vs JavaScript.
+
+  python3 eval/run.py --refs                       # validate harness with the reference solutions (mdx, python)
+  python3 eval/run.py --model-cmd 'my-llm-cli' --lang mdx python js --samples 1
+
+--model-cmd receives the task prompt on stdin and prints code on stdout.
+Nothing is retried: one sample per (task, language) counts as first-try.
+"""
+import argparse, json, os, re, subprocess, sys, tempfile
+HERE = os.path.dirname(os.path.abspath(__file__))
+MDX = os.environ.get("MDX", os.path.join(HERE, "..", "target", "release", "mdx"))
+tasks = json.load(open(os.path.join(HERE, "tasks.json")))
+
+def strip_fences(code, lang):
+    if lang == "mdx":
+        return code.strip() + "\n"          # mdx code IS fenced blocks
+    m = re.search(r"```(?:\w+)?\n(.*?)```", code, re.S)
+    return (m.group(1) if m else code).strip() + "\n"
+
+def jval(v):
+    return json.dumps(v, separators=(",", ":"))
+
+def program(lang, code, args):
+    a = ", ".join(jval(x) for x in args)
+    if lang == "mdx":
+        mdxargs = ", ".join(jval(x) for x in args)
+        return ('---\nmdx: "0.1"\nmodule: t\n---\n' + code + '\n```exec\nprint(json.stringify(solve(' + mdxargs + ')))\n```\n'), ".md"
+    if lang == "python":
+        return code + f"\nimport json\nprint(json.dumps(solve({a}), separators=(',', ':')))\n", ".py"
+    if lang == "js":
+        return code + f"\nconsole.log(JSON.stringify(solve({a})))\n", ".js"
+    raise SystemExit("unknown lang " + lang)
+
+def run_test(lang, code, test):
+    src, ext = program(lang, code, test["args"])
+    with tempfile.NamedTemporaryFile("w", suffix=ext, delete=False) as f:
+        f.write(src); path = f.name
+    cmd = {"mdx": [MDX, "run", path], "python": ["python3", path], "js": ["node", path]}[lang]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
+    finally:
+        os.unlink(path)
+    if r.returncode != 0:
+        return False, (r.stderr or r.stdout)[-300:]
+    try:
+        got = json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        return False, "unparseable output: " + r.stdout[-100:]
+    return got == test["expected"], f"got {got!r} expected {test['expected']!r}"
+
+def prompt_for(lang, t):
+    names = {"mdx": "mdx", "python": "Python 3", "js": "JavaScript (Node)"}
+    p = ""
+    if lang == "mdx":
+        p += open(os.path.join(HERE, "PRIMER_mdx.md")).read() + "\n"
+    p += f"Write a function named solve in {names[lang]}.\nSignature: {t['signature']}\nTask: {t['description']}\n"
+    p += "Return only code. Do not read input or print anything.\n"
+    return p
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--refs", action="store_true")
+    ap.add_argument("--model-cmd")
+    ap.add_argument("--lang", nargs="+", default=["mdx", "python", "js"])
+    ap.add_argument("--samples", type=int, default=1)
+    ap.add_argument("--out", default="eval/results.json")
+    a = ap.parse_args()
+    results = {}
+    for lang in a.lang:
+        ok_tasks = 0; total = 0; detail = []
+        for t in tasks:
+            for s in range(1 if a.refs else a.samples):
+                total += 1
+                if a.refs:
+                    ext = {"mdx": "md", "python": "py", "js": "js"}[lang]
+                    p = os.path.join(HERE, "ref", {"mdx": "mdx", "python": "python", "js": "js"}[lang], f"{t['name']}.{ext}")
+                    if not os.path.exists(p):
+                        total -= 1; continue
+                    code = open(p).read()
+                else:
+                    out = subprocess.run(a.model_cmd, shell=True, input=prompt_for(lang, t), capture_output=True, text=True, timeout=300).stdout
+                    code = strip_fences(out, lang)
+                results_t = [run_test(lang, code, tc) for tc in t["tests"]]
+                passed = all(r[0] for r in results_t)
+                ok_tasks += passed
+                detail.append({"task": t["name"], "passed": passed, "failures": [r[1] for r in results_t if not r[0]][:1]})
+        results[lang] = {"passed": ok_tasks, "total": total, "detail": detail}
+        print(f"{lang}: {ok_tasks}/{total} tasks fully passing")
+        for d in detail:
+            if not d["passed"]:
+                print("   FAIL", d["task"], d["failures"])
+    json.dump(results, open(a.out, "w"), indent=1)
+
+main()

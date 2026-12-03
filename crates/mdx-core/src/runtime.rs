@@ -1,0 +1,774 @@
+//! Tree-walking interpreter. The static checker (`check`) must pass first;
+//! the runtime still re-checks types dynamically and enforces permissions.
+use crate::ast::*;
+use crate::check::has_perm;
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Value {
+    Null,
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Bool(bool),
+    List(Vec<Value>),
+    Map(BTreeMap<String, Value>),
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Null => "null",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Str(_) => "string",
+            Value::Bool(_) => "bool",
+            Value::List(_) => "list",
+            Value::Map(_) => "map",
+        }
+    }
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::Value as J;
+        match self {
+            Value::Null => J::Null,
+            Value::Int(i) => J::from(*i),
+            Value::Float(f) => serde_json::Number::from_f64(*f).map(J::Number).unwrap_or(J::Null),
+            Value::Str(s) => J::String(s.clone()),
+            Value::Bool(b) => J::Bool(*b),
+            Value::List(l) => J::Array(l.iter().map(Value::to_json).collect()),
+            Value::Map(m) => J::Object(m.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()),
+        }
+    }
+    pub fn from_json(j: &serde_json::Value) -> Value {
+        use serde_json::Value as J;
+        match j {
+            J::Null => Value::Null,
+            J::Bool(b) => Value::Bool(*b),
+            J::Number(n) => n.as_i64().map(Value::Int).unwrap_or_else(|| Value::Float(n.as_f64().unwrap_or(0.0))),
+            J::String(s) => Value::Str(s.clone()),
+            J::Array(a) => Value::List(a.iter().map(Value::from_json).collect()),
+            J::Object(o) => Value::Map(o.iter().map(|(k, v)| (k.clone(), Value::from_json(v))).collect()),
+        }
+    }
+    fn display(&self) -> String {
+        match self {
+            Value::Str(s) => s.clone(),
+            Value::Null => "null".into(),
+            Value::Int(i) => i.to_string(),
+            Value::Float(f) => format!("{f}"),
+            Value::Bool(b) => b.to_string(),
+            other => other.to_json().to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{message}")]
+pub struct RuntimeError {
+    pub message: String,
+    pub span: Span,
+}
+
+type R<T> = Result<T, RuntimeError>;
+
+fn rt<T>(span: Span, msg: impl Into<String>) -> R<T> {
+    Err(RuntimeError { message: msg.into(), span })
+}
+
+enum Flow {
+    Next,
+    Return(Value),
+}
+
+#[derive(Debug, Clone)]
+pub struct Response {
+    pub status: i64,
+    pub body: Value,
+}
+
+pub struct Runtime<'a> {
+    pub prog: &'a Program<'a>,
+    pub state: HashMap<&'a str, Value>,
+    /// Remaining step budget; each statement and call costs one.
+    pub fuel: u64,
+    /// When set, `print` appends here instead of writing to stdout.
+    pub capture: Option<String>,
+    dirty: bool,
+}
+
+type Scopes<'a> = Vec<HashMap<&'a str, Value>>;
+
+impl<'a> Runtime<'a> {
+    pub fn new(prog: &'a Program<'a>) -> R<Self> {
+        let mut rt_ = Runtime { prog, state: HashMap::new(), fuel: u64::MAX, capture: None, dirty: false };
+        for s in &prog.states {
+            let v = rt_.eval(&s.init, &mut vec![HashMap::new()])?;
+            rt_.state.insert(s.name, v);
+        }
+        if let Some(p) = &prog.front.persist {
+            if let Ok(text) = std::fs::read_to_string(p) {
+                let j: serde_json::Value = serde_json::from_str(&text)
+                    .map_err(|e| RuntimeError { message: format!("cannot parse persisted state `{p}`: {e}"), span: prog.front_span })?;
+                if let Some(obj) = j.as_object() {
+                    for s in &prog.states {
+                        if let Some(v) = obj.get(s.name) {
+                            let v = Value::from_json(v);
+                            if type_ok(s.ty, &v) {
+                                rt_.state.insert(s.name, v);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        rt_.dirty = false;
+        Ok(rt_)
+    }
+
+    /// Write state to the `persist:` file (atomic rename). No-op without `persist`.
+    pub fn persist(&mut self) -> R<()> {
+        let Some(p) = &self.prog.front.persist else { return Ok(()) };
+        let obj: serde_json::Map<String, serde_json::Value> = self.prog.states.iter().filter_map(|s| self.state.get(s.name).map(|v| (s.name.to_string(), v.to_json()))).collect();
+        let tmp = format!("{p}.tmp");
+        let text = serde_json::to_string_pretty(&serde_json::Value::Object(obj)).map_err(|e| RuntimeError { message: e.to_string(), span: self.prog.front_span })?;
+        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| RuntimeError { message: format!("cannot persist state to `{p}`: {e}"), span: self.prog.front_span })?;
+        self.dirty = false;
+        Ok(())
+    }
+
+    /// Run exec blocks, then the entry function (`entry:` or `main`).
+    pub fn run_main(&mut self) -> R<()> {
+        let prog = self.prog;
+        let mut scopes = vec![HashMap::new()];
+        self.block(&prog.exec, &mut scopes)?;
+        let entry = prog.front.entry.as_deref().unwrap_or("main");
+        if prog.functions.iter().any(|f| f.name == entry) {
+            self.call_user(entry, vec![], prog.front_span)?;
+        }
+        if self.dirty {
+            self.persist()?;
+        }
+        Ok(())
+    }
+
+    pub fn run_command(&mut self, name: &str, args: Vec<String>) -> R<bool> {
+        let prog = self.prog;
+        let Some(c) = prog.commands.iter().find(|c| c.name == name) else { return Ok(false) };
+        let mut scopes = vec![HashMap::from([("args", Value::List(args.into_iter().map(Value::Str).collect()))])];
+        self.block(&c.body, &mut scopes)?;
+        if self.dirty {
+            self.persist()?;
+        }
+        Ok(true)
+    }
+
+    /// Dispatch an HTTP request to the first matching route.
+    pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<String, Value>, body: Value) -> Response {
+        let prog = self.prog;
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        let mut path_matched = false;
+        for r in &prog.routes {
+            let rsegs: Vec<&str> = r.path.split('/').filter(|s| !s.is_empty()).collect();
+            if rsegs.len() != segs.len() {
+                continue;
+            }
+            let mut params = BTreeMap::new();
+            let ok = rsegs.iter().zip(&segs).all(|(rs, s)| match rs.strip_prefix(':') {
+                Some(n) => {
+                    params.insert(n.to_string(), Value::Str((*s).to_string()));
+                    true
+                }
+                None => rs == s,
+            });
+            if !ok {
+                continue;
+            }
+            path_matched = true;
+            if r.method != method {
+                continue;
+            }
+            let req = Value::Map(BTreeMap::from([
+                ("method".to_string(), Value::Str(method.to_string())),
+                ("path".to_string(), Value::Str(path.to_string())),
+                ("params".to_string(), Value::Map(params)),
+                ("query".to_string(), Value::Map(query)),
+                ("body".to_string(), body),
+            ]));
+            let mut scopes = vec![HashMap::from([("req", req)])];
+            return match self.block(&r.body, &mut scopes) {
+                Ok(Flow::Return(Value::Map(m))) => {
+                    let status = match m.get("status") {
+                        Some(Value::Int(s)) => *s,
+                        _ => 200,
+                    };
+                    if let Err(e) = self.persist_if_dirty() {
+                        return err_response(500, &e.message);
+                    }
+                    Response { status, body: m.get("body").cloned().unwrap_or(Value::Null) }
+                }
+                Ok(_) => err_response(500, "route did not return a response"),
+                Err(e) => err_response(500, &e.message),
+            };
+        }
+        if path_matched {
+            err_response(405, "method not allowed")
+        } else {
+            err_response(404, "not found")
+        }
+    }
+
+    fn persist_if_dirty(&mut self) -> R<()> {
+        if self.dirty {
+            self.persist()
+        } else {
+            Ok(())
+        }
+    }
+
+    fn tick(&mut self, span: Span) -> R<()> {
+        if self.fuel == 0 {
+            return rt(span, "step budget exhausted (possible infinite loop)");
+        }
+        self.fuel -= 1;
+        Ok(())
+    }
+
+    fn block(&mut self, body: &'a [Stmt<'a>], scopes: &mut Scopes<'a>) -> R<Flow> {
+        for s in body {
+            match s {
+                Stmt::Let { name, expr, span } => {
+                    self.tick(*span)?;
+                    let v = self.eval(expr, scopes)?;
+                    if let Some(m) = scopes.last_mut() {
+                        m.insert(name, v);
+                    }
+                }
+                Stmt::Set { name, expr, span } => {
+                    self.tick(*span)?;
+                    let v = self.eval(expr, scopes)?;
+                    if let Some(slot) = scopes.iter_mut().rev().find_map(|m| m.get_mut(name)) {
+                        *slot = v;
+                    } else if let Some(slot) = self.state.get_mut(name) {
+                        let want = self.prog.states.iter().find(|s| s.name == *name).map(|s| s.ty);
+                        if let Some(w) = want {
+                            if !type_ok(w, &v) {
+                                return rt(*span, format!("state `{name}` is {}, cannot store {}", w.name(), v.type_name()));
+                            }
+                        }
+                        *slot = v;
+                        self.dirty = true;
+                    } else {
+                        return rt(*span, format!("unknown variable `{name}`"));
+                    }
+                }
+                Stmt::Return { expr, span } => {
+                    self.tick(*span)?;
+                    let v = match expr {
+                        Some(e) => self.eval(e, scopes)?,
+                        None => Value::Null,
+                    };
+                    return Ok(Flow::Return(v));
+                }
+                Stmt::If { cond, then, els, span } => {
+                    self.tick(*span)?;
+                    let c = self.truthy(cond, scopes)?;
+                    scopes.push(HashMap::new());
+                    let f = self.block(if c { then } else { els }, scopes);
+                    scopes.pop();
+                    if let Flow::Return(v) = f? {
+                        return Ok(Flow::Return(v));
+                    }
+                }
+                Stmt::While { cond, body, span } => loop {
+                    self.tick(*span)?;
+                    if !self.truthy(cond, scopes)? {
+                        break;
+                    }
+                    scopes.push(HashMap::new());
+                    let f = self.block(body, scopes);
+                    scopes.pop();
+                    if let Flow::Return(v) = f? {
+                        return Ok(Flow::Return(v));
+                    }
+                },
+                Stmt::Call { expr, span } => {
+                    self.tick(*span)?;
+                    self.eval(expr, scopes)?;
+                }
+            }
+        }
+        Ok(Flow::Next)
+    }
+
+    fn truthy(&mut self, e: &'a Expr<'a>, scopes: &mut Scopes<'a>) -> R<bool> {
+        match self.eval(e, scopes)? {
+            Value::Bool(b) => Ok(b),
+            v => rt(e.span, format!("condition must be bool, found {}", v.type_name())),
+        }
+    }
+
+    fn lookup(&self, scopes: &Scopes<'a>, n: &str) -> Option<Value> {
+        scopes.iter().rev().find_map(|m| m.get(n)).or_else(|| self.state.get(n)).cloned()
+    }
+
+    fn eval(&mut self, e: &'a Expr<'a>, scopes: &mut Scopes<'a>) -> R<Value> {
+        Ok(match &e.kind {
+            ExprKind::Int(i) => Value::Int(*i),
+            ExprKind::Float(f) => Value::Float(*f),
+            ExprKind::Str(s) => Value::Str(s.clone()),
+            ExprKind::Bool(b) => Value::Bool(*b),
+            ExprKind::Null => Value::Null,
+            ExprKind::Ident(n) => match self.lookup(scopes, n) {
+                Some(v) => v,
+                None => return rt(e.span, format!("unknown variable `{n}`")),
+            },
+            ExprKind::List(items) => Value::List(items.iter().map(|i| self.eval(i, scopes)).collect::<R<Vec<_>>>()?),
+            ExprKind::Map(pairs) => {
+                let mut m = BTreeMap::new();
+                for (k, v) in pairs {
+                    let k = match self.eval(k, scopes)? {
+                        Value::Str(s) => s,
+                        o => return rt(k.span, format!("map keys must be strings, found {}", o.type_name())),
+                    };
+                    m.insert(k, self.eval(v, scopes)?);
+                }
+                Value::Map(m)
+            }
+            ExprKind::Unary(op, inner) => match (op, self.eval(inner, scopes)?) {
+                (UnOp::Neg, Value::Int(i)) => match i.checked_neg() {
+                    Some(v) => Value::Int(v),
+                    None => return rt(e.span, "integer overflow"),
+                },
+                (UnOp::Neg, Value::Float(f)) => Value::Float(-f),
+                (UnOp::Not, Value::Bool(b)) => Value::Bool(!b),
+                (_, v) => return rt(e.span, format!("operator cannot be applied to {}", v.type_name())),
+            },
+            ExprKind::Binary(op, l, r) => {
+                // short-circuit
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    let lv = self.truthy(l, scopes)?;
+                    if (*op == BinOp::And && !lv) || (*op == BinOp::Or && lv) {
+                        return Ok(Value::Bool(lv));
+                    }
+                    return Ok(Value::Bool(self.truthy(r, scopes)?));
+                }
+                let (a, b) = (self.eval(l, scopes)?, self.eval(r, scopes)?);
+                binop(op, a, b, e.span)?
+            }
+            ExprKind::Call(name, args) => {
+                self.tick(e.span)?;
+                let vals = args.iter().map(|a| self.eval(a, scopes)).collect::<R<Vec<_>>>()?;
+                self.call(name, vals, e.span)?
+            }
+        })
+    }
+
+    fn call_user(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Value> {
+        let prog = self.prog;
+        let Some(f) = prog.functions.iter().find(|f| f.name == name) else { return self.call_other(name, args, span) };
+        if f.params.len() != args.len() {
+            return rt(span, format!("`{name}` expects {} argument(s)", f.params.len()));
+        }
+        let mut frame = HashMap::new();
+        for ((pn, pt), v) in f.params.iter().zip(args) {
+            if !type_ok(*pt, &v) {
+                return rt(span, format!("argument `{pn}` of `{name}` must be {}, found {}", pt.name(), v.type_name()));
+            }
+            frame.insert(*pn, v);
+        }
+        let mut scopes = vec![frame];
+        let out = match self.block(&f.body, &mut scopes)? {
+            Flow::Return(v) => v,
+            Flow::Next => Value::Null,
+        };
+        if f.ret != Type::Void && !type_ok(f.ret, &out) {
+            return rt(span, format!("`{name}` must return {}, got {}", f.ret.name(), out.type_name()));
+        }
+        Ok(out)
+    }
+
+    fn call(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Value> {
+        self.call_user(name, args, span)
+    }
+
+    fn call_other(&mut self, name: &str, mut a: Vec<Value>, span: Span) -> R<Value> {
+        let prog = self.prog;
+        let perms = &prog.front.permissions;
+        if let Some(n) = prog.natives.iter().find(|n| n.name == name) {
+            if !has_perm(&perms.ffi, n.lib) {
+                return rt(span, format!("native library `{}` is not permitted", n.lib));
+            }
+            return crate::runtime::ffi_call(n, &a, span);
+        }
+        if let Some(i) = prog.intents.iter().find(|i| i.name == name) {
+            if !perms.ai {
+                return rt(span, "ai permission not granted");
+            }
+            return match &i.fallback {
+                Some(fb) => {
+                    let mut sc = vec![i.params.iter().zip(a).map(|((n, _), v)| (*n, v)).collect::<HashMap<_, _>>()];
+                    self.eval(fb, &mut sc)
+                }
+                None => rt(span, format!("ai:intent `{name}` has no LLM provider configured in this build and no `fallback:`")),
+            };
+        }
+        let need = |n: usize| -> R<()> {
+            if a.len() == n { Ok(()) } else { rt(span, format!("`{name}` takes {n} argument(s)")) }
+        };
+        let bad = |what: &str| -> R<Value> { rt(span, format!("`{name}`: {what}")) };
+        match name {
+            "len" => {
+                need(1)?;
+                match &a[0] {
+                    Value::List(l) => Ok(Value::Int(l.len() as i64)),
+                    Value::Str(s) => Ok(Value::Int(s.chars().count() as i64)),
+                    Value::Map(m) => Ok(Value::Int(m.len() as i64)),
+                    _ => bad("expected list, string or map"),
+                }
+            }
+            "str" => {
+                need(1)?;
+                Ok(Value::Str(a[0].display()))
+            }
+            "int" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Int(i) => Ok(Value::Int(*i)),
+                    Value::Float(f) if f.is_finite() => Ok(Value::Int(*f as i64)),
+                    Value::Str(s) => match s.trim().parse::<i64>() {
+                        Ok(i) => Ok(Value::Int(i)),
+                        Err(_) => bad("not an integer"),
+                    },
+                    _ => bad("cannot convert to int"),
+                }
+            }
+            "float" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Int(i) => Ok(Value::Float(*i as f64)),
+                    Value::Float(f) => Ok(Value::Float(*f)),
+                    Value::Str(s) => s.trim().parse::<f64>().map(Value::Float).or_else(|_| bad("not a number")),
+                    _ => bad("cannot convert to float"),
+                }
+            }
+            "print" => {
+                need(1)?;
+                let line = a[0].display();
+                match &mut self.capture {
+                    Some(buf) => {
+                        buf.push_str(&line);
+                        buf.push('\n');
+                    }
+                    None => println!("{line}"),
+                }
+                Ok(Value::Null)
+            }
+            "push" => {
+                need(2)?;
+                let v = a.pop().unwrap_or(Value::Null);
+                match a.pop() {
+                    Some(Value::List(mut l)) => {
+                        l.push(v);
+                        Ok(Value::List(l))
+                    }
+                    _ => bad("expected list"),
+                }
+            }
+            "at" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::List(l), Value::Int(i)) => usize::try_from(*i).ok().and_then(|i| l.get(i)).cloned().ok_or(()).or_else(|_| bad("index out of range")),
+                    _ => bad("expected (list, int)"),
+                }
+            }
+            "set_at" => {
+                need(3)?;
+                let v = a.pop().unwrap_or(Value::Null);
+                let i = a.pop();
+                match (a.pop(), i) {
+                    (Some(Value::List(mut l)), Some(Value::Int(i))) => match usize::try_from(i).ok().filter(|i| *i < l.len()) {
+                        Some(i) => {
+                            l[i] = v;
+                            Ok(Value::List(l))
+                        }
+                        None => bad("index out of range"),
+                    },
+                    _ => bad("expected (list, int, any)"),
+                }
+            }
+            "remove_at" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::List(l), Value::Int(i)) => match usize::try_from(*i).ok().filter(|i| *i < l.len()) {
+                        Some(i) => {
+                            let mut l = l.clone();
+                            l.remove(i);
+                            Ok(Value::List(l))
+                        }
+                        None => bad("index out of range"),
+                    },
+                    _ => bad("expected (list, int)"),
+                }
+            }
+            "get" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Map(m), Value::Str(k)) => Ok(m.get(k).cloned().unwrap_or(Value::Null)),
+                    _ => bad("expected (map, string)"),
+                }
+            }
+            "has" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Map(m), Value::Str(k)) => Ok(Value::Bool(m.contains_key(k))),
+                    _ => bad("expected (map, string)"),
+                }
+            }
+            "put" => {
+                need(3)?;
+                let v = a.pop().unwrap_or(Value::Null);
+                let k = a.pop();
+                match (a.pop(), k) {
+                    (Some(Value::Map(mut m)), Some(Value::Str(k))) => {
+                        m.insert(k, v);
+                        Ok(Value::Map(m))
+                    }
+                    _ => bad("expected (map, string, any)"),
+                }
+            }
+            "del" => {
+                need(2)?;
+                let k = a.pop();
+                match (a.pop(), k) {
+                    (Some(Value::Map(mut m)), Some(Value::Str(k))) => {
+                        m.remove(&k);
+                        Ok(Value::Map(m))
+                    }
+                    _ => bad("expected (map, string)"),
+                }
+            }
+            "keys" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Map(m) => Ok(Value::List(m.keys().cloned().map(Value::Str).collect())),
+                    _ => bad("expected map"),
+                }
+            }
+            "json.parse" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(s) => Ok(serde_json::from_str::<serde_json::Value>(s).map(|j| Value::from_json(&j)).unwrap_or(Value::Null)),
+                    _ => bad("expected string"),
+                }
+            }
+            "json.stringify" => {
+                need(1)?;
+                Ok(Value::Str(a[0].to_json().to_string()))
+            }
+            "respond" => {
+                need(2)?;
+                let body = a.pop().unwrap_or(Value::Null);
+                match a.pop() {
+                    Some(Value::Int(s)) if (100..600).contains(&s) => Ok(Value::Map(BTreeMap::from([("status".to_string(), Value::Int(s)), ("body".to_string(), body)]))),
+                    _ => bad("status must be an int from 100 to 599"),
+                }
+            }
+            "split" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Str(s), Value::Str(d)) if !d.is_empty() => Ok(Value::List(s.split(d.as_str()).map(|x| Value::Str(x.to_string())).collect())),
+                    _ => bad("expected (string, non-empty string)"),
+                }
+            }
+            "trim" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(s) => Ok(Value::Str(s.trim().to_string())),
+                    _ => bad("expected string"),
+                }
+            }
+            "contains" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Str(s), Value::Str(x)) => Ok(Value::Bool(s.contains(x.as_str()))),
+                    (Value::List(l), x) => Ok(Value::Bool(l.contains(x))),
+                    _ => bad("expected (string, string) or (list, any)"),
+                }
+            }
+            "is_null" => {
+                need(1)?;
+                Ok(Value::Bool(a[0] == Value::Null))
+            }
+            "type_of" => {
+                need(1)?;
+                Ok(Value::Str(a[0].type_name().to_string()))
+            }
+            "chars" => match a.as_slice() {
+                [Value::Str(s)] => Ok(Value::List(s.chars().map(|c| Value::Str(c.to_string())).collect())),
+                _ => bad("expected (string)"),
+            },
+            "join" => match a.as_slice() {
+                [Value::List(l), Value::Str(sep)] => Ok(Value::Str(l.iter().map(Value::display).collect::<Vec<_>>().join(sep))),
+                _ => bad("expected (list, string)"),
+            },
+            "upper" => match a.as_slice() {
+                [Value::Str(s)] => Ok(Value::Str(s.to_uppercase())),
+                _ => bad("expected (string)"),
+            },
+            "lower" => match a.as_slice() {
+                [Value::Str(s)] => Ok(Value::Str(s.to_lowercase())),
+                _ => bad("expected (string)"),
+            },
+            "replace" => match a.as_slice() {
+                [Value::Str(s), Value::Str(f), Value::Str(t)] if !f.is_empty() => Ok(Value::Str(s.replace(f.as_str(), t))),
+                _ => bad("expected (string, non-empty string, string)"),
+            },
+            "substr" => match a.as_slice() {
+                // substr(s, start, count) in characters; out-of-range is clamped
+                [Value::Str(s), Value::Int(st), Value::Int(n)] if *st >= 0 && *n >= 0 => Ok(Value::Str(s.chars().skip(*st as usize).take(*n as usize).collect())),
+                _ => bad("expected (string, non-negative int, non-negative int)"),
+            },
+            "sort" => match a.as_slice() {
+                [Value::List(l)] => {
+                    let mut l = l.clone();
+                    if l.iter().all(|v| matches!(v, Value::Int(_))) {
+                        l.sort_by_key(|v| if let Value::Int(i) = v { *i } else { 0 });
+                    } else if l.iter().all(|v| matches!(v, Value::Str(_))) {
+                        l.sort_by(|x, y| if let (Value::Str(x), Value::Str(y)) = (x, y) { x.cmp(y) } else { std::cmp::Ordering::Equal });
+                    } else {
+                        return bad("list must hold only ints or only strings");
+                    }
+                    Ok(Value::List(l))
+                }
+                _ => bad("expected (list)"),
+            },
+            "starts_with" => match a.as_slice() {
+                [Value::Str(s), Value::Str(p)] => Ok(Value::Bool(s.starts_with(p.as_str()))),
+                _ => bad("expected (string, string)"),
+            },
+            "time.now" => {
+                need(0)?;
+                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
+                Ok(Value::Int(ms))
+            }
+            "fs.read" | "fs.write" | "env.get" => {
+                let (list, what) = match name {
+                    "fs.read" => (&perms.fs_read, "fs_read"),
+                    "fs.write" => (&perms.fs_write, "fs_write"),
+                    _ => (&perms.env, "env"),
+                };
+                let Some(Value::Str(target)) = a.first().cloned() else { return bad("first argument must be a string") };
+                if !has_perm(list, &target) {
+                    return rt(span, format!("`{name}` on \"{target}\" denied: missing `{what}` permission"));
+                }
+                match name {
+                    "fs.read" => std::fs::read_to_string(&target).map(Value::Str).or_else(|e| rt(span, format!("cannot read `{target}`: {e}"))),
+                    "env.get" => Ok(Value::Str(std::env::var(&target).unwrap_or_default())),
+                    _ => match a.get(1) {
+                        Some(Value::Str(c)) => Ok(Value::Bool(std::fs::write(&target, c).is_ok())),
+                        _ => bad("second argument must be a string"),
+                    },
+                }
+            }
+            _ => rt(span, format!("unknown function `{name}`")),
+        }
+    }
+}
+
+fn err_response(status: i64, msg: &str) -> Response {
+    Response { status, body: Value::Map(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))])) }
+}
+
+fn type_ok(t: Type, v: &Value) -> bool {
+    match (t, v) {
+        (Type::Any, _) => true,
+        (Type::Void, Value::Null) => true,
+        (Type::Int, Value::Int(_)) | (Type::Float, Value::Float(_)) | (Type::Str, Value::Str(_)) => true,
+        (Type::Bool, Value::Bool(_)) | (Type::List, Value::List(_)) | (Type::Map, Value::Map(_)) => true,
+        _ => false,
+    }
+}
+
+fn binop(op: &BinOp, a: Value, b: Value, span: Span) -> R<Value> {
+    use BinOp::*;
+    use Value::*;
+    let ovf = || rt(span, "integer overflow");
+    Ok(match (op, a, b) {
+        (Add, Int(x), Int(y)) => Int(x.checked_add(y).ok_or(()).or_else(|_| ovf())?),
+        (Sub, Int(x), Int(y)) => Int(x.checked_sub(y).ok_or(()).or_else(|_| ovf())?),
+        (Mul, Int(x), Int(y)) => Int(x.checked_mul(y).ok_or(()).or_else(|_| ovf())?),
+        (Div, Int(_), Int(0)) | (Rem, Int(_), Int(0)) => return rt(span, "division by zero"),
+        (Div, Int(x), Int(y)) => Int(x.checked_div(y).ok_or(()).or_else(|_| ovf())?),
+        (Rem, Int(x), Int(y)) => Int(x.checked_rem(y).ok_or(()).or_else(|_| ovf())?),
+        (Add, Float(x), Float(y)) => Float(x + y),
+        (Sub, Float(x), Float(y)) => Float(x - y),
+        (Mul, Float(x), Float(y)) => Float(x * y),
+        (Div, Float(x), Float(y)) => Float(x / y),
+        (Rem, Float(x), Float(y)) => Float(x % y),
+        (Add, Str(x), Str(y)) => Str(x + &y),
+        (Eq, x, y) => Bool(x == y),
+        (Ne, x, y) => Bool(x != y),
+        (Lt, Int(x), Int(y)) => Bool(x < y),
+        (Le, Int(x), Int(y)) => Bool(x <= y),
+        (Gt, Int(x), Int(y)) => Bool(x > y),
+        (Ge, Int(x), Int(y)) => Bool(x >= y),
+        (Lt, Float(x), Float(y)) => Bool(x < y),
+        (Le, Float(x), Float(y)) => Bool(x <= y),
+        (Gt, Float(x), Float(y)) => Bool(x > y),
+        (Ge, Float(x), Float(y)) => Bool(x >= y),
+        (_, x, y) => return rt(span, format!("operator cannot combine {} and {}", x.type_name(), y.type_name())),
+    })
+}
+
+/// Call a native (C ABI) function. Supported signatures: up to 3 parameters,
+/// all `int` (i64) or all `float` (f64); return `int`, `float` or `void`... any
+/// other shape is rejected at call time.
+#[allow(unsafe_code)]
+pub(crate) fn ffi_call(n: &NativeBridge<'_>, a: &[Value], span: Span) -> R<Value> {
+    if a.len() != n.params.len() {
+        return rt(span, format!("`{}` takes {} argument(s)", n.name, n.params.len()));
+    }
+    let all_int = n.params.iter().all(|t| *t == Type::Int) && n.ret == Type::Int;
+    let all_float = n.params.iter().all(|t| *t == Type::Float) && n.ret == Type::Float;
+    if !(all_int || all_float) || n.params.len() > 3 {
+        return rt(span, "unsupported native signature: only all-int or all-float with at most 3 parameters");
+    }
+    // SAFETY: the user declared this library and signature and granted `ffi`;
+    // a wrong declaration is undefined behavior in the callee, as in any FFI.
+    unsafe {
+        let lib = libloading::Library::new(n.lib).map_err(|e| RuntimeError { message: format!("cannot load `{}`: {e}", n.lib), span })?;
+        let sym = n.symbol.as_bytes();
+        macro_rules! call {
+            ($t:ty, $conv:expr, $wrap:expr) => {{
+                let vals: Vec<$t> = a.iter().filter_map($conv).collect();
+                if vals.len() != a.len() {
+                    return rt(span, "native argument type mismatch");
+                }
+                match vals.as_slice() {
+                    [] => {
+                        let f: libloading::Symbol<unsafe extern "C" fn() -> $t> = lib.get(sym).map_err(|e| RuntimeError { message: e.to_string(), span })?;
+                        $wrap(f())
+                    }
+                    [x] => {
+                        let f: libloading::Symbol<unsafe extern "C" fn($t) -> $t> = lib.get(sym).map_err(|e| RuntimeError { message: e.to_string(), span })?;
+                        $wrap(f(*x))
+                    }
+                    [x, y] => {
+                        let f: libloading::Symbol<unsafe extern "C" fn($t, $t) -> $t> = lib.get(sym).map_err(|e| RuntimeError { message: e.to_string(), span })?;
+                        $wrap(f(*x, *y))
+                    }
+                    [x, y, z] => {
+                        let f: libloading::Symbol<unsafe extern "C" fn($t, $t, $t) -> $t> = lib.get(sym).map_err(|e| RuntimeError { message: e.to_string(), span })?;
+                        $wrap(f(*x, *y, *z))
+                    }
+                    _ => return rt(span, "too many arguments"),
+                }
+            }};
+        }
+        Ok(if all_float {
+            call!(f64, |v: &Value| if let Value::Float(f) = v { Some(*f) } else { None }, Value::Float)
+        } else {
+            call!(i64, |v: &Value| if let Value::Int(f) = v { Some(*f) } else { None }, Value::Int)
+        })
+    }
+}
