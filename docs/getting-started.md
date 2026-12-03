@@ -104,3 +104,18 @@ code, and `Result<T, E>` (see docs/option-result-design.md).
   proper error).
 - Benchmarks live in BENCHMARKS.md; everything claimed there was measured on
   this machine, nothing extrapolated.
+
+### Propagating None with `?`
+
+Inside a function that returns an option, postfix `?` unwraps a `Some` or
+returns `None` from the function immediately:
+
+```fn
+function load(path: string): string? {
+  let text = read_file(path)?;
+  return Some(text);
+}
+```
+
+`?` works in the interpreter today; native builds reject it with a clear
+"interpreter-only for now" error.

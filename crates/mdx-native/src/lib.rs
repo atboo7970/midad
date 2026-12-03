@@ -1112,6 +1112,11 @@ fn build_expr<'s, M: Module>(
                 }
             }
         }
+        ExprKind::Try(_) => {
+            return Err(NativeError::Unsupported(
+                "the `?` operator is interpreter-only for now".into(),
+            ))
+        }
         other => {
             return Err(NativeError::Unsupported(format!(
                 "expression form {other:?} not in native subset"

@@ -124,3 +124,18 @@ fn question_mark_type_sugar_means_option() {
     let out = run("```fn\nfunction pick(flag: boolean): string? {\n  if (flag) {\n    return Some(\"mdx\");\n  }\n  return None;\n}\n```\n```exec\nprint(unwrap_or(pick(true), \"x\"));\nprint(unwrap_or(pick(false), \"x\"));\n```\n", "");
     assert_eq!(out, Ok("mdx\nx\n".to_string()));
 }
+
+#[test]
+fn question_mark_propagates_none_and_unwraps_some() {
+    let src = "```fn\nfunction inner(flag: boolean): string? {\n  if (flag) {\n    return Some(\"hit\");\n  }\n  return None;\n}\nfunction outer(flag: boolean): string? {\n  let v = inner(flag)?;\n  return Some(v + \"!\");\n}\n```\n```exec\nprint(unwrap_or(outer(true), \"miss\"));\nprint(unwrap_or(outer(false), \"miss\"));\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("hit!\nmiss\n".to_string()));
+}
+
+#[test]
+fn question_mark_works_inside_nested_blocks() {
+    let src = "```fn\nfunction deep(flag: boolean): string? {\n  let i = 0;\n  while (i < 2) {\n    if (i == 1) {\n      let v = read_file(\"/definitely/missing-mdx-file\")?;\n      print(v);\n    }\n    i = i + 1;\n  }\n  return Some(\"done\");\n}\n```\n```exec\nprint(unwrap_or(deep(true), \"propagated\"));\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("propagated\n".to_string()));
+}
+

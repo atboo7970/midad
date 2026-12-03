@@ -77,6 +77,8 @@ pub enum ExprKind<'a> {
     Unary(UnOp, Box<Expr<'a>>),
     Binary(BinOp, Box<Expr<'a>>, Box<Expr<'a>>),
     Call(&'a str, Vec<Expr<'a>>),
+    /// Postfix `?`: unwrap a Some, or return None from the enclosing function.
+    Try(Box<Expr<'a>>),
 }
 
 #[derive(Debug, Clone, PartialEq)]

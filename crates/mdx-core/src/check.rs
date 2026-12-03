@@ -14,6 +14,7 @@ struct Ctx<'p, 'a> {
     fns: HashMap<&'a str, Sig>,
     globals: HashMap<&'a str, Type>,
     diags: Vec<Diagnostic>,
+    cur_ret: Type,
 }
 
 use Type::*;
@@ -81,7 +82,7 @@ fn compat(want: Type, got: Type) -> bool {
 }
 
 pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
-    let mut cx = Ctx { prog, fns: HashMap::new(), globals: HashMap::new(), diags: vec![] };
+    let mut cx = Ctx { prog, fns: HashMap::new(), globals: HashMap::new(), diags: vec![], cur_ret: Void };
     let perms = &prog.front.permissions;
 
     for n in &prog.natives {
@@ -204,6 +205,7 @@ fn is_const(e: &Expr) -> bool {
         ExprKind::List(v) => v.iter().all(is_const),
         ExprKind::Map(v) => v.iter().all(|(k, x)| is_const(k) && is_const(x)),
         ExprKind::Unary(UnOp::Neg, i) => is_const(i),
+        ExprKind::Try(_) => false,
         _ => false,
     }
 }
@@ -238,6 +240,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
     }
 
     fn stmts(&mut self, body: &[Stmt<'a>], scope: &mut Scope<'a>, ret: Type) {
+        self.cur_ret = ret;
         for s in body {
             match s {
                 Stmt::Let { name, expr, span, mutable } => {
@@ -342,6 +345,19 @@ impl<'p, 'a> Ctx<'p, 'a> {
             ExprKind::Bool(_) => Some(Bool),
             ExprKind::OptNone => Some(Opt),
             ExprKind::Null => Some(Any),
+            ExprKind::Try(inner) => {
+                match self.expr(inner, scope) {
+                    Some(Opt) | Some(Any) => {}
+                    Some(t) => {
+                        return err(self, "E0245", format!("`?` needs an option value, found {}", t.name()));
+                    }
+                    None => return None,
+                }
+                if self.cur_ret != Opt {
+                    return err(self, "E0246", format!("`?` can only be used in a function that returns an option (this one returns {})", self.cur_ret.name()));
+                }
+                Some(Any)
+            }
             ExprKind::Ident(n) => match self.lookup(scope, n) {
                 Some(t) => Some(t),
                 None => err(self, "E0241", format!("unknown variable `{n}`")),

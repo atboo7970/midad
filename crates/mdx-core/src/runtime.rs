@@ -90,6 +90,10 @@ enum Flow {
     Return(Value),
 }
 
+/// Internal signal: a `?` operator hit None and is returning None from the
+/// enclosing mdx function. Caught only by `call_user`.
+const PROPAGATE_NONE: &str = "\0propagate-none";
+
 #[derive(Debug, Clone)]
 pub struct Response {
     pub status: i64,
@@ -357,6 +361,13 @@ impl<'a> Runtime<'a> {
             ExprKind::Bool(b) => Value::Bool(*b),
             ExprKind::OptNone => Value::Option(None),
             ExprKind::Null => Value::Null,
+            ExprKind::Try(inner) => match self.eval(inner, scopes)? {
+                Value::Option(Some(v)) => *v,
+                Value::Option(None) => {
+                    return Err(RuntimeError { message: PROPAGATE_NONE.to_string(), span: e.span });
+                }
+                v => return rt(e.span, format!("`?` needs an option value, found {}", v.type_name())),
+            },
             ExprKind::Ident(n) => match self.lookup(scopes, n) {
                 Some(v) => v,
                 None => return rt(e.span, format!("unknown variable `{n}`")),
@@ -416,7 +427,18 @@ impl<'a> Runtime<'a> {
             frame.insert(*pn, v);
         }
         let mut scopes = vec![frame];
-        let out = match self.block(&f.body, &mut scopes)? {
+        let block_out = match self.block(&f.body, &mut scopes) {
+            Ok(f) => f,
+            Err(err) if err.message == PROPAGATE_NONE => {
+                if f.ret == Type::Opt {
+                    Flow::Return(Value::Option(None))
+                } else {
+                    return rt(span, format!("`?` propagated out of `{name}`, which does not return an option"));
+                }
+            }
+            Err(err) => return Err(err),
+        };
+        let out = match block_out {
             Flow::Return(v) => v,
             Flow::Next => Value::Null,
         };

@@ -90,7 +90,7 @@ fn lex<'a>(text: &'a str, base: usize) -> Result<Vec<Lexed<'a>>, Diagnostic> {
             if ["==", "!=", "<=", ">=", "&&", "||"].contains(&two) {
                 out.push(Lexed { tok: Tok::Op(&text[i..i + 2]), start: base + i, len: 2 });
                 i += 2;
-            } else if "+-*/%<>()[]{},:!".contains(c as char) {
+            } else if "+-*/%<>()[]{},:!?".contains(c as char) {
                 out.push(Lexed { tok: Tok::Op(&text[i..i + 1]), start: base + i, len: 1 });
                 i += 1;
             } else {
@@ -191,7 +191,14 @@ impl<'a> P<'a> {
             let span = join(Span { start: st, len: ln }, inner.span);
             return Ok(Expr { kind: ExprKind::Unary(op, Box::new(inner)), span });
         }
-        self.primary()
+        let mut e = self.primary()?;
+        while self.is_op("?") {
+            let (pst, pln) = self.here();
+            self.pos += 1;
+            let span = join(e.span, Span { start: pst, len: pln });
+            e = Expr { kind: ExprKind::Try(Box::new(e)), span };
+        }
+        Ok(e)
     }
 
     fn primary(&mut self) -> Result<Expr<'a>, Diagnostic> {
