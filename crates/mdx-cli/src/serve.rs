@@ -69,6 +69,24 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
         guard.fuel = REQUEST_FUEL;
         guard.handle(&method, &path, query, body)
     };
+    // a route can ask for a non-JSON body (respond_html sets this);
+    // everything else stays JSON
+    if let Some(ct) = resp.content_type.clone() {
+        let text = match &resp.body {
+            Value::Str(s) => s.clone(),
+            other => other.to_json().to_string(),
+        };
+        let mut r = Response::new(Body::from(text));
+        *r.status_mut() = StatusCode::from_u16(u16::try_from(resp.status).unwrap_or(500))
+            .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+        match header::HeaderValue::from_str(&ct) {
+            Ok(v) => {
+                r.headers_mut().insert(header::CONTENT_TYPE, v);
+            }
+            Err(_) => {}
+        }
+        return r;
+    }
     json_response(u16::try_from(resp.status).unwrap_or(500), &resp.body)
 }
 

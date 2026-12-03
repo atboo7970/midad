@@ -52,6 +52,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "json.parse" => (vec![&[Str]], Any),
         "json.stringify" => (vec![ALL], Str),
         "respond" => (vec![&[Int], ALL], Map),
+        "respond_html" => (vec![&[Int], &[Str]], Map),
         "split" => (vec![&[Str], &[Str]], List),
         "trim" => (vec![&[Str]], Str),
         "contains" => (vec![&[Str, List], ALL], Bool),
@@ -412,7 +413,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     Add | Sub | Mul | Div | Rem if lt == rt && num(lt) => Some(lt),
                     Add | Sub | Mul | Div | Rem if any && (num(lt) || num(rt) || lt == Str || rt == Str || (lt == Any && rt == Any)) => Some(Any),
                     Eq | Ne if (lt == rt && !matches!(lt, List | Map | Void)) || any => Some(Bool),
-                    Lt | Le | Gt | Ge if (lt == rt && num(lt)) || (any && (num(lt) || num(rt) || (lt == Any && rt == Any))) => Some(Bool),
+                    Lt | Le | Gt | Ge if (lt == rt && (num(lt) || lt == Str)) || (any && (num(lt) || num(rt) || lt == Str || rt == Str || (lt == Any && rt == Any))) => Some(Bool),
                     And | Or if compat(Bool, lt) && compat(Bool, rt) => Some(Bool),
                     _ => err(self, "E0230", format!("operator cannot combine {} and {}", lt.name(), rt.name())),
                 }

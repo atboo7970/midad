@@ -108,6 +108,8 @@ const PROPAGATE_NONE: &str = "\0propagate-none";
 pub struct Response {
     pub status: i64,
     pub body: Value,
+    /// Set when a route asked for a non-JSON body (`respond_html`).
+    pub content_type: Option<String>,
 }
 
 pub struct Runtime<'a> {
@@ -230,7 +232,11 @@ impl<'a> Runtime<'a> {
                     if let Err(e) = self.persist_if_dirty() {
                         return err_response(500, &e.message);
                     }
-                    Response { status, body: m.get("body").cloned().unwrap_or(Value::Null) }
+                    let content_type = match m.get("content_type") {
+                        Some(Value::Str(s)) => Some(s.clone()),
+                        _ => None,
+                    };
+                    Response { status, body: m.get("body").cloned().unwrap_or(Value::Null), content_type }
                 }
                 Ok(_) => err_response(500, "route did not return a response"),
                 Err(e) => err_response(500, &e.message),
@@ -780,6 +786,25 @@ impl<'a> Runtime<'a> {
                 need(1)?;
                 Ok(Value::Str(a[0].to_json().to_string()))
             }
+            // like respond, but the body is sent as HTML rather than JSON
+            "respond_html" => {
+                need(2)?;
+                let body = a.pop().unwrap_or(Value::Null);
+                match a.pop() {
+                    Some(Value::Int(s)) if (100..600).contains(&s) => Ok(Value::Map(BTreeMap::from([
+                        ("status".to_string(), Value::Int(s)),
+                        ("body".to_string(), Value::Str(match body {
+                            Value::Str(t) => t,
+                            other => other.display(),
+                        })),
+                        (
+                            "content_type".to_string(),
+                            Value::Str("text/html; charset=utf-8".to_string()),
+                        ),
+                    ]))),
+                    _ => bad("status must be an int from 100 to 599"),
+                }
+            }
             "respond" => {
                 need(2)?;
                 let body = a.pop().unwrap_or(Value::Null);
@@ -891,7 +916,11 @@ impl<'a> Runtime<'a> {
 }
 
 fn err_response(status: i64, msg: &str) -> Response {
-    Response { status, body: Value::Map(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))])) }
+    Response {
+        status,
+        body: Value::Map(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))])),
+        content_type: None,
+    }
 }
 
 fn type_ok(t: Type, v: &Value) -> bool {
@@ -929,6 +958,11 @@ fn binop(op: &BinOp, a: Value, b: Value, span: Span) -> R<Value> {
         (Le, Int(x), Int(y)) => Bool(x <= y),
         (Gt, Int(x), Int(y)) => Bool(x > y),
         (Ge, Int(x), Int(y)) => Bool(x >= y),
+        // strings compare lexicographically (ISO dates sort correctly)
+        (Lt, Str(x), Str(y)) => Bool(x < y),
+        (Le, Str(x), Str(y)) => Bool(x <= y),
+        (Gt, Str(x), Str(y)) => Bool(x > y),
+        (Ge, Str(x), Str(y)) => Bool(x >= y),
         (Lt, Float(x), Float(y)) => Bool(x < y),
         (Le, Float(x), Float(y)) => Bool(x <= y),
         (Gt, Float(x), Float(y)) => Bool(x > y),

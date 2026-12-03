@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mdx - Markdown files that run</title>
+<meta name="description" content="mdx is a language where one Markdown file holds your prose, your functions, your HTTP routes and your CLI. Type-checked, interpreted, or compiled to machine code.">
+<style>
+  :root {
+    --bg: #0b0d10;
+    --panel: #12161c;
+    --panel-2: #161b23;
+    --line: #232a35;
+    --text: #e7eaf0;
+    --muted: #98a2b3;
+    --accent: #6ee7a8;
+    --accent-dim: #2f7f5b;
+    --code: #0e1319;
+    --radius: 14px;
+    --maxw: 980px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+
+  header.site {
+    border-bottom: 1px solid var(--line);
+    background: rgba(11, 13, 16, 0.9);
+    position: sticky; top: 0; z-index: 10;
+    backdrop-filter: blur(8px);
+  }
+  .nav { display: flex; align-items: center; gap: 20px; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 10px; font-weight: 650; letter-spacing: -0.01em; }
+  .brand svg { display: block; }
+  .nav .spacer { flex: 1; }
+  .nav a.link { color: var(--muted); font-size: 14px; }
+  .nav a.link:hover { color: var(--text); }
+
+  .hero { padding: 84px 0 56px; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 12.5px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--accent); background: rgba(110, 231, 168, 0.08);
+    border: 1px solid rgba(110, 231, 168, 0.22);
+    padding: 6px 11px; border-radius: 999px;
+  }
+  h1 {
+    font-size: clamp(34px, 6vw, 58px);
+    line-height: 1.06; letter-spacing: -0.03em;
+    margin: 22px 0 18px; font-weight: 700;
+  }
+  h1 .fade { color: var(--muted); }
+  .lede { font-size: clamp(16px, 2.1vw, 19px); color: #c3cad6; max-width: 680px; }
+  .cta { display: flex; gap: 12px; margin-top: 30px; flex-wrap: wrap; }
+  .btn {
+    display: inline-block; padding: 12px 18px; border-radius: 10px;
+    font-weight: 600; font-size: 15px; border: 1px solid transparent;
+  }
+  .btn.primary { background: var(--accent); color: #06231a; }
+  .btn.primary:hover { text-decoration: none; filter: brightness(1.06); }
+  .btn.ghost { border-color: var(--line); color: var(--text); background: var(--panel); }
+  .btn.ghost:hover { text-decoration: none; border-color: #33405a; }
+  .note { color: var(--muted); font-size: 13.5px; margin-top: 14px; }
+
+  section { padding: 34px 0; }
+  h2 { font-size: 13px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); margin: 0 0 18px; font-weight: 600; }
+  .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: var(--radius); padding: 20px;
+  }
+  .card h3 { margin: 0 0 6px; font-size: 16.5px; letter-spacing: -0.01em; }
+  .card p { margin: 0; color: var(--muted); font-size: 14.5px; }
+
+  pre {
+    background: var(--code); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 18px 20px; overflow-x: auto; margin: 0; font-size: 13.5px; line-height: 1.65;
+  }
+  pre .c { color: #6b7688; }
+  pre .k { color: #c792ea; }
+  pre .s { color: var(--accent); }
+  pre .n { color: #82aaff; }
+  .cols { display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 18px; align-items: start; }
+  .out {
+    background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius);
+    padding: 18px 20px; font-size: 13.5px; color: #cbd3df;
+  }
+  .out .label { color: var(--muted); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; display: block; margin-bottom: 8px; }
+  .out pre { background: transparent; border: 0; padding: 0; font-size: 13px; }
+
+  ul.limits { margin: 0; padding-left: 20px; color: var(--muted); font-size: 14.5px; }
+  ul.limits li { margin: 7px 0; }
+  ul.limits strong { color: var(--text); font-weight: 600; }
+
+  footer { border-top: 1px solid var(--line); margin-top: 28px; padding: 26px 0 46px; color: var(--muted); font-size: 13.5px; }
+  footer .row { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
+
+  @media (max-width: 720px) {
+    .hero { padding: 56px 0 36px; }
+    .grid, .cols { grid-template-columns: 1fr; }
+    .nav a.link { display: none; }
+    .wrap { padding: 0 18px; }
+    pre { font-size: 12.5px; padding: 15px 16px; }
+  }
+</style>
+</head>
+<body>
+<header class="site">
+  <div class="wrap nav">
+    <span class="brand">
+      <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="26" height="26" rx="7" stroke="#6ee7a8" stroke-width="1.6"/>
+        <path d="M7 18V10l4 5 4-5v8" stroke="#e7eaf0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M18 10l3 4-3 4" stroke="#6ee7a8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      mdx
+    </span>
+    <span class="spacer"></span>
+    <a class="link" href="#start">Get started</a>
+    <a class="link" href="#example">Example</a>
+    <a class="link" href="#status">Status</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <span class="eyebrow"><span class="dot"></span> v0.1 · preview</span>
+    <h1>Markdown files<br><span class="fade">that run.</span></h1>
+    <p class="lede">
+      One <code>.md</code> file holds your prose, your functions, your HTTP routes and your CLI.
+      mdx type-checks it, runs it in an interpreter, or compiles the hot functions to machine
+      code with Cranelift. No bundler, no runtime to install, no second language for the docs.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="#start">Get started</a>
+      <a class="btn ghost" href="#status">Read the honest limits</a>
+    </div>
+    <p class="note">Source repository is private while this preview is running.</p>
+  </div>
+
+  <section>
+    <h2>What it is</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Prose and code, one file</h3>
+        <p>Markdown is the source of truth. Fenced blocks are the program: functions, routes, commands and state live next to the explanation of why they exist.</p>
+      </div>
+      <div class="card">
+        <h3>Checked before it runs</h3>
+        <p><code>mdx check</code> type-checks every block and reports errors with codes and spans. Conditions must be booleans, numbers and floats never mix implicitly.</p>
+      </div>
+      <div class="card">
+        <h3>Interpreter or machine code</h3>
+        <p>The same file runs interpreted, or compiles chosen functions to a standalone binary through Cranelift. Both engines print identical output for everything in the native subset.</p>
+      </div>
+      <div class="card">
+        <h3>Batteries in the box</h3>
+        <p>Files, HTTP, JSON, options and results, lists, maps, an HTTP server with routes, and a CLI with run, check, build and fmt.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="start">
+    <h2>Get started</h2>
+    <pre><span class="c"># check, run, compile</span>
+mdx check app.md
+mdx run app.md
+mdx build app.md --native fib -o app
+
+<span class="c"># a file with routes serves them</span>
+mdx run site.md        <span class="c"># -> http://127.0.0.1:8787</span></pre>
+  </section>
+
+  <section id="example">
+    <h2>Example</h2>
+    <div class="cols">
+      <pre><span class="c"># fib.md</span>
+<span class="k">```fn</span>
+function fib(n: number): number {
+  if (n &lt; 2) {
+    return n;
+  }
+  return fib(n - 1) + fib(n - 2);
+}
+<span class="k">```</span>
+
+<span class="k">```exec</span>
+print(str(fib(20)));
+<span class="k">```</span></pre>
+      <div class="out">
+        <span class="label">output</span>
+        <pre>6765</pre>
+        <span class="label" style="margin-top:16px">same file, compiled</span>
+        <pre>mdx build fib.md --native fib -o fib
+./fib</pre>
+      </div>
+    </div>
+  </section>
+
+  <section id="status">
+    <h2>Status and limits</h2>
+    <ul class="limits">
+      <li><strong>Preview, version 0.1.</strong> No package registry, no JavaScript interop, no published binaries yet.</li>
+      <li><strong>Native subset.</strong> Numbers, floats, booleans, strings, options, results (with string, scalar, list, map and option error payloads), lists of numbers and string-to-number maps. Anything else stays in the interpreter.</li>
+      <li><strong>Routes and commands are interpreter-only.</strong> <code>mdx run</code> serves them; they are not compiled to machine code.</li>
+      <li><strong>Benchmarks are measured on a 1-vCPU sandbox.</strong> They are honest for this machine and say nothing about other languages or hardware.</li>
+      <li><strong>No implicit conversions.</strong> <code>number</code> and <code>float</code> never mix; the checker rejects it rather than guessing.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap row">
+    <span class="dot"></span>
+    <span>Served by an mdx HTTP server: one Markdown file, four routes.</span>
+    <span class="spacer" style="flex:1"></span>
+    <span>requests served since start: <strong id="served">{{served}}</strong></span>
+  </div>
+</footer>
+</body>
+</html>
