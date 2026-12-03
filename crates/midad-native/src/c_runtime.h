@@ -74,14 +74,19 @@ typedef struct MxVal MxVal;
 typedef struct MxList { long len, cap; MxVal *items; } MxList;
 typedef struct MxMap { long len, cap; MxStr **keys; MxVal *vals; unsigned char *state; } MxMap;
 
+/* One value: a tag and exactly one payload. The payload is a union so a value
+   is 16 bytes instead of 56, which is what a list of 200 pieces actually costs
+   in memory traffic. Only the field the tag names is ever read. */
 struct MxVal {
   MxTag tag;
-  long i;
-  double f;
-  MxStr *s;
-  MxList *l;
-  MxMap *m;
-  MxVal *inner; /* payload of an error value */
+  union {
+    long i;
+    double f;
+    MxStr *s;
+    MxList *l;
+    MxMap *m;
+    MxVal *inner; /* payload of an error value */
+  };
 };
 
 static MxVal mx_none(void);
@@ -391,10 +396,10 @@ static MxVal mx_at(MxList *l, long i) {
 
 static MxMap *mx_map_new(void) {
   MxMap *m = mx_alloc(sizeof(MxMap));
-  m->cap = 8;
-  m->keys = mx_alloc(sizeof(MxStr *) * 8);
-  m->vals = mx_alloc(sizeof(MxVal) * 8);
-  m->state = mx_alloc(8);
+  m->cap = 32;
+  m->keys = mx_alloc(sizeof(MxStr *) * 32);
+  m->vals = mx_alloc(sizeof(MxVal) * 32);
+  m->state = mx_alloc(32);
   return m;
 }
 
@@ -412,7 +417,7 @@ static void mx_map_grow(MxMap *m) {
   MxStr **old_keys = m->keys;
   MxVal *old_vals = m->vals;
   unsigned char *old_state = m->state;
-  m->cap = old_cap * 2;
+  m->cap = old_cap * 4;
   m->keys = mx_alloc(sizeof(MxStr *) * (size_t)m->cap);
   m->vals = mx_alloc(sizeof(MxVal) * (size_t)m->cap);
   m->state = mx_alloc((size_t)m->cap);
@@ -499,8 +504,10 @@ static MxList *mx_split(MxStr *s, MxStr *sep) {
   }
   MxList *l = mx_alloc(sizeof(MxList));
   l->cap = n;
-  l->items = mx_alloc_raw(sizeof(MxVal) * (size_t)n);
-  MxStr *block = mx_alloc_raw(sizeof(MxStr) * (size_t)n);
+  /* one block holds the piece headers and the item array */
+  void *one = mx_alloc_raw(sizeof(MxStr) * (size_t)n + sizeof(MxVal) * (size_t)n);
+  MxStr *block = (MxStr *)one;
+  l->items = (MxVal *)(block + n);
   long at = 0;
   while (1) {
     char *hit = NULL;
@@ -528,7 +535,7 @@ static MxStr *mx_join(MxList *l, MxStr *sep) {
     total += mx_to_str(l->items[i])->len;
     if (i + 1 < l->len) total += sep->len;
   }
-  MxStr *out = mx_alloc(sizeof(MxStr) + (size_t)total + 1);
+  MxStr *out = mx_alloc_raw(sizeof(MxStr) + (size_t)total + 1);
   char *buf = (char *)(out + 1);
   long at = 0;
   for (long i = 0; i < l->len; i++) {
