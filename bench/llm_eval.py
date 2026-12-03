@@ -13,11 +13,11 @@ directory of generated files and scores them.
   bench/llm/ref/          reference solutions, used to validate the harness
 
 usage:
-  python3 bench/llm_eval.py --dir DIR [--lang mdx|go|both] [--json]
+  python3 bench/llm_eval.py --dir DIR [--lang midad|go|both] [--json]
 
-For each task it looks for DIR/<id>.md (mdx) and DIR/<id>.go (go) and reports,
-per language: how many files exist, parse (mdx ast / gofmt -e), type-check
-(mdx check / go build), and run with the exact expected stdout. A missing file
+For each task it looks for DIR/<id>.md (midad) and DIR/<id>.go (go) and reports,
+per language: how many files exist, parse (midad ast / gofmt -e), type-check
+(midad check / go build), and run with the exact expected stdout. A missing file
 counts as a failure of every stage, because a model that produced nothing did
 not produce a working program.
 """
@@ -28,7 +28,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MDX = os.path.join(ROOT, "target", "release", "mdx")
+MDX = os.path.join(ROOT, "target", "release", "midad")
 TASKS = os.path.join(ROOT, "bench", "llm", "tasks.json")
 GO = "/usr/local/go/bin/go"
 GOFMT = "/usr/local/go/bin/gofmt"
@@ -43,7 +43,7 @@ def run(cmd, cwd=None, timeout=60):
 
 
 def score_mdx(path, expected):
-    """(parsed, checked, ran) for one mdx file."""
+    """(parsed, checked, ran) for one midad file."""
     if not os.path.exists(path):
         return False, False, False
     parsed = run([MDX, "ast", path])[0] == 0
@@ -84,15 +84,15 @@ def main():
         print(__doc__)
         return 2
     tasks = json.load(open(TASKS))["tasks"]
-    langs = ["mdx", "go"] if lang == "both" else [lang]
+    langs = ["midad", "go"] if lang == "both" else [lang]
     workdir = tempfile.mkdtemp(prefix="llm-eval-")
     report = {}
     for language in langs:
         rows = []
         for t in tasks:
-            ext = ".md" if language == "mdx" else ".go"
+            ext = ".md" if language == "midad" else ".go"
             path = os.path.join(directory, t["id"] + ext)
-            if language == "mdx":
+            if language == "midad":
                 parsed, checked, ran = score_mdx(path, t["expected_stdout"])
             else:
                 parsed, checked, ran = score_go(path, t["expected_stdout"], workdir)

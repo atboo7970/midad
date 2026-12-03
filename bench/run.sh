@@ -2,7 +2,7 @@
 # Reproduces BENCHMARKS.md numbers. Needs: cargo, node, python3, go. Run from repo root.
 set -e
 cargo build --release -q
-MDX=target/release/mdx
+MDX=target/release/midad
 BENCH=target/release/mdx-bench
 mkdir -p /tmp/mdxbench
 (cd bench/gosrv && go build -o /tmp/mdxbench/gosrv main.go)

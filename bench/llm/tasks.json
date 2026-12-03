@@ -1,54 +1,54 @@
 {
-  "note": "Fixed task set for the LLM-writes-mdx experiment. Each task is one prompt, one file name, and the exact stdout the program must produce. Reference solutions live in ref/ and exist to validate the harness, not to be shown to a model.",
+  "note": "Fixed task set for the LLM-writes-midad experiment. Each task is one prompt, one file name, and the exact stdout the program must produce. Reference solutions live in ref/ and exist to validate the harness, not to be shown to a model.",
   "tasks": [
     {
       "id": "fizzbuzz",
-      "prompt": "Write an mdx program that prints the numbers 1 to 15, one per line, replacing multiples of 3 with Fizz, multiples of 5 with Buzz, and multiples of both with FizzBuzz.",
+      "prompt": "Write an midad program that prints the numbers 1 to 15, one per line, replacing multiples of 3 with Fizz, multiples of 5 with Buzz, and multiples of both with FizzBuzz.",
       "expected_stdout": "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz\n"
     },
     {
       "id": "sum_list",
-      "prompt": "Write an mdx program that builds a list of the numbers 1 to 100 with a while loop, sums them, and prints the total.",
+      "prompt": "Write an midad program that builds a list of the numbers 1 to 100 with a while loop, sums them, and prints the total.",
       "expected_stdout": "5050\n"
     },
     {
       "id": "word_count",
-      "prompt": "Write an mdx program that counts how many times the word 'cat' appears in the string \"the cat sat on the cat mat\" (splitting on spaces) and prints the count.",
+      "prompt": "Write an midad program that counts how many times the word 'cat' appears in the string \"the cat sat on the cat mat\" (splitting on spaces) and prints the count.",
       "expected_stdout": "2\n"
     },
     {
       "id": "map_lookup",
-      "prompt": "Write an mdx program that builds a map from the words 'one', 'two', 'three' to 1, 2, 3, looks up 'two', and prints its value.",
+      "prompt": "Write an midad program that builds a map from the words 'one', 'two', 'three' to 1, 2, 3, looks up 'two', and prints its value.",
       "expected_stdout": "2\n"
     },
     {
       "id": "function_max",
-      "prompt": "Write an mdx program with a function that takes two numbers and returns the larger one, and prints the larger of 17 and 42.",
+      "prompt": "Write an midad program with a function that takes two numbers and returns the larger one, and prints the larger of 17 and 42.",
       "expected_stdout": "42\n"
     },
     {
       "id": "fib_recursive",
-      "prompt": "Write an mdx program with a recursive function that returns the nth Fibonacci number (fib(0) = 0, fib(1) = 1) and prints fib(15).",
+      "prompt": "Write an midad program with a recursive function that returns the nth Fibonacci number (fib(0) = 0, fib(1) = 1) and prints fib(15).",
       "expected_stdout": "610\n"
     },
     {
       "id": "json_field",
-      "prompt": "Write an mdx program that reads the JSON string {\"name\": \"ada\", \"age\": 36} with json_get, and prints the name.",
+      "prompt": "Write an midad program that reads the JSON string {\"name\": \"ada\", \"age\": 36} with json_get, and prints the name.",
       "expected_stdout": "ada\n"
     },
     {
       "id": "option_default",
-      "prompt": "Write an mdx program with a function that returns Some of its argument when it is positive and None otherwise, then prints the result of calling it with -3 using unwrap_or with 0.",
+      "prompt": "Write an midad program with a function that returns Some of its argument when it is positive and None otherwise, then prints the result of calling it with -3 using unwrap_or with 0.",
       "expected_stdout": "0\n"
     },
     {
       "id": "string_reverse",
-      "prompt": "Write an mdx program that prints the string \"stressed\" reversed, one character per line.",
+      "prompt": "Write an midad program that prints the string \"stressed\" reversed, one character per line.",
       "expected_stdout": "d\ne\ns\ns\ne\nr\nt\ns\n"
     },
     {
       "id": "prime_count",
-      "prompt": "Write an mdx program that counts how many prime numbers there are below 50 and prints the count.",
+      "prompt": "Write an midad program that counts how many prime numbers there are below 50 and prints the count.",
       "expected_stdout": "15\n"
     }
   ]

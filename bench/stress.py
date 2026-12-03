@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Abuse a running mdx server and report what it answers.
+"""Abuse a running midad server and report what it answers.
 
 usage: python3 bench/stress.py HOST:PORT
 Start a server first, for example:
-  target/release/mdx run bench/health.md      # listens on 127.0.0.1:9101
+  target/release/midad run bench/health.md      # listens on 127.0.0.1:9101
 """
 import socket
 import sys

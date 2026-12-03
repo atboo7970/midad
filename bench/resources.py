@@ -26,7 +26,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "bench", "workloads")
-MDX = os.path.join(ROOT, "target", "release", "mdx")
+MDX = os.path.join(ROOT, "target", "release", "midad")
 BIN = tempfile.mkdtemp(prefix="mdxres-")
 
 ALL = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib"]
@@ -86,7 +86,7 @@ def cpu_seconds(pid):
 def proc_tree(pid):
     """The pid and all of its descendants.
 
-    `mdx run` can hand the listener to a child process, so a server's cost is
+    `midad run` can hand the listener to a child process, so a server's cost is
     the sum over its tree, not just the pid Popen returned.
     """
     kids = {}
@@ -210,7 +210,7 @@ def main():
             print("  C backend refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:110]))
 
     print("\n## Memory and startup, per workload\n")
-    print("| workload | mdx interp | mdx native (Cranelift) | mdx native (C) | Go | Node |")
+    print("| workload | midad interp | midad native (Cranelift) | midad native (C) | Go | Node |")
     print("| --- | --- | --- | --- | --- | --- |")
     rows = []
     for n in ALL:
@@ -232,27 +232,27 @@ def main():
     hello_node = run_measured(["node", os.path.join(ROOT, "bench", "hello.js")], reps=11)
     print("| runtime | startup | artifact | artifact size |")
     print("| --- | --- | --- | --- |")
-    print("| mdx (interpreter) | %.1f ms | target/release/mdx | %.1f MB |"
+    print("| midad (interpreter) | %.1f ms | target/release/midad | %.1f MB |"
           % (hello_mdx[0], os.path.getsize(MDX) / 1048576.0))
     nat_hello = os.path.join(BIN, "nat-hello")
     r = subprocess.run([MDX, "build", "--native-all", "--backend", "cranelift", os.path.join(ROOT, "bench", "hello.md"),
                         "-o", nat_hello], capture_output=True, text=True)
     if r.returncode == 0:
         hello_nat = run_measured([nat_hello], reps=11)
-        print("| mdx (native) | %.1f ms | native hello binary | %.2f MB |"
+        print("| midad (native) | %.1f ms | native hello binary | %.2f MB |"
               % (hello_nat[0], os.path.getsize(nat_hello) / 1048576.0))
     else:
-        print("| mdx (native) | n/a | build refused hello: %s | |" % (r.stderr or r.stdout).strip()[:80])
+        print("| midad (native) | n/a | build refused hello: %s | |" % (r.stderr or r.stdout).strip()[:80])
     c_hello = os.path.join(BIN, "c-hello")
     r = subprocess.run([MDX, "build", "--native-all", "--backend", "c",
                         os.path.join(ROOT, "bench", "hello.md"), "-o", c_hello],
                        capture_output=True, text=True)
     if r.returncode == 0:
         hello_c = run_measured([c_hello], reps=11)
-        print("| mdx (native, C backend) | %.1f ms | C hello binary | %.2f MB |"
+        print("| midad (native, C backend) | %.1f ms | C hello binary | %.2f MB |"
               % (hello_c[0], os.path.getsize(c_hello) / 1048576.0))
     else:
-        print("| mdx (native, C backend) | n/a | build refused hello: %s | |"
+        print("| midad (native, C backend) | n/a | build refused hello: %s | |"
               % (r.stderr or r.stdout).strip()[:80])
     print("| Go | %.1f ms | Go hello binary | %.2f MB |"
           % (hello_go[0], os.path.getsize(os.path.join(BIN, "go-hello")) / 1048576.0))
@@ -265,7 +265,7 @@ def main():
     subprocess.run(["go", "build", "-o", os.path.join(BIN, "gosrv"),
                     os.path.join(ROOT, "bench", "gosrv", "main.go")], check=True)
     servers = [
-        ("mdx", [MDX, "run", os.path.join(ROOT, "bench", "health.md")], 9101),
+        ("midad", [MDX, "run", os.path.join(ROOT, "bench", "health.md")], 9101),
         ("Node", ["node", os.path.join(ROOT, "bench", "server.js")], 9102),
         ("Go", [os.path.join(BIN, "gosrv")], 9103),
     ]

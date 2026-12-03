@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run every workload in bench/workloads under mdx, Go and Node.
+"""Run every workload in bench/workloads under midad, Go and Node.
 
 Three timed runs each, median reported, and the printed output of the three
 implementations is compared so a fast-but-wrong result cannot slip in.
@@ -8,7 +8,7 @@ import os, statistics, subprocess, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "bench", "workloads")
-MDX = os.path.join(ROOT, "target", "release", "mdx")
+MDX = os.path.join(ROOT, "target", "release", "midad")
 BIN = tempfile.mkdtemp(prefix="mdxbench-")
 NAMES = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib", "heavy"]
 # workloads the interpreter is too slow to run in a suite (seconds of real
@@ -35,7 +35,7 @@ def main():
         subprocess.run(["go", "build", "-o", out, os.path.join(WORK, n + ".go")], check=True)
         go_bins[n] = out
 
-    print("building mdx native programs")
+    print("building midad native programs")
     nat_bins = {}
     for n in NAMES:
         out = os.path.join(BIN, "nat-" + n)
@@ -46,7 +46,7 @@ def main():
         else:
             print("  native refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:120]))
 
-    print("building mdx programs through the C backend")
+    print("building midad programs through the C backend")
     c_bins = {}
     for n in NAMES:
         out = os.path.join(BIN, "c-" + n)
@@ -69,7 +69,7 @@ def main():
         if n in c_bins:
             cmds["c"] = [c_bins[n]]
         if n not in NO_INTERP:
-            cmds["mdx"] = [MDX, "run", os.path.join(WORK, n + ".md")]
+            cmds["midad"] = [MDX, "run", os.path.join(WORK, n + ".md")]
         outs, times = {}, {}
         for lang, cmd in cmds.items():
             ts = []
@@ -82,16 +82,16 @@ def main():
         rows.append((n, times, same, outs))
         nat = ("native %7.1f ms | " % times["native"]) if "native" in times else "native    n/a    | "
         ccol = ("c %7.1f ms | " % times["c"]) if "c" in times else "c    n/a       | "
-        interp = ("mdx %8.1f ms | " % times["mdx"]) if "mdx" in times else "mdx    skipped   | "
+        interp = ("midad %8.1f ms | " % times["midad"]) if "midad" in times else "midad    skipped   | "
         print("%-10s %s%s%sgo %7.1f ms | node %7.1f ms | same output: %s"
               % (n, interp, nat, ccol, times["go"], times["node"], same))
 
-    print("\n| workload | mdx interpreter | mdx native (Cranelift) | mdx native (C) | Go | Node |")
+    print("\n| workload | midad interpreter | midad native (Cranelift) | midad native (C) | Go | Node |")
     print("| --- | --- | --- | --- | --- | --- |")
     for n, t, same, _ in rows:
         f = lambda k: ("%.0f ms" % t[k]) if k in t else "n/a"
         print("| %s | %s | %s | %s | %s | %s |"
-              % (n, f("mdx"), f("native"), f("c"), f("go"), f("node")))
+              % (n, f("midad"), f("native"), f("c"), f("go"), f("node")))
     print()
     for n, t, same, outs in rows:
         if not same:
