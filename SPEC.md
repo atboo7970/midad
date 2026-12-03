@@ -166,6 +166,7 @@ E0240-E0243 names/calls, E0300-E0304 permissions.
 | Goal | State |
 | --- | --- |
 | Static typing | Partial. Typed code is checked; `any` and `null` weaken it. |
+| Typed collections | Not met. Lists and maps hold `any`; `at` and `get` payloads need `int()`/`str()` casts before use. Measured cost in [docs/LLM-EVAL.md](docs/LLM-EVAL.md). |
 | No null | Not met. `null` exists. Plan: remove it, add option/result values. |
 | Explicit errors | Not met. Runtime errors abort. `Result<T,E>` parses but is `any`. |
 | Immutable by default | Partial. `const` enforced statically; locals default to `let` in existing code. |

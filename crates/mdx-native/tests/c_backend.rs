@@ -233,6 +233,60 @@ print(str(1 / zero));
     assert!(err.contains("division by zero"), "stderr was {err:?}");
 }
 
+/// Every shipped example the C backend can compile must print exactly what the
+/// interpreter prints for it. Examples it refuses are skipped here; they are
+/// covered by the refusal message test elsewhere.
+#[test]
+fn examples_match_the_interpreter() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mdx_bin = root.join("target/release/mdx");
+    if !mdx_bin.exists() {
+        eprintln!("skipping: build the release binary first (cargo build --release)");
+        return;
+    }
+    let temp = std::env::temp_dir().join(format!("mdx-c-ex-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).expect("temp dir");
+    let mut compared = 0;
+    let mut dirs = vec![root.join("docs/brief")];
+    dirs.push(root.join("examples"));
+    for dir in dirs {
+    for entry in std::fs::read_dir(&dir).expect("example dir") {
+        let path = entry.expect("entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read example");
+        let leaked: &'static str = Box::leak(text.into_boxed_str());
+        let (program, diags) = mdx_core::analyze(leaked);
+        let Some(program) = program else { continue };
+        if !diags.is_empty() {
+            continue;
+        }
+        // build into the temp dir, never next to the source: an artifact in the
+        // tree is one `git add -A` away from being committed
+        let out = temp.join(path.file_stem().expect("stem").to_string_lossy().to_string());
+        let out_s = out.to_str().expect("utf-8 path").to_string();
+        if mdx_native::c_backend::build_program_c(&program, &out_s).is_err() {
+            continue;
+        }
+        let native = Command::new(&out).output().expect("run native");
+        let interp = Command::new(&mdx_bin).arg("run").arg(&path).output().expect("run interpreter");
+        assert_eq!(
+            String::from_utf8_lossy(&native.stdout),
+            String::from_utf8_lossy(&interp.stdout),
+            "{} printed differently through the C backend",
+            path.display()
+        );
+        compared += 1;
+    }
+    }
+    assert!(compared > 0, "no example was compared; the test would prove nothing");
+}
+
 /// The whole benchmark suite must produce the same output through the C
 /// backend as it does interpreted. The expected values are the ones the
 /// interpreter prints for the same files.

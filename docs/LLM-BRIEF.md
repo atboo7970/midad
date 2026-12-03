@@ -42,6 +42,23 @@ const limit = 10;       // fixed
 count = count + 1;      // fine
 ```
 
+### Type names in signatures
+
+These are the exact words to use for a parameter or return type: `number`,
+`float`, `string`, `boolean`, `list`, `map`, `option`, `result`, `any`, `void`.
+
+A function that returns nothing is `void`. A function that may return `None` is
+`option`. A function that returns `Ok` or `Err` is `result`. There is no
+`Result<T, E>` and no `Option<T>`: the payload is not part of the type, it is
+checked when the value is used. `number?` and `string?` also parse, as sugar for
+`option`.
+
+### String escapes
+
+Inside a double-quoted string these are the only escapes: `\"` for a quote,
+`\\` for a backslash, `\n` for a newline, `\t` for a tab. Any other backslash
+sequence is a parse error. There is no `\r` and no `\u`.
+
 ## Statements
 
 ```
@@ -60,6 +77,10 @@ while (i < 5) {
 
 Every statement ends with `;`. Braces are required. Blocks nest.
 
+A block opens on the line that ends with `{` and closes on a line of its own
+that starts with `}`. A whole `if` on one line is a parse error: write
+`if (x > 0) {` and put `}` on its own line.
+
 `if let` unwraps an option or result and runs the block only when it matches:
 
 ```
@@ -68,9 +89,28 @@ if let Some(v) = maybe(3) {
 } else {
   print("nothing");
 }
+```
 
-if let Ok(v) = parse("12") { print(str(v)); }
-if let Err(e) = parse("x") { print(e); }
+`if let Ok(...)` and `if let Err(...)` work the same way on a `result`. Both need
+a function that returns one; here is the whole thing, since `result` payloads
+are not in the type:
+
+```
+function half(n: number): result {
+  if (n % 2 == 0) {
+    return Ok(n / 2);
+  }
+  return Err("odd");
+}
+```
+
+```
+if let Ok(v) = half(8) {
+  print(str(v));
+}
+if let Err(e) = half(3) {
+  print(str(e));
+}
 ```
 
 ## Functions
@@ -81,8 +121,12 @@ number { ... }`; a function that returns nothing is declared `void` and its body
 may end without a `return`. See [brief/evens.md](brief/evens.md) for one that
 returns a boolean.
 
-Recursion is allowed. A function must return on every path, or the type checker
-rejects the program.
+Recursion is allowed. Every path through the body must end in a `return`, or
+the function must be declared `void`; otherwise the type checker rejects the
+program. A `return` inside an `if`, `while` or `if let` block counts for that
+path, and it ends the function there, so a body may return from inside an `if`
+and again from its last line. A path that can reach the closing `}` without
+returning is the error, and the usual fix is one more `return` after the block.
 
 ## Operators
 
@@ -100,8 +144,8 @@ Parentheses group as usual.
 | `split(s, sep)` | list of pieces of `s` |
 | `join(list, sep)` | string from a list |
 | `push(list, v)` | list with `v` appended |
-| `at(list, i)` | element `i` |
-| `get(map, k)` | value at key `k`, or `None` |
+| `at(list, i)` | element `i`, typed `any` |
+| `get(map, k)` | option: the value at key `k`, `None` if absent |
 | `put(map, k, v)` | map with `k` set to `v` |
 | `has(map, k)` | whether the key exists |
 | `keys(map)` | list of keys |
@@ -112,11 +156,14 @@ Parentheses group as usual.
 | `Some(x)`, `Ok(x)`, `Err(e)`, `None` | build options and results |
 | `is_some(x)`, `is_none(x)`, `is_ok(x)`, `is_err(x)` | test them |
 | `unwrap_or(opt, default)` | the value inside, or `default` |
-| `json_get(doc, key)` | value of a top-level JSON key, or `None` |
+| `json_get(doc, key)` | option: a top-level JSON key's value, `None` if absent or unparsable |
 | `type_of(x)` | the value's type as a string |
 
-`at`, `get` and the value bound by `if let` are dynamically typed: use `int()`,
-`str()`, `float()` or `len()` to say what you want from them.
+`get` and `json_get` return an option, so they combine with `if let Some(v) =`
+and with `unwrap_or(get(m, "k"), default)`. `at`, the payload of an option, and
+the value bound by `if let` are `any`: wrap them in `int()`, `str()`, `float()`
+or `len()` before using them as a number or a string. `is_some`, `is_none`,
+`is_ok` and `is_err` take an option or a result.
 
 ## Two complete examples
 
@@ -135,7 +182,12 @@ nesting:
 - Types are fixed: do not assign a string to a variable declared as a number.
 - `print` takes one argument and adds the newline itself.
 - `len` works on strings, lists and maps; there is no `.length` property.
+- A list holds `any`, so every read needs a cast before it is arithmetic or a
+  string: `total = total + int(at(nums, j));`, `if (str(at(words, i)) == "cat")`.
+  `at` alone gives you a value the checker will not let you add or compare.
 - There is no `for` loop: use `while` with an index.
 - A `fn` block defines functions; code that should run goes in `exec`.
+- One statement per line. `if (x > 0) { print("a"); }` does not parse; the `{`
+  ends the line and the `}` gets its own.
 - The `?` operator is only valid inside a function that returns `option` or
   `result`; it unwraps or returns the `None`/`Err` early.

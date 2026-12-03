@@ -227,6 +227,8 @@ Next:
 | [SPEC.md](SPEC.md) | Language specification, and what is not met yet |
 | [BENCHMARKS.md](BENCHMARKS.md) | Measured numbers, method and limits |
 | [docs/RESOURCES.md](docs/RESOURCES.md) | Cores, threads and memory today, the gaps, and the plan |
+| [docs/LLM-BRIEF.md](docs/LLM-BRIEF.md) | The language brief a writer gets, and nothing else |
+| [docs/LLM-EVAL.md](docs/LLM-EVAL.md) | One measured run: can a model write mdx first time |
 | [docs/REVIEW.md](docs/REVIEW.md) | Author review: what was found and fixed |
 | [docs/friction-log.md](docs/friction-log.md) | What still gets in the way, and what was fixed |
 | [docs/vps-deploy.md](docs/vps-deploy.md) | Run a routed site on a server |
