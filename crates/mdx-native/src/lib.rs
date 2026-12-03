@@ -28,6 +28,8 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
+pub mod c_backend;
+
 use mdx_core::ast::{IfLetPat, BinOp, Expr, ExprKind, FunctionBlock, Program, Stmt, Type, UnOp};
 
 // --- string runtime ---------------------------------------------------------
