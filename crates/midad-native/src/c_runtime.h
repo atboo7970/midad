@@ -497,22 +497,33 @@ static MxList *mx_split(MxStr *s, MxStr *sep) {
   char *start = s->p;
   char *end = s->p + s->len;
   /* Count the pieces first, so the piece headers and the item array are one
-     allocation each instead of one per piece. */
+     allocation each instead of one per piece. A one-character separator (by far
+     the common case) is found with memchr, which is vectorised, instead of a
+     memcmp call per character. */
   long n = 1;
-  for (char *p = start; p + sep->len <= end;) {
-    if (memcmp(p, sep->p, (size_t)sep->len) == 0) { n++; p += sep->len; } else p++;
+  if (sep->len == 1) {
+    char c = sep->p[0];
+    for (char *p = start; (p = memchr(p, c, (size_t)(end - p))) != NULL; p++) n++;
+  } else {
+    for (char *p = start; p + sep->len <= end;) {
+      if (memcmp(p, sep->p, (size_t)sep->len) == 0) { n++; p += sep->len; } else p++;
+    }
   }
   MxList *l = mx_alloc(sizeof(MxList));
   l->cap = n;
-  /* one block holds the piece headers and the item array */
   void *one = mx_alloc_raw(sizeof(MxStr) * (size_t)n + sizeof(MxVal) * (size_t)n);
   MxStr *block = (MxStr *)one;
   l->items = (MxVal *)(block + n);
   long at = 0;
+  char one_char = sep->len == 1 ? sep->p[0] : 0;
   while (1) {
     char *hit = NULL;
-    for (char *p = start; p + sep->len <= end; p++) {
-      if (memcmp(p, sep->p, (size_t)sep->len) == 0) { hit = p; break; }
+    if (sep->len == 1) {
+      hit = memchr(start, one_char, (size_t)(end - start));
+    } else {
+      for (char *p = start; p + sep->len <= end; p++) {
+        if (memcmp(p, sep->p, (size_t)sep->len) == 0) { hit = p; break; }
+      }
     }
     /* a view into the source, not a copy: splitting is O(n) scanning only */
     MxStr *piece = &block[at];
