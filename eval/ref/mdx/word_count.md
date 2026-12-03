@@ -1,14 +1,14 @@
-```fn:solve
-params: s: string
-returns: int
-let parts = split(s, " ")
-let n = 0
-let i = 0
-while i < len(parts) do
-  if at(parts, i) != "" then
-    set n = n + 1
-  end
-  set i = i + 1
-end
-return n
+```fn
+function solve(s: string): number {
+  let parts = split(s, " ");
+  let n = 0;
+  let i = 0;
+  while (i < len(parts)) {
+    if (at(parts, i) != "") {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
 ```
