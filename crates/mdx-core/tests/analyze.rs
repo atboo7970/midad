@@ -27,7 +27,7 @@ fn plain_markdown_is_never_executable() {
     assert!(prog.is_none());
     assert_eq!(d.first().map(|d| d.code), Some("E0001"));
     // also: frontmatter present but without the `mdx` key
-    let src2 = "---\ntitle: blog\n---\n```exec\nprint(\"x\")\n```\n";
+    let src2 = "---\ntitle: blog\n---\n```exec\nprint(\"x\");\n```\n";
     assert_eq!(codes(src2).first().map(|c| c.0), Some("E0001"));
 }
 
@@ -40,52 +40,58 @@ fn unknown_frontmatter_key_rejected() {
 #[test]
 fn type_mismatch_has_line_number() {
     // HEAD is 6 lines; fence is line 7; first body line is line 8
-    let src = with("```exec\nlet x = 1\nset x = \"s\"\n```\n");
+    let src = with("```exec\nlet x = 1;\nx = \"s\";\n```\n");
     assert_eq!(codes(&src), vec![("E0230", 9)]);
 }
 
 #[test]
+fn const_reassignment_rejected() {
+    let src = with("```exec\nconst x = 1;\nx = 2;\n```\n");
+    assert_eq!(codes(&src), vec![("E0234", 9)]);
+}
+
+#[test]
 fn int_literal_not_float() {
-    let src = with("```state\nratio: float = 1\n```\n```exec\nprint(\"x\")\n```\n");
+    let src = with("```state\nratio: float = 1;\n```\n```exec\nprint(\"x\");\n```\n");
     assert_eq!(codes(&src), vec![("E0230", 8)]);
 }
 
 #[test]
 fn missing_permission_detected() {
-    let src = with("```exec\nlet a = fs.read(\"secret.txt\")\nlet b = fs.read(\"ok.txt\")\n```\n");
+    let src = with("```exec\nlet a = fs.read(\"secret.txt\");\nlet b = fs.read(\"ok.txt\");\n```\n");
     assert_eq!(codes(&src), vec![("E0300", 8)]);
-    let net = with("```exec\nlet a = fs.write(\"x\", \"y\")\n```\n");
+    let net = with("```exec\nlet a = fs.write(\"x\", \"y\");\n```\n");
     assert_eq!(codes(&net), vec![("E0300", 8)]);
 }
 
 #[test]
 fn computed_target_needs_wildcard() {
-    let src = with("```exec\nlet p = \"ok.txt\"\nlet a = fs.read(p)\n```\n");
+    let src = with("```exec\nlet p = \"ok.txt\";\nlet a = fs.read(p);\n```\n");
     assert_eq!(codes(&src), vec![("E0300", 9)]);
 }
 
 #[test]
 fn ai_and_ffi_need_permissions() {
-    let src = with("```ai:intent\nname: m\noutput: string\nprompt: hi\n```\n```native:c\nlib: libm.so\nsymbol: cos\nsig: (float) -> float\n```\n```exec\nprint(\"x\")\n```\n");
+    let src = with("```ai:intent\nname: m\noutput: string\nprompt: hi\n```\n```native:c\nlib: libm.so\nsymbol: cos\nsig: (float) -> float\n```\n```exec\nprint(\"x\");\n```\n");
     let c: Vec<_> = codes(&src).into_iter().map(|c| c.0).collect();
     assert_eq!(c, vec!["E0301", "E0302"]);
 }
 
 #[test]
 fn undefined_names_and_arity() {
-    let src = with("```exec\nprint(y)\nfoo(1)\nprint(\"a\", \"b\")\n```\n");
+    let src = with("```exec\nprint(y);\nfoo(1);\nprint(\"a\", \"b\");\n```\n");
     assert_eq!(codes(&src), vec![("E0241", 8), ("E0242", 9), ("E0243", 10)]);
 }
 
 #[test]
 fn missing_return_path() {
-    let src = with("```fn:f\nparams: n: int\nreturns: int\nif n > 0 then\n  return 1\nend\n```\n```exec\nprint(str(f(1)))\n```\n");
-    assert_eq!(codes(&src), vec![("E0210", 7)]);
+    let src = with("```fn\nfunction f(n: number): number {\n  if (n > 0) {\n    return 1;\n  }\n}\n```\n```exec\nprint(str(f(1)));\n```\n");
+    assert_eq!(codes(&src), vec![("E0210", 8)]);
 }
 
 #[test]
 fn unterminated_blocks_and_strings() {
-    let src = with("```exec\nif true then\nprint(\"a\")\n```\n");
+    let src = with("```exec\nif (true) {\nprint(\"a\");\n```\n");
     assert_eq!(codes(&src), vec![("E0162", 8)]);
     let s2 = with("```exec\nprint(\"abc)\n```\n");
     assert_eq!(codes(&s2), vec![("E0100", 8), ("E0222", 1)]);
@@ -93,14 +99,23 @@ fn unterminated_blocks_and_strings() {
 
 #[test]
 fn entry_point_rules() {
-    let src = "---\nmdx: \"0.1\"\nmodule: t\nentry: nope\n---\n```fn:a\nreturns: void\nprint(\"x\")\n```\n";
+    let src = "---\nmdx: \"0.1\"\nmodule: t\nentry: nope\n---\n```fn\nfunction a() {\n  print(\"x\");\n}\n```\n";
     assert_eq!(codes(src).first().map(|c| c.0), Some("E0220"));
+}
+
+#[test]
+fn type_declarations_are_recorded() {
+    let src = with("```types\ntype UserId = number;\ninterface User {\n  id: number;\n}\n```\n```exec\nprint(\"x\");\n```\n");
+    let (prog, d) = analyze(&src);
+    assert!(d.is_empty(), "{d:?}");
+    let p = prog.expect("program");
+    assert_eq!(p.type_decls.len(), 2);
 }
 
 #[test]
 fn never_panics_on_garbage() {
     let mut seed: u64 = 0x9E3779B97F4A7C15;
-    let alphabet: Vec<char> = "---\n`:=()[]\"\\+*/<>letsifndwhrk0123456789 .\u{0627}é".chars().collect();
+    let alphabet: Vec<char> = "---\n`:=()[]{}\"\\+*/<>letsifndwhrk0123456789 .\u{0627}é".chars().collect();
     for _ in 0..3000 {
         let mut s = String::from(if seed & 1 == 0 { "---\nmdx: \"0.1\"\nmodule: m\n---\n```exec\n" } else { "" });
         for _ in 0..(seed % 120) {
