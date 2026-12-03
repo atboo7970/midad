@@ -8,6 +8,9 @@ subset is in progress (crates/mdx-native). No bytecode VM exists.
 
 1. A `.md` file is a program only if it opens with YAML frontmatter that has an
    `midad:` key. Any other Markdown file is rejected (`E0001`), never executed.
+   Files written before the rename say `mdx:` instead; that key is still
+   accepted and behaves identically, so no old file needs editing. A file that
+   carries both keys is an error (`E0006`).
 2. Prose and ordinary code fences (` ```rust `, etc.) are documentation. The
    runtime ignores them.
 3. Only fences whose info string is `state`, `exec`, `fn`, `types`,

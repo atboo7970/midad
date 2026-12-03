@@ -1,7 +1,8 @@
 # Getting started with midad
 
 An midad program is a Markdown file. Prose is documentation; fenced blocks are
-code. A file only runs when its frontmatter says `midad: "0.1"` — a plain note
+code. A file only runs when its frontmatter says `midad: "0.1"` (the older
+`mdx: "0.1"` spelling still works) — a plain note
 never executes.
 
 ## Your first program

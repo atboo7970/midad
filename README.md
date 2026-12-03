@@ -61,6 +61,10 @@ return respond(200, {"id": id});
 ```
 ````
 
+A file written before the rename starts with `mdx: "0.1"` instead. That key is
+still accepted, so old programs run untouched; a file with both keys is an
+error.
+
 A `.md` file without a valid `midad:` header is never executed. It is Markdown,
 and `midad check` says so with a diagnostic instead of running it.
 
