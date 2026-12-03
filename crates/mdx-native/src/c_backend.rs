@@ -184,6 +184,13 @@ impl<'a> Emitter<'a> {
             ("get", 2) => Cty::Val,
             ("keys", 1) => Cty::List,
             ("json_get", 2) => Cty::Val,
+            ("has", 2) => Cty::Bool,
+            ("type_of", 1) => Cty::Str,
+            ("upper", 1) | ("lower", 1) => Cty::Str,
+            ("replace", 3) => Cty::Str,
+            ("contains", 2) => Cty::Bool,
+            ("chars", 1) => Cty::List,
+            ("trim", 1) => Cty::Str,
             ("unwrap_or", 2) => self.ty(&args[1])?,
             _ => return Ok(None),
         };
@@ -289,9 +296,10 @@ impl<'a> Emitter<'a> {
                     let t = self.ty(&args[0])?;
                     let v = self.expr(&args[0])?;
                     return Ok(match t {
-                        Cty::Int | Cty::Bool => format!("printf(\"%ld\\n\", {v})"),
+                        Cty::Int => format!("printf(\"%ld\\n\", {v})"),
+                        Cty::Bool => format!("printf(\"%s\\n\", {v} ? \"true\" : \"false\")"),
                         Cty::Float => format!("printf(\"%.17g\\n\", {v})"),
-                        Cty::Str => format!("printf(\"%s\\n\", {v}->p)"),
+                        Cty::Str => format!("(mx_print_str({v}), putchar('\\n'))"),
                         _ => format!("(mx_print_val({v}), putchar('\\n'))"),
                     });
                 }
@@ -337,7 +345,8 @@ impl<'a> Emitter<'a> {
                 let v = self.expr(&args[0])?;
                 match t {
                     Cty::Str => v,
-                    Cty::Int | Cty::Bool => format!("mx_of_long({v})"),
+                    Cty::Bool => format!("mx_of_bool({v})"),
+                    Cty::Int => format!("mx_of_long({v})"),
                     Cty::Float => format!("mx_of_double({v})"),
                     _ => format!("mx_to_str({v})"),
                 }
@@ -398,12 +407,56 @@ impl<'a> Emitter<'a> {
                 self.require(args, 0, Cty::Map, "keys")?;
                 format!("mx_keys({})", self.expr(&args[0])?)
             }
+            "upper" | "lower" => {
+                self.require(args, 0, Cty::Str, name)?;
+                format!("mx_{name}({})", self.expr(&args[0])?)
+            }
+            "replace" => {
+                self.require(args, 0, Cty::Str, "replace")?;
+                self.require(args, 1, Cty::Str, "replace")?;
+                self.require(args, 2, Cty::Str, "replace")?;
+                format!(
+                    "mx_replace({}, {}, {})",
+                    self.expr(&args[0])?,
+                    self.expr(&args[1])?,
+                    self.expr(&args[2])?
+                )
+            }
+            "contains" => {
+                self.require(args, 0, Cty::Str, "contains")?;
+                self.require(args, 1, Cty::Str, "contains")?;
+                format!("mx_contains({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "type_of" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                let as_val = to_val(t, &v);
+                format!("mx_type_of({as_val})")
+            }
+            "has" => {
+                self.require(args, 0, Cty::Map, "has")?;
+                self.require(args, 1, Cty::Str, "has")?;
+                format!("mx_has({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "chars" => {
+                self.require(args, 0, Cty::Str, "chars")?;
+                format!("mx_chars({})", self.expr(&args[0])?)
+            }
+            "trim" => {
+                self.require(args, 0, Cty::Str, "trim")?;
+                format!("mx_trim({})", self.expr(&args[0])?)
+            }
             "json_get" => {
                 self.require(args, 0, Cty::Str, "json_get")?;
                 self.require(args, 1, Cty::Str, "json_get")?;
                 format!("mx_json_get({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
             }
-            "Some" | "Ok" => {
+            "Some" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                format!("mx_some({})", to_val(t, &v))
+            }
+            "Ok" => {
                 let t = self.ty(&args[0])?;
                 let v = self.expr(&args[0])?;
                 to_val(t, &v)
@@ -415,11 +468,11 @@ impl<'a> Emitter<'a> {
             }
             "is_some" => {
                 self.require(args, 0, Cty::Val, "is_some")?;
-                format!("({}.tag != MX_NONE)", self.expr(&args[0])?)
+                format!("({}.tag == MX_SOME)", self.expr(&args[0])?)
             }
             "is_none" => {
                 self.require(args, 0, Cty::Val, "is_none")?;
-                format!("({}.tag == MX_NONE)", self.expr(&args[0])?)
+                format!("({}.tag != MX_SOME)", self.expr(&args[0])?)
             }
             "is_ok" => {
                 self.require(args, 0, Cty::Val, "is_ok")?;
@@ -470,6 +523,7 @@ impl<'a> Emitter<'a> {
                     let _ = writeln!(self.out, "{pad}MxVal mx_t_{name} = {code};");
                     let _ = writeln!(self.out, "{pad}if (mx_t_{name}.tag == MX_NONE) return mx_none();");
                     let _ = writeln!(self.out, "{pad}if (mx_t_{name}.tag == MX_ERR) return mx_t_{name};");
+                    let _ = writeln!(self.out, "{pad}mx_t_{name} = mx_some_payload(mx_t_{name});");
                     let inner_code = self.coerce(it, t, format!("mx_t_{name}"))?;
                     let _ = writeln!(self.out, "{pad}{} {name} = {inner_code};", t.c());
                     self.vars.insert(name, t);
@@ -541,12 +595,13 @@ impl<'a> Emitter<'a> {
             Stmt::IfLet { pat, name, expr, then, els, .. } => {
                 let code = self.expr(expr)?;
                 let cond = match pat {
-                    mdx_core::ast::IfLetPat::Some => "mx_t.tag != MX_NONE",
+                    mdx_core::ast::IfLetPat::Some => "mx_t.tag == MX_SOME",
                     mdx_core::ast::IfLetPat::Ok => "mx_t.tag != MX_ERR",
                     mdx_core::ast::IfLetPat::Err => "mx_t.tag == MX_ERR",
                 };
                 let bound = match pat {
-                    mdx_core::ast::IfLetPat::Some | mdx_core::ast::IfLetPat::Ok => "mx_t".to_string(),
+                    mdx_core::ast::IfLetPat::Some => "mx_some_payload(mx_t)".to_string(),
+                    mdx_core::ast::IfLetPat::Ok => "mx_t".to_string(),
                     mdx_core::ast::IfLetPat::Err => "mx_err_payload(mx_t)".to_string(),
                 };
                 let cond = cond.replace("mx_t", &format!("mx_t_{name}"));

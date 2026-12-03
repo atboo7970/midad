@@ -43,7 +43,7 @@ static long mx_chk_rem(long a, long b) {
 #endif
 
 typedef struct MxStr { long len, cap; char *p; int heap; } MxStr;
-typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP, MX_ERR } MxTag;
+typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP, MX_ERR, MX_SOME } MxTag;
 typedef struct MxVal MxVal;
 typedef struct MxList { long len, cap; MxVal *items; } MxList;
 typedef struct MxMap { long len, cap; MxStr **keys; MxVal *vals; unsigned char *state; } MxMap;
@@ -139,6 +139,10 @@ static MxStr *mx_concat_own(MxStr *a, MxStr *b) {
   return a;
 }
 
+static MxStr *mx_of_bool(long v) {
+  return v ? mx_str_new("true", 4) : mx_str_new("false", 5);
+}
+
 static MxStr *mx_of_long(long v) {
   char buf[32];
   int n = snprintf(buf, sizeof buf, "%ld", v);
@@ -157,6 +161,19 @@ static int mx_streq(MxStr *a, MxStr *b) {
 
 static long mx_parse_long(MxStr *s) { return strtol(s->p, NULL, 10); }
 static double mx_parse_double(MxStr *s) { return strtod(s->p, NULL); }
+
+static MxVal mx_some(MxVal payload) {
+  MxVal v;
+  memset(&v, 0, sizeof v);
+  v.tag = MX_SOME;
+  v.inner = mx_alloc(sizeof(MxVal));
+  *v.inner = payload;
+  return v;
+}
+
+static MxVal mx_some_payload(MxVal v) {
+  return v.tag == MX_SOME && v.inner ? *v.inner : v;
+}
 
 static MxVal mx_err(MxVal payload) {
   MxVal v;
@@ -188,6 +205,7 @@ static MxMap *mx_as_map(MxVal v) {
 }
 
 static long mx_as_long(MxVal v) {
+  if (v.tag == MX_SOME) v = mx_some_payload(v);
   switch (v.tag) {
     case MX_INT: case MX_BOOL: return v.i;
     case MX_FLOAT: return (long)v.f;
@@ -197,6 +215,7 @@ static long mx_as_long(MxVal v) {
 }
 
 static double mx_as_double(MxVal v) {
+  if (v.tag == MX_SOME) v = mx_some_payload(v);
   switch (v.tag) {
     case MX_INT: case MX_BOOL: return (double)v.i;
     case MX_FLOAT: return v.f;
@@ -207,9 +226,11 @@ static double mx_as_double(MxVal v) {
 
 static MxStr *mx_to_str(MxVal v) {
   switch (v.tag) {
+    case MX_SOME: return mx_to_str(mx_some_payload(v));
     case MX_STR: return v.s;
     case MX_FLOAT: return mx_of_double(v.f);
-    case MX_INT: case MX_BOOL: return mx_of_long(v.i);
+    case MX_BOOL: return mx_of_bool(v.i);
+    case MX_INT: return mx_of_long(v.i);
     case MX_NONE: return mx_str_new("None", 4);
     default: return mx_str_new("[value]", 7);
   }
@@ -320,6 +341,17 @@ static MxMap *mx_map_lit(long n, MxStr **keys, MxVal *vals) {
   return m;
 }
 
+static long mx_has(MxMap *m, MxStr *k) {
+  if (!m || m->cap == 0) return 0;
+  unsigned long mask = (unsigned long)m->cap - 1;
+  unsigned long i = mx_hash(k->p, k->len) & mask;
+  while (m->state[i]) {
+    if (mx_streq(m->keys[i], k)) return 1;
+    i = (i + 1) & mask;
+  }
+  return 0;
+}
+
 static MxList *mx_keys(MxMap *m) {
   MxList *l = mx_list_new();
   for (long i = 0; i < m->cap; i++) {
@@ -352,6 +384,73 @@ static MxList *mx_split(MxStr *s, MxStr *sep) {
   return l;
 }
 
+static MxStr *mx_upper(MxStr *s) {
+  MxStr *o = mx_str_new(s->p, s->len);
+  for (long i = 0; i < o->len; i++) {
+    if (o->p[i] >= 'a' && o->p[i] <= 'z') o->p[i] = (char)(o->p[i] - 32);
+  }
+  return o;
+}
+
+static MxStr *mx_lower(MxStr *s) {
+  MxStr *o = mx_str_new(s->p, s->len);
+  for (long i = 0; i < o->len; i++) {
+    if (o->p[i] >= 'A' && o->p[i] <= 'Z') o->p[i] = (char)(o->p[i] + 32);
+  }
+  return o;
+}
+
+static long mx_contains(MxStr *s, MxStr *needle) {
+  if (needle->len == 0) return 1;
+  for (long i = 0; i + needle->len <= s->len; i++) {
+    if (memcmp(s->p + i, needle->p, (size_t)needle->len) == 0) return 1;
+  }
+  return 0;
+}
+
+static MxStr *mx_replace(MxStr *s, MxStr *from, MxStr *to) {
+  if (from->len == 0) return mx_str_new(s->p, s->len);
+  long hits = 0;
+  for (long i = 0; i + from->len <= s->len; ) {
+    if (memcmp(s->p + i, from->p, (size_t)from->len) == 0) {
+      hits++;
+      i += from->len;
+    } else {
+      i++;
+    }
+  }
+  long total = s->len + hits * (to->len - from->len);
+  if (total < 0) total = 0;
+  MxStr *o = mx_str_new("", 0);
+  o->p = mx_alloc((size_t)total + 1);
+  o->len = 0;
+  o->cap = total;
+  for (long i = 0; i < s->len; ) {
+    if (i + from->len <= s->len && memcmp(s->p + i, from->p, (size_t)from->len) == 0) {
+      if (to->len > 0) memcpy(o->p + o->len, to->p, (size_t)to->len);
+      o->len += to->len;
+      i += from->len;
+    } else {
+      o->p[o->len++] = s->p[i++];
+    }
+  }
+  o->p[o->len] = 0;
+  return o;
+}
+
+static MxList *mx_chars(MxStr *s) {
+  MxList *l = mx_list_new();
+  for (long i = 0; i < s->len; i++) mx_push(l, mx_str(mx_str_view(s->p + i, 1)));
+  return l;
+}
+
+static MxStr *mx_trim(MxStr *s) {
+  long a = 0, b = s->len;
+  while (a < b && (s->p[a] == ' ' || s->p[a] == '\t' || s->p[a] == '\n' || s->p[a] == '\r')) a++;
+  while (b > a && (s->p[b - 1] == ' ' || s->p[b - 1] == '\t' || s->p[b - 1] == '\n' || s->p[b - 1] == '\r')) b--;
+  return mx_str_view(s->p + a, b - a);
+}
+
 static MxStr *mx_join(MxList *l, MxStr *sep) {
   long total = 0;
   for (long i = 0; i < l->len; i++) {
@@ -379,15 +478,18 @@ static MxStr *mx_join(MxList *l, MxStr *sep) {
 }
 
 static MxStr *mx_unwrap_str(MxVal v, MxStr *fallback) {
-  return v.tag == MX_NONE ? fallback : mx_to_str(v);
+  if (v.tag == MX_NONE) return fallback;
+  return mx_to_str(v.tag == MX_SOME ? mx_some_payload(v) : v);
 }
 
 static long mx_unwrap_long(MxVal v, long fallback) {
-  return v.tag == MX_NONE ? fallback : mx_as_long(v);
+  if (v.tag == MX_NONE) return fallback;
+  return mx_as_long(v.tag == MX_SOME ? mx_some_payload(v) : v);
 }
 
 static double mx_unwrap_double(MxVal v, double fallback) {
-  return v.tag == MX_NONE ? fallback : mx_as_double(v);
+  if (v.tag == MX_NONE) return fallback;
+  return mx_as_double(v.tag == MX_SOME ? mx_some_payload(v) : v);
 }
 
 static long mx_len_val(MxVal v) {
@@ -425,23 +527,49 @@ static MxVal mx_json_get(MxStr *doc, MxStr *key) {
         if (*p == '\\' && p + 1 < end) p++;
         p++;
       }
-      if (is_key) return mx_str(mx_str_new(vs, (long)(p - vs)));
+      if (is_key) return mx_some(mx_str(mx_str_new(vs, (long)(p - vs))));
       if (p < end) p++;
       continue;
     }
     const char *vs = p;
     while (p < end && *p != ',' && *p != '}' && *p != ' ' && *p != '\n') p++;
-    if (is_key) return mx_str(mx_str_new(vs, (long)(p - vs)));
+    if (is_key) return mx_some(mx_str(mx_str_new(vs, (long)(p - vs))));
   }
   return mx_none();
 }
 
+static MxStr *mx_type_of(MxVal v) {
+  const char *name = "null";
+  switch (v.tag) {
+    case MX_INT: name = "int"; break;
+    case MX_FLOAT: name = "float"; break;
+    case MX_BOOL: name = "boolean"; break;
+    case MX_STR: name = "string"; break;
+    case MX_LIST: name = "list"; break;
+    case MX_MAP: name = "map"; break;
+    case MX_SOME: name = "option"; break;
+    case MX_ERR: name = "result"; break;
+    case MX_NONE: name = "null"; break;
+  }
+  return mx_str_new(name, (long)strlen(name));
+}
+
+static void mx_print_str(MxStr *s) {
+  printf("%.*s", (int)s->len, s->p);
+}
+
 static void mx_print_val(MxVal v) {
   switch (v.tag) {
-    case MX_INT: case MX_BOOL: printf("%ld", v.i); break;
+    case MX_INT: printf("%ld", v.i); break;
+    case MX_BOOL: mx_print_str(mx_of_bool(v.i)); break;
     case MX_FLOAT: printf("%.17g", v.f); break;
-    case MX_STR: printf("%s", v.s->p); break;
+    case MX_STR: mx_print_str(v.s); break;
     case MX_NONE: printf("None"); break;
+    case MX_SOME:
+      printf("Some(");
+      mx_print_val(mx_some_payload(v));
+      printf(")");
+      break;
     case MX_ERR:
       printf("Err(");
       mx_print_val(mx_err_payload(v));

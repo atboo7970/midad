@@ -206,7 +206,7 @@ print(str(is_ok(checked(1))));
 print(str(is_err(checked(-1))));
 ```"#;
     let Some(out) = run_c(body) else { return };
-    assert_eq!(out, "21\nnone\n5\nnegative\n1\n1\n1\n1\n");
+    assert_eq!(out, "21\nnone\n5\nnegative\ntrue\ntrue\ntrue\ntrue\n");
 }
 
 /// Checked arithmetic must catch what it claims to catch, and unchecked builds

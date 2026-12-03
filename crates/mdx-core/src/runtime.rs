@@ -669,7 +669,11 @@ impl<'a> Runtime<'a> {
                     Value::Option(None) => Ok(a[1].clone()),
                     Value::Res(Ok(v)) => Ok((**v).clone()),
                     Value::Res(Err(_)) => Ok(a[1].clone()),
-                    _ => bad("expected option or result"),
+                    // A plain value (what `get`, `at` and a dynamically typed
+                    // expression produce) is treated as present. Refusing it
+                    // made `unwrap_or(get(m, k), d)` a runtime error, which is
+                    // the first thing anyone writes.
+                    other => Ok(other.clone()),
                 }
             }
             // stdlib v1 error model: failures return "" / false (Result<T,E> TODO)
