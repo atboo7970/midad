@@ -202,6 +202,9 @@ Next:
 
 ## Documentation
 
+- [docs/IDENTITY.md](docs/IDENTITY.md): what this language is for, what it does
+  not solve, and what we would have to prove
+
 | | |
 | --- | --- |
 | [docs/getting-started.md](docs/getting-started.md) | Write your first program |
