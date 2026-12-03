@@ -20,6 +20,10 @@ EX = os.path.join(ROOT, "examples")
 OUT = os.path.join(ROOT, "bench", "examples-parity.json")
 RUN_TIMEOUT = 10
 SERVER_MARKERS = ("route:", "static:", "static_dir", "listening on")
+# A file that must never execute: plain Markdown with no midad header. Its
+# expected outcome is a refusal on every path, so it is counted separately
+# rather than as a program that failed to build.
+REFUSAL_MARKER = "E0001"
 
 
 def run(cmd, timeout=RUN_TIMEOUT):
@@ -42,8 +46,10 @@ def main():
         path = os.path.join(EX, name)
         src = open(path, encoding="utf-8").read()
         server = any(m in src for m in SERVER_MARKERS)
-        row = {"example": name, "kind": "server" if server else "program"}
         rc, out, err = run([BIN, "run", path], timeout=3 if server else RUN_TIMEOUT)
+        refusal = (not server) and rc not in (0, None) and REFUSAL_MARKER in err
+        kind = "server" if server else "refusal" if refusal else "program"
+        row = {"example": name, "kind": kind}
         row["interpreter"] = {"exit": rc, "stdout": out[:400], "stderr": err[:200]}
         if not server:
             row["interpreter"]["output"] = out
@@ -56,6 +62,8 @@ def main():
             if b.returncode != 0 or not os.path.exists(exe):
                 row[backend] = {"built": False,
                                 "error": (b.stderr or b.stdout).strip()[:200]}
+                if refusal and os.path.exists(exe):
+                    ok = agree = False   # a refused file must leave no binary
                 ok = False
                 continue
             rc2, out2, err2 = run([exe], timeout=3 if server else RUN_TIMEOUT)
@@ -66,18 +74,38 @@ def main():
                     ok = agree = False
             elif out2 != out or rc2 != rc:
                 ok = agree = False
-        row["match"] = ok          # built by every backend and agreed
+        if refusal:
+            # The expected outcome is that nothing runs anywhere: the
+            # interpreter refuses it and neither backend produces a binary.
+            row["match"] = rc not in (0, None) and not any(
+                row.get(b, {}).get("built") for b in ("cranelift", "c"))
+            row["agree"] = True
+        else:
+            row["match"] = ok      # built by every backend and agreed
         row["agree"] = agree       # the backends that built it agreed
         if not agree:
             bad.append(name)
         rows.append(row)
-    covered = [r["example"] for r in rows if r["match"]]
-    report = {"examples": len(rows), "covered": len(covered), "mismatched": bad, "rows": rows}
+    covered = [r["example"] for r in rows if r["match"] and r["kind"] == "program"]
+    buildable = [r["example"] for r in rows if r["kind"] == "program"]
+    servers = [r["example"] for r in rows if r["kind"] == "server"]
+    refusals = [r["example"] for r in rows if r["kind"] == "refusal"]
+    report = {"examples": len(rows), "buildable": len(buildable), "covered": len(covered),
+              "servers_interpreter_only": servers, "refusals_expected": refusals,
+              "mismatched": bad, "rows": rows}
     open(OUT, "w", encoding="utf-8").write(json.dumps(report, indent=2) + "\n")
-    print("%d examples, %d built and agreed on the interpreter and both native backends"
-          % (len(rows), len(covered)))
+    print("%d of %d buildable examples agree on the interpreter and both native backends"
+          % (len(covered), len(buildable)))
+    print("  excluded: %d server examples are interpreter-only by design (%s); "
+          "%d refusal example must not run anywhere (%s)"
+          % (len(servers), ", ".join(servers) or "none",
+             len(refusals), ", ".join(refusals) or "none"))
     for r in rows:
-        if r["match"]:
+        if r["kind"] == "refusal":
+            verdict = "refused on every path, as it must be" if r["match"] else "MISMATCH"
+        elif r["kind"] == "server":
+            verdict = "interpreter only by design"
+        elif r["match"]:
             verdict = "agree on all three paths"
         elif r["agree"]:
             verdict = "not built by every backend"

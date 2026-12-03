@@ -2384,11 +2384,22 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
     }
     const ENTRY: &str = "mdx_program_main";
     let mut prog = program.clone();
+    // The interpreter runs `exec` and then the entry function (`entry:` or
+    // `main`). Without the call, a program whose work lives in `function main()`
+    // builds into a binary that exits silently.
+    let mut body = program.exec.clone();
+    let entry = program.front.entry.as_deref().unwrap_or("main");
+    if let Some(f) = program.functions.iter().find(|f| f.name == entry) {
+        if f.params.is_empty() {
+            let call = Expr { kind: ExprKind::Call(entry, Vec::new()), span: program.front_span };
+            body.push(Stmt::Call { expr: call, span: program.front_span });
+        }
+    }
     prog.functions.push(FunctionBlock {
         name: ENTRY,
         params: Vec::new(),
         ret: midad_core::ast::Type::Void,
-        body: program.exec.clone(),
+        body,
         span: program.front_span,
     });
     let (obj, funcs) = compile_object(&prog, ENTRY)?;

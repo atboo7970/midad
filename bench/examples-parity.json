@@ -1,6 +1,15 @@
 {
   "examples": 7,
+  "buildable": 3,
   "covered": 2,
+  "servers_interpreter_only": [
+    "http_routes.md",
+    "static_files.md",
+    "todo_api.md"
+  ],
+  "refusals_expected": [
+    "plain.md"
+  ],
   "mismatched": [],
   "rows": [
     {
@@ -17,8 +26,10 @@
         "error": "native build failed: unsupported in native subset: a whole-program native build does not support `state` blocks yet"
       },
       "c": {
-        "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: a variable named `main`: it is a C keyword, so the C backend cannot emit it (rename it) is not supported there"
+        "built": true,
+        "exit": 0,
+        "stdout": "hello 55 neutral\n",
+        "stderr": ""
       },
       "match": false,
       "agree": true
@@ -68,7 +79,7 @@
     },
     {
       "example": "plain.md",
-      "kind": "program",
+      "kind": "refusal",
       "interpreter": {
         "exit": 1,
         "stdout": "",
@@ -83,7 +94,7 @@
         "built": false,
         "error": "/home/sandbox/mdx/examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[/home/sandbox/mdx/examples/plain.md:1:1]\n 1 \u2502 # Just a R"
       },
-      "match": false,
+      "match": true,
       "agree": true
     },
     {

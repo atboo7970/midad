@@ -37,15 +37,22 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
 The C backend (`midad build --native-all`, the default when `cc` exists) covers a
 subset and refuses the rest by name rather than miscompiling it:
 
-- `state` blocks, `ai` blocks, routes, commands, FFI
+- routes, commands, FFI
 - `read_file` and the other blocking builtins
 - `eval_source`
-- the `html` block (`html("NAME")`)
 - assigning a different type to an existing variable
-- a variable whose name is a C keyword (`short`, `int`, `free`, `main`, ...)
+- a local variable whose name is a C keyword (`short`, `int`, `free`, ...)
+
+A `state` block is a file-scope cell in a C build, and an `ai:intent` call
+lowers to the intent's own `fallback` value, because a native binary has no
+model to call; an intent with no fallback is refused by name. A function named
+`main` is emitted as `mxf_main` rather than refused, and the binary runs the
+`exec` block and then the entry function (`entry:` or `main`), like the
+interpreter.
 
 Anything on that list runs in the interpreter and needs `--backend cranelift`
-or plain `midad run`. Cranelift in turn refuses `par`.
+or plain `midad run`. Cranelift in turn refuses `par`, and for now `state`
+blocks and `ai` intents, which the C backend already covers.
 
 ## Concurrency
 

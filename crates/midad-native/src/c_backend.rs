@@ -78,6 +78,15 @@ struct Emitter<'a> {
     /// holder of its buffer at that point. Any other read of `s` clears the
     /// proof, so `let t = s; s = s + "x";` keeps `t`'s value intact.
     grow: HashSet<usize>,
+    /// `state` block variables: emitted as file-scope `static st_NAME` so a
+    /// function and the `exec` block share one cell, the way the interpreter
+    /// shares one global. `st_` keeps a state named like a C keyword spellable.
+    states: &'a HashMap<&'a str, Cty>,
+    /// `ai:intent` blocks. A native build has no model to call, so a call to an
+    /// intent lowers to the intent's own `fallback` value, which is exactly what
+    /// the interpreter returns when no model is configured. An intent with no
+    /// fallback is refused by name instead of guessing.
+    intents: &'a [midad_core::ast::AiIntent<'a>],
     /// The program's `html:NAME` templates. `html("NAME")` compiles one to a
     /// flat plan (crate::html::plan) and emits a concat chain over its escaped
     /// literal text and escaped hole values.
@@ -123,10 +132,11 @@ impl<'a> Emitter<'a> {
             ExprKind::Ident(n) => self
                 .vars
                 .get(n)
+                .or_else(|| self.states.get(n))
                 .copied()
                 .ok_or_else(|| {
                     refuse(&format!(
-                        "variable `{n}` (it is not a local, and `state` blocks and `ai` blocks are not covered)"
+                        "variable `{n}` (it is not a local or a `state` variable, and `ai` blocks are not covered)"
                     ))
                 }),
             ExprKind::Unary(UnOp::Not, _) => Ok(Cty::Bool),
@@ -143,6 +153,11 @@ impl<'a> Emitter<'a> {
             ExprKind::Call(name, args) => {
                 if let Some(t) = self.builtin_ty(name, args)? {
                     return Ok(t);
+                }
+                if self.intents.iter().any(|i| i.name == *name) {
+                    // an intent returns its declared output type; native lowers
+                    // it to the fallback, which the checker already tied to it
+                    return Ok(Cty::Str);
                 }
                 match self.funcs.get(name) {
                     Some((_, Some(r))) => Ok(*r),
@@ -225,7 +240,15 @@ impl<'a> Emitter<'a> {
                 Some(i) => format!("(&mx_lit_{i})"),
                 None => return Err(NativeError::Backend("string literal missing from the table".into())),
             },
-            ExprKind::Ident(n) => n.to_string(),
+            ExprKind::Ident(n) => {
+                if self.vars.contains_key(n) {
+                    n.to_string()
+                } else if self.states.contains_key(n) {
+                    format!("st_{n}")
+                } else {
+                    return Err(refuse(&format!("variable `{n}`")));
+                }
+            }
             ExprKind::OptNone => "mx_none()".to_string(),
             ExprKind::Unary(UnOp::Neg, inner) => format!("(-{})", self.expr(inner)?),
             ExprKind::Unary(UnOp::Not, inner) => format!("(!{})", self.expr(inner)?),
@@ -325,6 +348,18 @@ impl<'a> Emitter<'a> {
                 if let Some(t) = self.builtin_ty(name, args)? {
                     return self.builtin_expr(name, args, t);
                 }
+                if let Some(intent) = self.intents.iter().find(|i| i.name == *name) {
+                    return match &intent.fallback {
+                        Some(fb) => {
+                            let t = self.ty(fb)?;
+                            let v = self.expr(fb)?;
+                            Ok(self.coerce(t, Cty::Str, v)?)
+                        }
+                        None => Err(refuse(&format!(
+                            "`ai:intent {name}`: a native build has no model, and the intent has no fallback to use instead"
+                        ))),
+                    };
+                }
                 let (params, _) = self
                     .funcs
                     .get(name)
@@ -341,7 +376,7 @@ impl<'a> Emitter<'a> {
                         refuse(&format!("argument {} of `{name}` has the wrong type", i + 1))
                     })?);
                 }
-                format!("{name}({})", vals.join(", "))
+                format!("{}({})", c_fn_name(name), vals.join(", "))
             }
             ExprKind::Try(_) => return Err(refuse("the `?` operator")),
         })
@@ -644,16 +679,24 @@ impl<'a> Emitter<'a> {
             }
             Stmt::Set { name, expr, .. } => {
                 let t = self.ty(expr)?;
-                if self.vars.get(name) != Some(&t) {
-                    return Err(refuse(&format!("assigning a different type to `{name}`")));
-                }
+                let target = if self.vars.contains_key(name) {
+                    name.to_string()
+                } else if let Some(st) = self.states.get(name) {
+                    if *st != t {
+                        return Err(refuse(&format!("assigning a different type to `{name}`")));
+                    }
+                    format!("st_{name}")
+                } else {
+                    return Err(refuse(&format!("assigning to unknown `{name}`")));
+                };
+                let name: &str = target.as_str();
                 // `s = s + x` appends in place when the analysis proved `s` is
                 // the only holder of its buffer, which turns a quadratic append
                 // loop into a linear one without changing what any other
                 // reference sees.
                 if t == Cty::Str {
                     if let ExprKind::Binary(BinOp::Add, l, r) = &expr.kind {
-                        if matches!(&l.kind, ExprKind::Ident(base) if base == name) {
+                        if matches!(&l.kind, ExprKind::Ident(base) if *base == name) {
                             let rv = self.expr(r)?;
                             let site = s as *const Stmt as usize;
                             let call = if self.grow.contains(&site) {
@@ -1022,6 +1065,19 @@ const C_KEYWORDS: &[&str] = &[
     "pthread_join", "pthread_t", "size_t", "NULL",
 ];
 
+/// The C name for a user function. `main` is the C entry point and a keyword
+/// cannot be an identifier, so those are prefixed rather than refused: a
+/// program's function names are its own, and `function main()` is the example
+/// the language documents. Locals keep their names (a keyword there is refused
+/// with a clear message, since renaming a local is a local edit).
+fn c_fn_name(name: &str) -> String {
+    if name == "main" || C_KEYWORDS.contains(&name) {
+        format!("mxf_{name}")
+    } else {
+        name.to_string()
+    }
+}
+
 fn check_c_names<'a>(stmts: &[Stmt<'a>], names: &mut HashSet<&'a str>) {
     fn expr<'a>(e: &Expr<'a>, names: &mut HashSet<&'a str>) {
         match &e.kind {
@@ -1148,7 +1204,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     // a `cc` error the user has to read.
     let mut names: HashSet<&str> = HashSet::new();
     for f in &program.functions {
-        names.insert(f.name);
+        // function names are mangled, so only parameters and locals are checked
         for p in &f.params {
             names.insert(p.0);
         }
@@ -1162,11 +1218,29 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
             "a variable named `{name}`: it is a C keyword, so the C backend cannot emit it (rename it)"
         )));
     }
+    let mut states: HashMap<&str, Cty> = HashMap::new();
+    for st in &program.states {
+        let t = ty_of_ast(st.ty)
+            .ok_or_else(|| refuse(&format!("the type of state `{}`", st.name)))?;
+        states.insert(st.name, t);
+    }
+    // a state name is emitted as `st_NAME`, so a keyword there is fine
+    names.retain(|n| !states.contains_key(*n));
     let mut lits: HashMap<String, usize> = HashMap::new();
     for f in &program.functions {
         collect_lits_block(&f.body, &mut lits);
     }
     collect_lits_block(&program.exec, &mut lits);
+    // State initialisers and intent fallbacks are emitted too (a state cell is
+    // initialised in `main`, an intent lowers to its fallback).
+    for st in &program.states {
+        collect_lits(&st.init, &mut lits);
+    }
+    for it in &program.intents {
+        if let Some(fb) = &it.fallback {
+            collect_lits(fb, &mut lits);
+        }
+    }
     // Template literal text is emitted as data-section strings too: a plan's
     // `Lit` segments are the escaped text the interpreter would write, and the
     // concat chain needs each one as an `mx_lit_N`.
@@ -1187,6 +1261,8 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         funcs: funcs.clone(),
         vars: HashMap::new(),
         grow,
+        states: &states,
+        intents: &program.intents,
         html: &program.html,
         par_decls: String::new(),
         par_defs: String::new(),
@@ -1218,6 +1294,16 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     em.out.push('\n');
 
     // prototypes first, so functions can call each other in any order
+    // `state` variables are file-scope cells so functions and `exec` share them
+    for st in &program.states {
+        let t = states
+            .get(st.name)
+            .copied()
+            .ok_or_else(|| refuse(&format!("state `{}` has a type the C backend cannot emit", st.name)))?;
+        let _ = writeln!(em.out, "static {} st_{};", t.c(), st.name);
+    }
+    em.out.push('\n');
+
     for f in &program.functions {
         let (params, ret) = funcs
             .get(f.name)
@@ -1231,7 +1317,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
             em.out,
             "static {} {}({});",
             ret.unwrap_or(Cty::Int).c(),
-            f.name,
+            c_fn_name(f.name),
             if ps.is_empty() { "void".to_string() } else { ps.join(", ") }
         );
     }
@@ -1254,7 +1340,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
             em.out,
             "static {} {}({}) {{",
             ret.unwrap_or(Cty::Int).c(),
-            f.name,
+            c_fn_name(f.name),
             if ps.is_empty() { "void".to_string() } else { ps.join(", ") }
         );
         for (i, p) in f.params.iter().enumerate() {
@@ -1270,7 +1356,24 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     // the exec block becomes main
     em.vars.clear();
     em.out.push_str("int main(void) {\n");
+    // state initialisers run once, before the `exec` block, like the interpreter
+    for st in &program.states {
+        let t = states
+            .get(st.name)
+            .copied()
+            .ok_or_else(|| refuse(&format!("state `{}` has a type the C backend cannot emit", st.name)))?;
+        let v = em.expr(&st.init)?;
+        let _ = writeln!(em.out, "  st_{} = {v};", st.name);
+        let _ = t;
+    }
     em.block(&program.exec, 1)?;
+    // The interpreter runs `exec` and then the entry function (`entry:` or
+    // `main`), so the binary does the same. A program whose work is all in
+    // `function main()` otherwise builds into something that prints nothing.
+    let entry = program.front.entry.as_deref().unwrap_or("main");
+    if program.functions.iter().any(|f| f.name == entry) {
+        let _ = writeln!(em.out, "  {}( );", c_fn_name(entry));
+    }
     em.out.push_str("  return 0;\n}\n");
     em.emit_par_workers()?;
     em.out.push_str(&em.par_defs);

@@ -366,11 +366,21 @@ def area_scores(f, docs, doc_lines, speeds):
     # and runs every example on every backend and compares the output. A test
     # file mentioning an example is not evidence that it works.
     covered, parity_report = [], None
+    servers, refusals = [], []
     rp = os.path.join(ROOT, "bench", "examples-parity.json")
     if os.path.exists(rp):
         parity_report = json.load(open(rp, encoding="utf-8"))
-        covered = [r["example"] for r in parity_report.get("rows", []) if r.get("match")]
-    every_example = bool(ex_names) and len(covered) == len(ex_names)
+        rows = parity_report.get("rows", [])
+        covered = [r["example"] for r in rows
+                   if r.get("match") and r.get("kind", "program") == "program"]
+        # The denominator is the examples that *can* run natively. Server
+        # examples are interpreter-only by design and the refusal example must
+        # not run at all, so counting them as misses would understate parity;
+        # excluding them silently would overstate it. Both are named below.
+        servers = [r["example"] for r in rows if r.get("kind") == "server"]
+        refusals = [r["example"] for r in rows if r.get("kind") == "refusal"]
+    buildable = len(ex_names) - len(servers) - len(refusals)
+    every_example = buildable > 0 and len(covered) == buildable
     score = 25 * len(be) + (25 if parity else 0)
     if parity and not every_example:
         # Both backends exist and have parity unit tests, which is the 50-75
@@ -381,9 +391,13 @@ def area_scores(f, docs, doc_lines, speeds):
         min(100, score),
         ["backends: " + ", ".join(be),
          "cross-backend parity tests: " + ("yes" if parity else "no"),
-         "examples built and run on every backend with matching output: %d of %d (%s)"
-         % (len(covered), len(ex_names),
+         "examples built and run on every backend with matching output: %d of %d buildable (%s)"
+         % (len(covered), buildable,
             "bench/examples_parity.py" if parity_report else "no parity report committed"),
+         "excluded from that denominator: %d server example(s), interpreter-only by design (%s); "
+         "%d refusal example, must not run anywhere (%s)"
+         % (len(servers), ", ".join(servers) or "none",
+            len(refusals), ", ".join(refusals) or "none"),
          ("capped at 60: no example builds on a native backend yet"
           if parity and not covered else
           "capped at 85 because parity is not enforced on every example")

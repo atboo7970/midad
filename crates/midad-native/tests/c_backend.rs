@@ -506,6 +506,45 @@ fn every_workload_prints_the_interpreted_value() {
     }
 }
 
+/// A `state` block is a file-scope cell: a function and the `exec` block see
+/// the same value, and `function main()` (the documented entry name) is called
+/// after `exec` rather than colliding with C's `main`.
+#[test]
+fn state_and_a_function_named_main() {
+    let program = analyze(src_of(
+        "```state\ncount: number = 0;\ngreeting: string = \"hi\";\n```\n```fn\nfunction bump() {\n  count = count + 2;\n}\nfunction main() {\n  bump();\n  bump();\n  print(greeting + \" \" + str(count));\n}\n```\n",
+    ));
+    let dir = std::env::temp_dir().join(format!("mdx-c-state-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+    let run = Command::new(&out).output().expect("run");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "hi 4\n");
+}
+
+/// An `ai:intent` has no model in a native build, so a call lowers to the
+/// intent's own fallback - the same value the interpreter returns when no model
+/// is configured.
+#[test]
+fn intent_call_lowers_to_its_fallback() {
+    let src: &'static str = Box::leak(
+        format!(
+            "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  ai: true\n---\n{}\n",
+            "```ai:intent\nname: mood\ninput: text: string\noutput: string\nprompt: Classify the mood.\nfallback: \"neutral\"\n```\n```exec\nlet t = \"quiet\";\nprint(\"mood: \" + mood(t));\n```"
+        )
+        .into_boxed_str(),
+    );
+    let program = analyze(src);
+    let dir = std::env::temp_dir().join(format!("mdx-c-intent-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+    let run = Command::new(&out).output().expect("run");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "mood: neutral\n");
+}
+
 /// `html("NAME")` renders through the C backend too, with the same escaping as
 /// the interpreter: an interpolated value is escaped, `{{! }}` is not, and a
 /// float prints the way the interpreter prints it.
