@@ -173,6 +173,21 @@ Found by writing `lib/midad-web`, which cannot exist without it: every response
 helper takes the body it is given. Regression test
 `an_any_parameter_accepts_every_type`.
 
+## 15. No middleware, and no state that lives for one request
+
+Every route repeated its own guard, and `state` lives for the process, so a
+request could not carry a value through a chain of functions except by passing
+it as a parameter, which meant widening every signature on the way.
+
+Workaround: each route body did its own checking, and values were threaded
+through parameters.
+Fixed: a `before` block runs on every matched request, in the scope its route
+then runs in, so what it declares is the request's state; `return respond(...)`
+in it answers the request. Two limits stay and are in the framework README: one
+`before` chain for the whole program rather than one per route group, and a
+`before` block in an imported file is refused (`E0319`), so a library cannot
+install middleware for an app.
+
 ## Smaller things
 
 - `number` is `i64` and `float` is separate with no implicit conversion, so

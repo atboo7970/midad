@@ -33,11 +33,15 @@ shape of the error, the wording of the check, the reading of the body.
   framework cannot register a route at runtime, so "add a route" means "edit the
   entry file". That is a language gap, not a design choice: route bodies are
   attached to the program, not to a value a library could hold.
-- **No middleware.** There is no way to run code before every route, so
-  authentication or request logging has to be repeated in each body. `exec` runs
-  once at startup, not per request.
-- **No per-request state.** `state` lives for the process, so a request cannot
-  carry a value through a chain of functions except by passing it.
+- **Middleware is the app's, not the library's.** A `before` block runs on every
+  matched request and what it declares is the request's state, which is how
+  `demo.md` logs a request line and `/whoami` reads it. But a `before` block in
+  an imported file is refused (`E0319`), so a library cannot install middleware
+  for you: it can offer a function (`guard.bearer(req, "secret")` returning a
+  response or nothing) and the app calls it from its own `before` block.
+- **No per-route middleware.** There is one `before` chain for the whole program,
+  not one per route group, so a route that needs different treatment has to
+  check for it itself.
 - **No path builder.** Route paths are strings; a helper that builds a link has
   to be written by hand and kept in step with the route table.
 - **No package manager.** Using this from another directory means copying the

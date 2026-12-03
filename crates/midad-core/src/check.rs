@@ -213,13 +213,31 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
     let mut scope = vec![HashMap::new()];
     cx.stmts(&prog.exec, &mut scope, Void);
 
+    // `before` blocks run on every matched request, in the same scope the route
+    // body then runs in, so checking them in one shared scope is what makes
+    // their declarations the route's starting scope: that is per-request state.
+    let mut before_scope: Scope = vec![HashMap::from([("req", (Map, true))])];
+    for b in &prog.before {
+        cx.stmts(&b.body, &mut before_scope, Map);
+    }
+    if let Some(b) = prog.before.first() {
+        if prog.routes.is_empty() {
+            cx.diags.push(
+                Diagnostic::new("E0255", "a `before` block runs before a route, and this program has no routes", b.span.start, b.span.len)
+                    .help("add a `route:` block, or move this code into `exec`"),
+            );
+        }
+    }
     let mut seen_routes: Vec<(&str, &str)> = vec![];
     for r in &prog.routes {
         if seen_routes.contains(&(r.method, r.path)) {
             cx.diags.push(Diagnostic::new("E0204", format!("route {} {} is defined twice", r.method, r.path), r.span.start, r.span.len));
         }
         seen_routes.push((r.method, r.path));
-        let mut scope = vec![HashMap::from([("req", (Map, true))])];
+        // The middleware's declarations are in scope, and a fresh level lets a
+        // route shadow one of those names without a duplicate-declaration error.
+        let mut scope = before_scope.clone();
+        scope.push(HashMap::new());
         cx.stmts(&r.body, &mut scope, Map);
         if !always_returns(&r.body) {
             cx.diags.push(Diagnostic::new("E0210", format!("route {} {} must return a response (use `return respond(status, body)`)", r.method, r.path), r.span.start, r.span.len));

@@ -295,6 +295,36 @@ impl<'a> Runtime<'a> {
     }
 
     /// Dispatch an HTTP request to the first matching route.
+    /// Turn the map a route (or a `before` block) returned into a response,
+    /// flushing persisted state first: a handler that wrote state and then
+    /// answered must not lose the write.
+    fn response(&mut self, m: Arc<BTreeMap<String, Value>>) -> Response {
+        let status = match m.get("status") {
+            Some(Value::Int(s)) => *s,
+            _ => 200,
+        };
+        if let Err(e) = self.persist_if_dirty() {
+            return err_response(500, &e.message);
+        }
+        let mut headers = Vec::new();
+        if let Some(Value::Map(hs)) = m.get("headers") {
+            for (k, v) in hs.iter() {
+                if let Value::Str(v) = v {
+                    headers.push((k.clone(), v.clone()));
+                }
+            }
+        }
+        let content_type = headers
+            .iter()
+            .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+            .map(|(_, v)| v.clone())
+            .or_else(|| match m.get("content_type") {
+                Some(Value::Str(s)) => Some(s.clone()),
+                _ => None,
+            });
+        Response { status, body: m.get("body").cloned().unwrap_or(Value::Null), content_type, headers, not_found: false }
+    }
+
     pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<String, Value>, headers: BTreeMap<String, Value>, body: Value) -> Response {
         let prog = self.prog;
         let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
@@ -336,34 +366,21 @@ impl<'a> Runtime<'a> {
                 ("headers".to_string(), Value::Map(Arc::new(headers))),
                 ("body".to_string(), body),
             ])));
+            // `before` blocks run on every matched request, in source order, in
+            // the same scope the route body then runs in: what they declare is
+            // the request's state, visible to the route without passing it
+            // through parameters. A `return respond(...)` in one answers the
+            // request and the route never runs.
             let mut scopes = vec![Scope::from_pair("req", req)];
-            return match self.block(&r.body, &mut scopes) {
-                Ok(Flow::Return(Value::Map(m))) => {
-                    let status = match m.get("status") {
-                        Some(Value::Int(s)) => *s,
-                        _ => 200,
-                    };
-                    if let Err(e) = self.persist_if_dirty() {
-                        return err_response(500, &e.message);
-                    }
-                    let mut headers = Vec::new();
-                    if let Some(Value::Map(hs)) = m.get("headers") {
-                        for (k, v) in hs.iter() {
-                            if let Value::Str(v) = v {
-                                headers.push((k.clone(), v.clone()));
-                            }
-                        }
-                    }
-                    let content_type = headers
-                        .iter()
-                        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
-                        .map(|(_, v)| v.clone())
-                        .or_else(|| match m.get("content_type") {
-                            Some(Value::Str(s)) => Some(s.clone()),
-                            _ => None,
-                        });
-                    Response { status, body: m.get("body").cloned().unwrap_or(Value::Null), content_type, headers, not_found: false }
+            for b in &prog.before {
+                match self.block(&b.body, &mut scopes) {
+                    Ok(Flow::Return(Value::Map(m))) => return self.response(m),
+                    Ok(_) => {}
+                    Err(e) => return err_response(500, &e.message),
                 }
+            }
+            return match self.block(&r.body, &mut scopes) {
+                Ok(Flow::Return(Value::Map(m))) => self.response(m),
                 Ok(_) => err_response(500, "route did not return a response"),
                 Err(e) => err_response(500, &e.message),
             };

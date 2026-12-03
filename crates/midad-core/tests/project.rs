@@ -934,3 +934,51 @@ imports:
     assert!(codes(&diags).contains(&"E0317"), "no warning about the dropped command: {diags:?}");
     assert!(prog.expect("program").commands.is_empty(), "an imported file must not add a command");
 }
+
+/// A `before` block in an imported file is dropped like its routes, and said
+/// so: `E0319`. Middleware that silently did not run would be a hole in an
+/// authentication check, which is the worst kind of silent failure.
+#[test]
+fn an_imported_file_runs_no_middleware() {
+    let t = temp("nomiddleware");
+    write(
+        &t.0,
+        "lib.md",
+        r#"---
+midad: "0.1"
+module: lib
+---
+
+```before
+let who = "library";
+```
+"#,
+    );
+    write(
+        &t.0,
+        "main.md",
+        r#"---
+midad: "0.1"
+module: main
+imports:
+  - ./lib.md
+permissions:
+  listen: ["127.0.0.1:1"]
+---
+
+```before
+let who = "entry";
+```
+
+```route:GET /me
+return respond(200, {"who": who});
+```
+"#,
+    );
+    let (sources, import_diags) = project::load(&t.0.join("main.md"));
+    assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
+    let (prog, diags) = project::analyze(&sources);
+    assert!(codes(&diags).contains(&"E0319"), "no warning about the dropped middleware: {diags:?}");
+    let prog = prog.expect("program");
+    assert_eq!(prog.before.len(), 1, "only the entry file's middleware belongs to the program");
+}

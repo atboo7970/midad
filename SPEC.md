@@ -30,7 +30,7 @@ subset is in progress (crates/midad-native). No bytecode VM exists.
 file        = frontmatter , { block | prose } ;
 frontmatter = "---" NL , yaml , "---" NL ;           (* must contain key `midad` *)
 prose       = (* any Markdown; ignored *) ;
-block       = state | exec | fn | types | native | intent | route | command | html ;
+block       = state | exec | fn | types | native | intent | before | route | command | html ;
 
 state   = "```state" NL , { ident ":" type "=" const ";" NL } , "```" ;
 exec    = "```exec"  NL , { stmt } , "```" ;
@@ -41,6 +41,10 @@ native  = "```native:" ident NL , "lib:" text NL , "symbol:" text NL ,
 intent  = "```ai:intent" NL , "name:" ident NL , [ "input:" param {"," param} NL ] ,
           "output:" scalar NL , "prompt:" text NL , [ "fallback:" expr NL ] , "```" ;
 
+before  = "```before" NL , { stmt } , "```" ;              (* runs on every matched request, before its route;
+                                                               `req: map` in scope; what it declares is in the
+                                                               route's scope; `return respond(...)` answers and
+                                                               the route never runs *)
 route   = "```route:" METHOD path NL , { stmt } , "```" ;   (* `req: map` in scope; must return respond(...) *)
 command = "```command:" ident NL , { stmt } , "```" ;      (* `args: list` in scope *)
 html    = "```html:" ident NL , { template-line } , "```" ; (* indentation is nesting; rendered by html("NAME") *)
@@ -171,6 +175,7 @@ see one program and know nothing about imports.
 | `Par` | `par i in A..B with total { }`: independent iterations, summed accumulator | `Stmt::Par` (C backend runs it on threads; the interpreter runs it serially) |
 | `NativeBridge` | `native:` block | foreign symbol and signature |
 | `AiIntent` | `ai:intent` block | schema-constrained LLM call with optional deterministic fallback |
+| `BeforeBlock` | `before` block | middleware: statements that run on every matched request, in the scope its route then runs in |
 | `HtmlTemplate` | `html:NAME` block | Pug-style indentation template, compiled to nodes at parse time; `html("NAME")` renders it to an escaped string, and `html("NAME", {"k": v})` binds the names its holes read (interpreter only) |
 
 Types: `number` (i64), `float`, `string`, `boolean`, `list`, `map` (string keys), `any`, `void`.
@@ -240,8 +245,8 @@ E0001 not an midad file, E0002-E0005 frontmatter, E0100 expression syntax,
 E0110-E0111 names/function declarations, E0120-E0182 block syntax,
 E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
-E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions,
-E0310-E0318 imports, modules and projects.
+E0240-E0243 names/calls, E0251-E0255 `html:` templates and `before` blocks,
+E0300-E0304 permissions, E0310-E0319 imports, modules and projects.
 
 ## 7. Runtime semantics (implemented)
 
@@ -252,6 +257,9 @@ E0310-E0318 imports, modules and projects.
   error with a span, never a panic. Each statement/call spends step budget; HTTP
   requests get 50M steps.
 - HTTP: one lock around the interpreter, so route bodies run one at a time.
+- HTTP: `before` blocks run on every matched request, in source order, in the
+  scope the route body then runs in; a `return respond(...)` in one answers the
+  request. A path no route matches never runs them.
 - `ai:intent` runs only `fallback:` (no LLM provider exists in this build).
 - `midad build` bundles the interpreter with the source; it is not a compiler.
 

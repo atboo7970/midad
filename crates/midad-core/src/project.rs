@@ -374,6 +374,12 @@ fn merge_into<'a>(into: &mut Program<'a>, from: Program<'a>, diags: &mut Vec<Dia
                 .help("an import adds declarations only: move the `exec` block to the program that runs, or make this file the entry point"),
         );
     }
+    if let Some(b) = from.before.first() {
+        diags.push(
+            Diagnostic::new("E0319", "this file is imported, so its `before` block will not run", b.span.start, b.span.len)
+                .help("middleware belongs to the program that serves the routes: move the `before` block into the entry file"),
+        );
+    }
     if let Some(r) = from.routes.first() {
         diags.push(
             Diagnostic::new("E0316", "this file is imported, so its routes will not be served", r.span.start, r.span.len)

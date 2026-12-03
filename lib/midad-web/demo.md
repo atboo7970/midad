@@ -12,7 +12,7 @@ permissions:
 
 # A demo app on midad-web
 
-Four routes and one piece of state, written the way an app on this framework is
+Five routes and one piece of state, written the way an app on this framework is
 written: the route bodies are short because the shape of a response, the reading
 of a request and the checking of a field all live in the framework.
 
@@ -22,6 +22,7 @@ Start it with `midad run .` from this directory, then:
     curl -s -X POST 127.0.0.1:8796/notes -d '{"title":"buy ink"}'
     curl -s -X POST 127.0.0.1:8796/notes -d '{"title":""}'
     curl -s 127.0.0.1:8796/notes
+    curl -s 127.0.0.1:8796/whoami
     curl -s -o /dev/null -w '%{http_code}\n' -X DELETE 127.0.0.1:8796/notes/1
 
 ## State
@@ -69,10 +70,25 @@ function remove_note(id: number): boolean {
 }
 ```
 
+## Before every request
+
+A `before` block runs on every matched request, in the same scope the route body
+then runs in. That is the language's middleware, and what it declares is the
+request's state: `/whoami` below reads `request_line` without being handed it.
+
+```before
+let request_line = str(get(req, "method")) + " " + str(get(req, "path"));
+print(request_line);
+```
+
 ## Routes
 
 ```route:GET /
 return view.fragment(200, view.page("Notes", "<h1>Notes (" + str(len(notes)) + ")</h1>" + view.items(notes, "title")));
+```
+
+```route:GET /whoami
+return responses.ok({"request": request_line});
 ```
 
 ```route:GET /notes

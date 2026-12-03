@@ -197,6 +197,14 @@ pub struct AiIntent<'a> {
     pub span: Span,
 }
 
+/// Middleware: ```before```. Runs on every matched request, in the same scope
+/// the route body then runs in, so what it declares is the request's state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BeforeBlock<'a> {
+    pub body: Vec<Stmt<'a>>,
+    pub span: Span,
+}
+
 /// HTTP route: ```route:GET /items/:id```. Body runs with `req: map` in scope.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteBlock<'a> {
@@ -248,6 +256,7 @@ pub struct Program<'a> {
     pub natives: Vec<NativeBridge<'a>>,
     pub intents: Vec<AiIntent<'a>>,
     pub exec: Vec<Stmt<'a>>,
+    pub before: Vec<BeforeBlock<'a>>,
     pub routes: Vec<RouteBlock<'a>>,
     pub commands: Vec<CommandBlock<'a>>,
     pub html: Vec<HtmlTemplate<'a>>,

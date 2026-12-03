@@ -301,6 +301,41 @@ print("visit " + str(visits));
 In the interpreter a `state` value lives for the run; in a server it lives for the
 process. It is not per-request storage.
 
+## Middleware, and state that lives for one request
+
+A `before` block runs on every matched request, in the same scope the route body
+then runs in. A `return` in it answers the request and the route never runs;
+anything it declares is the request's state, so the route reads it without being
+handed it.
+
+    permissions:
+      listen: ["127.0.0.1:8811"]
+
+    ```before
+    let headers = unwrap_or(get(req, "headers"), {});
+    let token = unwrap_or(get(headers, "authorization"), "");
+    if token != "secret" {
+      return respond(401, "no token");
+    }
+    let who = "alice";
+    ```
+
+    ```route:GET /me
+    return respond(200, {"who": who});
+    ```
+
+    $ curl -s 127.0.0.1:8811/me
+    no token
+
+    $ curl -s -H 'authorization: secret' 127.0.0.1:8811/me
+    {"who":"alice"}
+
+It runs per request, not per process: a `state` counter bumped inside `before`
+moves on every request. A path no route matches is a 404 and never runs it, so
+an auth check here costs nothing on a stray request. `before` belongs to the file
+that serves the routes: an imported file's `before` block is refused (`E0319`),
+because middleware that silently did not run is a hole in an auth check.
+
 ## Split a program across files
 
 `main.md` imports a library and calls what it declares, through the library's

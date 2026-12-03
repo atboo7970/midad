@@ -149,6 +149,7 @@ pub fn parse_at(src: &str, start: usize, end: usize) -> Result<(Program<'_>, Vec
         natives: vec![],
         intents: vec![],
         exec: vec![],
+        before: vec![],
         routes: vec![],
         commands: vec![],
         html: vec![],
@@ -191,7 +192,7 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
     let _ = info;
     let fence_line = src[start..end].lines().next().unwrap_or("");
     let kind: &'a str = fence_line.trim_start().trim_start_matches(['`', '~']).split_whitespace().next().unwrap_or("");
-    let known = kind == "state" || kind == "exec" || kind == "fn" || kind == "types" || kind == "ai:intent" || kind.starts_with("native:") || kind.starts_with("route:") || kind.starts_with("command:") || kind.starts_with("html:");
+    let known = kind == "state" || kind == "exec" || kind == "fn" || kind == "types" || kind == "ai:intent" || kind == "before" || kind.starts_with("native:") || kind.starts_with("route:") || kind.starts_with("command:") || kind.starts_with("html:");
     if !known {
         return; // ordinary code block: documentation only
     }
@@ -234,6 +235,10 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
     } else if kind == "exec" {
         let mut bp = BP { lines: &lines, cur: 0, diags };
         prog.exec.extend(bp.stmts());
+    } else if kind == "before" {
+        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let body = bp.stmts();
+        prog.before.push(BeforeBlock { body, span });
     } else if let Some(method) = kind.strip_prefix("route:") {
         let path: &'a str = fence_line.trim_start().trim_start_matches(['`', '~']).split_whitespace().nth(1).unwrap_or("");
         if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method) {

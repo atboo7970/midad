@@ -321,6 +321,18 @@ json: a string body arrives JSON-encoded, with quotes, which is why `/books`
 passes `json.parse(text)` rather than `text`. `respond_html` sends the string as
 it is.
 
+Code that every route needs goes in a `before` block. It runs on each matched
+request before the route body, in the same scope the body then runs in, so what
+it declares is the request's state and the route reads it without being handed
+it. A `return` there answers the request and the route never runs:
+
+    ```before
+    let who = unwrap_or(get(get(req, "headers"), "x-user"), "anonymous");
+    ```
+
+A path no route matches never runs it, so a guard here costs nothing on a stray
+request.
+
 ## Step 11: compile it
 
 The same file becomes a native executable. Two backends, same source:
