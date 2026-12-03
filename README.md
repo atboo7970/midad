@@ -89,6 +89,8 @@ $ cargo build --release
 $ target/release/mdx check examples/todo_api.md     # type-check, lint, audit permissions
 examples/todo_api.md: ok
 
+$ target/release/mdx run examples/greeter.md        # prints: hello 55 neutral
+$ target/release/mdx run examples/sales_report.md   # run from the repo root
 $ target/release/mdx run examples/todo_api.md       # REST API on 127.0.0.1:8787
 $ target/release/mdx fmt examples/greeter.md        # format in place
 $ target/release/mdx build hello.md -o hello        # bundle interpreter + source

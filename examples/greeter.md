@@ -3,7 +3,6 @@ mdx: "0.1"
 module: greeter
 entry: main
 permissions:
-  fs_read: ["config.txt"]
   ai: true
 ---
 
@@ -40,7 +39,7 @@ fallback: "neutral"
 
 ```fn
 function main() {
-  let cfg = fs.read("config.txt");
+  let cfg = "a quiet morning";
   let i = 0;
   while (i < 3) {
     count = count + 1;
