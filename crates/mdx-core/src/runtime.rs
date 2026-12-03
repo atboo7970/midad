@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 pub enum Value {
     Null,
     Option(Option<Box<Value>>),
+    Res(std::result::Result<Box<Value>, Box<Value>>),
     Int(i64),
     Float(f64),
     Str(String),
@@ -21,6 +22,7 @@ impl Value {
         match self {
             Value::Null => "null",
             Value::Option(_) => "option",
+            Value::Res(_) => "result",
             Value::Int(_) => "int",
             Value::Float(_) => "float",
             Value::Str(_) => "string",
@@ -36,6 +38,9 @@ impl Value {
             Value::Option(o) => match o {
                 Some(v) => v.to_json(),
                 None => J::Null,
+            },
+            Value::Res(r) => match r {
+                Ok(v) | Err(v) => v.to_json(),
             },
             Value::Int(i) => J::from(*i),
             Value::Float(f) => serde_json::Number::from_f64(*f).map(J::Number).unwrap_or(J::Null),
@@ -63,6 +68,10 @@ impl Value {
             Value::Option(o) => match o {
                 Some(v) => format!("Some({})", v.display()).into(),
                 None => "None".into(),
+            },
+            Value::Res(r) => match r {
+                Ok(v) => format!("Ok({})", v.display()),
+                Err(v) => format!("Err({})", v.display()),
             },
             Value::Int(i) => i.to_string(),
             Value::Float(f) => format!("{f}"),
@@ -108,13 +117,15 @@ pub struct Runtime<'a> {
     /// When set, `print` appends here instead of writing to stdout.
     pub capture: Option<String>,
     dirty: bool,
+    /// Payload for a `?` propagation in flight (None value or Err value).
+    pending: Option<Value>,
 }
 
 type Scopes<'a> = Vec<HashMap<&'a str, Value>>;
 
 impl<'a> Runtime<'a> {
     pub fn new(prog: &'a Program<'a>) -> R<Self> {
-        let mut rt_ = Runtime { prog, state: HashMap::new(), fuel: u64::MAX, capture: None, dirty: false };
+        let mut rt_ = Runtime { prog, state: HashMap::new(), fuel: u64::MAX, capture: None, dirty: false, pending: None };
         for s in &prog.states {
             let v = rt_.eval(&s.init, &mut vec![HashMap::new()])?;
             rt_.state.insert(s.name, v);
@@ -293,14 +304,29 @@ impl<'a> Runtime<'a> {
                         return Ok(Flow::Return(v));
                     }
                 }
-                Stmt::IfLet { name, expr, then, els, span } => {
+                Stmt::IfLet { pat, name, expr, then, els, span } => {
                     self.tick(*span)?;
                     let v = self.eval(expr, scopes)?;
-                    match v {
-                        Value::Option(Some(inner)) => {
+                    let unwrapped = match (pat, v) {
+                        (IfLetPat::Some, Value::Option(Some(inner))) => Some(*inner),
+                        (IfLetPat::Ok, Value::Res(Ok(inner))) => Some(*inner),
+                        (IfLetPat::Err, Value::Res(Err(inner))) => Some(*inner),
+                        (IfLetPat::Some, Value::Option(None)) => None,
+                        (IfLetPat::Ok, Value::Res(Err(_))) => None,
+                        (IfLetPat::Err, Value::Res(Ok(_))) => None,
+                        (pat, other) => {
+                            let want = match pat {
+                                IfLetPat::Some => "an option",
+                                IfLetPat::Ok | IfLetPat::Err => "a result",
+                            };
+                            return rt(*span, format!("`if let` needs {want}, found {}", other.type_name()));
+                        }
+                    };
+                    match unwrapped {
+                        Some(inner) => {
                             scopes.push(HashMap::new());
                             if let Some(m) = scopes.last_mut() {
-                                m.insert(name, *inner);
+                                m.insert(name, inner);
                             }
                             let f = self.block(then, scopes);
                             scopes.pop();
@@ -308,16 +334,13 @@ impl<'a> Runtime<'a> {
                                 return Ok(Flow::Return(v));
                             }
                         }
-                        Value::Option(None) => {
+                        None => {
                             scopes.push(HashMap::new());
                             let f = self.block(els, scopes);
                             scopes.pop();
                             if let Flow::Return(v) = f? {
                                 return Ok(Flow::Return(v));
                             }
-                        }
-                        other => {
-                            return rt(*span, format!("`if let Some` needs an option, found {}", other.type_name()));
                         }
                     }
                 }
@@ -364,9 +387,15 @@ impl<'a> Runtime<'a> {
             ExprKind::Try(inner) => match self.eval(inner, scopes)? {
                 Value::Option(Some(v)) => *v,
                 Value::Option(None) => {
+                    self.pending = Some(Value::Option(None));
                     return Err(RuntimeError { message: PROPAGATE_NONE.to_string(), span: e.span });
                 }
-                v => return rt(e.span, format!("`?` needs an option value, found {}", v.type_name())),
+                Value::Res(Ok(v)) => *v,
+                Value::Res(Err(err_v)) => {
+                    self.pending = Some(Value::Res(Err(err_v)));
+                    return Err(RuntimeError { message: PROPAGATE_NONE.to_string(), span: e.span });
+                }
+                v => return rt(e.span, format!("`?` needs an option or result value, found {}", v.type_name())),
             },
             ExprKind::Ident(n) => match self.lookup(scopes, n) {
                 Some(v) => v,
@@ -430,11 +459,8 @@ impl<'a> Runtime<'a> {
         let block_out = match self.block(&f.body, &mut scopes) {
             Ok(f) => f,
             Err(err) if err.message == PROPAGATE_NONE => {
-                if f.ret == Type::Opt {
-                    Flow::Return(Value::Option(None))
-                } else {
-                    return rt(span, format!("`?` propagated out of `{name}`, which does not return an option"));
-                }
+                let v = self.pending.take().unwrap_or(Value::Option(None));
+                Flow::Return(v)
             }
             Err(err) => return Err(err),
         };
@@ -495,6 +521,28 @@ impl<'a> Runtime<'a> {
                 need(1)?;
                 Ok(Value::Option(Some(Box::new(a[0].clone()))))
             }
+            "Ok" => {
+                need(1)?;
+                Ok(Value::Res(Ok(Box::new(a[0].clone()))))
+            }
+            "Err" => {
+                need(1)?;
+                Ok(Value::Res(Err(Box::new(a[0].clone()))))
+            }
+            "is_ok" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Res(r) => Ok(Value::Bool(r.is_ok())),
+                    v => bad(&format!("expected a result, found {}", v.type_name())),
+                }
+            }
+            "is_err" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Res(r) => Ok(Value::Bool(r.is_err())),
+                    v => bad(&format!("expected a result, found {}", v.type_name())),
+                }
+            }
             "is_some" => {
                 need(1)?;
                 match &a[0] {
@@ -514,7 +562,9 @@ impl<'a> Runtime<'a> {
                 match &a[0] {
                     Value::Option(Some(v)) => Ok((**v).clone()),
                     Value::Option(None) => Ok(a[1].clone()),
-                    _ => bad("expected option"),
+                    Value::Res(Ok(v)) => Ok((**v).clone()),
+                    Value::Res(Err(_)) => Ok(a[1].clone()),
+                    _ => bad("expected option or result"),
                 }
             }
             // stdlib v1 error model: failures return "" / false (Result<T,E> TODO)
@@ -851,6 +901,7 @@ fn type_ok(t: Type, v: &Value) -> bool {
         (Type::Int, Value::Int(_)) | (Type::Float, Value::Float(_)) | (Type::Str, Value::Str(_)) => true,
         (Type::Bool, Value::Bool(_)) | (Type::List, Value::List(_)) | (Type::Map, Value::Map(_)) => true,
         (Type::Opt, Value::Option(_)) => true,
+        (Type::Res, Value::Res(_)) => true,
         _ => false,
     }
 }

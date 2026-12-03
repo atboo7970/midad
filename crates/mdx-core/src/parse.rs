@@ -354,10 +354,16 @@ impl<'x, 'a> BP<'x, 'a> {
     fn stmt(&mut self, o: usize, t: &'a str) -> Option<Stmt<'a>> {
         let span = Span { start: o, len: t.len() };
         if t.starts_with("if let ") {
-            // `if let Some(name) = expr {`
+            // `if let Some(name) = expr {`, `if let Ok(name) = ...`, `if let Err(name) = ...`
             let body = &t["if let ".len()..];
-            let Some(after_some) = body.strip_prefix("Some(") else {
-                self.diags.push(err("E0164", "`if let` only supports the `Some(name)` pattern", o, t.len()));
+            let (pat, after_some) = if let Some(rest) = body.strip_prefix("Some(") {
+                (IfLetPat::Some, rest)
+            } else if let Some(rest) = body.strip_prefix("Ok(") {
+                (IfLetPat::Ok, rest)
+            } else if let Some(rest) = body.strip_prefix("Err(") {
+                (IfLetPat::Err, rest)
+            } else {
+                self.diags.push(err("E0164", "`if let` supports the `Some(name)`, `Ok(name)` and `Err(name)` patterns", o, t.len()));
                 return None;
             };
             let Some(close) = after_some.find(')') else {
@@ -393,7 +399,7 @@ impl<'x, 'a> BP<'x, 'a> {
                     self.diags.push(err("E0163", format!("unexpected text after `}}`: `{rest}`"), o, t.len()));
                 }
             }
-            return Some(Stmt::IfLet { name, expr, then, els, span });
+            return Some(Stmt::IfLet { pat, name, expr, then, els, span });
         }
         if t.starts_with("if ") || t.starts_with("if(") || t == "if" {
             let (ct, coff) = self.cond_of(t, o, "if")?;

@@ -139,3 +139,31 @@ fn question_mark_works_inside_nested_blocks() {
     assert_eq!(out, Ok("propagated\n".to_string()));
 }
 
+
+#[test]
+fn result_constructs_and_unwraps() {
+    let src = "```fn\nfunction div(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"divide by zero\");\n  }\n  return Ok(a / b);\n}\n```\n```exec\nprint(is_ok(div(10, 2)));\nprint(is_err(div(10, 0)));\nprint(unwrap_or(div(10, 2), 0));\nprint(unwrap_or(div(10, 0), 99));\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("true\ntrue\n5\n99\n".to_string()));
+}
+
+#[test]
+fn if_let_ok_and_err_destructure_results() {
+    let src = "```fn\nfunction div(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"divide by zero\");\n  }\n  return Ok(a / b);\n}\n```\n```exec\nif let Ok(v) = div(10, 2) {\n  print(\"got \" + str(v));\n} else {\n  print(\"no\");\n}\nif let Err(e) = div(10, 0) {\n  print(\"failed: \" + e);\n} else {\n  print(\"no\");\n}\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("got 5\nfailed: divide by zero\n".to_string()));
+}
+
+#[test]
+fn question_mark_propagates_result_errors() {
+    let src = "```fn\nfunction div(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"divide by zero\");\n  }\n  return Ok(a / b);\n}\nfunction twice(a: number, b: number): result {\n  let v = div(a, b)?;\n  return Ok(v * 2);\n}\n```\n```exec\nprint(unwrap_or(twice(10, 2), 0));\nif let Err(e) = twice(10, 0) {\n  print(\"propagated: \" + e);\n}\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("10\npropagated: divide by zero\n".to_string()));
+}
+
+#[test]
+fn result_values_display_as_ok_and_err() {
+    let src = "```exec\nprint(Ok(1 + 2));\nprint(Err(\"bad\"));\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("Ok(3)\nErr(bad)\n".to_string()));
+}

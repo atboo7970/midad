@@ -119,3 +119,21 @@ function load(path: string): string? {
 
 `?` works in the interpreter today; native builds reject it with a clear
 "interpreter-only for now" error.
+
+### Results
+
+Functions that can fail with a message return `result` and use `Ok(v)` /
+`Err(e)`:
+
+```fn
+function divide(a: number, b: number): result {
+  if (b == 0) {
+    return Err("divide by zero");
+  }
+  return Ok(a / b);
+}
+```
+
+Destructure with `if let Ok(v)` / `if let Err(e)`, test with `is_ok` /
+`is_err`, default with `unwrap_or`, and propagate with `?` inside a
+`result`-returning function. Results are interpreter-only today.

@@ -18,7 +18,7 @@ struct Ctx<'p, 'a> {
 }
 
 use Type::*;
-const ALL: &[Type] = &[Int, Float, Str, Bool, List, Map, Any];
+const ALL: &[Type] = &[Int, Float, Str, Bool, List, Map, Opt, Res, Any];
 
 /// (parameter type sets, return type). `None` if `name` is not a builtin.
 pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
@@ -42,9 +42,13 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "del" => (vec![&[Map], &[Str]], Map),
         "keys" => (vec![&[Map]], List),
         "Some" => (vec![ALL], Opt),
+        "Ok" => (vec![ALL], Res),
+        "Err" => (vec![ALL], Res),
         "is_some" => (vec![&[Opt]], Bool),
         "is_none" => (vec![&[Opt]], Bool),
-        "unwrap_or" => (vec![&[Opt], ALL], Any),
+        "unwrap_or" => (vec![&[Opt, Res], ALL], Any),
+        "is_ok" => (vec![&[Res]], Bool),
+        "is_err" => (vec![&[Res]], Bool),
         "json.parse" => (vec![&[Str]], Any),
         "json.stringify" => (vec![ALL], Str),
         "respond" => (vec![&[Int], ALL], Map),
@@ -289,12 +293,17 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     self.stmts(els, scope, ret);
                     scope.pop();
                 }
-                Stmt::IfLet { name, expr, then, els, span } => {
+                Stmt::IfLet { pat, name, expr, then, els, span } => {
+                    let pat_name = match pat {
+                        IfLetPat::Some => ("Some", Opt, "an option"),
+                        IfLetPat::Ok => ("Ok", Res, "a result"),
+                        IfLetPat::Err => ("Err", Res, "a result"),
+                    };
                     match self.expr(expr, scope) {
-                        Some(Opt) | Some(Any) => {}
+                        Some(t) if t == pat_name.1 || t == Any => {}
                         Some(t) => self.diags.push(Diagnostic::new(
                             "E0243",
-                            format!("`if let Some` needs an option, found {}", t.name()),
+                            format!("`if let {}` needs {}, found {}", pat_name.0, pat_name.2, t.name()),
                             expr.span.start,
                             expr.span.len,
                         )),
@@ -347,14 +356,14 @@ impl<'p, 'a> Ctx<'p, 'a> {
             ExprKind::Null => Some(Any),
             ExprKind::Try(inner) => {
                 match self.expr(inner, scope) {
-                    Some(Opt) | Some(Any) => {}
+                    Some(Opt) | Some(Res) | Some(Any) => {}
                     Some(t) => {
-                        return err(self, "E0245", format!("`?` needs an option value, found {}", t.name()));
+                        return err(self, "E0245", format!("`?` needs an option or result value, found {}", t.name()));
                     }
                     None => return None,
                 }
-                if self.cur_ret != Opt {
-                    return err(self, "E0246", format!("`?` can only be used in a function that returns an option (this one returns {})", self.cur_ret.name()));
+                if self.cur_ret != Opt && self.cur_ret != Res {
+                    return err(self, "E0246", format!("`?` can only be used in a function that returns an option or result (this one returns {})", self.cur_ret.name()));
                 }
                 Some(Any)
             }

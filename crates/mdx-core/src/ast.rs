@@ -15,6 +15,7 @@ pub enum Type {
     List,
     Map,
     Opt,
+    Res,
     Any,
     Void,
 }
@@ -36,6 +37,7 @@ impl Type {
             "list" => Type::List,
             "map" => Type::Map,
             "option" => Type::Opt,
+            "result" => Type::Res,
             "any" => Type::Any,
             "void" => Type::Void,
             _ => return None,
@@ -50,6 +52,7 @@ impl Type {
             Type::List => "list",
             Type::Map => "map",
             Type::Opt => "option",
+            Type::Res => "result",
             Type::Any => "any",
             Type::Void => "void",
         }
@@ -88,6 +91,13 @@ pub struct Expr<'a> {
 }
 
 /// `ControlFlow` nodes are `If` and `While`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IfLetPat {
+    Some,
+    Ok,
+    Err,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt<'a> {
     Let { name: &'a str, expr: Expr<'a>, mutable: bool, span: Span },
@@ -95,7 +105,7 @@ pub enum Stmt<'a> {
     Return { expr: Option<Expr<'a>>, span: Span },
     If { cond: Expr<'a>, then: Vec<Stmt<'a>>, els: Vec<Stmt<'a>>, span: Span },
     /// `if let Some(name) = expr { then } else { els }`: destructures an option.
-    IfLet { name: &'a str, expr: Expr<'a>, then: Vec<Stmt<'a>>, els: Vec<Stmt<'a>>, span: Span },
+    IfLet { pat: IfLetPat, name: &'a str, expr: Expr<'a>, then: Vec<Stmt<'a>>, els: Vec<Stmt<'a>>, span: Span },
     While { cond: Expr<'a>, body: Vec<Stmt<'a>>, span: Span },
     Call { expr: Expr<'a>, span: Span },
 }

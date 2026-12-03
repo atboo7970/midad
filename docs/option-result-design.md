@@ -1,6 +1,6 @@
 # Option/Result design proposal (not yet implemented)
 
-Status: partially implemented, Dec 3 2026. Landed (interpreter): flat `option` type (matching the existing flat `list`/`map`), `Some`/`None`, `is_some`/`is_none`/`unwrap_or`. Pending: `if let`, `?` propagation, stdlib signatures returning options, native lowering, `null` removal, `Result<T,E>`. Implements the "no null" goal: today the
+Status: partially implemented, Dec 3 2026. Landed (interpreter): flat `option` type (matching the existing flat `list`/`map`), `Some`/`None`, `is_some`/`is_none`/`unwrap_or`, `if let Some`, `T?` sugar, stdlib signatures returning options, `?` propagation, flat `result` type with `Ok`/`Err`/`is_ok`/`is_err`/`if let Ok`/`if let Err`. Pending: native lowering of options/results, `null` removal from json.parse. Implements the "no null" goal: today the
 interpreter has `Value::Null` (it leaks in through `json.parse`), and stdlib
 failures return `""`/`false`. This design replaces both.
 

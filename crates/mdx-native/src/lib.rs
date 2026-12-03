@@ -833,7 +833,12 @@ fn build_stmts<'s, M: Module>(
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
                 drop_temp(cx, v, helpers, module);
             }
-            Stmt::IfLet { name, expr, then, els, .. } => {
+            Stmt::IfLet { pat, name, expr, then, els, .. } => {
+                if *pat != mdx_core::ast::IfLetPat::Some {
+                    return Err(NativeError::Unsupported(
+                        "if let with Ok/Err patterns is interpreter-only for now".into(),
+                    ));
+                }
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
                 if v.ty != Ty::OptS {
                     return Err(NativeError::Unsupported(
