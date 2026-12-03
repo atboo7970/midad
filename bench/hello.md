@@ -4,5 +4,5 @@ module: hello
 ---
 
 ```exec
-print("hello")
+print("hello");
 ```

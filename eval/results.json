@@ -1,0 +1,219 @@
+{
+ "mdx": {
+  "passed": 20,
+  "total": 20,
+  "detail": [
+   {
+    "task": "sum_list",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "max_of",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "reverse_string",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "is_palindrome",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "fizzbuzz",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "count_vowels",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "factorial",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "gcd",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "is_prime",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "fib",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "word_count",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "unique",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "clamp",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "capitalize_words",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "second_largest",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "binary_search",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "sorted_unique",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "rle_encode",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "is_anagram",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "collatz_steps",
+    "passed": true,
+    "failures": []
+   }
+  ]
+ },
+ "python": {
+  "passed": 20,
+  "total": 20,
+  "detail": [
+   {
+    "task": "sum_list",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "max_of",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "reverse_string",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "is_palindrome",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "fizzbuzz",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "count_vowels",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "factorial",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "gcd",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "is_prime",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "fib",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "word_count",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "unique",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "clamp",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "capitalize_words",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "second_largest",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "binary_search",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "sorted_unique",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "rle_encode",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "is_anagram",
+    "passed": true,
+    "failures": []
+   },
+   {
+    "task": "collatz_steps",
+    "passed": true,
+    "failures": []
+   }
+  ]
+ },
+ "js": {
+  "passed": 0,
+  "total": 0,
+  "detail": []
+ }
+}

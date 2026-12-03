@@ -25,7 +25,7 @@ def program(lang, code, args):
     a = ", ".join(jval(x) for x in args)
     if lang == "mdx":
         mdxargs = ", ".join(jval(x) for x in args)
-        return ('---\nmdx: "0.1"\nmodule: t\n---\n' + code + '\n```exec\nprint(json.stringify(solve(' + mdxargs + ')))\n```\n'), ".md"
+        return ('---\nmdx: "0.1"\nmodule: t\n---\n' + code + '\n```exec\nprint(json.stringify(solve(' + mdxargs + ')));\n```\n'), ".md"
     if lang == "python":
         return code + f"\nimport json\nprint(json.dumps(solve({a}), separators=(',', ':')))\n", ".py"
     if lang == "js":

@@ -6,5 +6,5 @@ permissions:
 ---
 
 ```route:GET /health
-return respond(200, {"ok": true})
+return respond(200, {"ok": true});
 ```
