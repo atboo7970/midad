@@ -1,3 +1,6 @@
 target/
 *.tgz
 todos.json
+examples/job-tracker/tracker
+*.o
+*.main.c

@@ -1,0 +1,30 @@
+[
+  {
+    "company": "Supabase",
+    "role": "Software Engineer",
+    "status": "interview",
+    "applied": "2026-10-28",
+    "last_follow_up": "2026-10-30"
+  },
+  {
+    "company": "Lyve",
+    "role": "Backend Engineer",
+    "status": "applied",
+    "applied": "2026-11-01",
+    "last_follow_up": ""
+  },
+  {
+    "company": "MatterTech",
+    "role": "Full-stack Engineer",
+    "status": "rejected",
+    "applied": "2026-10-15",
+    "last_follow_up": "2026-11-20"
+  },
+  {
+    "company": "Coalition",
+    "role": "Platform Engineer",
+    "status": "applied",
+    "applied": "2026-11-25",
+    "last_follow_up": "2026-11-28"
+  }
+]
