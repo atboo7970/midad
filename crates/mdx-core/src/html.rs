@@ -1,0 +1,411 @@
+//! `html:NAME` templates: Pug-style indentation templating that renders to a
+//! string.
+//!
+//! Everything about the template language lives in this module. The rest of the
+//! compiler only registers it: the parser hands the block's raw lines here
+//! (`compile`), the checker type-checks the interpolations (`holes`), and the
+//! interpreter walks the compiled nodes (`render`). No existing syntax,
+//! checking rule or runtime behaviour changes because this module exists.
+//!
+//! ```html:page
+//! doctype html
+//! html
+//!   body
+//!     h1#title.big Hello {{ name }}
+//!     a(href="/item/{{ id }}") open
+//!     | total: {{ total }}
+//! ```
+//!
+//! Nesting comes from indentation. A line with text after the tag is a leaf.
+//! `| text` is literal text at the current level, `// note` is dropped, and
+//! `{{ expr }}` inserts an escaped value while `{{! expr }}` inserts it raw.
+
+use crate::ast::Expr;
+use crate::expr::parse_expr;
+
+/// Elements that never take a closing tag.
+const VOID: &[&str] = &[
+    "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr",
+];
+
+/// Escape a value for HTML text and attribute positions. Interpolated values
+/// and literal template text both go through this; `{{! expr }}` is the only
+/// way to insert something unescaped.
+pub fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Piece<'a> {
+    Lit(&'a str),
+    /// `{{ expr }}` when `raw` is false, `{{! expr }}` when it is true.
+    Hole { expr: Expr<'a>, raw: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attr<'a> {
+    pub name: &'a str,
+    /// `None` for a bare boolean attribute such as `disabled`.
+    pub value: Option<Vec<Piece<'a>>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Node<'a> {
+    Doctype,
+    Text(Vec<Piece<'a>>),
+    Element {
+        tag: &'a str,
+        id: Option<&'a str>,
+        classes: Vec<&'a str>,
+        attrs: Vec<Attr<'a>>,
+        children: Vec<Node<'a>>,
+    },
+}
+
+/// One source line: text with its indentation removed, its indentation width,
+/// and the byte offset of the text in the file (for diagnostics).
+pub type Line<'a> = (&'a str, usize, usize);
+
+/// Compile the raw lines of an `html:NAME` block into nodes. Every syntax
+/// error is reported here, at parse time, not at render time.
+pub fn compile<'a>(lines: &[Line<'a>]) -> Result<Vec<Node<'a>>, String> {
+    let mut i = 0;
+    let nodes = block(lines, &mut i, 0)?;
+    if i < lines.len() {
+        let (text, _, _) = lines[i];
+        return Err(format!("`{text}` is indented less than the line before it"));
+    }
+    Ok(nodes)
+}
+
+fn block<'a>(lines: &[Line<'a>], i: &mut usize, min_indent: usize) -> Result<Vec<Node<'a>>, String> {
+    let mut out: Vec<Node<'a>> = Vec::new();
+    // Every line in one block sits at the same indentation; anything else is a
+    // mistake worth reporting, not something to guess at.
+    let mut level: Option<usize> = None;
+    while *i < lines.len() {
+        let (text, indent, off) = lines[*i];
+        if indent < min_indent {
+            break;
+        }
+        match level {
+            None => level = Some(indent),
+            Some(l) if l != indent => {
+                return Err(format!("`{}` is indented {indent}, but the lines around it are indented {l}", text.trim()));
+            }
+            Some(_) => {}
+        }
+        *i += 1;
+        let line = text.trim();
+        if line.starts_with("//") {
+            continue;
+        }
+        if line == "doctype html" || line == "doctype" {
+            out.push(Node::Doctype);
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("| ") {
+            out.push(Node::Text(pieces(rest, off)?));
+            continue;
+        }
+        let el = parse_element(line, off)?;
+        let children = block(lines, i, indent + 1)?;
+        if !children.is_empty() && VOID.contains(&el.tag) {
+            return Err(format!("`{}` cannot have children", el.tag));
+        }
+        let mut kids = Vec::new();
+        if let Some(t) = el.text {
+            kids.push(Node::Text(t));
+        }
+        kids.extend(children);
+        out.push(Node::Element { tag: el.tag, id: el.id, classes: el.classes, attrs: el.attrs, children: kids });
+    }
+    Ok(out)
+}
+
+struct El<'a> {
+    tag: &'a str,
+    id: Option<&'a str>,
+    classes: Vec<&'a str>,
+    attrs: Vec<Attr<'a>>,
+    text: Option<Vec<Piece<'a>>>,
+}
+
+fn is_name_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'-' || b == b'_'
+}
+
+fn parse_element<'a>(line: &'a str, off: usize) -> Result<El<'a>, String> {
+    let b = line.as_bytes();
+    if b.is_empty() || !b[0].is_ascii_alphabetic() {
+        return Err(format!("`{line}` does not start with an element name (use `| text` for bare text)"));
+    }
+    let mut i = 0;
+    while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'-') {
+        i += 1;
+    }
+    let tag = &line[..i];
+    let mut id = None;
+    let mut classes = Vec::new();
+    while matches!(b.get(i).copied(), Some(b'.') | Some(b'#')) {
+        let dot = b[i] == b'.';
+        let start = i + 1;
+        let mut j = start;
+        while j < b.len() && is_name_byte(b[j]) {
+            j += 1;
+        }
+        if j == start {
+            return Err(format!("empty {} name in `{line}`", if dot { "class" } else { "id" }));
+        }
+        if dot {
+            classes.push(&line[start..j]);
+        } else if id.is_some() {
+            return Err(format!("two ids on one element in `{line}`"));
+        } else {
+            id = Some(&line[start..j]);
+        }
+        i = j;
+    }
+    let (attrs, rest) = parse_attrs(&line[i..], off + i)?;
+    let text = if rest.trim().is_empty() {
+        None
+    } else {
+        let lead = rest.len() - rest.trim_start().len();
+        Some(pieces(rest.trim_start(), off + i + lead)?)
+    };
+    Ok(El { tag, id, classes, attrs, text })
+}
+
+/// Read an optional `(key="value" flag)` list; returns the attributes and what
+/// follows the closing paren.
+fn parse_attrs<'a>(rest: &'a str, off: usize) -> Result<(Vec<Attr<'a>>, &'a str), String> {
+    if !rest.starts_with('(') {
+        return Ok((Vec::new(), rest));
+    }
+    let b = rest.as_bytes();
+    let mut quote: Option<u8> = None;
+    let mut close = None;
+    for (i, &c) in b.iter().enumerate().skip(1) {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            None if c == b'"' || c == b'\'' => quote = Some(c),
+            None if c == b')' => {
+                close = Some(i);
+                break;
+            }
+            None => {}
+        }
+    }
+    let Some(end) = close else {
+        return Err("unclosed `(` in an attribute list".to_string());
+    };
+    let inner = &rest[1..end];
+    let mut attrs = Vec::new();
+    let ib = inner.as_bytes();
+    let mut i = 0;
+    while i < ib.len() {
+        // commas are optional separators, as in Pug: `a(href="/x", id="y")`
+        while i < ib.len() && (ib[i].is_ascii_whitespace() || ib[i] == b',') {
+            i += 1;
+        }
+        if i >= ib.len() {
+            break;
+        }
+        let ks = i;
+        while i < ib.len() && ib[i] != b'=' && !ib[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let name = &inner[ks..i];
+        if name.is_empty() {
+            return Err("empty attribute name".to_string());
+        }
+        if i < ib.len() && ib[i] == b'=' {
+            i += 1;
+            if i < ib.len() && (ib[i] == b'"' || ib[i] == b'\'') {
+                let q = ib[i];
+                i += 1;
+                let vs = i;
+                while i < ib.len() && ib[i] != q {
+                    i += 1;
+                }
+                if i >= ib.len() {
+                    return Err(format!("unclosed quote in the value of `{name}`"));
+                }
+                let value = &inner[vs..i];
+                i += 1;
+                attrs.push(Attr { name, value: Some(pieces(value, off + 1 + vs)?) });
+            } else {
+                let vs = i;
+                while i < ib.len() && !ib[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                let value = &inner[vs..i];
+                attrs.push(Attr { name, value: Some(pieces(value, off + 1 + vs)?) });
+            }
+        } else {
+            attrs.push(Attr { name, value: None });
+        }
+    }
+    Ok((attrs, &rest[end + 1..]))
+}
+
+/// Split literal text into pieces at `{{ ... }}` / `{{! ... }}`.
+fn pieces<'a>(text: &'a str, off: usize) -> Result<Vec<Piece<'a>>, String> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    let mut base = off;
+    while let Some(p) = rest.find("{{") {
+        if p > 0 {
+            out.push(Piece::Lit(&rest[..p]));
+        }
+        let after = &rest[p + 2..];
+        let Some(q) = after.find("}}") else {
+            return Err("unclosed `{{` in a template: write `{{ expr }}` or `{{! expr }}`".to_string());
+        };
+        let mut inner = &after[..q];
+        let mut raw = false;
+        if let Some(r) = inner.strip_prefix('!') {
+            raw = true;
+            inner = r;
+        }
+        let skipped = after[..q].len() - inner.len() + (inner.len() - inner.trim_start().len());
+        let inner = inner.trim();
+        if inner.is_empty() {
+            return Err("empty `{{ }}` interpolation".to_string());
+        }
+        let expr = parse_expr(inner, base + p + 2 + skipped)
+            .map_err(|d| format!("in `{{{{ {inner} }}}}`: {}", d.message))?;
+        out.push(Piece::Hole { expr, raw });
+        rest = &after[q + 2..];
+        base += p + 2 + q + 2;
+    }
+    if !rest.is_empty() {
+        out.push(Piece::Lit(rest));
+    }
+    Ok(out)
+}
+
+/// Every expression interpolated in a template, so the checker can type-check
+/// them in the scope where `html("...")` is called.
+pub fn holes<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<&'b Expr<'a>> {
+    let mut out = Vec::new();
+    for n in nodes {
+        match n {
+            Node::Doctype => {}
+            Node::Text(ps) => {
+                for p in ps {
+                    if let Piece::Hole { expr, .. } = p {
+                        out.push(expr);
+                    }
+                }
+            }
+            Node::Element { attrs, children, .. } => {
+                for a in attrs {
+                    if let Some(ps) = &a.value {
+                        for p in ps {
+                            if let Piece::Hole { expr, .. } = p {
+                                out.push(expr);
+                            }
+                        }
+                    }
+                }
+                out.extend(holes(children));
+            }
+        }
+    }
+    out
+}
+
+/// Render compiled nodes to an HTML string. `eval` evaluates one interpolated
+/// expression and returns its value as text; the interpreter supplies it, so
+/// this module needs no access to scopes, permissions or the runtime.
+pub fn render<'a, F>(nodes: &'a [Node<'a>], eval: &mut F) -> Result<String, String>
+where
+    F: FnMut(&'a Expr<'a>) -> Result<String, String>,
+{
+    let mut out = String::new();
+    for n in nodes {
+        render_node(n, eval, &mut out)?;
+    }
+    Ok(out)
+}
+
+fn render_node<'a, F>(n: &'a Node<'a>, eval: &mut F, out: &mut String) -> Result<(), String>
+where
+    F: FnMut(&'a Expr<'a>) -> Result<String, String>,
+{
+    match n {
+        Node::Doctype => out.push_str("<!doctype html>"),
+        Node::Text(ps) => render_pieces(ps, eval, out)?,
+        Node::Element { tag, id, classes, attrs, children } => {
+            out.push('<');
+            out.push_str(tag);
+            if let Some(id) = id {
+                out.push_str(" id=\"");
+                out.push_str(&escape(id));
+                out.push('"');
+            }
+            if !classes.is_empty() {
+                out.push_str(" class=\"");
+                for (k, c) in classes.iter().enumerate() {
+                    if k > 0 {
+                        out.push(' ');
+                    }
+                    out.push_str(&escape(c));
+                }
+                out.push('"');
+            }
+            for a in attrs {
+                out.push(' ');
+                out.push_str(a.name);
+                if let Some(v) = &a.value {
+                    out.push_str("=\"");
+                    render_pieces(v, eval, out)?;
+                    out.push('"');
+                }
+            }
+            out.push('>');
+            if !VOID.contains(tag) {
+                for c in children {
+                    render_node(c, eval, out)?;
+                }
+                out.push_str("</");
+                out.push_str(tag);
+                out.push('>');
+            }
+        }
+    }
+    Ok(())
+}
+
+fn render_pieces<'a, F>(ps: &'a [Piece<'a>], eval: &mut F, out: &mut String) -> Result<(), String>
+where
+    F: FnMut(&'a Expr<'a>) -> Result<String, String>,
+{
+    for p in ps {
+        match p {
+            Piece::Lit(s) => out.push_str(&escape(s)),
+            Piece::Hole { expr, raw } => {
+                let v = eval(expr)?;
+                if *raw {
+                    out.push_str(&v);
+                } else {
+                    out.push_str(&escape(&v));
+                }
+            }
+        }
+    }
+    Ok(())
+}

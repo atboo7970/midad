@@ -126,6 +126,7 @@ pub fn parse(src: &str) -> Result<(Program<'_>, Vec<Diagnostic>), Diagnostic> {
         exec: vec![],
         routes: vec![],
         commands: vec![],
+        html: vec![],
     };
 
     // --- block splitting ---------------------------------------------
@@ -165,7 +166,7 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
     let _ = info;
     let fence_line = src[start..end].lines().next().unwrap_or("");
     let kind: &'a str = fence_line.trim_start().trim_start_matches(['`', '~']).split_whitespace().next().unwrap_or("");
-    let known = kind == "state" || kind == "exec" || kind == "fn" || kind == "types" || kind == "ai:intent" || kind.starts_with("native:") || kind.starts_with("route:") || kind.starts_with("command:");
+    let known = kind == "state" || kind == "exec" || kind == "fn" || kind == "types" || kind == "ai:intent" || kind.starts_with("native:") || kind.starts_with("route:") || kind.starts_with("command:") || kind.starts_with("html:");
     if !known {
         return; // ordinary code block: documentation only
     }
@@ -229,6 +230,35 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
         let mut bp = BP { lines: &lines, cur: 0, diags };
         let body = bp.stmts();
         prog.commands.push(CommandBlock { name, body, span });
+    } else if let Some(name) = kind.strip_prefix("html:") {
+        // Indentation is the nesting, so the trimmed `lines_of` list is not
+        // usable here: keep the leading whitespace and the byte offset.
+        if !is_ident(name) {
+            diags.push(err("E0110", format!("invalid html template name `{name}`"), start, first_nl));
+            return;
+        }
+        if prog.html.iter().any(|t| t.name == name) {
+            diags.push(err("E0252", format!("`html:{name}` is defined twice"), start, first_nl));
+            return;
+        }
+        let mut tlines: Vec<crate::html::Line<'a>> = Vec::new();
+        let mut off = content_start;
+        for raw in src[content_start..content_end].split_inclusive('\n') {
+            let body = raw.trim_end_matches(['\n', '\r']).trim_end();
+            if !body.trim().is_empty() {
+                let indent = body.len() - body.trim_start().len();
+                tlines.push((&src[off + indent..off + body.len()], indent, off + indent));
+            }
+            off += raw.len();
+        }
+        if tlines.is_empty() {
+            diags.push(err("E0251", format!("`html:{name}` block is empty"), start, first_nl));
+            return;
+        }
+        match crate::html::compile(&tlines) {
+            Ok(nodes) => prog.html.push(HtmlTemplate { name, nodes, span }),
+            Err(m) => diags.push(err("E0253", format!("`html:{name}`: {m}"), start, first_nl)),
+        }
     } else if let Some(name) = kind.strip_prefix("native:") {
         if !is_ident(name) {
             diags.push(err("E0110", format!("invalid native name `{name}`"), start, first_nl));

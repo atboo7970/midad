@@ -6,6 +6,7 @@ pub mod ast;
 pub mod check;
 pub mod diag;
 pub mod expr;
+pub mod html;
 pub mod parse;
 pub mod runtime;
 pub mod sandbox;

@@ -204,6 +204,15 @@ pub struct CommandBlock<'a> {
     pub span: Span,
 }
 
+/// HTML template: ```html:NAME```, rendered to a string by `html("NAME")`.
+/// The template language itself lives in `crate::html`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HtmlTemplate<'a> {
+    pub name: &'a str,
+    pub nodes: Vec<crate::html::Node<'a>>,
+    pub span: Span,
+}
+
 /// A declaration from a ```types block. Preliminary: recorded for tooling
 /// and documentation; the checker does not yet resolve named types.
 #[derive(Debug, Clone, PartialEq)]
@@ -231,4 +240,5 @@ pub struct Program<'a> {
     pub exec: Vec<Stmt<'a>>,
     pub routes: Vec<RouteBlock<'a>>,
     pub commands: Vec<CommandBlock<'a>>,
+    pub html: Vec<HtmlTemplate<'a>>,
 }
