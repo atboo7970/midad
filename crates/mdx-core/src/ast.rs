@@ -21,6 +21,13 @@ pub enum Type {
 
 impl Type {
     pub fn parse(s: &str) -> Option<Type> {
+        // `T?` is sugar for the flat option type (payload tracked dynamically)
+        if let Some(base) = s.strip_suffix('?') {
+            return match Type::parse(base) {
+                Some(Type::Void) | None => None,
+                Some(_) => Some(Type::Opt),
+            };
+        }
         Some(match s {
             "number" | "int" => Type::Int,
             "float" => Type::Float,

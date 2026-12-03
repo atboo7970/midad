@@ -118,3 +118,9 @@ fn iflet_some_destructures_option() {
     let out = run("```exec\nif let Some(x) = Some(41 + 1) {\n  print(\"got \" + str(x));\n} else {\n  print(\"empty\");\n}\nif let Some(y) = None {\n  print(\"bad\");\n} else {\n  print(\"was none\");\n}\n```\n", "");
     assert_eq!(out, Ok("got 42\nwas none\n".to_string()));
 }
+
+#[test]
+fn question_mark_type_sugar_means_option() {
+    let out = run("```fn\nfunction pick(flag: boolean): string? {\n  if (flag) {\n    return Some(\"mdx\");\n  }\n  return None;\n}\n```\n```exec\nprint(unwrap_or(pick(true), \"x\"));\nprint(unwrap_or(pick(false), \"x\"));\n```\n", "");
+    assert_eq!(out, Ok("mdx\nx\n".to_string()));
+}
