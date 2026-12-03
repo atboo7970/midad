@@ -112,3 +112,9 @@ fn option_values_roundtrip() {
     let out = run("```fn\nfunction pick(flag: boolean): option {\n  if (flag) {\n    return Some(\"mdx\");\n  }\n  return None;\n}\n```\n```exec\nconst a = pick(true);\nconst b = pick(false);\nprint(str(is_some(a)));\nprint(str(is_none(b)));\nprint(unwrap_or(a, \"x\"));\nprint(unwrap_or(b, \"x\"));\n```\n", "");
     assert_eq!(out, Ok("true\ntrue\nmdx\nx\n".to_string()));
 }
+
+#[test]
+fn iflet_some_destructures_option() {
+    let out = run("```exec\nif let Some(x) = Some(41 + 1) {\n  print(\"got \" + str(x));\n} else {\n  print(\"empty\");\n}\nif let Some(y) = None {\n  print(\"bad\");\n} else {\n  print(\"was none\");\n}\n```\n", "");
+    assert_eq!(out, Ok("got 42\nwas none\n".to_string()));
+}

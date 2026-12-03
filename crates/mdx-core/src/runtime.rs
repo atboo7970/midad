@@ -289,6 +289,34 @@ impl<'a> Runtime<'a> {
                         return Ok(Flow::Return(v));
                     }
                 }
+                Stmt::IfLet { name, expr, then, els, span } => {
+                    self.tick(*span)?;
+                    let v = self.eval(expr, scopes)?;
+                    match v {
+                        Value::Option(Some(inner)) => {
+                            scopes.push(HashMap::new());
+                            if let Some(m) = scopes.last_mut() {
+                                m.insert(name, *inner);
+                            }
+                            let f = self.block(then, scopes);
+                            scopes.pop();
+                            if let Flow::Return(v) = f? {
+                                return Ok(Flow::Return(v));
+                            }
+                        }
+                        Value::Option(None) => {
+                            scopes.push(HashMap::new());
+                            let f = self.block(els, scopes);
+                            scopes.pop();
+                            if let Flow::Return(v) = f? {
+                                return Ok(Flow::Return(v));
+                            }
+                        }
+                        other => {
+                            return rt(*span, format!("`if let Some` needs an option, found {}", other.type_name()));
+                        }
+                    }
+                }
                 Stmt::While { cond, body, span } => loop {
                     self.tick(*span)?;
                     if !self.truthy(cond, scopes)? {
@@ -471,9 +499,10 @@ impl<'a> Runtime<'a> {
             "read_file" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Str(p) => Ok(Value::Str(
-                        std::fs::read_to_string(p.as_str()).unwrap_or_default().into(),
-                    )),
+                    Value::Str(p) => Ok(match std::fs::read_to_string(p.as_str()) {
+                        Ok(s) => Value::Option(Some(Box::new(Value::Str(s.into())))),
+                        Err(_) => Value::Option(None),
+                    }),
                     _ => bad("expected string path"),
                 }
             }
@@ -494,10 +523,10 @@ impl<'a> Runtime<'a> {
                             .args(["-fsSL", "--max-time", "30", u.as_str()])
                             .output();
                         match out {
-                            Ok(o) if o.status.success() => Ok(Value::Str(
-                                String::from_utf8_lossy(&o.stdout).into_owned().into(),
-                            )),
-                            _ => Ok(Value::Str("".into())),
+                            Ok(o) if o.status.success() => Ok(Value::Option(Some(Box::new(
+                                Value::Str(String::from_utf8_lossy(&o.stdout).into_owned().into()),
+                            )))),
+                            _ => Ok(Value::Option(None)),
                         }
                     }
                     _ => bad("expected string url"),
@@ -505,11 +534,14 @@ impl<'a> Runtime<'a> {
             }
             "json_get" => {
                 need(2)?;
+                fn none() -> R<Value> {
+                    Ok(Value::Option(None))
+                }
                 match (&a[0], &a[1]) {
                     (Value::Str(j), Value::Str(k)) => {
                         let v: serde_json::Value = match serde_json::from_str(j.as_str()) {
                             Ok(v) => v,
-                            Err(_) => return Ok(Value::Str("".into())),
+                            Err(_) => return none(),
                         };
                         // dotted path: object keys and array indices ("a.b.0.c")
                         let mut cur = &v;
@@ -517,21 +549,25 @@ impl<'a> Runtime<'a> {
                             cur = match cur {
                                 serde_json::Value::Object(m) => match m.get(part) {
                                     Some(x) => x,
-                                    None => return Ok(Value::Str("".into())),
+                                    None => return none(),
                                 },
                                 serde_json::Value::Array(arr) => match part.parse::<usize>() {
                                     Ok(i) => match arr.get(i) {
                                         Some(x) => x,
-                                        None => return Ok(Value::Str("".into())),
+                                        None => return none(),
                                     },
-                                    Err(_) => return Ok(Value::Str("".into())),
+                                    Err(_) => return none(),
                                 },
-                                _ => return Ok(Value::Str("".into())),
+                                _ => return none(),
                             };
                         }
                         match cur {
-                            serde_json::Value::String(s) => Ok(Value::Str(s.clone().into())),
-                            other => Ok(Value::Str(other.to_string().into())),
+                            serde_json::Value::String(s) => Ok(Value::Option(Some(Box::new(
+                                Value::Str(s.clone().into()),
+                            )))),
+                            other => Ok(Value::Option(Some(Box::new(Value::Str(
+                                other.to_string().into(),
+                            ))))),
                         }
                     }
                     _ => bad("expected (string json, string key)"),

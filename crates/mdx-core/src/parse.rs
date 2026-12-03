@@ -353,6 +353,48 @@ impl<'x, 'a> BP<'x, 'a> {
 
     fn stmt(&mut self, o: usize, t: &'a str) -> Option<Stmt<'a>> {
         let span = Span { start: o, len: t.len() };
+        if t.starts_with("if let ") {
+            // `if let Some(name) = expr {`
+            let body = &t["if let ".len()..];
+            let Some(after_some) = body.strip_prefix("Some(") else {
+                self.diags.push(err("E0164", "`if let` only supports the `Some(name)` pattern", o, t.len()));
+                return None;
+            };
+            let Some(close) = after_some.find(')') else {
+                self.diags.push(err("E0164", "expected `)` after the binding name", o, t.len()));
+                return None;
+            };
+            let name = after_some[..close].trim();
+            if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                self.diags.push(err("E0164", format!("invalid binding name `{name}`"), o, t.len()));
+                return None;
+            }
+            let rest = after_some[close + 1..].trim();
+            let Some(expr_text) = rest.strip_prefix('=') else {
+                self.diags.push(err("E0164", "expected `=` after the binding", o, t.len()));
+                return None;
+            };
+            let expr_text = expr_text.trim().strip_suffix('{').map(str::trim_end).unwrap_or_else(|| expr_text.trim());
+            let coff = o + t.len() - t.trim_start_matches('{').len().max(expr_text.len());
+            let expr = match parse_expr(expr_text, coff) {
+                Ok(e) => e,
+                Err(d) => {
+                    self.diags.push(d);
+                    return None;
+                }
+            };
+            let then = self.stmts();
+            let mut els = Vec::new();
+            if let Some(rest) = self.close("if", o) {
+                if rest == "else {" {
+                    els = self.stmts();
+                    self.close("else", o);
+                } else if !rest.is_empty() {
+                    self.diags.push(err("E0163", format!("unexpected text after `}}`: `{rest}`"), o, t.len()));
+                }
+            }
+            return Some(Stmt::IfLet { name, expr, then, els, span });
+        }
         if t.starts_with("if ") || t.starts_with("if(") || t == "if" {
             let (ct, coff) = self.cond_of(t, o, "if")?;
             let cond = match parse_expr(ct, coff) {

@@ -67,6 +67,9 @@ pub enum Ty {
     Float,
     Bool,
     Str,
+    /// Option with a string payload: the None value is the sentinel from
+    /// mdx_rt_opt_none(); Some(s) is the string block pointer itself.
+    OptS,
 }
 
 impl Ty {
@@ -84,7 +87,7 @@ impl Ty {
             Ty::Int => types::I64,
             Ty::Float => types::F64,
             Ty::Bool => types::I8,
-            Ty::Str => types::I64, // pointer to [len: i64][bytes...]
+            Ty::Str | Ty::OptS => types::I64, // block pointer / option sentinel
         }
     }
 }
@@ -136,6 +139,9 @@ struct Helpers {
     http_get: FuncId,
     json_get: FuncId,
     div_zero: FuncId,
+    opt_none: FuncId,
+    opt_is_some: FuncId,
+    opt_unwrap_or: FuncId,
 }
 
 /// Return value from a native call.
@@ -224,6 +230,11 @@ impl Jit {
             (Some(Ty::Str), 1) => Ret::Str(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0])) }).into_owned() }),
             (Some(Ty::Str), 2) => Ret::Str(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1])) }).into_owned() }),
             (Some(Ty::Str), _) => Ret::Str(unsafe { let f: fn(i64, i64, i64) -> i64 = std::mem::transmute(ptr); String::from_utf8_lossy(unsafe { mdx_rt::block_bytes(f(ints[0], ints[1], ints[2])) }).into_owned() }),
+            (Some(Ty::OptS), _) => {
+                return Err(NativeError::Unsupported(
+                    "option-returning functions are not callable through the JIT shim yet".into(),
+                ))
+            }
         })
     }
 }
@@ -258,6 +269,9 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_http_get", mdx_rt::mdx_rt_http_get as *const u8);
     jb.symbol("mdx_rt_json_get", mdx_rt::mdx_rt_json_get as *const u8);
     jb.symbol("mdx_rt_div_zero", mdx_rt::mdx_rt_div_zero as *const u8);
+    jb.symbol("mdx_rt_opt_none", mdx_rt::mdx_rt_opt_none as *const u8);
+    jb.symbol("mdx_rt_opt_is_some", mdx_rt::mdx_rt_opt_is_some as *const u8);
+    jb.symbol("mdx_rt_opt_unwrap_or", mdx_rt::mdx_rt_opt_unwrap_or as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -358,7 +372,16 @@ fn compile_into<M: Module>(
         let div_zero = module
             .declare_function("mdx_rt_div_zero", Linkage::Import, &noarg_void)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero }
+        let opt_none = module
+            .declare_function("mdx_rt_opt_none", Linkage::Import, &noarg)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let opt_is_some = module
+            .declare_function("mdx_rt_opt_is_some", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let opt_unwrap_or = module
+            .declare_function("mdx_rt_opt_unwrap_or", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or }
     };
 
     // Pass 1: declare every scalar-subset function.
@@ -442,7 +465,7 @@ fn ctype(t: Ty) -> &'static str {
         Ty::Int => "long",
         Ty::Float => "double",
         Ty::Bool => "signed char",
-        Ty::Str => "long", // pointer to a [len][bytes] block
+        Ty::Str | Ty::OptS => "long", // block pointer / option sentinel
     }
 }
 
@@ -452,6 +475,9 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
     c.push_str("extern long mdx_rt_str_new(const unsigned char*, long);\n");
     c.push_str("extern long mdx_rt_strlen(long);\n");
     c.push_str("extern const unsigned char* mdx_rt_str_data(long);\n");
+    c.push_str("extern long mdx_rt_opt_is_some(long);\n");
+    c.push_str("extern long mdx_rt_opt_is_some(long);\n");
+    c.push_str("extern long mdx_rt_opt_unwrap_or(long, long);\n");
     let sig_params: Vec<String> = params
         .iter()
         .enumerate()
@@ -472,7 +498,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
             Ty::Int => c.push_str(&format!("  long {v} = atol(argv[{}]);\n", i + 1)),
             Ty::Float => c.push_str(&format!("  double {v} = atof(argv[{}]);\n", i + 1)),
             Ty::Bool => c.push_str(&format!("  signed char {v} = atol(argv[{}]) != 0;\n", i + 1)),
-            Ty::Str => c.push_str(&format!(
+            Ty::Str | Ty::OptS => c.push_str(&format!(
                 "  long {v} = mdx_rt_str_new((const unsigned char*)argv[{i}], (long)strlen(argv[{i}]));\n",
                 i = i + 1
             )),
@@ -489,6 +515,15 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
             c.push_str(&format!("  long r = {call};\n"));
             c.push_str("  fwrite(mdx_rt_str_data(r), 1, (size_t)mdx_rt_strlen(r), stdout);\n");
             c.push_str("  putchar('\\n');\n");
+        }
+        Some(Ty::OptS) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  if (mdx_rt_opt_is_some(r)) {\n");
+            c.push_str("    fwrite(mdx_rt_str_data(r), 1, (size_t)mdx_rt_strlen(r), stdout);\n");
+            c.push_str("    putchar('\\n');\n");
+            c.push_str("  } else {\n");
+            c.push_str("    puts(\"None\");\n");
+            c.push_str("  }\n");
         }
     }
     c.push_str("  return 0;\n}\n");
@@ -550,10 +585,19 @@ fn emit_empty<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module:
     }
 }
 
+fn emit_opt_none<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
+    let callee = module.declare_func_in_func(helpers.opt_none, &mut cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[]);
+    match cx.builder.inst_results(call).first() {
+        Some(v) => Ok(*v),
+        None => Err(NativeError::Backend("opt_none helper produced no value".into())),
+    }
+}
+
 /// Take ownership of a value for storage/passing/return: incref a borrowed
 /// string so the new reference is owned.
 fn own<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: &mut M) -> cranelift_codegen::ir::Value {
-    if v.ty == Ty::Str && !v.owned {
+    if matches!(v.ty, Ty::Str | Ty::OptS) && !v.owned {
         emit_incref(cx, v.val, helpers, module);
     }
     v.val
@@ -566,7 +610,7 @@ fn decref_all<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module:
     let str_vars: Vec<Variable> = cx
         .vars
         .values()
-        .filter(|(_, t)| *t == Ty::Str)
+        .filter(|(_, t)| matches!(t, Ty::Str | Ty::OptS))
         .map(|(v, _)| *v)
         .collect();
     for var in str_vars {
@@ -577,7 +621,7 @@ fn decref_all<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module:
 
 /// Decref an owned temporary that was consumed but not stored.
 fn drop_temp<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: &mut M) {
-    if v.ty == Ty::Str && v.owned {
+    if matches!(v.ty, Ty::Str | Ty::OptS) && v.owned {
         emit_decref(cx, v.val, helpers, module);
     }
 }
@@ -652,6 +696,7 @@ fn zero<M: Module>(
         Ty::Float => Ok(cx.builder.ins().f64const(0.0)),
         // the shared static empty string (refcount -1, never freed)
         Ty::Str => emit_empty(cx, helpers, module),
+        Ty::OptS => emit_opt_none(cx, helpers, module),
     }
 }
 
@@ -680,16 +725,20 @@ fn build_stmts<'s, M: Module>(
                         Some(v) => v,
                         None => return Err(NativeError::Backend("var missing".into())),
                     };
-                    // strings are always initialized (to the shared empty) so
-                    // use_var is defined on every path from here on
+                    // strings/options are always initialized (to the shared
+                    // empty / None sentinel) so use_var is defined on every
+                    // path from here on
                     if v.ty == Ty::Str {
                         let e = emit_empty(cx, helpers, module)?;
+                        cx.builder.def_var(var, e);
+                    } else if v.ty == Ty::OptS {
+                        let e = emit_opt_none(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
                     }
                     var
                 };
                 let stored = own(cx, v, helpers, module);
-                if v.ty == Ty::Str {
+                if matches!(v.ty, Ty::Str | Ty::OptS) {
                     let old = cx.builder.use_var(var);
                     emit_decref(cx, old, helpers, module);
                 }
@@ -784,6 +833,70 @@ fn build_stmts<'s, M: Module>(
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
                 drop_temp(cx, v, helpers, module);
             }
+            Stmt::IfLet { name, expr, then, els, .. } => {
+                let v = build_expr(cx, expr, funcs, helpers, module)?;
+                if v.ty != Ty::OptS {
+                    return Err(NativeError::Unsupported(
+                        "if let needs an option in native subset".into(),
+                    ));
+                }
+                let callee = module.declare_func_in_func(helpers.opt_is_some, &mut cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[v.val]);
+                let results = cx.builder.inst_results(call);
+                let raw = match results.first() {
+                    Some(r) => *r,
+                    None => return Err(NativeError::Backend("is_some produced no value".into())),
+                };
+                let z = cx.builder.ins().iconst(types::I64, 0);
+                let c = cx.builder.ins().icmp(IntCC::NotEqual, raw, z);
+
+                let then_b = cx.builder.create_block();
+                let else_b = cx.builder.create_block();
+                let merge = cx.builder.create_block();
+                cx.builder.ins().brif(c, then_b, &[], else_b, &[]);
+
+                let pre_if: Vec<&str> = cx.vars.keys().copied().collect();
+                cx.builder.switch_to_block(then_b);
+                cx.builder.seal_block(then_b);
+                // bind name to the payload (the option's string value itself)
+                declare_var(cx.builder, name, Ty::Str, &mut cx.vars);
+                let (var, _) = match cx.vars.get(name) {
+                    Some(x) => *x,
+                    None => return Err(NativeError::Backend("if let var missing".into())),
+                };
+                let e = emit_empty(cx, helpers, module)?;
+                cx.builder.def_var(var, e);
+                let owned_v = own(cx, v, helpers, module);
+                let old = cx.builder.use_var(var);
+                emit_decref(cx, old, helpers, module);
+                cx.builder.def_var(var, owned_v);
+                let t_term = build_stmts(cx, then, funcs, helpers, module)?;
+                if !t_term {
+                    cx.builder.ins().jump(merge, &[]);
+                }
+                cx.vars.retain(|k, _| pre_if.contains(k) || *k == *name);
+                cx.vars.remove(name);
+
+                cx.builder.switch_to_block(else_b);
+                cx.builder.seal_block(else_b);
+                let e_term = build_stmts(cx, els, funcs, helpers, module)?;
+                if !e_term {
+                    cx.builder.ins().jump(merge, &[]);
+                }
+                cx.vars.retain(|k, _| pre_if.contains(k));
+
+                cx.builder.switch_to_block(merge);
+                if t_term && e_term {
+                    if i + 1 == stmts.len() {
+                        cx.builder.seal_block(merge);
+                        return Ok(true);
+                    }
+                    return Err(NativeError::Unsupported(
+                        "unreachable statements after diverging if let".into(),
+                    ));
+                }
+                cx.builder.seal_block(merge);
+            }
         }
     }
     Ok(false)
@@ -800,6 +913,10 @@ fn build_expr<'s, M: Module>(
         ExprKind::Int(n) => V::plain(cx.builder.ins().iconst(types::I64, *n), Ty::Int),
         ExprKind::Float(x) => V::plain(cx.builder.ins().f64const(*x), Ty::Float),
         ExprKind::Bool(x) => V::plain(cx.builder.ins().iconst(types::I8, i64::from(*x)), Ty::Bool),
+        ExprKind::OptNone => {
+            let v = emit_opt_none(cx, helpers, module)?;
+            V::plain(v, Ty::OptS)
+        }
         ExprKind::Str(text) => {
             let id = DATA_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let dname = format!("mdx_str_{id}");
@@ -830,7 +947,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
-                Ty::Bool | Ty::Str => {
+                Ty::Bool | Ty::Str | Ty::OptS => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
                     ))
@@ -888,8 +1005,56 @@ fn build_expr<'s, M: Module>(
                 let cmp = cx.builder.ins().icmp(IntCC::NotEqual, raw, z);
                 V::plain(cmp, Ty::Bool)
             } else {
-                V { val: raw, ty: Ty::Str, owned: true }
+                V { val: raw, ty: Ty::OptS, owned: true }
             }
+        }
+        ExprKind::Call("Some", args) if args.len() == 1 => {
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if v.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native Some() only wraps strings for now".into(),
+                ));
+            }
+            // Some(string) IS the string block pointer; ownership carries over.
+            V { val: v.val, ty: Ty::OptS, owned: v.owned }
+        }
+        ExprKind::Call(name @ ("is_some" | "is_none"), args) if args.len() == 1 => {
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if v.ty != Ty::OptS {
+                return Err(NativeError::Unsupported(format!(
+                    "{name} needs an option"
+                )));
+            }
+            let callee = module.declare_func_in_func(helpers.opt_is_some, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[v.val]);
+            drop_temp(cx, v, helpers, module);
+            let results = cx.builder.inst_results(call);
+            let raw = match results.first() {
+                Some(r) => *r,
+                None => return Err(NativeError::Backend("is_some produced no value".into())),
+            };
+            let z = cx.builder.ins().iconst(types::I64, 0);
+            let cc = if *name == "is_some" { IntCC::NotEqual } else { IntCC::Equal };
+            V::plain(cx.builder.ins().icmp(cc, raw, z), Ty::Bool)
+        }
+        ExprKind::Call("unwrap_or", args) if args.len() == 2 => {
+            let o = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let d = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if o.ty != Ty::OptS || d.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "unwrap_or needs (option, string default)".into(),
+                ));
+            }
+            let d_owned = own(cx, d, helpers, module);
+            let callee = module.declare_func_in_func(helpers.opt_unwrap_or, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[o.val, d_owned]);
+            // no drop_temp(o): the option's reference transfers to the result
+            // (Some: o itself is the payload; None: the sentinel needs no free)
+            let results = cx.builder.inst_results(call);
+            match results.first() {
+                Some(r) => Ok(V { val: *r, ty: Ty::Str, owned: true }),
+                None => Err(NativeError::Backend("unwrap_or produced no value".into())),
+            }?
         }
         ExprKind::Call("len", args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;

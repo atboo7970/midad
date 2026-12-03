@@ -85,6 +85,8 @@ pub enum Stmt<'a> {
     Set { name: &'a str, expr: Expr<'a>, span: Span },
     Return { expr: Option<Expr<'a>>, span: Span },
     If { cond: Expr<'a>, then: Vec<Stmt<'a>>, els: Vec<Stmt<'a>>, span: Span },
+    /// `if let Some(name) = expr { then } else { els }`: destructures an option.
+    IfLet { name: &'a str, expr: Expr<'a>, then: Vec<Stmt<'a>>, els: Vec<Stmt<'a>>, span: Span },
     While { cond: Expr<'a>, body: Vec<Stmt<'a>>, span: Span },
     Call { expr: Expr<'a>, span: Span },
 }

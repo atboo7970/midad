@@ -23,10 +23,10 @@ const ALL: &[Type] = &[Int, Float, Str, Bool, List, Map, Any];
 pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
     Some(match name {
         "len" => (vec![&[List, Str, Map]], Int),
-        "read_file" => (vec![&[Str]], Str),
+        "read_file" => (vec![&[Str]], Opt),
         "write_file" => (vec![&[Str], &[Str]], Bool),
-        "http_get" => (vec![&[Str]], Str),
-        "json_get" => (vec![&[Str], &[Str]], Str),
+        "http_get" => (vec![&[Str]], Opt),
+        "json_get" => (vec![&[Str], &[Str]], Opt),
         "str" => (vec![ALL], Str),
         "int" => (vec![&[Int, Float, Str]], Int),
         "float" => (vec![&[Int, Float, Str]], Float),
@@ -211,7 +211,7 @@ fn is_const(e: &Expr) -> bool {
 fn always_returns(body: &[Stmt]) -> bool {
     body.iter().any(|s| match s {
         Stmt::Return { .. } => true,
-        Stmt::If { then, els, .. } => always_returns(then) && always_returns(els),
+        Stmt::If { then, els, .. } | Stmt::IfLet { then, els, .. } => always_returns(then) && always_returns(els),
         _ => false,
     })
 }
@@ -282,6 +282,28 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     scope.push(HashMap::new());
                     self.stmts(then, scope, ret);
                     scope.pop();
+                    scope.push(HashMap::new());
+                    self.stmts(els, scope, ret);
+                    scope.pop();
+                }
+                Stmt::IfLet { name, expr, then, els, span } => {
+                    match self.expr(expr, scope) {
+                        Some(Opt) | Some(Any) => {}
+                        Some(t) => self.diags.push(Diagnostic::new(
+                            "E0243",
+                            format!("`if let Some` needs an option, found {}", t.name()),
+                            expr.span.start,
+                            expr.span.len,
+                        )),
+                        None => {}
+                    }
+                    scope.push(HashMap::new());
+                    if let Some(m) = scope.last_mut() {
+                        m.insert(name, (Any, false));
+                    }
+                    self.stmts(then, scope, ret);
+                    scope.pop();
+                    let _ = span;
                     scope.push(HashMap::new());
                     self.stmts(els, scope, ret);
                     scope.pop();

@@ -11,6 +11,32 @@
 /// The shared empty string block: static, never freed.
 static EMPTY: [i64; 2] = [-1, 0];
 
+/// The None sentinel: a distinct static whose address is the None value.
+/// Its first i64 reads as refcount -1, so incref/decref treat it as static.
+static NONE_SENTINEL: i64 = -1;
+
+/// The None value (a unique sentinel pointer).
+#[no_mangle]
+pub extern "C" fn mdx_rt_opt_none() -> i64 {
+    &NONE_SENTINEL as *const i64 as i64
+}
+
+/// 1 if the option holds a value (pointer is not the None sentinel), else 0.
+#[no_mangle]
+pub extern "C" fn mdx_rt_opt_is_some(p: i64) -> i64 {
+    i64::from(p != mdx_rt_opt_none())
+}
+
+/// Return the payload if Some, else `default`.
+#[no_mangle]
+pub extern "C" fn mdx_rt_opt_unwrap_or(o: i64, default: i64) -> i64 {
+    if mdx_rt_opt_is_some(o) == 1 {
+        o
+    } else {
+        default
+    }
+}
+
 /// Pointer to the shared empty string block.
 #[no_mangle]
 pub extern "C" fn mdx_rt_empty() -> i64 {
@@ -132,7 +158,7 @@ pub extern "C" fn mdx_rt_read_file(path: i64) -> i64 {
     let p = block_to_string(path);
     match std::fs::read(&p) {
         Ok(bytes) => alloc_block(&bytes),
-        Err(_) => alloc_block(&[]),
+        Err(_) => mdx_rt_opt_none(),
     }
 }
 
@@ -154,7 +180,7 @@ pub extern "C" fn mdx_rt_http_get(url: i64) -> i64 {
         .output();
     match out {
         Ok(o) if o.status.success() => alloc_block(&o.stdout),
-        _ => alloc_block(&[]),
+        _ => mdx_rt_opt_none(),
     }
 }
 
@@ -168,12 +194,12 @@ pub extern "C" fn mdx_rt_json_get(json: i64, key: i64) -> i64 {
     let k = block_to_string(key);
     let v: serde_json::Value = match serde_json::from_str(&j) {
         Ok(v) => v,
-        Err(_) => return alloc_block(&[]),
+        Err(_) => return mdx_rt_opt_none(),
     };
     match json_path(&v, &k) {
         Some(serde_json::Value::String(s)) => alloc_block(s.as_bytes()),
         Some(other) => alloc_block(other.to_string().as_bytes()),
-        None => alloc_block(&[]),
+        None => mdx_rt_opt_none(),
     }
 }
 

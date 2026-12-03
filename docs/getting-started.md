@@ -52,13 +52,16 @@ Compile `greet` to a native executable:
 Available in both the interpreter and native builds:
 
     const ok = write_file("out.txt", "some text");   // boolean
-    const text = read_file("out.txt");               // string
-    const body = http_get("https://example.com");    // string (via curl, 30s cap)
-    const name = json_get(body, "title");            // dotted path: keys and array indices
+    const text = read_file("out.txt");               // option (None on failure)
+    const body = http_get("https://example.com");    // option (via curl, 30s cap)
 
-v1 error model: failures return `""` / `false`. Proper `Result<T, E>` error
-handling is planned but not implemented yet — check for empty results where
-it matters.
+    if let Some(doc) = read_file("data.json") {
+      const name = unwrap_or(json_get(doc, "title"), "untitled");
+      print(name);
+    }
+
+`read_file`, `http_get` and `json_get` return an `option`: `None` on failure,
+`Some(value)` on success. Unwrap with `if let Some(x)` or `unwrap_or(o, default)`.
 
 ## CLI
 
@@ -85,9 +88,11 @@ is the empty option.
     print(str(is_some(a)));          // true
     print(unwrap_or(a, "default"));  // mdx
 
-Builtins: `Some(x)`, `is_some(o)`, `is_none(o)`, `unwrap_or(o, default)`.
-Still to come: `if let` destructuring, the `?` propagation operator, native
-compilation of options, and `Result<T, E>` (see docs/option-result-design.md).
+Builtins: `Some(x)`, `is_some(o)`, `is_none(o)`, `unwrap_or(o, default)`,
+plus `if let Some(x) = ... { } else { }` destructuring (works in the
+interpreter and in native binaries for string options).
+Still to come: the `?` propagation operator, non-string options in native
+code, and `Result<T, E>` (see docs/option-result-design.md).
 
 ## Honest limits (as of Dec 3, 2026)
 

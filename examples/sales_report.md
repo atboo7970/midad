@@ -10,17 +10,20 @@ Run it interpreted or compile the `report` function to a native binary —
 both produce the same output.
 
 ```fn
+function field(doc: string, path: string): string {
+  return unwrap_or(json_get(doc, path), "?");
+}
+
 function report(path: string): string {
-  const doc = read_file(path);
-  if (doc == "") {
-    return "could not read " + path;
+  if let Some(doc) = read_file(path) {
+    let out = "Sales report: " + field(doc, "product");
+    out = out + " (" + field(doc, "currency") + ")\n";
+    out = out + "- " + field(doc, "sales.0.month") + ": " + field(doc, "sales.0.units") + " units, revenue " + field(doc, "sales.0.revenue") + "\n";
+    out = out + "- " + field(doc, "sales.1.month") + ": " + field(doc, "sales.1.units") + " units, revenue " + field(doc, "sales.1.revenue") + "\n";
+    out = out + "- " + field(doc, "sales.2.month") + ": " + field(doc, "sales.2.units") + " units, revenue " + field(doc, "sales.2.revenue") + "\n";
+    return out;
   }
-  let out = "Sales report: " + json_get(doc, "product");
-  out = out + " (" + json_get(doc, "currency") + ")\n";
-  out = out + "- " + json_get(doc, "sales.0.month") + ": " + json_get(doc, "sales.0.units") + " units, revenue " + json_get(doc, "sales.0.revenue") + "\n";
-  out = out + "- " + json_get(doc, "sales.1.month") + ": " + json_get(doc, "sales.1.units") + " units, revenue " + json_get(doc, "sales.1.revenue") + "\n";
-  out = out + "- " + json_get(doc, "sales.2.month") + ": " + json_get(doc, "sales.2.units") + " units, revenue " + json_get(doc, "sales.2.revenue") + "\n";
-  return out;
+  return "could not read " + path;
 }
 ```
 

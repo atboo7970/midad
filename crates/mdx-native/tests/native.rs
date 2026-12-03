@@ -124,7 +124,7 @@ fn string_memory_is_reclaimed() {
 
 #[test]
 fn stdlib_files_roundtrip() {
-    let p = prog("```fn\nfunction roundtrip(path: string, data: string): string {\n  if (write_file(path, data)) {\n    return read_file(path);\n  }\n  return \"write failed\";\n}\n```\n");
+    let p = prog("```fn\nfunction roundtrip(path: string, data: string): string {\n  if (write_file(path, data)) {\n    return unwrap_or(read_file(path), \"read failed\");\n  }\n  return \"write failed\";\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(
         j.call("roundtrip", &[Ret::Str("/tmp/mdx_stdlib_test.txt".to_string()), Ret::Str("hello mdx".to_string())]),
@@ -134,7 +134,7 @@ fn stdlib_files_roundtrip() {
 
 #[test]
 fn stdlib_json_get() {
-    let p = prog("```fn\nfunction name_of(doc: string): string {\n  return json_get(doc, \"name\");\n}\n```\n");
+    let p = prog("```fn\nfunction name_of(doc: string): string {\n  return unwrap_or(json_get(doc, \"name\"), \"\");\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(
         j.call("name_of", &[Ret::Str("{\"name\": \"mdx\", \"v\": 1}".to_string())]),
@@ -144,7 +144,7 @@ fn stdlib_json_get() {
 
 #[test]
 fn stdlib_json_nested_path() {
-    let p = prog("```fn\nfunction city_of(doc: string): string {\n  return json_get(doc, \"user.address.city\");\n}\n```\n");
+    let p = prog("```fn\nfunction city_of(doc: string): string {\n  return unwrap_or(json_get(doc, \"user.address.city\"), \"\");\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(
         j.call("city_of", &[Ret::Str("{\"user\": {\"address\": {\"city\": \"Cairo\"}}}".to_string())]),
