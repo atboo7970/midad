@@ -23,3 +23,14 @@ fn result_blocks_roundtrip_and_free() {
     unsafe { assert_eq!(block_bytes(out2), b"def") };
     mdx_rt_str_decref(out2);
 }
+
+#[test]
+fn result_scalar_err_roundtrip() {
+    let r = mdx_rt_res_err_scalar(-42);
+    assert_eq!(mdx_rt_res_tag(r), 3);
+    assert_eq!(mdx_rt_res_is_err(r), 1);
+    assert_eq!(mdx_rt_res_payload(r), -42);
+    // unwrap_or falls back to the default on a scalar Err
+    assert_eq!(mdx_rt_res_unwrap_or_i64(r, 7), 7);
+    mdx_rt_res_decref(r);
+}

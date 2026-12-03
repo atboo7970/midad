@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used)]
 //! Tests for the Cranelift native subset: ints, floats, booleans, early returns.
-use mdx_native::{compile, compile_object, Ret};
+use mdx_native::{compile, compile_object, ErrVal, Ret};
 
 fn prog(body: &str) -> mdx_core::ast::Program<'static> {
     let src = format!("---\nmdx: \"0.1\"\nmodule: t\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
@@ -416,5 +416,107 @@ fn result_param_without_inference_stays_interpreter_only() {
     assert!(compile(&p).is_err() || {
         let mut j = compile(&p).expect("compile");
         j.call("rebox", &[Ret::ResInt(Ok(1))]).is_err()
+    });
+}
+
+#[test]
+fn option_param_unwrap_or_infers_payload() {
+    let p = prog("```fn\nfunction or_zero(o: option): number {\n  return unwrap_or(o, 0);\n}\nfunction twice_or_default(o: option): number {\n  return unwrap_or(o, -1) * 2;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("or_zero", &[Ret::OptInt(Some(7))]), Ok(Ret::Int(7)));
+    assert_eq!(j.call("or_zero", &[Ret::OptInt(None)]), Ok(Ret::Int(0)));
+    assert_eq!(
+        j.call("twice_or_default", &[Ret::OptInt(Some(5))]),
+        Ok(Ret::Int(10))
+    );
+    assert_eq!(
+        j.call("twice_or_default", &[Ret::OptInt(None)]),
+        Ok(Ret::Int(-2))
+    );
+}
+
+#[test]
+fn option_param_try_and_if_let() {
+    let p = prog("```fn\nfunction bump(o: option): option {\n  let v = o?;\n  return Some(v + 1);\n}\nfunction show(o: option): number {\n  if let Some(v) = o {\n    return v * 10;\n  }\n  return -1;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("bump", &[Ret::OptInt(Some(4))]), Ok(Ret::OptInt(Some(5))));
+    assert_eq!(j.call("bump", &[Ret::OptInt(None)]), Ok(Ret::OptInt(None)));
+    assert_eq!(j.call("show", &[Ret::OptInt(Some(3))]), Ok(Ret::Int(30)));
+    assert_eq!(j.call("show", &[Ret::OptInt(None)]), Ok(Ret::Int(-1)));
+}
+
+#[test]
+fn option_none_literal_as_argument() {
+    let p = prog("```fn\nfunction or_default(o: option): number {\n  return unwrap_or(o, 42);\n}\nfunction entry(flag: number): number {\n  if (flag > 0) {\n    return or_default(Some(1));\n  }\n  return or_default(None);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("entry", &[Ret::Int(1)]), Ok(Ret::Int(1)));
+    assert_eq!(j.call("entry", &[Ret::Int(0)]), Ok(Ret::Int(42)));
+}
+
+#[test]
+fn option_param_without_inference_stays_interpreter_only() {
+    // `o: option` is never used in a way that pins its payload, so the
+    // function stays out of the native subset.
+    let p = prog("```fn\nfunction rebox(o: option): option {\n  return o;\n}\n```\n");
+    assert!(compile(&p).is_err() || {
+        let mut j = compile(&p).expect("compile");
+        j.call("rebox", &[Ret::OptInt(Some(1))]).is_err()
+    });
+}
+
+#[test]
+fn result_scalar_err_payloads() {
+    let p = prog("```fn\nfunction checked(a: number): result {\n  if (a < 0) {\n    return Err(a);\n  }\n  return Ok(a * 2);\n}\nfunction via_err(a: number): number {\n  if let Err(e) = checked(a) {\n    return e * 10;\n  }\n  return 0;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("checked", &[Ret::Int(-3)]),
+        Ok(Ret::ResInt(Err(ErrVal::Int(-3))))
+    );
+    assert_eq!(
+        j.call("checked", &[Ret::Int(4)]),
+        Ok(Ret::ResInt(Ok(8)))
+    );
+    assert_eq!(j.call("via_err", &[Ret::Int(-3)]), Ok(Ret::Int(-30)));
+    assert_eq!(j.call("via_err", &[Ret::Int(4)]), Ok(Ret::Int(0)));
+}
+
+#[test]
+fn result_float_and_bool_err_payloads() {
+    let p = prog("```fn\nfunction f_err(flag: number): result {\n  if (flag > 0) {\n    return Ok(1);\n  }\n  return Err(2.5);\n}\nfunction b_err(flag: number): result {\n  if (flag > 0) {\n    return Ok(1);\n  }\n  return Err(true);\n}\nfunction use_f(flag: number): float {\n  if let Err(e) = f_err(flag) {\n    return e * 2.0;\n  }\n  return 0.0;\n}\nfunction use_b(flag: number): number {\n  if let Err(e) = b_err(flag) {\n    if (e) {\n      return 1;\n    }\n    return 2;\n  }\n  return 0;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("f_err", &[Ret::Int(0)]),
+        Ok(Ret::ResInt(Err(ErrVal::Float(2.5))))
+    );
+    assert_eq!(
+        j.call("b_err", &[Ret::Int(0)]),
+        Ok(Ret::ResInt(Err(ErrVal::Bool(true))))
+    );
+    match j.call("use_f", &[Ret::Int(0)]) {
+        Ok(Ret::Float(v)) => assert!((v - 5.0).abs() < 1e-12, "{v}"),
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_eq!(j.call("use_b", &[Ret::Int(0)]), Ok(Ret::Int(1)));
+}
+
+#[test]
+fn result_scalar_err_propagates_through_try() {
+    let p = prog("```fn\nfunction inner(a: number): result {\n  if (a < 0) {\n    return Err(a);\n  }\n  return Ok(a);\n}\nfunction outer(a: number): result {\n  let v = inner(a)?;\n  return Ok(v + 1);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("outer", &[Ret::Int(-7)]),
+        Ok(Ret::ResInt(Err(ErrVal::Int(-7))))
+    );
+    assert_eq!(j.call("outer", &[Ret::Int(3)]), Ok(Ret::ResInt(Ok(4))));
+}
+
+#[test]
+fn result_mixed_err_types_stay_interpreter_only() {
+    // Err(1) and Err("x") in one function disagree, so neither function is
+    // in the native subset.
+    let p = prog("```fn\nfunction mixed(a: number): result {\n  if (a > 0) {\n    return Err(1);\n  }\n  return Err(\"neg\");\n}\n```\n");
+    assert!(compile(&p).is_err() || {
+        let mut j = compile(&p).expect("compile");
+        j.call("mixed", &[Ret::Int(1)]).is_err()
     });
 }

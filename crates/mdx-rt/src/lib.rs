@@ -498,6 +498,7 @@ pub extern "C" fn mdx_rt_div_zero() -> ! {
 const RES_OK_SCALAR: i64 = 0;
 const RES_OK_STR: i64 = 1;
 const RES_ERR_STR: i64 = 2;
+const RES_ERR_SCALAR: i64 = 3;
 
 fn res_new(tag: i64, payload: i64) -> i64 {
     let mut body = [0u8; 16];
@@ -524,7 +525,14 @@ pub extern "C" fn mdx_rt_res_err(s: i64) -> i64 {
     res_new(RES_ERR_STR, s)
 }
 
-/// The tag of a result block (0 = Ok scalar, 1 = Ok string, 2 = Err string).
+/// Err(scalar bits).
+#[no_mangle]
+pub extern "C" fn mdx_rt_res_err_scalar(bits: i64) -> i64 {
+    res_new(RES_ERR_SCALAR, bits)
+}
+
+/// The tag of a result block (0 = Ok scalar, 1 = Ok string, 2 = Err string,
+/// 3 = Err scalar).
 #[no_mangle]
 pub extern "C" fn mdx_rt_res_tag(p: i64) -> i64 {
     unsafe { std::ptr::read_unaligned((p + 16) as *const i64) }
@@ -533,7 +541,8 @@ pub extern "C" fn mdx_rt_res_tag(p: i64) -> i64 {
 /// 1 when the result is Err, else 0.
 #[no_mangle]
 pub extern "C" fn mdx_rt_res_is_err(p: i64) -> i64 {
-    i64::from(mdx_rt_res_tag(p) == RES_ERR_STR)
+    let t = mdx_rt_res_tag(p);
+    i64::from(t == RES_ERR_STR || t == RES_ERR_SCALAR)
 }
 
 /// The 8-byte payload slot (scalar bits or a string block pointer).
@@ -578,7 +587,7 @@ pub extern "C" fn mdx_rt_res_decref(p: i64) {
     }
     if rc <= 1 {
         let tag = mdx_rt_res_tag(p);
-        if tag != RES_OK_SCALAR {
+        if tag == RES_OK_STR || tag == RES_ERR_STR {
             mdx_rt_str_decref(mdx_rt_res_payload(p));
         }
         let len = unsafe { std::ptr::read_unaligned((p + 8) as *const i64) } as usize;
