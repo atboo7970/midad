@@ -148,8 +148,12 @@ same scalar type. `Some`/`None`, `is_some`/`is_none`, `unwrap_or`,
 `if let Some(v)` and the `?` operator all work, interpreted and natively.
 `result` with `Ok`/`Err`/`is_ok`/`is_err`/`unwrap_or`/`if let Ok`/`if let Err`
 and `?` propagation works the same way (Err payloads are strings in native
-builds). Option- and result-typed function parameters are not supported in
-native builds yet.
+builds). Result-typed function parameters work in native builds too: the Ok
+payload type is inferred from how the parameter is used (`unwrap_or(r, 0)`
+pins a number payload, arithmetic or comparisons on a `let v = r?` /
+`if let Ok(v)` binding pin it too), and every use must agree. A result
+parameter whose payload cannot be inferred keeps the function in the
+interpreter. Option-typed parameters are still interpreter-only.
 
 ### No null in JSON
 

@@ -1,6 +1,6 @@
 #![allow(clippy::expect_used)]
 //! Tests for the Cranelift native subset: ints, floats, booleans, early returns.
-use mdx_native::{compile, compile_object, NativeError, Ret};
+use mdx_native::{compile, compile_object, Ret};
 
 fn prog(body: &str) -> mdx_core::ast::Program<'static> {
     let src = format!("---\nmdx: \"0.1\"\nmodule: t\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
@@ -351,4 +351,70 @@ fn list_param_shared_with_caller_copies_on_write() {
     let p = prog("```fn\nfunction extend(xs: list): list {\n  return push(xs, 99);\n}\nfunction entry(): number {\n  let base = [1, 2];\n  let longer = extend(base);\n  return len(base) * 100 + len(longer);\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(j.call("entry", &[]), Ok(Ret::Int(203)));
+}
+
+#[test]
+fn result_param_unwrap_or_infers_payload() {
+    let p = prog("```fn\nfunction or_zero(r: result): number {\n  return unwrap_or(r, 0);\n}\nfunction double_or_default(r: result): number {\n  return unwrap_or(r, -1) * 2;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("or_zero", &[Ret::ResInt(Ok(7))]), Ok(Ret::Int(7)));
+    assert_eq!(
+        j.call("or_zero", &[Ret::ResInt(Err("x".into()))]),
+        Ok(Ret::Int(0))
+    );
+    assert_eq!(
+        j.call("double_or_default", &[Ret::ResInt(Ok(5))]),
+        Ok(Ret::Int(10))
+    );
+    assert_eq!(
+        j.call("double_or_default", &[Ret::ResInt(Err("bad".into()))]),
+        Ok(Ret::Int(-2))
+    );
+}
+
+#[test]
+fn result_param_string_payload() {
+    let p = prog("```fn\nfunction greet_or(r: result): string {\n  return unwrap_or(r, \"anon\");\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("greet_or", &[Ret::ResStr(Ok("mo".into()))]),
+        Ok(Ret::Str("mo".into()))
+    );
+    assert_eq!(
+        j.call("greet_or", &[Ret::ResStr(Err("nope".into()))]),
+        Ok(Ret::Str("anon".into()))
+    );
+}
+
+#[test]
+fn result_param_try_propagates_err() {
+    let p = prog("```fn\nfunction bump(r: result): result {\n  let v = r?;\n  return Ok(v + 1);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("bump", &[Ret::ResInt(Ok(4))]), Ok(Ret::ResInt(Ok(5))));
+    assert_eq!(
+        j.call("bump", &[Ret::ResInt(Err("nope".into()))]),
+        Ok(Ret::ResInt(Err("nope".into())))
+    );
+}
+
+#[test]
+fn result_param_if_let_ok_and_err() {
+    let p = prog("```fn\nfunction score(r: result): number {\n  if let Ok(v) = r {\n    return v * 10;\n  }\n  if let Err(e) = r {\n    return len(e);\n  }\n  return -1;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("score", &[Ret::ResInt(Ok(3))]), Ok(Ret::Int(30)));
+    assert_eq!(
+        j.call("score", &[Ret::ResInt(Err("oops".into()))]),
+        Ok(Ret::Int(4))
+    );
+}
+
+#[test]
+fn result_param_without_inference_stays_interpreter_only() {
+    // `r: result` is never unwrapped with a typed default, so its payload
+    // cannot be inferred and the function stays out of the native subset.
+    let p = prog("```fn\nfunction rebox(r: result): result {\n  return r;\n}\n```\n");
+    assert!(compile(&p).is_err() || {
+        let mut j = compile(&p).expect("compile");
+        j.call("rebox", &[Ret::ResInt(Ok(1))]).is_err()
+    });
 }

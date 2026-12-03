@@ -28,7 +28,7 @@ use cranelift_jit::{JITBuilder, JITModule};
 use cranelift_module::{FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
 
-use mdx_core::ast::{BinOp, Expr, ExprKind, FunctionBlock, Program, Stmt, Type, UnOp};
+use mdx_core::ast::{IfLetPat, BinOp, Expr, ExprKind, FunctionBlock, Program, Stmt, Type, UnOp};
 
 // --- string runtime ---------------------------------------------------------
 // Helpers and the arena live in the mdx-rt crate so AOT executables can link
@@ -155,11 +155,19 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
         ExprKind::Bool(_) => Some(Ty::Bool),
         ExprKind::Str(_) => Some(Ty::Str),
         ExprKind::Ident(n) => env.get(n).copied(),
-        ExprKind::Call(name, _) => match rets.get(name) {
-            Some(Some(t)) if !t.is_ptr() => Some(*t),
-            Some(Some(Ty::Str)) => Some(Ty::Str),
-            _ => None,
-        },
+        ExprKind::Call(name, args) => {
+            if *name == "unwrap_or" && args.len() == 2 {
+                if let Some(t) = payload_ty(&args[0], env, rets) {
+                    return Some(t);
+                }
+                return scalar_ty(&args[1], env, rets);
+            }
+            match rets.get(name) {
+                Some(Some(t)) if !t.is_ptr() => Some(*t),
+                Some(Some(Ty::Str)) => Some(Ty::Str),
+                _ => None,
+            }
+        }
         ExprKind::Try(inner) => payload_ty(inner, env, rets),
         ExprKind::Unary(UnOp::Neg, i) => scalar_ty(i, env, rets),
         ExprKind::Binary(op, l, r) => {
@@ -185,6 +193,16 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
 /// known (for results this is the Ok payload; Err payloads are strings).
 fn payload_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option<Ty> {
     match &e.kind {
+        ExprKind::Ident(n) => match env.get(n) {
+            Some(t) if t.is_opt() || t.is_res() => Some(match t {
+                Ty::OptS | Ty::ResS => Ty::Str,
+                Ty::OptI | Ty::ResI => Ty::Int,
+                Ty::OptF | Ty::ResF => Ty::Float,
+                Ty::OptB | Ty::ResB => Ty::Bool,
+                _ => return None,
+            }),
+            _ => None,
+        },
         ExprKind::Call(name, args) => {
             if (*name == "Some" || *name == "Ok") && args.len() == 1 {
                 return scalar_ty(&args[0], env, rets);
@@ -208,7 +226,7 @@ fn payload_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Optio
 /// function from the `Some(...)`/`Ok(...)` values it returns. None when
 /// unknown or mixed. Tracks let-bound locals and `if let` payloads so
 /// `?` chains infer.
-fn infer_ctor_payload<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>, ctor: &str) -> Option<Ty> {
+fn infer_ctor_payload<'s>(f: &FunctionBlock<'s>, params: &[Ty], rets: &RetMap<'s>, ctor: &str) -> Option<Ty> {
     fn collect<'s>(
         stmts: &[Stmt<'s>],
         env: &mut HashMap<&'s str, Ty>,
@@ -266,7 +284,8 @@ fn infer_ctor_payload<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>, ctor: &str) 
     let mut env: HashMap<&str, Ty> = f
         .params
         .iter()
-        .filter_map(|(n, t)| Ty::of(*t).map(|t| (*n, t)))
+        .zip(params.iter())
+        .map(|((n, _), t)| (*n, *t))
         .collect();
     let mut found = Vec::new();
     collect(&f.body, &mut env, rets, ctor, &mut found);
@@ -279,39 +298,249 @@ fn infer_ctor_payload<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>, ctor: &str) 
 }
 
 /// The native return type of a function, inferring option payloads.
-fn fn_ret_ty<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>) -> Option<Option<Ty>> {
+fn fn_ret_ty<'s>(f: &FunctionBlock<'s>, params: &[Ty], rets: &RetMap<'s>) -> Option<Option<Ty>> {
     if f.ret == Type::Void {
         return Some(None);
     }
     if f.ret == Type::Opt {
-        return infer_ctor_payload(f, rets, "Some").and_then(opt_ty_of).map(Some);
+        return infer_ctor_payload(f, params, rets, "Some").and_then(opt_ty_of).map(Some);
     }
     if f.ret == Type::Res {
-        return infer_ctor_payload(f, rets, "Ok").and_then(res_ty_of).map(Some);
+        return infer_ctor_payload(f, params, rets, "Ok").and_then(res_ty_of).map(Some);
     }
     Ty::of(f.ret).map(Some)
 }
 
-/// Resolve every function's native return type with a fixpoint, so
-/// cross-function option payloads and `?` chains infer.
-fn resolve_ret_tys<'s>(program: &Program<'s>) -> RetMap<'s> {
+/// Infer the Ok payload of a `result`-typed parameter. Sources, all of
+/// which must agree:
+/// - `unwrap_or(param, default)` defaults,
+/// - uses of payload bindings (`let v = param?`, `if let Ok(v) = param`)
+///   pinned by arithmetic, comparisons against literals, `len(v)`,
+///   `unwrap_or(v, default)`, or `return v` under a scalar return
+///   annotation.
+/// No pins means no inference and the function stays interpreter-only.
+fn infer_res_param<'s>(
+    f: &FunctionBlock<'s>,
+    name: &str,
+    env: &HashMap<&str, Ty>,
+    rets: &RetMap<'s>,
+) -> Option<Ty> {
+    // Names whose uses pin the payload type: the payload bindings.
+    fn payload_bindings(stmts: &[Stmt<'_>], param: &str, out: &mut Vec<String>) {
+        for st in stmts {
+            match st {
+                Stmt::Let { name, expr, .. } => {
+                    if let ExprKind::Try(inner) = &expr.kind {
+                        if let ExprKind::Ident(n) = &inner.kind {
+                            if *n == param {
+                                out.push((*name).to_string());
+                            }
+                        }
+                    }
+                }
+                Stmt::IfLet { pat, name, expr, then, els, .. } => {
+                    if let ExprKind::Ident(n) = &expr.kind {
+                        if *n == param && matches!(pat, IfLetPat::Some | IfLetPat::Ok) {
+                            out.push((*name).to_string());
+                        }
+                    }
+                    payload_bindings(then, param, out);
+                    payload_bindings(els, param, out);
+                }
+                Stmt::If { then, els, .. } => {
+                    payload_bindings(then, param, out);
+                    payload_bindings(els, param, out);
+                }
+                Stmt::While { body, .. } => payload_bindings(body, param, out),
+                _ => {}
+            }
+        }
+    }
+
+    // Pin a name's scalar type from one expression.
+    fn pin_expr(
+        e: &Expr<'_>,
+        names: &[String],
+        env: &HashMap<&str, Ty>,
+        rets: &RetMap<'_>,
+        out: &mut Vec<Ty>,
+    ) {
+        let is_name = |x: &Expr<'_>| matches!(&x.kind, ExprKind::Ident(n) if names.iter().any(|m| m == n));
+        match &e.kind {
+            ExprKind::Call(c, args) => {
+                if *c == "unwrap_or" && args.len() == 2 && is_name(&args[0]) {
+                    if let Some(t) = scalar_ty(&args[1], env, rets) {
+                        out.push(t);
+                    }
+                }
+                if *c == "len" && args.len() == 1 && is_name(&args[0]) {
+                    out.push(Ty::Str);
+                }
+                for a in args {
+                    pin_expr(a, names, env, rets, out);
+                }
+            }
+            ExprKind::Binary(op, l, r) => {
+                use BinOp::*;
+                match op {
+                    Add | Sub | Mul | Div | Rem => {
+                        if is_name(l) && !is_name(r) {
+                            let t = scalar_ty(r, env, rets);
+                            out.push(if t == Some(Ty::Float) { Ty::Float } else { Ty::Int });
+                        }
+                        if is_name(r) && !is_name(l) {
+                            let t = scalar_ty(l, env, rets);
+                            out.push(if t == Some(Ty::Float) { Ty::Float } else { Ty::Int });
+                        }
+                    }
+                    Eq | Ne | Lt | Le | Gt | Ge => {
+                        if is_name(l) {
+                            if let Some(t @ (Ty::Int | Ty::Float | Ty::Str | Ty::Bool)) =
+                                scalar_ty(r, env, rets)
+                            {
+                                out.push(t);
+                            }
+                        }
+                        if is_name(r) {
+                            if let Some(t @ (Ty::Int | Ty::Float | Ty::Str | Ty::Bool)) =
+                                scalar_ty(l, env, rets)
+                            {
+                                out.push(t);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                pin_expr(l, names, env, rets, out);
+                pin_expr(r, names, env, rets, out);
+            }
+            ExprKind::List(items) => {
+                for i in items {
+                    pin_expr(i, names, env, rets, out);
+                }
+            }
+            ExprKind::Map(pairs) => {
+                for (k, v) in pairs {
+                    pin_expr(k, names, env, rets, out);
+                    pin_expr(v, names, env, rets, out);
+                }
+            }
+            ExprKind::Unary(_, i) => pin_expr(i, names, env, rets, out),
+            ExprKind::Try(i) => pin_expr(i, names, env, rets, out),
+            _ => {}
+        }
+    }
+
+    fn pin_stmts(
+        stmts: &[Stmt<'_>],
+        names: &[String],
+        ret: Type,
+        env: &HashMap<&str, Ty>,
+        rets: &RetMap<'_>,
+        out: &mut Vec<Ty>,
+    ) {
+        for st in stmts {
+            match st {
+                Stmt::Let { expr, .. } | Stmt::Set { expr, .. } | Stmt::Call { expr, .. } => {
+                    pin_expr(expr, names, env, rets, out)
+                }
+                Stmt::Return { expr: Some(e), .. } => {
+                    if let ExprKind::Ident(n) = &e.kind {
+                        if names.iter().any(|m| m == n) {
+                            if let Some(t @ (Ty::Int | Ty::Float | Ty::Str | Ty::Bool)) = Ty::of(ret) {
+                                out.push(t);
+                            }
+                        }
+                    }
+                    pin_expr(e, names, env, rets, out);
+                }
+                Stmt::If { cond, then, els, .. } => {
+                    pin_expr(cond, names, env, rets, out);
+                    pin_stmts(then, names, ret, env, rets, out);
+                    pin_stmts(els, names, ret, env, rets, out);
+                }
+                Stmt::IfLet { expr, then, els, .. } => {
+                    pin_expr(expr, names, env, rets, out);
+                    pin_stmts(then, names, ret, env, rets, out);
+                    pin_stmts(els, names, ret, env, rets, out);
+                }
+                Stmt::While { cond, body, .. } => {
+                    pin_expr(cond, names, env, rets, out);
+                    pin_stmts(body, names, ret, env, rets, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let mut bindings = Vec::new();
+    payload_bindings(&f.body, name, &mut bindings);
+    let mut names = vec![name.to_string()];
+    names.extend(bindings);
+    let mut found = Vec::new();
+    pin_stmts(&f.body, &names, f.ret, env, rets, &mut found);
+    let first = *found.first()?;
+    if found.iter().all(|t| *t == first) {
+        res_ty_of(first)
+    } else {
+        None
+    }
+}
+
+/// Resolve a function's native parameter types: annotated scalars, lists and
+/// maps directly; `result` parameters by inference from their unwrap sites.
+fn resolve_params<'s>(f: &FunctionBlock<'s>, rets: &RetMap<'s>) -> Option<Vec<Ty>> {
+    let mut out: Vec<Option<Ty>> = f.params.iter().map(|(_, t)| Ty::of(*t)).collect();
+    // scalar params known so far feed default-type inference
+    let env: HashMap<&str, Ty> = f
+        .params
+        .iter()
+        .zip(out.iter())
+        .filter_map(|((n, _), t)| t.map(|t| (*n, t)))
+        .collect();
+    for ((name, t), slot) in f.params.iter().zip(out.iter_mut()) {
+        if slot.is_some() {
+            continue;
+        }
+        if *t == Type::Res {
+            *slot = infer_res_param(f, name, &env, rets);
+        }
+    }
+    out.into_iter().collect()
+}
+
+/// Resolved native parameter types per function.
+type ParamMap<'s> = HashMap<&'s str, Vec<Ty>>;
+
+/// Resolve every function's native parameter and return types with a
+/// fixpoint, so cross-function option/result payloads and `?` chains infer.
+fn resolve_all<'s>(program: &Program<'s>) -> (RetMap<'s>, ParamMap<'s>) {
     let mut rets: RetMap<'s> = HashMap::new();
+    let mut params: ParamMap<'s> = HashMap::new();
     loop {
         let mut progress = false;
         for f in &program.functions {
+            if !params.contains_key(f.name) {
+                if let Some(ps) = resolve_params(f, &rets) {
+                    params.insert(f.name, ps);
+                    progress = true;
+                }
+            }
             if rets.contains_key(f.name) {
                 continue;
             }
-            if let Some(r) = fn_ret_ty(f, &rets) {
-                rets.insert(f.name, r);
-                progress = true;
+            if let Some(ps) = params.get(f.name) {
+                if let Some(r) = fn_ret_ty(f, ps, &rets) {
+                    rets.insert(f.name, r);
+                    progress = true;
+                }
             }
         }
         if !progress {
             break;
         }
     }
-    rets
+    (rets, params)
 }
 
 impl Ty {
@@ -354,12 +583,13 @@ impl V {
 /// True when a function is inside the statically typed scalar subset,
 /// ignoring cross-function inference (a conservative single-function check).
 pub fn is_native_subset(f: &FunctionBlock<'_>) -> bool {
-    fn_ret_ty(f, &HashMap::new()).is_some() && f.params.iter().all(|(_, t)| Ty::of(*t).is_some())
+    let ps: Vec<Ty> = f.params.iter().filter_map(|(_, t)| Ty::of(*t)).collect();
+    ps.len() == f.params.len() && fn_ret_ty(f, &ps, &HashMap::new()).is_some()
 }
 
-/// True when a function is in the native subset under a resolved return map.
-fn native_with(rets: &RetMap<'_>, f: &FunctionBlock<'_>) -> bool {
-    rets.contains_key(f.name) && f.params.iter().all(|(_, t)| Ty::of(*t).is_some())
+/// True when a function is in the native subset under resolved type maps.
+fn native_with(rets: &RetMap<'_>, params: &ParamMap<'_>, f: &FunctionBlock<'_>) -> bool {
+    rets.contains_key(f.name) && params.contains_key(f.name)
 }
 
 pub struct FuncSig {
@@ -458,6 +688,10 @@ impl Jit {
                     | (Ret::Str(_), Ty::Str)
                     | (Ret::List(_), Ty::ListI)
                     | (Ret::Map(_), Ty::MapS)
+                    | (Ret::ResInt(_), Ty::ResI)
+                    | (Ret::ResFloat(_), Ty::ResF)
+                    | (Ret::ResBool(_), Ty::ResB)
+                    | (Ret::ResStr(_), Ty::ResS)
             );
             if !ok {
                 return Err(NativeError::Unsupported(format!(
@@ -476,8 +710,38 @@ impl Jit {
                 Ret::Void => 0,
                 // rejected by the argument type check above
                 Ret::OptInt(_) | Ret::OptFloat(_) | Ret::OptBool(_) => 0,
-                // results are never function parameters in native v1
-                Ret::ResInt(_) | Ret::ResFloat(_) | Ret::ResBool(_) | Ret::ResStr(_) => 0,
+                // result arguments become result blocks; the callee owns them
+                Ret::ResInt(r) => match r {
+                    Ok(v) => mdx_rt::mdx_rt_res_ok_i64(*v),
+                    Err(m) => {
+                        let ms = mdx_rt::mdx_rt_str_new(m.as_ptr(), m.len() as i64);
+                        mdx_rt::mdx_rt_res_err(ms)
+                    }
+                },
+                Ret::ResFloat(r) => match r {
+                    Ok(v) => mdx_rt::mdx_rt_res_ok_i64(v.to_bits() as i64),
+                    Err(m) => {
+                        let ms = mdx_rt::mdx_rt_str_new(m.as_ptr(), m.len() as i64);
+                        mdx_rt::mdx_rt_res_err(ms)
+                    }
+                },
+                Ret::ResBool(r) => match r {
+                    Ok(v) => mdx_rt::mdx_rt_res_ok_i64(i64::from(*v)),
+                    Err(m) => {
+                        let ms = mdx_rt::mdx_rt_str_new(m.as_ptr(), m.len() as i64);
+                        mdx_rt::mdx_rt_res_err(ms)
+                    }
+                },
+                Ret::ResStr(r) => match r {
+                    Ok(v) => {
+                        let vs = mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64);
+                        mdx_rt::mdx_rt_res_ok_str(vs)
+                    }
+                    Err(m) => {
+                        let ms = mdx_rt::mdx_rt_str_new(m.as_ptr(), m.len() as i64);
+                        mdx_rt::mdx_rt_res_err(ms)
+                    }
+                },
                 Ret::List(items) => {
                     // the callee owns its parameters, so hand over one owned block
                     let mut l = mdx_rt::mdx_rt_list_new();
@@ -709,8 +973,8 @@ pub fn compile_object(
     program: &Program<'_>,
     entry: &str,
 ) -> Result<(Vec<u8>, HashMap<String, FuncSig>), NativeError> {
-    let entry_rets = resolve_ret_tys(program);
-    if !program.functions.iter().any(|f| f.name == entry && native_with(&entry_rets, f)) {
+    let (entry_rets, entry_params) = resolve_all(program);
+    if !program.functions.iter().any(|f| f.name == entry && native_with(&entry_rets, &entry_params, f)) {
         return Err(NativeError::UnknownFunction(format!(
             "no scalar-subset function named {entry}"
         )));
@@ -876,19 +1140,18 @@ fn compile_into<M: Module>(
         Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref }
     };
 
-    let rets = resolve_ret_tys(program);
+    let (rets, param_map) = resolve_all(program);
 
     // Pass 1: declare every scalar-subset function.
     let mut funcs: HashMap<String, FuncSig> = HashMap::new();
     for f in &program.functions {
-        if !native_with(&rets, f) {
+        if !native_with(&rets, &param_map, f) {
             continue;
         }
-        let params: Vec<Ty> = f
-            .params
-            .iter()
-            .filter_map(|(_, t)| Ty::of(*t))
-            .collect();
+        let params: Vec<Ty> = match param_map.get(f.name) {
+            Some(p) => p.clone(),
+            None => continue,
+        };
         let mut sig = Signature::new(CallConv::SystemV);
         for t in &params {
             sig.params.push(AbiParam::new(t.cl()));
@@ -926,7 +1189,7 @@ fn compile_into<M: Module>(
     let mut ctx = module.make_context();
     let mut fb_ctx = FunctionBuilderContext::new();
     for f in &program.functions {
-        if !native_with(&rets, f) {
+        if !native_with(&rets, &param_map, f) {
             continue;
         }
         let sig = match funcs.get(f.name) {
@@ -1171,6 +1434,9 @@ struct BodyCx<'s, 'f, 'b> {
     builder: &'b mut FunctionBuilder<'f>,
     /// Native return type of the function being compiled (for `?`).
     fn_ret: Option<Ty>,
+    /// Result type expected at the current argument position, so `Err(...)`
+    /// arguments adopt the callee parameter's type instead of `fn_ret`.
+    expect_res: Option<Ty>,
 }
 
 fn emit_incref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, helpers: &Helpers, module: &mut M) {
@@ -1314,9 +1580,16 @@ fn build_body<'s, M: Module>(
     b.switch_to_block(entry);
     b.seal_block(entry);
 
+    let sig_params: Vec<Ty> = match funcs.get(f.name) {
+        Some(s) => s.params.clone(),
+        None => return Err(NativeError::UnknownFunction(f.name.to_string())),
+    };
     let mut vars: HashMap<&str, (Variable, Ty)> = HashMap::new();
-    for (i, (name, t)) in f.params.iter().enumerate() {
-        let ty = Ty::of(*t).ok_or_else(|| NativeError::Unsupported(format!("param {name}")))?;
+    for (i, (name, _)) in f.params.iter().enumerate() {
+        let ty = match sig_params.get(i) {
+            Some(t) => *t,
+            None => return Err(NativeError::Backend("param sig missing".into())),
+        };
         declare_var(b, name, ty, &mut vars);
         let (v, _) = *match vars.get(name) {
             Some(v) => v,
@@ -1326,7 +1599,7 @@ fn build_body<'s, M: Module>(
         b.def_var(v, pv);
     }
     let fret = funcs.get(f.name).and_then(|s| s.ret);
-    let mut cx = BodyCx { vars, builder: b, fn_ret: fret };
+    let mut cx = BodyCx { vars, builder: b, fn_ret: fret, expect_res: None };
     let terminated = build_stmts(&mut cx, &f.body, funcs, helpers, module)?;
     if !terminated {
         // Falling off the end: decref locals, then return a zero value of the
@@ -1880,9 +2153,11 @@ fn build_expr<'s, M: Module>(
                 ));
             }
             // an Err block is layout-identical for every Ok payload type, so
-            // adopt the enclosing function's inferred result type
-            let rty = match cx.fn_ret {
-                Some(t) if t.is_res() => t,
+            // adopt the expected parameter type at a call argument, else the
+            // enclosing function's inferred result type
+            let rty = match (cx.expect_res, cx.fn_ret) {
+                (Some(t), _) if t.is_res() => t,
+                (_, Some(t)) if t.is_res() => t,
                 _ => {
                     return Err(NativeError::Unsupported(
                         "native Err() needs the function to return a result".into(),
@@ -2238,7 +2513,13 @@ fn build_expr<'s, M: Module>(
             }
             let mut argv = Vec::with_capacity(args.len());
             for (a, want) in args.iter().zip(&sig.params) {
-                let v = build_expr(cx, a, funcs, helpers, module)?;
+                let prev_expect = cx.expect_res;
+                if want.is_res() {
+                    cx.expect_res = Some(*want);
+                }
+                let built = build_expr(cx, a, funcs, helpers, module);
+                cx.expect_res = prev_expect;
+                let v = built?;
                 if v.ty != *want {
                     return Err(NativeError::Unsupported(format!(
                         "type mismatch in call to {name}: expected {want:?}, got {:?}",
