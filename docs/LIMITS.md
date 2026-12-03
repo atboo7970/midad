@@ -82,8 +82,10 @@ inserts a value with HTML escaping on, `{{! expr }}` inserts it raw, and
   you built yourself goes in through `{{! expr }}`.
 - **No whitespace control.** Text is emitted exactly as written: no trimming and
   no pretty-printing, so nested elements come out on one line.
-- **Interpreter only.** The C backend refuses `html` by name, so `midad build
-  --native-all` fails on a program that renders a template.
+- **Rendering is shared, not reimplemented.** The interpreter, the Cranelift
+  backend and the C backend all render from one plan (`html::plan`), so a
+  template produces the same bytes on every path. `examples/html_page.md` is
+  checked for exactly that by `bench/examples_parity.py`.
 - **Sibling lines must share one indentation.** A dedent that lands between two
   levels is an error (`E0253`), not something to guess at.
 

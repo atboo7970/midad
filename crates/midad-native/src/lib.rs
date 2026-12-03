@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::{types, AbiParam, Function, InstBuilder, Signature};
+use cranelift_codegen::ir::{types, AbiParam, Function, InstBuilder, MemFlags, Signature};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
@@ -30,7 +30,7 @@ use cranelift_object::{ObjectBuilder, ObjectModule};
 
 pub mod c_backend;
 
-use midad_core::ast::{IfLetPat, BinOp, Expr, ExprKind, FunctionBlock, Program, Stmt, Type, UnOp};
+use midad_core::ast::{HtmlTemplate, IfLetPat, BinOp, Expr, ExprKind, FunctionBlock, Program, Stmt, Type, UnOp};
 
 // --- string runtime ---------------------------------------------------------
 // Helpers and the arena live in the midad-rt crate so AOT executables can link
@@ -84,6 +84,10 @@ pub enum Ty {
     /// List of strings: the same block layout, each slot holding a string
     /// block pointer the list owns one reference to.
     ListS,
+    /// List of floats: the same block layout, each slot holding the f64 bit
+    /// pattern, so length, decref and the list block are shared with ListI and
+    /// only element reads and writes bitcast.
+    ListF,
     /// Map with string keys and number values (locals only in native v1).
     MapS,
     /// Result with a number Ok payload and a string Err: an midad_rt_res block.
@@ -108,6 +112,7 @@ impl Ty {
                 | Ty::OptB
                 | Ty::ListI
                 | Ty::ListS
+                | Ty::ListF
                 | Ty::MapS
                 | Ty::ResI
                 | Ty::ResF
@@ -215,7 +220,11 @@ fn any_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option<Ty
         return Some(t);
     }
     match &e.kind {
-        ExprKind::List(_) => Some(Ty::ListI),
+        ExprKind::List(items) => Some(match items.first().map(|e| scalar_ty(e, env, rets)) {
+            Some(Some(Ty::Str)) => Ty::ListS,
+            Some(Some(Ty::Float)) => Ty::ListF,
+            _ => Ty::ListI,
+        }),
         ExprKind::Map(_) => Some(Ty::MapS),
         ExprKind::Call(name, args) if *name == "Some" && args.len() == 1 => {
             scalar_ty(&args[0], env, rets).and_then(opt_ty_of)
@@ -961,7 +970,7 @@ impl Ty {
             Ty::Int => types::I64,
             Ty::Float => types::F64,
             Ty::Bool => types::I8,
-            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => types::I64, // block pointer / option sentinel / list / map / result block
+            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => types::I64, // block pointer / option sentinel / list / map / result block
         }
     }
 }
@@ -1050,6 +1059,8 @@ struct Helpers {
     streq: FuncId,
     str_cmp: FuncId,
     int_to_str: FuncId,
+    float_to_str: FuncId,
+    html_escape: FuncId,
     bool_to_str: FuncId,
     incref: FuncId,
     decref: FuncId,
@@ -1096,6 +1107,7 @@ struct Helpers {
     print_bool: FuncId,
     print_str: FuncId,
     print_list: FuncId,
+    print_f64_list: FuncId,
     print_map: FuncId,
     parse_int: FuncId,
 }
@@ -1331,6 +1343,12 @@ impl Jit {
                     midad_rt::midad_rt_str_decref(r);
                     Ret::OptStr(Some(v))
                 }
+            }
+            (Some(Ty::ListF), _) => {
+                return Err(NativeError::Unsupported(
+                    "a native function returning a list of floats is not callable from Rust yet"
+                        .into(),
+                ))
             }
             (Some(Ty::ListI), _) => {
                 let r = unsafe { call_any(ptr, &ints) };
@@ -1663,6 +1681,8 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_res_err_list", midad_rt::midad_rt_res_err_list as *const u8);
     jb.symbol("midad_rt_str_cmp", midad_rt::midad_rt_str_cmp as *const u8);
     jb.symbol("midad_rt_int_to_str", midad_rt::midad_rt_int_to_str as *const u8);
+    jb.symbol("midad_rt_float_to_str", midad_rt::midad_rt_float_to_str as *const u8);
+    jb.symbol("midad_rt_html_escape", midad_rt::midad_rt_html_escape as *const u8);
     jb.symbol("midad_rt_bool_to_str", midad_rt::midad_rt_bool_to_str as *const u8);
     jb.symbol("midad_rt_res_err_map", midad_rt::midad_rt_res_err_map as *const u8);
     jb.symbol("midad_rt_res_err_opt", midad_rt::midad_rt_res_err_opt as *const u8);
@@ -1676,6 +1696,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_print_bool", midad_rt::midad_rt_print_bool as *const u8);
     jb.symbol("midad_rt_print_str", midad_rt::midad_rt_print_str as *const u8);
     jb.symbol("midad_rt_print_list", midad_rt::midad_rt_print_list as *const u8);
+    jb.symbol("midad_rt_print_f64_list", midad_rt::midad_rt_print_f64_list as *const u8);
     jb.symbol("midad_rt_print_map", midad_rt::midad_rt_print_map as *const u8);
     jb.symbol("midad_rt_parse_int", midad_rt::midad_rt_parse_int as *const u8);
     let mut module = JITModule::new(jb);
@@ -1739,6 +1760,9 @@ fn compile_into<M: Module>(
         let mut one = Signature::new(CallConv::SystemV);
         one.params.push(AbiParam::new(types::I64));
         one.returns.push(AbiParam::new(types::I64));
+        let mut f64_one = Signature::new(CallConv::SystemV);
+        f64_one.params.push(AbiParam::new(types::F64));
+        f64_one.returns.push(AbiParam::new(types::I64));
         let strlen = module
             .declare_function("midad_rt_strlen", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1773,6 +1797,9 @@ fn compile_into<M: Module>(
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let print_list = module
             .declare_function("midad_rt_print_list", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let print_f64_list = module
+            .declare_function("midad_rt_print_f64_list", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let print_map = module
             .declare_function("midad_rt_print_map", Linkage::Import, &void_one)
@@ -1894,6 +1921,12 @@ fn compile_into<M: Module>(
         let int_to_str = module
             .declare_function("midad_rt_int_to_str", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let float_to_str = module
+            .declare_function("midad_rt_float_to_str", Linkage::Import, &f64_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let html_escape = module
+            .declare_function("midad_rt_html_escape", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let bool_to_str = module
             .declare_function("midad_rt_bool_to_str", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1912,7 +1945,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_map, parse_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, html_escape, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -1999,7 +2032,7 @@ fn compile_into<M: Module>(
         );
         {
             let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
-            build_body(&mut b, f, &funcs, &helpers, &mut *module)?;
+            build_body(&mut b, f, &funcs, &helpers, &program.html, &mut *module)?;
             b.finalize();
         }
         module
@@ -2015,7 +2048,7 @@ fn ctype(t: Ty) -> &'static str {
         Ty::Int => "long",
         Ty::Float => "double",
         Ty::Bool => "signed char",
-        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => "long", // block pointer / option sentinel / list / map / result block
+        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => "long", // block pointer / option sentinel / list / map / result block
     }
 }
 
@@ -2063,7 +2096,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
                 i = i + 1
             )),
             // lists/maps/results are never function parameters in native v1
-            Ty::ListI | Ty::ListS | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => c.push_str(&format!("  long {v} = 0;\n")),
+            Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => c.push_str(&format!("  long {v} = 0;\n")),
         }
         call_args.push(v);
     }
@@ -2197,6 +2230,16 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("    putchar(34);\n");
             c.push_str("    fwrite(midad_rt_str_data(e), 1, (size_t)midad_rt_strlen(e), stdout);\n");
             c.push_str("    putchar(34);\n");
+            c.push_str("  }\n");
+            c.push_str("  puts(\"]\");\n");
+        }
+        Some(Ty::ListF) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  putchar('[');\n");
+            c.push_str("  for (long i = 0; i < midad_rt_list_len(r); i++) {\n");
+            c.push_str("    if (i) putchar(',');\n");
+            c.push_str("    union { long l; double d; } ue; ue.l = midad_rt_list_at(r, i);\n");
+            c.push_str("    printf(\"%.17g\", ue.d);\n");
             c.push_str("  }\n");
             c.push_str("  puts(\"]\");\n");
         }
@@ -2387,6 +2430,55 @@ struct BodyCx<'s, 'f, 'b> {
     expect: Option<Ty>,
     /// Err payload type of each result-typed local in scope.
     err_env: HashMap<&'s str, Ty>,
+    /// The program's `html:NAME` templates, for `html("NAME")`.
+    html: &'s [HtmlTemplate<'s>],
+}
+
+/// A string literal as a data-section block with refcount -1 (never freed).
+fn emit_static_str<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    module: &mut M,
+    text: &str,
+) -> Result<cranelift_codegen::ir::Value, NativeError> {
+    let id = DATA_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dname = format!("mdx_str_{id}");
+    let data_id = module
+        .declare_data(&dname, Linkage::Local, false, false)
+        .map_err(|e| NativeError::Backend(e.to_string()))?;
+    let mut desc = cranelift_module::DataDescription::new();
+    desc.define(block_of(text).into_boxed_slice());
+    module
+        .define_data(data_id, &desc)
+        .map_err(|e| NativeError::Backend(e.to_string()))?;
+    let gv = module.declare_data_in_func(data_id, cx.builder.func);
+    Ok(cx.builder.ins().global_value(types::I64, gv))
+}
+
+/// Any value an html template hole can insert, as a string block.
+fn emit_to_str<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    v: V,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<V, NativeError> {
+    let (id, arg) = match v.ty {
+        Ty::Str => return Ok(v),
+        Ty::Int => (helpers.int_to_str, v.val),
+        Ty::Bool => (helpers.bool_to_str, cx.builder.ins().uextend(types::I64, v.val)),
+        Ty::Float => (helpers.float_to_str, v.val),
+        other => {
+            return Err(NativeError::Unsupported(format!(
+                "an html template cannot insert a {other:?} value in the native subset"
+            )))
+        }
+    };
+    let callee = module.declare_func_in_func(id, cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[arg]);
+    drop_temp(cx, v, helpers, module);
+    match cx.builder.inst_results(call).first().copied() {
+        Some(r) => Ok(V { val: r, ty: Ty::Str, owned: true }),
+        None => Err(NativeError::Backend("html hole conversion produced no value".into())),
+    }
 }
 
 fn emit_incref<M: Module>(cx: &mut BodyCx<'_, '_, '_>, val: cranelift_codegen::ir::Value, helpers: &Helpers, module: &mut M) {
@@ -2525,6 +2617,7 @@ fn build_body<'s, M: Module>(
     f: &FunctionBlock<'s>,
     funcs: &HashMap<String, FuncSig>,
     helpers: &Helpers,
+    html: &'s [HtmlTemplate<'s>],
     module: &mut M,
 ) -> Result<(), NativeError> {
     let entry = b.create_block();
@@ -2561,7 +2654,7 @@ fn build_body<'s, M: Module>(
             }
         }
     }
-    let mut cx = BodyCx { vars, builder: b, fn_ret: fret, expect: None, err_env };
+    let mut cx = BodyCx { vars, builder: b, fn_ret: fret, expect: None, err_env, html };
     let terminated = build_stmts(&mut cx, &f.body, funcs, helpers, module)?;
     if !terminated {
         // Falling off the end: decref locals, then return a zero value of the
@@ -2596,7 +2689,7 @@ fn zero<M: Module>(
         // the shared static empty string (refcount -1, never freed)
         Ty::Str => emit_empty(cx, helpers, module),
         Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => emit_opt_none(cx, helpers, module),
-        Ty::ListI | Ty::ListS => emit_list_new(cx, helpers, module),
+        Ty::ListI | Ty::ListS | Ty::ListF => emit_list_new(cx, helpers, module),
         Ty::MapS => emit_map_new(cx, helpers, module),
         // a throwaway Ok(0) block; every declared variable holds a valid result
         Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
@@ -2717,7 +2810,7 @@ fn build_stmts<'s, M: Module>(
                     } else if v.ty.is_opt() {
                         let e = emit_opt_none(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
-                    } else if v.ty == Ty::ListI || v.ty == Ty::ListS {
+                    } else if v.ty == Ty::ListI || v.ty == Ty::ListS || v.ty == Ty::ListF {
                         let e = emit_list_new(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
                     } else if v.ty == Ty::MapS {
@@ -2842,6 +2935,7 @@ fn build_stmts<'s, M: Module>(
                         Ty::Bool => helpers.print_bool,
                         Ty::Str => helpers.print_str,
                         Ty::ListI => helpers.print_list,
+                        Ty::ListF => helpers.print_f64_list,
                         Ty::MapS => helpers.print_map,
                         _ => {
                             return Err(NativeError::Unsupported(
@@ -3102,18 +3196,8 @@ fn build_expr<'s, M: Module>(
             V::plain(v, ty)
         }
         ExprKind::Str(text) => {
-            let id = DATA_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let dname = format!("mdx_str_{id}");
-            let data_id = module
-                .declare_data(&dname, Linkage::Local, false, false)
-                .map_err(|e| NativeError::Backend(e.to_string()))?;
-            let mut desc = cranelift_module::DataDescription::new();
-            desc.define(block_of(text).into_boxed_slice());
-            module
-                .define_data(data_id, &desc)
-                .map_err(|e| NativeError::Backend(e.to_string()))?;
-            let gv = module.declare_data_in_func(data_id, cx.builder.func);
-            V::plain(cx.builder.ins().global_value(types::I64, gv), Ty::Str)
+            let v = emit_static_str(cx, module, text)?;
+            V::plain(v, Ty::Str)
         }
         ExprKind::Ident(name) => {
             let (var, ty) = match cx.vars.get(name) {
@@ -3131,7 +3215,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
-                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
+                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
                     ))
@@ -3331,40 +3415,79 @@ fn build_expr<'s, M: Module>(
             }
         }
         ExprKind::List(items) => {
+            // The first element decides the element type: numbers give a list of
+            // numbers, floats one of floats (slots hold the bit pattern), and
+            // strings one of strings, which the runtime stores as string
+            // pointers and releases with str_list_decref. An empty literal is a
+            // list of numbers.
             let base = emit_list_new(cx, helpers, module)?;
             let mut cur = V { val: base, ty: Ty::ListI, owned: true };
-            for it in items {
+            for (idx, it) in items.iter().enumerate() {
                 let v = build_expr(cx, it, funcs, helpers, module)?;
-                if v.ty != Ty::Int {
+                let elem_ty = match v.ty {
+                    Ty::Str => Ty::ListS,
+                    Ty::Float => Ty::ListF,
+                    Ty::Int => Ty::ListI,
+                    _ => {
+                        return Err(NativeError::Unsupported(
+                            "native list literals hold numbers, floats or strings".into(),
+                        ))
+                    }
+                };
+                if idx == 0 {
+                    cur.ty = elem_ty;
+                } else if cur.ty != elem_ty {
                     return Err(NativeError::Unsupported(
-                        "native list literals only hold numbers for now".into(),
+                        "native list literals hold numbers, floats or strings, all of one kind"
+                            .into(),
                     ));
                 }
+                let slot = if elem_ty == Ty::ListS {
+                    // the list takes its own reference; ours is released here
+                    let inc = module.declare_func_in_func(helpers.incref, cx.builder.func);
+                    cx.builder.ins().call(inc, &[v.val]);
+                    drop_temp(cx, v, helpers, module);
+                    v.val
+                } else if elem_ty == Ty::ListF {
+                    cx.builder.ins().bitcast(types::I64, MemFlags::new(), v.val)
+                } else {
+                    v.val
+                };
                 let callee = module.declare_func_in_func(helpers.list_push, cx.builder.func);
-                let call = cx.builder.ins().call(callee, &[cur.val, v.val]);
-                let results = cx.builder.inst_results(call);
-                let raw = match results.first() {
-                    Some(r) => *r,
+                let call = cx.builder.ins().call(callee, &[cur.val, slot]);
+                let raw = match cx.builder.inst_results(call).first().copied() {
+                    Some(r) => r,
                     None => return Err(NativeError::Backend("list_push produced no value".into())),
                 };
-                cur = V { val: raw, ty: Ty::ListI, owned: true };
+                cur = V { val: raw, ty: cur.ty, owned: true };
             }
             cur
         }
         ExprKind::Call("at", args) if args.len() == 2 => {
             let l = build_expr(cx, &args[0], funcs, helpers, module)?;
             let i = build_expr(cx, &args[1], funcs, helpers, module)?;
-            if l.ty != Ty::ListI || i.ty != Ty::Int {
+            if !matches!(l.ty, Ty::ListI | Ty::ListS | Ty::ListF) || i.ty != Ty::Int {
                 return Err(NativeError::Unsupported(
-                    "native at() needs (list of numbers, number index)".into(),
+                    "native at() needs (list, number index)".into(),
                 ));
             }
+            let elem = l.ty;
             let callee = module.declare_func_in_func(helpers.list_at, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[l.val, i.val]);
             drop_temp(cx, l, helpers, module);
-            let results = cx.builder.inst_results(call);
-            match results.first() {
-                Some(r) => V::plain(*r, Ty::Int),
+            let got = cx.builder.inst_results(call).first().copied();
+            match got {
+                Some(r) if elem == Ty::ListS => {
+                    // the list keeps its reference; the caller gets a new one
+                    let inc = module.declare_func_in_func(helpers.incref, cx.builder.func);
+                    cx.builder.ins().call(inc, &[r]);
+                    V { val: r, ty: Ty::Str, owned: true }
+                }
+                Some(r) if elem == Ty::ListF => {
+                    let f = cx.builder.ins().bitcast(types::F64, MemFlags::new(), r);
+                    V::plain(f, Ty::Float)
+                }
+                Some(r) => V::plain(r, Ty::Int),
                 None => return Err(NativeError::Backend("list_at produced no value".into())),
             }
         }
@@ -3424,18 +3547,22 @@ fn build_expr<'s, M: Module>(
         ExprKind::Call("push", args) if args.len() == 2 => {
             let l = build_expr(cx, &args[0], funcs, helpers, module)?;
             let v = build_expr(cx, &args[1], funcs, helpers, module)?;
-            if l.ty != Ty::ListI || v.ty != Ty::Int {
-                return Err(NativeError::Unsupported(
-                    "native push() needs (list of numbers, number)".into(),
-                ));
-            }
+            let slot = match (l.ty, v.ty) {
+                (Ty::ListI, Ty::Int) => v.val,
+                (Ty::ListF, Ty::Float) => cx.builder.ins().bitcast(types::I64, MemFlags::new(), v.val),
+                _ => {
+                    return Err(NativeError::Unsupported(
+                        "native push() needs (list, an element of the list's kind)".into(),
+                    ))
+                }
+            };
+            let list_ty = l.ty;
             let callee = module.declare_func_in_func(helpers.list_push, cx.builder.func);
             // push borrows the input and returns an owned reference, so do not
             // drop_temp(l) here; the assignment path decrefs the old binding.
-            let call = cx.builder.ins().call(callee, &[l.val, v.val]);
-            let results = cx.builder.inst_results(call);
-            match results.first() {
-                Some(r) => V { val: *r, ty: Ty::ListI, owned: true },
+            let call = cx.builder.ins().call(callee, &[l.val, slot]);
+            match cx.builder.inst_results(call).first().copied() {
+                Some(r) => V { val: r, ty: list_ty, owned: true },
                 None => return Err(NativeError::Backend("list_push produced no value".into())),
             }
         }
@@ -3443,16 +3570,21 @@ fn build_expr<'s, M: Module>(
             let l = build_expr(cx, &args[0], funcs, helpers, module)?;
             let i = build_expr(cx, &args[1], funcs, helpers, module)?;
             let v = build_expr(cx, &args[2], funcs, helpers, module)?;
-            if l.ty != Ty::ListI || i.ty != Ty::Int || v.ty != Ty::Int {
-                return Err(NativeError::Unsupported(
-                    "native set_at() needs (list of numbers, number index, number)".into(),
-                ));
-            }
+            let slot = match (l.ty, v.ty) {
+                (Ty::ListI, Ty::Int) => v.val,
+                (Ty::ListF, Ty::Float) => cx.builder.ins().bitcast(types::I64, MemFlags::new(), v.val),
+                _ => {
+                    return Err(NativeError::Unsupported(
+                        "native set_at() needs (list, number index, an element of the list's kind)"
+                            .into(),
+                    ))
+                }
+            };
+            let list_ty = l.ty;
             let callee = module.declare_func_in_func(helpers.list_set, cx.builder.func);
-            let call = cx.builder.ins().call(callee, &[l.val, i.val, v.val]);
-            let results = cx.builder.inst_results(call);
-            match results.first() {
-                Some(r) => V { val: *r, ty: Ty::ListI, owned: true },
+            let call = cx.builder.ins().call(callee, &[l.val, i.val, slot]);
+            match cx.builder.inst_results(call).first().copied() {
+                Some(r) => V { val: r, ty: list_ty, owned: true },
                 None => return Err(NativeError::Backend("list_set produced no value".into())),
             }
         }
@@ -3684,7 +3816,7 @@ fn build_expr<'s, M: Module>(
         }
         ExprKind::Call("len", args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
-            if v.ty == Ty::ListI || v.ty == Ty::ListS {
+            if v.ty == Ty::ListI || v.ty == Ty::ListS || v.ty == Ty::ListF {
                 let callee = module.declare_func_in_func(helpers.list_len, cx.builder.func);
                 let call = cx.builder.ins().call(callee, &[v.val]);
                 drop_temp(cx, v, helpers, module);
@@ -3747,6 +3879,15 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 // str(string) is the identity
                 Ty::Str => V { val: v.val, ty: Ty::Str, owned: v.owned },
+                Ty::Float => {
+                    let callee = module.declare_func_in_func(helpers.float_to_str, cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[v.val]);
+                    let got = cx.builder.inst_results(call).first().copied();
+                    match got {
+                        Some(r) => V { val: r, ty: Ty::Str, owned: true },
+                        None => return Err(NativeError::Backend("float_to_str produced no value".into())),
+                    }
+                }
                 Ty::Int | Ty::Bool => {
                     let id = if v.ty == Ty::Int { helpers.int_to_str } else { helpers.bool_to_str };
                     let raw = if v.ty == Ty::Bool {
@@ -3769,6 +3910,87 @@ fn build_expr<'s, M: Module>(
                     ))
                 }
             }
+        }
+        // html("NAME"): render an `html:NAME` template. The template compiles to
+        // a plan of escaped literal text and hole positions (crate::html::plan)
+        // and the string is built with the ordinary concat helper, so the bytes
+        // match what the interpreter renders. A user-defined `html` still wins,
+        // as it does for any builtin.
+        ExprKind::Call(name, args)
+            if *name == "html" && !cx.html.is_empty() && !funcs.contains_key("html") =>
+        {
+            let tname = match (args.len(), args.first().map(|a| &a.kind)) {
+                (1, Some(ExprKind::Str(t))) => t.as_str(),
+                _ => {
+                    return Err(NativeError::Unsupported(
+                        "native `html` takes one template name literal, e.g. html(\"page\")".into(),
+                    ))
+                }
+            };
+            let templates = cx.html;
+            let tpl = match templates.iter().find(|t| t.name == tname) {
+                Some(t) => t,
+                None => {
+                    return Err(NativeError::Unsupported(format!(
+                        "no `html:{tname}` block in this file"
+                    )))
+                }
+            };
+            let plan = midad_core::html::plan(&tpl.nodes).map_err(NativeError::Unsupported)?;
+            let sites = midad_core::html::holes(&tpl.nodes);
+            let mut sites = sites.into_iter();
+            // The accumulator starts as the shared static empty block. Concat
+            // always returns a fresh block and decref on a static block is a
+            // no-op, so one ownership rule covers every step.
+            let mut acc = V { val: emit_empty(cx, helpers, module)?, ty: Ty::Str, owned: true };
+            for seg in plan {
+                let piece = match seg {
+                    midad_core::html::Seg::Lit(text) => {
+                        V::plain(emit_static_str(cx, module, &text)?, Ty::Str)
+                    }
+                    midad_core::html::Seg::Hole { raw } => {
+                        let (expr, site_raw) = match sites.next() {
+                            Some(site) => site,
+                            None => {
+                                return Err(NativeError::Backend(
+                                    "template plan and holes disagree".into(),
+                                ))
+                            }
+                        };
+                        if site_raw != raw {
+                            return Err(NativeError::Backend(
+                                "template plan and holes disagree".into(),
+                            ));
+                        }
+                        let v = build_expr(cx, expr, funcs, helpers, module)?;
+                        let s = emit_to_str(cx, v, helpers, module)?;
+                        if raw {
+                            s
+                        } else {
+                            let callee = module.declare_func_in_func(helpers.html_escape, cx.builder.func);
+                            let call = cx.builder.ins().call(callee, &[s.val]);
+                            drop_temp(cx, s, helpers, module);
+                            match cx.builder.inst_results(call).first().copied() {
+                                Some(r) => V { val: r, ty: Ty::Str, owned: true },
+                                None => {
+                                    return Err(NativeError::Backend(
+                                        "html_escape produced no value".into(),
+                                    ))
+                                }
+                            }
+                        }
+                    }
+                };
+                let callee = module.declare_func_in_func(helpers.concat, cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[acc.val, piece.val]);
+                drop_temp(cx, acc, helpers, module);
+                drop_temp(cx, piece, helpers, module);
+                acc = match cx.builder.inst_results(call).first().copied() {
+                    Some(r) => V { val: r, ty: Ty::Str, owned: true },
+                    None => return Err(NativeError::Backend("concat produced no value".into())),
+                };
+            }
+            acc
         }
         ExprKind::Call(name, args) => {
             let sig = match funcs.get(*name) {

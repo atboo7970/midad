@@ -178,6 +178,32 @@ static MxStr *mx_concat_own(MxStr *a, MxStr *b) {
   return a;
 }
 
+/* Escape a string for HTML text and attribute positions: the same table as
+   midad_core::html::escape and midad_rt_html_escape, so an interpolated value
+   renders identically on every path. */
+static MxStr *mx_html_escape(MxStr *s) {
+  long n = 0;
+  for (long i = 0; i < s->len; i++) {
+    unsigned char c = (unsigned char)s->p[i];
+    n += (c == '&') ? 5 : (c == '<' || c == '>') ? 4 : (c == '"') ? 6 : (c == '\'') ? 5 : 1;
+  }
+  char *buf = mx_alloc((size_t)n + 1);
+  long k = 0;
+  for (long i = 0; i < s->len; i++) {
+    unsigned char c = (unsigned char)s->p[i];
+    switch (c) {
+      case '&': memcpy(buf + k, "&amp;", 5); k += 5; break;
+      case '<': memcpy(buf + k, "&lt;", 4); k += 4; break;
+      case '>': memcpy(buf + k, "&gt;", 4); k += 4; break;
+      case '"': memcpy(buf + k, "&quot;", 6); k += 6; break;
+      case '\'': memcpy(buf + k, "&#39;", 5); k += 5; break;
+      default: buf[k++] = (char)c;
+    }
+  }
+  MxStr *out = mx_str_new(buf, k);
+  return out;
+}
+
 static MxStr *mx_of_bool(long v) {
   return v ? mx_str_new("true", 4) : mx_str_new("false", 5);
 }

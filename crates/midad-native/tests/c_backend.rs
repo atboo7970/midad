@@ -506,19 +506,23 @@ fn every_workload_prints_the_interpreted_value() {
     }
 }
 
-/// The `html` block is interpreter-only: the C backend must refuse it by name
-/// instead of emitting a program that prints something else.
+/// `html("NAME")` renders through the C backend too, with the same escaping as
+/// the interpreter: an interpolated value is escaped, `{{! }}` is not, and a
+/// float prints the way the interpreter prints it.
 #[test]
-fn html_block_is_refused_by_name() {
+fn html_block_renders_through_c() {
     let program = analyze(src_of(
-        "```html:t\np {{ v }}\n```\n```exec\nlet v = \"x\";\nprint(html(\"t\"));\n```\n",
+        "```html:t\np.a {{ v }}|{{! v }}|{{ n }}\n```\n```exec\nlet v = \"<b>&\\\"\";\nlet n = 1.5;\nprint(html(\"t\"));\n```\n",
     ));
     let dir = std::env::temp_dir().join(format!("mdx-c-html-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let out = dir.join("prog");
     let out_s = out.to_str().expect("utf-8 path").to_string();
-    let err = midad_native::c_backend::build_program_c(&program, &out_s).expect_err("the C backend must refuse it");
-    let msg = err.to_string();
-    assert!(msg.contains("html"), "the refusal must name the block: {msg}");
-    assert!(!out.exists(), "a refused program must not leave a binary behind");
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+    let run = Command::new(&out).output().expect("run");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout),
+        "<p class=\"a\">&lt;b&gt;&amp;&quot;|<b>&\"|1.5</p>\n",
+        "the C backend rendered the template differently from the interpreter"
+    );
 }

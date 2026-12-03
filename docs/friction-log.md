@@ -72,10 +72,11 @@ an midad route today.
 Workaround: none; the site has no form.
 Fix: pass the raw body and let the route parse it.
 
-## 7. `print` does not exist in the native path
+## 7. ~~`print` does not exist in the native path~~ **Fixed (Dec 3)**
 
 `print` is interpreter-only. A program that logs cannot be built with
-`midad build --native`.
+`midad build --native`. It now lowers to a runtime helper in both native
+backends.
 
 Workaround: return values instead of printing.
 Fix: lower `print` to the runtime shim.

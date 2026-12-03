@@ -557,7 +557,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 let prog = self.prog;
                 match prog.html.iter().find(|h| h.name == *t) {
                     Some(h) => {
-                        for x in crate::html::holes(&h.nodes) {
+                        for (x, _raw) in crate::html::holes(&h.nodes) {
                             self.expr(x, scope);
                         }
                     }

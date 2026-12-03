@@ -78,6 +78,10 @@ struct Emitter<'a> {
     /// holder of its buffer at that point. Any other read of `s` clears the
     /// proof, so `let t = s; s = s + "x";` keeps `t`'s value intact.
     grow: HashSet<usize>,
+    /// The program's `html:NAME` templates. `html("NAME")` compiles one to a
+    /// flat plan (crate::html::plan) and emits a concat chain over its escaped
+    /// literal text and escaped hole values.
+    html: &'a [midad_core::ast::HtmlTemplate<'a>],
     /// Forward declarations for the `par` worker functions, emitted before any
     /// function body so a `par` inside one can call its worker.
     par_decls: String,
@@ -190,6 +194,7 @@ impl<'a> Emitter<'a> {
             ("int_or", 2) => Cty::Int,
             ("float_or", 2) => Cty::Float,
             ("float", 1) => Cty::Float,
+            ("html", 1) => Cty::Str,
             ("split", 2) => Cty::List,
             ("join", 2) => Cty::Str,
             ("push", 2) => Cty::List,
@@ -403,6 +408,72 @@ impl<'a> Emitter<'a> {
                     Cty::Int | Cty::Bool => format!("((double)({v}))"),
                     _ => format!("mx_as_double({v})"),
                 }
+            }
+            // html("NAME"): render an `html:NAME` template as one concat chain
+            // over its escaped literal text and escaped hole values. The plan
+            // comes from crate::html, the same traversal the interpreter and
+            // the Cranelift backend use, so all three render the same bytes.
+            "html" => {
+                let tname = match args.first().map(|a| &a.kind) {
+                    Some(ExprKind::Str(t)) => t.to_string(),
+                    _ => {
+                        return Err(refuse(
+                            "`html` with something other than a template name literal, e.g. html(\"page\")",
+                        ))
+                    }
+                };
+                let tpl = match self.html.iter().find(|t| t.name == tname) {
+                    Some(t) => t,
+                    None => return Err(refuse(&format!("`html:{tname}` (no such template block)"))),
+                };
+                let plan = midad_core::html::plan(&tpl.nodes)
+                    .map_err(|m| refuse(&format!("`html:{tname}`: {m}")))?;
+                let sites = midad_core::html::holes(&tpl.nodes);
+                let mut sites = sites.into_iter();
+                let mut acc: Option<String> = None;
+                for seg in &plan {
+                    let piece = match seg {
+                        midad_core::html::Seg::Lit(text) => match self.lits.get(text.as_str()) {
+                            Some(i) => format!("(&mx_lit_{i})"),
+                            None => {
+                                return Err(NativeError::Backend(
+                                    "template literal missing from the table".into(),
+                                ))
+                            }
+                        },
+                        midad_core::html::Seg::Hole { raw } => {
+                            let (expr, site_raw) = match sites.next() {
+                                Some(site) => site,
+                                None => {
+                                    return Err(NativeError::Backend(
+                                        "template plan and holes disagree".into(),
+                                    ))
+                                }
+                            };
+                            if site_raw != *raw {
+                                return Err(NativeError::Backend(
+                                    "template plan and holes disagree".into(),
+                                ));
+                            }
+                            let t = self.ty(expr)?;
+                            let v = self.expr(expr)?;
+                            let s = match t {
+                                Cty::Str => v,
+                                other => format!("mx_to_str({})", to_val(other, &v)),
+                            };
+                            if *raw {
+                                s
+                            } else {
+                                format!("mx_html_escape({s})")
+                            }
+                        }
+                    };
+                    acc = Some(match acc {
+                        None => piece,
+                        Some(a) => format!("mx_concat({a}, {piece})"),
+                    });
+                }
+                acc.ok_or_else(|| NativeError::Backend("an empty template plan".into()))?
             }
             "split" => {
                 self.require(args, 0, Cty::Str, "split")?;
@@ -1096,6 +1167,19 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         collect_lits_block(&f.body, &mut lits);
     }
     collect_lits_block(&program.exec, &mut lits);
+    // Template literal text is emitted as data-section strings too: a plan's
+    // `Lit` segments are the escaped text the interpreter would write, and the
+    // concat chain needs each one as an `mx_lit_N`.
+    for t in &program.html {
+        if let Ok(plan) = midad_core::html::plan(&t.nodes) {
+            for seg in plan {
+                if let midad_core::html::Seg::Lit(text) = seg {
+                    let next = lits.len();
+                    lits.entry(text).or_insert(next);
+                }
+            }
+        }
+    }
     let mut em = Emitter {
         out: String::new(),
         checks,
@@ -1103,6 +1187,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         funcs: funcs.clone(),
         vars: HashMap::new(),
         grow,
+        html: &program.html,
         par_decls: String::new(),
         par_defs: String::new(),
         par_ids: HashMap::new(),

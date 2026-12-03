@@ -2,6 +2,23 @@
 //! Tests for the Cranelift native subset: ints, floats, booleans, early returns.
 use midad_native::{compile, compile_object, ErrVal, Ret};
 
+/// The runtime archive the whole-program builds link against. `cargo test` runs
+/// with the crate directory as the working directory, so the default relative
+/// path in the library would miss it: find it from the manifest directory and
+/// point `MDX_RT_A` at it, which the library reads.
+fn runtime_archive_ready() -> bool {
+    if std::env::var("MDX_RT_A").is_ok() {
+        return true;
+    }
+    let archive = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/release/libmidad_rt.a");
+    if !archive.exists() {
+        return false;
+    }
+    std::env::set_var("MDX_RT_A", &archive);
+    true
+}
+
 fn prog(body: &str) -> midad_core::ast::Program<'static> {
     let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"/tmp/mdx_stdlib_test.txt\"]\n  fs_write: [\"/tmp/mdx_stdlib_test.txt\"]\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
     let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
@@ -718,7 +735,7 @@ fn whole_program_compiles_and_matches_the_interpreter() {
     let p = p.expect("program");
     let out = std::env::temp_dir().join("mdx_whole_program_test");
     let out_s = out.to_string_lossy().to_string();
-    if std::env::var("MDX_RT_A").is_err() && !std::path::Path::new("target/release/libmidad_rt.a").exists() {
+    if !runtime_archive_ready() {
         eprintln!("skipping: build the runtime archive with cargo build --release first");
         return;
     }
@@ -726,6 +743,52 @@ fn whole_program_compiles_and_matches_the_interpreter() {
     let got = std::process::Command::new(&out_s).output().expect("run built program");
     let text = String::from_utf8_lossy(&got.stdout).to_string();
     assert_eq!(text, "1225\n610\ndone\ntrue\n");
+}
+
+/// A list literal takes its element kind from the first element: strings stay
+/// strings, floats keep their bit pattern in the slot, and both print the way
+/// the interpreter prints them.
+#[test]
+fn whole_program_lists_of_strings_and_floats() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```exec\nlet names = [\"Bolt M8\", \"Nut M8\"];\nlet prices = [12.5, 3.25];\nprint(len(names));\nprint(at(names, 1));\nprint(at(prices, 0));\nprint(prices);\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    if !runtime_archive_ready() {
+        eprintln!("skipping: build the runtime archive with cargo build --release first");
+        return;
+    }
+    let out = std::env::temp_dir().join("mdx_whole_program_lists");
+    let out_s = out.to_string_lossy().to_string();
+    midad_native::build_program_executable(&p, &out_s).expect("whole-program build");
+    let got = std::process::Command::new(&out_s).output().expect("run built program");
+    let text = String::from_utf8_lossy(&got.stdout).to_string();
+    assert_eq!(text, "2\nNut M8\n12.5\n[12.5,3.25]\n");
+}
+
+/// `html("NAME")` renders a template natively: escaped holes, raw holes, and a
+/// float hole, all byte-identical to the interpreter.
+#[test]
+fn whole_program_renders_an_html_template() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```html:card\ndiv.card\n  span.name {{ name }}\n  |  - {{ price }} EGP\n  p.raw {{! note }}\n```\n```exec\nlet name = \"<Nut>\";\nlet price = 3.25;\nlet note = \"<b>x</b>\";\nprint(html(\"card\"));\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    if !runtime_archive_ready() {
+        eprintln!("skipping: build the runtime archive with cargo build --release first");
+        return;
+    }
+    let out = std::env::temp_dir().join("mdx_whole_program_html");
+    let out_s = out.to_string_lossy().to_string();
+    midad_native::build_program_executable(&p, &out_s).expect("whole-program build");
+    let got = std::process::Command::new(&out_s).output().expect("run built program");
+    let text = String::from_utf8_lossy(&got.stdout).to_string();
+    assert_eq!(
+        text,
+        "<div class=\"card\"><span class=\"name\">&lt;Nut&gt;</span> - 3.25 EGP<p class=\"raw\"><b>x</b></p></div>\n"
+    );
 }
 
 #[test]

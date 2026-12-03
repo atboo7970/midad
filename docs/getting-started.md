@@ -200,8 +200,11 @@ should write `None`. (`is_null` still exists for the runtime's internal
 
 ### Lists in native builds
 
-Native-compiled functions can build and use local lists of numbers:
-`[1, 2, 3]` literals, `push`, `set_at`, `at` and `len`. Lists are
+Native-compiled functions can build and use local lists of numbers, floats or
+strings: `[1, 2, 3]`, `[12.5, 3.25]` and `["a", "b"]` literals, plus `push`,
+`set_at`, `at` and `len`. The first element decides the element kind, and a
+literal that mixes kinds is refused rather than coerced. A list of floats keeps
+each value's bit pattern in its slot, so `at` on it returns a float. Lists are
 reference-counted with copy-on-write, so `let b = push(a, x)` keeps `a`
-unchanged, exactly like the interpreter. Lists cannot be function parameters
-or return types in native builds yet, and elements must be numbers.
+unchanged, exactly like the interpreter. Lists cannot be function parameters or
+return types in native builds yet.

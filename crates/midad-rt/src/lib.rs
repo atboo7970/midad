@@ -412,6 +412,33 @@ pub extern "C" fn midad_rt_bool_to_str(b: i64) -> i64 {
     alloc_block(if b != 0 { b"true" } else { b"false" })
 }
 
+/// A float formatted exactly as the interpreter formats one (`format!("{v}")`),
+/// as a fresh string block.
+#[no_mangle]
+pub extern "C" fn midad_rt_float_to_str(v: f64) -> i64 {
+    alloc_block(format!("{v}").as_bytes())
+}
+
+/// Escape a string block for HTML text and attribute positions, as a fresh
+/// block. Same table as `midad_core::html::escape`.
+#[no_mangle]
+pub extern "C" fn midad_rt_html_escape(p: i64) -> i64 {
+    let src = str_of(p);
+    let mut out = Vec::with_capacity(src.len());
+    // The table is ASCII only, so working on bytes keeps UTF-8 intact.
+    for &b in &src {
+        match b {
+            b'&' => out.extend_from_slice(b"&amp;"),
+            b'<' => out.extend_from_slice(b"&lt;"),
+            b'>' => out.extend_from_slice(b"&gt;"),
+            b'"' => out.extend_from_slice(b"&quot;"),
+            b'\'' => out.extend_from_slice(b"&#39;"),
+            other => out.push(other),
+        }
+    }
+    alloc_block(&out)
+}
+
 /// Pointer to the shared empty string block.
 #[no_mangle]
 pub extern "C" fn midad_rt_empty() -> i64 {
@@ -889,6 +916,22 @@ pub extern "C" fn midad_rt_print_list(p: i64) {
     out(s.as_bytes());
 }
 
+/// Print a list of floats in the interpreter's JSON-ish shape: `[1.5,2]`.
+#[no_mangle]
+pub extern "C" fn midad_rt_print_f64_list(p: i64) {
+    let n = midad_rt_list_len(p);
+    let mut s = String::from("[");
+    for i in 0..n {
+        if i > 0 {
+            s.push(',');
+        }
+        let bits = midad_rt_list_at(p, i) as u64;
+        s.push_str(&format!("{}", f64::from_bits(bits)));
+    }
+    s.push(']');
+    out(s.as_bytes());
+}
+
 // ---- String lists: split, join, map keys ----
 //
 // A list of strings uses the same block layout as a list of numbers: each slot
@@ -908,6 +951,12 @@ fn list_from_owned(items: Vec<i64>) -> i64 {
 fn find_sub(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
     if needle.is_empty() || needle.len() > hay.len() || from > hay.len() - needle.len() {
         return None;
+    }
+    // A one-byte separator (by far the common case) is a plain byte scan, which
+    // the compiler can vectorise; the general loop below compares slices.
+    if needle.len() == 1 {
+        let c = needle[0];
+        return hay[from..].iter().position(|&b| b == c).map(|i| i + from);
     }
     (from..=hay.len() - needle.len()).find(|&i| &hay[i..i + needle.len()] == needle)
 }

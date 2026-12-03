@@ -297,43 +297,32 @@ fn pieces<'a>(text: &'a str, off: usize) -> Result<Vec<Piece<'a>>, String> {
     Ok(out)
 }
 
-/// Every expression interpolated in a template, so the checker can type-check
-/// them in the scope where `html("...")` is called.
-pub fn holes<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<&'b Expr<'a>> {
-    let mut out = Vec::new();
-    for n in nodes {
-        match n {
-            Node::Doctype => {}
-            Node::Text(ps) => {
-                for p in ps {
-                    if let Piece::Hole { expr, .. } = p {
-                        out.push(expr);
-                    }
-                }
-            }
-            Node::Element { attrs, children, .. } => {
-                for a in attrs {
-                    if let Some(ps) = &a.value {
-                        for p in ps {
-                            if let Piece::Hole { expr, .. } = p {
-                                out.push(expr);
-                            }
-                        }
-                    }
-                }
-                out.extend(holes(children));
-            }
-        }
-    }
-    out
+/// One piece of a compiled template, in output order: literal text that is
+/// already escaped, or a place where a value goes (`raw` for `{{! expr }}`).
+///
+/// Backends that do not run the interpreter (the Cranelift and C backends)
+/// render a template by concatenating these, so the same template produces the
+/// same bytes on every path.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Seg {
+    Lit(String),
+    Hole { raw: bool },
 }
 
-/// Render compiled nodes to an HTML string. `eval` evaluates one interpolated
-/// expression and returns its value as text; the interpreter supplies it, so
-/// this module needs no access to scopes, permissions or the runtime.
-pub fn render<'a, F>(nodes: &'a [Node<'a>], eval: &mut F) -> Result<String, String>
+/// Render a template with a closure that supplies hole values.
+pub fn render<'a, 'b, F>(nodes: &'b [Node<'a>], eval: &mut F) -> Result<String, String>
 where
-    F: FnMut(&'a Expr<'a>) -> Result<String, String>,
+    F: FnMut(&'b Expr<'a>) -> Result<String, String>,
+{
+    render_with(nodes, &mut |e, _raw| eval(e))
+}
+
+/// The one traversal. `render`, `holes` and `plan` all go through it, so the
+/// interpreter, the checker and the backends cannot drift apart in hole order
+/// or escaping. `eval` also gets the hole's `raw` flag.
+fn render_with<'a, 'b, F>(nodes: &'b [Node<'a>], eval: &mut F) -> Result<String, String>
+where
+    F: FnMut(&'b Expr<'a>, bool) -> Result<String, String>,
 {
     let mut out = String::new();
     for n in nodes {
@@ -342,10 +331,60 @@ where
     Ok(out)
 }
 
-fn render_node<'a, F>(n: &'a Node<'a>, eval: &mut F, out: &mut String) -> Result<(), String>
+/// Every expression interpolated in a template, in the order `render` evaluates
+/// them, with whether it inserts its value unescaped. The checker type-checks
+/// these in the scope where `html("...")` is called; the backends render them.
+pub fn holes<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<(&'b Expr<'a>, bool)> {
+    let mut found = Vec::new();
+    let _ = render_with(nodes, &mut |e, raw| {
+        found.push((e, raw));
+        Ok(String::new())
+    });
+    found
+}
+
+/// Compile a template to a flat plan of literal text and hole positions.
+///
+/// The literal text comes out of `render_with` itself, so it carries exactly
+/// the escaping the interpreter applies. Holes are marked with a control
+/// character that `escape` never produces; a template whose own text contains
+/// that character is rejected rather than mis-split.
+pub fn plan<'a, 'b>(nodes: &'b [Node<'a>]) -> Result<Vec<Seg>, String> {
+    const MARK: char = '\u{1}';
+    let mut raw_flags = Vec::new();
+    let text = render_with(nodes, &mut |_e, raw| {
+        raw_flags.push(raw);
+        Ok(format!("{MARK}{}{MARK}", raw_flags.len() - 1))
+    })?;
+    let mut out = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(i) = rest.find(MARK) {
+        let (lit, after) = rest.split_at(i);
+        if !lit.is_empty() {
+            out.push(Seg::Lit(lit.to_string()));
+        }
+        let after = &after[MARK.len_utf8()..];
+        let Some(j) = after.find(MARK) else {
+            return Err("template contains the reserved control character".into());
+        };
+        let idx: usize = after[..j]
+            .parse()
+            .map_err(|_| "template contains the reserved control character".to_string())?;
+        let raw = *raw_flags.get(idx).ok_or("template plan: hole index out of range")?;
+        out.push(Seg::Hole { raw });
+        rest = &after[j + MARK.len_utf8()..];
+    }
+    if !rest.is_empty() {
+        out.push(Seg::Lit(rest.to_string()));
+    }
+    Ok(out)
+}
+
+fn render_node<'a, 'b, F>(n: &'b Node<'a>, eval: &mut F, out: &mut String) -> Result<(), String>
 where
-    F: FnMut(&'a Expr<'a>) -> Result<String, String>,
+    F: FnMut(&'b Expr<'a>, bool) -> Result<String, String>,
 {
+
     match n {
         Node::Doctype => out.push_str("<!doctype html>"),
         Node::Text(ps) => render_pieces(ps, eval, out)?,
@@ -390,15 +429,15 @@ where
     Ok(())
 }
 
-fn render_pieces<'a, F>(ps: &'a [Piece<'a>], eval: &mut F, out: &mut String) -> Result<(), String>
+fn render_pieces<'a, 'b, F>(ps: &'b [Piece<'a>], eval: &mut F, out: &mut String) -> Result<(), String>
 where
-    F: FnMut(&'a Expr<'a>) -> Result<String, String>,
+    F: FnMut(&'b Expr<'a>, bool) -> Result<String, String>,
 {
     for p in ps {
         match p {
             Piece::Lit(s) => out.push_str(&escape(s)),
             Piece::Hole { expr, raw } => {
-                let v = eval(expr)?;
+                let v = eval(expr, *raw)?;
                 if *raw {
                     out.push_str(&v);
                 } else {

@@ -1,6 +1,6 @@
 {
   "examples": 7,
-  "covered": 1,
+  "covered": 2,
   "mismatched": [],
   "rows": [
     {
@@ -33,14 +33,18 @@
         "output": "<!doctype html><html><head><title>Stock report</title></head><body><h1 id=\"top\" class=\"title\">Stock report</h1><ul class=\"items\"><li class=\"item\"><span class=\"name\">Bolt M8</span> - 12.5 EGP</li><li class=\"item\"><span class=\"name\">Nut M8</span> - 3.25 EGP</li></ul><p class=\"note\">&lt;b&gt;not bold&lt;/b&gt;</p></body></html>\n"
       },
       "cranelift": {
-        "built": false,
-        "error": "native build failed: unsupported in native subset: native list literals only hold numbers for now"
+        "built": true,
+        "exit": 0,
+        "stdout": "<!doctype html><html><head><title>Stock report</title></head><body><h1 id=\"top\" class=\"title\">Stock report</h1><ul class=\"items\"><li class=\"item\"><span class=\"name\">Bolt M8</span> - 12.5 EGP</li><li class=\"item\"><span class=\"name\">Nut M8</span> - 3.25 EGP</li></ul><p class=\"note\">&lt;b&gt;not bold&lt;/b&gt;</p></body></html>\n",
+        "stderr": ""
       },
       "c": {
-        "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: builtin `html` is not supported there"
+        "built": true,
+        "exit": 0,
+        "stdout": "<!doctype html><html><head><title>Stock report</title></head><body><h1 id=\"top\" class=\"title\">Stock report</h1><ul class=\"items\"><li class=\"item\"><span class=\"name\">Bolt M8</span> - 12.5 EGP</li><li class=\"item\"><span class=\"name\">Nut M8</span> - 3.25 EGP</li></ul><p class=\"note\">&lt;b&gt;not bold&lt;/b&gt;</p></body></html>\n",
+        "stderr": ""
       },
-      "match": false,
+      "match": true,
       "agree": true
     },
     {
