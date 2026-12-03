@@ -69,12 +69,15 @@ static void *mx_realloc(void *p, size_t n) {
   return q;
 }
 
+/* The header and the characters share one allocation: a string costs one
+   allocation instead of two, which is most of what the map and split/join rows
+   spend their time on. */
 static MxStr *mx_str_new(const char *src, long len) {
-  MxStr *s = mx_alloc(sizeof(MxStr));
+  MxStr *s = mx_alloc(sizeof(MxStr) + (size_t)len + 1);
   s->len = len;
   s->cap = len;
   s->heap = 1;
-  s->p = mx_alloc((size_t)len + 1);
+  s->p = (char *)(s + 1);
   if (len > 0) memcpy(s->p, src, (size_t)len);
   s->p[len] = 0;
   return s;
@@ -94,12 +97,13 @@ static MxStr *mx_str_view(char *p, long len) {
 
 static MxStr *mx_concat(MxStr *a, MxStr *b) {
   long n = a->len + b->len;
-  MxStr *s = mx_alloc(sizeof(MxStr));
+  /* spare capacity, so a loop that appends to this string can grow in place */
+  long cap = n + n / 2 + 16;
+  MxStr *s = mx_alloc(sizeof(MxStr) + (size_t)cap + 1);
   s->len = n;
   s->heap = 1;
-  /* spare capacity, so a loop that appends to this string can grow in place */
-  s->cap = n + n / 2 + 16;
-  s->p = mx_alloc((size_t)s->cap + 1);
+  s->cap = cap;
+  s->p = (char *)(s + 1);
   if (a->len > 0) memcpy(s->p, a->p, (size_t)a->len);
   if (b->len > 0) memcpy(s->p + a->len, b->p, (size_t)b->len);
   s->p[n] = 0;
@@ -120,8 +124,9 @@ static MxStr *mx_concat_own(MxStr *a, MxStr *b) {
     long cap = a->cap * 2;
     if (cap < need) cap = need;
     if (cap < 32) cap = 32;
-    a->p = mx_realloc(a->p, (size_t)cap + 1);
+    a = mx_realloc(a, sizeof(MxStr) + (size_t)cap + 1);
     a->cap = cap;
+    a->p = (char *)(a + 1);
   }
   if (b->len > 0) memcpy(a->p + a->len, b->p, (size_t)b->len);
   a->len = need;
@@ -327,7 +332,8 @@ static MxStr *mx_join(MxList *l, MxStr *sep) {
     total += mx_to_str(l->items[i])->len;
     if (i + 1 < l->len) total += sep->len;
   }
-  char *buf = mx_alloc((size_t)total + 1);
+  MxStr *out = mx_alloc(sizeof(MxStr) + (size_t)total + 1);
+  char *buf = (char *)(out + 1);
   long at = 0;
   for (long i = 0; i < l->len; i++) {
     MxStr *piece = mx_to_str(l->items[i]);
@@ -339,7 +345,6 @@ static MxStr *mx_join(MxList *l, MxStr *sep) {
     }
   }
   buf[total] = 0;
-  MxStr *out = mx_alloc(sizeof(MxStr));
   out->len = total;
   out->cap = total;
   out->heap = 1;
