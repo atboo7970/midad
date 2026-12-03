@@ -133,6 +133,10 @@ pub struct Permissions {
 #[derive(Debug, Clone, PartialEq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FrontmatterConfig {
+    /// The language version key. Written `midad:` now; `mdx:` is the spelling
+    /// every file used before the rename and stays accepted, so old programs
+    /// keep running untouched.
+    #[serde(rename = "midad", alias = "mdx")]
     pub mdx: String,
     pub module: String,
     #[serde(default)]

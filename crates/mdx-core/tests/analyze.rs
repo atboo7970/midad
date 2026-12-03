@@ -22,6 +22,21 @@ fn reference_example_is_clean() {
 }
 
 #[test]
+fn both_version_keys_are_accepted_and_both_at_once_is_an_error() {
+    // the spelling every file uses now
+    let (p, d) = analyze("---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nprint(\"x\");\n```\n");
+    assert!(d.is_empty(), "{d:?}");
+    assert!(p.is_some());
+    // the spelling files used before the rename: unchanged behaviour
+    let (p, d) = analyze("---\nmdx: \"0.1\"\nmodule: t\n---\n```exec\nprint(\"x\");\n```\n");
+    assert!(d.is_empty(), "{d:?}");
+    assert!(p.is_some());
+    // both at once is a mistake to report, not a preference to guess
+    let (_, d) = analyze("---\nmidad: \"0.1\"\nmdx: \"0.1\"\nmodule: t\n---\n");
+    assert_eq!(d.first().map(|d| d.code), Some("E0006"));
+}
+
+#[test]
 fn plain_markdown_is_never_executable() {
     let src = include_str!("../../../examples/plain.md");
     let (prog, d) = analyze(src);

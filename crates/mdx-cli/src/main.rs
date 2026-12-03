@@ -46,15 +46,15 @@ fn report(path: &str, src: &str, d: &Diagnostic) {
 }
 
 const USAGE: &str = "usage:
-  mdx check <file.md>                 type-check, lint and audit permissions
-  mdx run   <file.md> [--listen ADDR] [command args...]
-  mdx build <file.md> [-o OUT]        bundle interpreter + source into one executable
-  mdx build <file.md> --native FN [-o OUT]   AOT-compile function FN to a native executable
-  mdx build <file.md> --native-all [-o OUT] [--backend auto|c|cranelift]
+  midad check <file.md>                 type-check, lint and audit permissions
+  midad run   <file.md> [--listen ADDR] [command args...]
+  midad build <file.md> [-o OUT]        bundle interpreter + source into one executable
+  midad build <file.md> --native FN [-o OUT]   AOT-compile function FN to a native executable
+  midad build <file.md> --native-all [-o OUT] [--backend auto|c|cranelift]
                                       AOT-compile the whole program (exec + functions);
                                       auto uses C when available, else Cranelift
-  mdx fmt   <file.md> [--check|--stdout]
-  mdx ast   <file.md>                 dump the AST";
+  midad fmt   <file.md> [--check|--stdout]
+  midad ast   <file.md>                 dump the AST";
 
 /// Returns the embedded program source if this executable carries one.
 fn embedded_source() -> Option<String> {

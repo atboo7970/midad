@@ -243,7 +243,7 @@ fn examples_match_the_interpreter() {
         return;
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mdx_bin = root.join("target/release/mdx");
+    let mdx_bin = root.join("target/release/midad");
     if !mdx_bin.exists() {
         eprintln!("skipping: build the release binary first (cargo build --release)");
         return;
@@ -330,7 +330,7 @@ print(str(f));
     let out_s = out.to_str().expect("utf-8 path").to_string();
     mdx_native::c_backend::build_program_c(&program, &out_s).expect("C backend builds par");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mdx_bin = root.join("target/release/mdx");
+    let mdx_bin = root.join("target/release/midad");
     let expected = if mdx_bin.exists() {
         let interp = Command::new(&mdx_bin).arg("run").arg(&src_path).output().expect("run interpreter");
         String::from_utf8_lossy(&interp.stdout).to_string()

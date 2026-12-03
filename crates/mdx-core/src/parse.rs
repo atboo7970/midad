@@ -74,14 +74,14 @@ fn parse_ty(s: &str, o: usize, diags: &mut Vec<Diagnostic>) -> Option<Type> {
     }
 }
 
-/// Returns Err only when the file is not an mdx program at all, or the
+/// Returns Err only when the file is not a midad program at all, or the
 /// frontmatter is invalid. Block-level problems are returned as diagnostics
 /// next to a best-effort program.
 pub fn parse(src: &str) -> Result<(Program<'_>, Vec<Diagnostic>), Diagnostic> {
     // --- frontmatter -------------------------------------------------
     let not_exec = || {
-        err("E0001", "not an executable mdx file: missing YAML frontmatter with an `mdx:` version key", 0, 1)
-            .help("plain Markdown is never executed; start the file with `---`, `mdx: \"0.1\"`, `module: name`, `---`")
+        err("E0001", "not an executable midad file: missing YAML frontmatter with a `midad:` version key", 0, 1)
+            .help("plain Markdown is never executed; start the file with `---`, `midad: \"0.1\"`, `module: name`, `---`. A file written before the rename may say `mdx: \"0.1\"` instead; that still works")
     };
     let first_nl = src.find('\n').ok_or_else(not_exec)?;
     if src[..first_nl].trim_end() != "---" {
@@ -100,9 +100,19 @@ pub fn parse(src: &str) -> Result<(Program<'_>, Vec<Diagnostic>), Diagnostic> {
     let (fm_text_end, body_start) = fm_end.ok_or_else(|| err("E0002", "frontmatter is never closed with `---`", 0, 3))?;
     let fm_text = &src[fm_start..fm_text_end];
     let value: serde_yaml::Value = serde_yaml::from_str(fm_text).map_err(|e| yaml_err(&e, src, fm_start))?;
-    let has_key = value.as_mapping().is_some_and(|m| m.contains_key("mdx"));
+    let mapping = value.as_mapping();
+    let has_key = mapping.is_some_and(|m| m.contains_key("midad") || m.contains_key("mdx"));
     if !has_key {
         return Err(not_exec());
+    }
+    if mapping.is_some_and(|m| m.contains_key("midad") && m.contains_key("mdx")) {
+        return Err(err(
+            "E0006",
+            "frontmatter has both `midad:` and `mdx:` version keys",
+            0,
+            3,
+        )
+        .help("keep one: `midad: \"0.1\"`. `mdx:` is only for files written before the rename"));
     }
     let front: FrontmatterConfig = serde_yaml::from_str(fm_text).map_err(|e| yaml_err(&e, src, fm_start))?;
     let front_span = Span { start: 0, len: body_start };

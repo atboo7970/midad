@@ -4,6 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# The binary is `midad`; the package keeps its old name until the internal
+# rename pass, so the crates stay `mdx-*` for now.
+[[bin]]
+name = "midad"
+path = "src/main.rs"
+
 [dependencies]
 mdx-core = { path = "../mdx-core" }
 mdx-native = { path = "../mdx-native" }
