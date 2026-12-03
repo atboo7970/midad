@@ -1,0 +1,18 @@
+[
+ {
+  "date": "2026-12-03 19:10",
+  "total": 78,
+  "areas": {
+   "Language features": 85,
+   "Checker": 92,
+   "Backends": 100,
+   "Tests": 71,
+   "Docs": 77,
+   "LLM-writability": 55,
+   "Speed": 71,
+   "Safety": 78,
+   "Distribution readiness": 75
+  },
+  "note": "first run: scoreboard introduced"
+ }
+]

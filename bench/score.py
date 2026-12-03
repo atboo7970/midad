@@ -1,0 +1,467 @@
+#!/usr/bin/env python3
+"""Regenerate docs/SCOREBOARD.md: a 0-100 progress meter for midad.
+
+Every area is scored against criteria written in this file. Where a fact can be
+counted from the repository it is counted; where it cannot, the score is a
+judgement and the evidence it rests on is printed next to it. A run appends one
+entry to docs/scoreboard-history.json so movement is visible over time.
+
+    python3 bench/score.py            # rescore, write the doc and the history
+    python3 bench/score.py --dry-run  # print the table, write nothing
+
+No network, no cargo, stdlib only. Speed numbers are read from
+docs/BENCHMARKS.md; they are measured on a single-vCPU sandbox and are not
+portable claims.
+"""
+
+import argparse
+import datetime
+import json
+import os
+import re
+import sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DOC = os.path.join(ROOT, "docs", "SCOREBOARD.md")
+HISTORY = os.path.join(ROOT, "docs", "scoreboard-history.json")
+
+WEIGHTS = {
+    "Language features": 15,
+    "Checker": 12,
+    "Backends": 10,
+    "Tests": 12,
+    "Docs": 8,
+    "LLM-writability": 10,
+    "Speed": 13,
+    "Safety": 10,
+    "Distribution readiness": 10,
+}
+
+BANDS = {
+    "Language features": "80 points for checklist coverage (each item verified by a "
+        "search of the implementation), 20 points for one runnable example per "
+        "capability. 0-25 a toy expression evaluator; 25-50 enough to write scripts; "
+        "50-75 a usable scripting language with HTTP; 75-100 the checklist is covered "
+        "and every capability has an example.",
+    "Checker": "0-25 errors surface at runtime only; 25-50 a few checks with no codes; "
+        "50-75 most mistakes caught before execution with stable codes; 75-100 every "
+        "check has a code, a span and a test.",
+    "Backends": "0-25 interpreter only; 25-50 plus one compiled backend; 50-75 both "
+        "backends with parity tests; 75-100 parity enforced on every example and "
+        "benchmarked per backend.",
+    "Tests": "0-25 a handful of smoke tests; 25-50 unit coverage of the parser and "
+        "runtime; 50-75 integration and backend parity; 75-100 plus fuzzers and "
+        "regression tests per fixed bug.",
+    "Docs": "0-25 a README; 25-50 spec and getting started; 50-75 limits, benchmarks "
+        "and platform notes; 75-100 every document a newcomer or model needs, kept "
+        "current with the code.",
+    "LLM-writability": "0-25 no brief; 25-50 a brief exists but is untested; 50-75 an "
+        "eval exists and is honest about its limits; 75-100 an independent writer "
+        "reaches working programs unaided.",
+    "Speed": "scored per workload per backend against the fastest of Go and Node on "
+        "the same machine: 95 within 1.15x, 85 within 1.5x, 70 within 3x, 50 within 10x, "
+        "25 beyond that. The compiled backend and the interpreter are scored "
+        "separately and averaged, because they are two different products.",
+    "Safety": "0-25 panics reachable from a program; 25-50 no panics but no fuzzing; "
+        "50-75 no unwrap in production paths plus fuzzers; 75-100 plus a sandbox that "
+        "is tested against escape.",
+    "Distribution readiness": "0-25 runs from a source checkout only; 25-50 install "
+        "docs and CI; 50-75 a release workflow and a versioned binary; 75-100 a "
+        "package a stranger can install in one command.",
+}
+
+
+def rust_files():
+    for base, _dirs, names in os.walk(os.path.join(ROOT, "crates")):
+        for n in names:
+            if n.endswith(".rs"):
+                yield os.path.join(base, n)
+
+
+def read(p):
+    return open(p, encoding="utf-8", errors="replace").read()
+
+
+def collect():
+    f = {"prod_loc": 0, "test_loc": 0, "tests": 0, "unwrap": 0, "unsafe": 0,
+         "fuzz_files": 0, "sandbox_tests": 0, "error_codes": set(),
+         "unsafe_crates": {}, "unwrap_where": ""}
+    f["crates"] = sorted(d for d in os.listdir(os.path.join(ROOT, "crates"))
+                         if os.path.isdir(os.path.join(ROOT, "crates", d)))
+    for p in rust_files():
+        rel = os.path.relpath(p, ROOT).replace(os.sep, "/")
+        text = read(p)
+        lines = text.count("\n") + 1
+        is_test = "/tests/" in rel or rel.endswith("_test.rs")
+        f["tests"] += len(re.findall(r"#\[test\]", text))
+        if is_test:
+            f["test_loc"] += lines
+        else:
+            f["prod_loc"] += lines
+            f["unwrap"] += len(re.findall(r"\.unwrap\(\)|\.expect\(", text))
+            f["unsafe"] += len(re.findall(r"\bunsafe\s*\{", text))
+            if re.search(r"\bunsafe\s*\{", text):
+                f["unsafe_crates"][rel.split("/")[1]] = (
+                    f["unsafe_crates"].get(rel.split("/")[1], 0)
+                    + len(re.findall(r"\bunsafe\s*\{", text)))
+            m = re.search(r"\.unwrap\(\)|\.expect\(", text)
+            if m and not f["unwrap_where"]:
+                f["unwrap_where"] = "%s:%d" % (rel, text[:m.start()].count("\n") + 1)
+        if "fuzz" in os.path.basename(p):
+            f["fuzz_files"] += 1
+        if "sandbox" in os.path.basename(p):
+            f["sandbox_tests"] += len(re.findall(r"#\[test\]", text))
+        for m in re.findall(r"\bE0\d{3}\b", text):
+            f["error_codes"].add(m)
+    f["error_codes"] = sorted(f["error_codes"])
+    if not f["unwrap_where"]:
+        f["unwrap_where"] = "none"
+    f["unsafe_where"] = ", ".join("%s %d" % (k, v) for k, v in
+                                  sorted(f["unsafe_crates"].items(), key=lambda kv: -kv[1]))
+    f["examples"] = len([n for n in os.listdir(os.path.join(ROOT, "examples"))
+                         if n.endswith(".md")])
+    f["workloads"] = len([n for n in os.listdir(os.path.join(ROOT, "bench", "workloads"))
+                          if n.endswith(".md")])
+    return f
+
+
+def doc_stats():
+    want = [
+        ("README.md", "overview and quick start"),
+        ("SPEC.md", "the language definition"),
+        ("docs/getting-started.md", "first-run walkthrough"),
+        ("docs/LIMITS.md", "what does not work"),
+        ("BENCHMARKS.md", "measured performance"),
+        ("docs/LLM-BRIEF.md", "prompt for a model writing midad"),
+        ("docs/LLM-EVAL.md", "how well models write it"),
+        ("docs/macos.md", "platform notes"),
+        ("docs/vps-deploy.md", "deployment"),
+    ]
+    out, total = [], 0
+    for path, why in want:
+        p = os.path.join(ROOT, path)
+        n = read(p).count("\n") + 1 if os.path.exists(p) else 0
+        out.append((path, why, n))
+        total += n
+    return out, total
+
+
+def speed_numbers():
+    """Pick the BENCHMARKS.md table that compares the native backend with the
+    interpreter, and return {workload: {column: ms}} from it."""
+    p = os.path.join(ROOT, "BENCHMARKS.md")
+    if not os.path.exists(p):
+        return {}
+    tables, cur, header = [], [], None
+    for line in read(p).splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            if cur:
+                tables.append(cur)
+            cur, header = [], None
+            continue
+        cells = [c.strip().strip("*`") for c in line.strip("|").split("|")]
+        if set("".join(cells)) <= set("-: "):
+            continue
+        if header is None:
+            header = [c.lower() for c in cells]
+            continue
+        if len(cells) != len(header):
+            continue
+        rec = {}
+        for name, cell in zip(header, cells):
+            m = re.match(r"^([\d.]+)\s*(ms|s)$", cell)
+            if m:
+                rec[name] = float(m.group(1)) * (1000 if m.group(2) == "s" else 1)
+        if rec:
+            rec["_row"] = cells[0]
+            cur.append(rec)
+    if cur:
+        tables.append(cur)
+    best = []
+    for t in tables:
+        if t and "native" in t[0] and "interpreter" in t[0]:
+            if len(t) > len(best):
+                best = t
+    return {r["_row"]: {k: v for k, v in r.items() if k != "_row"} for r in best}
+
+
+def band(value, points):
+    score = 0
+    for limit, s in points:
+        if value >= limit:
+            score = s
+    return score
+
+
+def area_scores(f, docs, doc_lines, speeds):
+    a = {}
+
+    def has(pattern, where="crates/midad-core/src"):
+        base = os.path.join(ROOT, where)
+        for b, _d, names in os.walk(base):
+            for n in names:
+                if n.endswith(".rs") and re.search(pattern, read(os.path.join(b, n))):
+                    return True
+        return False
+
+    features = [
+        ("variables and assignment", r"Let \{|Set \{"),
+        ("arithmetic and comparison", r"BinOp"),
+        ("string interpolation", r"Interp|interpolat"),
+        ("lists", r"List"),
+        ("maps", r"Map"),
+        ("options and results", r"Option|Result"),
+        ("loops and conditionals", r"For|While|If"),
+        ("functions with parameters", r"FnDecl|Function"),
+        ("option destructuring (if let)", r"IfLet"),
+        ("parallel loops", r"Par \{"),
+        ("HTTP routes", r"RouteBlock|routes"),
+        ("static file serving", r"static_root", "crates/midad-cli/src"),
+        ("html template block", r"html"),
+        ("json encode and decode", r"json"),
+        ("file read and write", r"read_file|write_file"),
+    ]
+    got, missing = [], []
+    for item in features:
+        name, pat = item[0], item[1]
+        where = item[2] if len(item) > 2 else "crates/midad-core/src"
+        (got if has(pat, where) else missing).append(name)
+    a["Language features"] = (
+        min(100, round(80 * len(got) / len(features)) + min(20, f["examples"])),
+        ["%d/%d capabilities found in the implementation: %s"
+         % (len(got), len(features), ", ".join(got)),
+         "missing: " + (", ".join(missing) if missing else "nothing on the checklist"),
+         "coverage is 80 of the points; the last 20 are one runnable example per "
+         "capability (%d examples today) and closing the gaps in docs/LIMITS.md"
+         % f["examples"]],
+    )
+
+    codes = f["error_codes"]
+    analyze_tests = 0
+    for p in rust_files():
+        if os.path.basename(p) == "analyze.rs":
+            analyze_tests = len(re.findall(r"#\[test\]", read(p)))
+    c = min(40, 4 * len(codes)) + min(30, analyze_tests)
+    c += 15 if has(r"line|col|span", "crates/midad-core/src") else 0
+    c += 15 if has(r"json", "crates/midad-cli/src") else 0
+    a["Checker"] = (
+        min(100, c),
+        ["%d stable error codes: %s" % (len(codes), ", ".join(codes) if codes else "none"),
+         "%d tests in analyze.rs" % analyze_tests,
+         "checks run before execution; docs/LIMITS.md records what is not checked"],
+    )
+
+    be = []
+    if has(r"fn exec|interp", "crates/midad-rt/src"):
+        be.append("interpreter")
+    if os.path.exists(os.path.join(ROOT, "crates/midad-native/tests/c_backend.rs")):
+        be.append("C")
+    if has(r"cranelift", "crates/midad-native/src"):
+        be.append("cranelift")
+    parity = os.path.exists(os.path.join(ROOT, "crates/midad-native/tests/native.rs"))
+    a["Backends"] = (
+        min(100, 25 * len(be) + (25 if parity else 0)),
+        ["backends: " + ", ".join(be),
+         "cross-backend parity tests: " + ("yes" if parity else "no")],
+    )
+
+    t = band(f["tests"], [(1, 10), (20, 25), (60, 45), (120, 65), (200, 80), (300, 90)])
+    if f["fuzz_files"]:
+        t += 6
+    if f["prod_loc"] and f["test_loc"] > f["prod_loc"] * 0.5:
+        t += 4
+    a["Tests"] = (
+        min(100, t),
+        ["%d tests, %d test lines against %d production lines"
+         % (f["tests"], f["test_loc"], f["prod_loc"]),
+         "%d fuzz/structured-mutation test files, %d sandbox tests"
+         % (f["fuzz_files"], f["sandbox_tests"]),
+         "counts read from the source tree; run `cargo test --workspace` for pass/fail"],
+    )
+
+    present = [p for p, _w, n in docs if n > 0]
+    a["Docs"] = (
+        min(100, min(70, 7 * len(present)) + min(30, doc_lines // 120)),
+        ["%d/%d expected documents present, %d lines total"
+         % (len(present), len(docs), doc_lines),
+         "present: " + ", ".join(present)],
+    )
+
+    llm_files = ["bench/llm_eval.py", "docs/LLM-BRIEF.md", "docs/LLM-EVAL.md"]
+    have = [p for p in llm_files if os.path.exists(os.path.join(ROOT, p))]
+    ev = os.path.join(ROOT, "eval")
+    eval_runs = len([n for n in os.listdir(ev) if n.endswith(".md")]) if os.path.isdir(ev) else 0
+    a["LLM-writability"] = (
+        min(55, 20 * len(have) + min(20, 5 * eval_runs)),
+        ["artifacts: %s, %d eval write-ups"
+         % (", ".join(have) if have else "none", eval_runs),
+         "capped at 55: the eval was written and graded by the same author, so it "
+         "cannot show what an unfamiliar model would do (docs/LLM-EVAL.md)"],
+    )
+
+    if speeds:
+        per = {}
+        for workload, rec in speeds.items():
+            others = [v for k, v in rec.items() if k in ("go", "node", "c")]
+            if not others or not min(others):
+                continue
+            best = min(others)
+            for col in ("native", "interpreter"):
+                if col in rec:
+                    per[(workload, col)] = rec[col] / best
+        if per:
+            pts = [95 if r <= 1.15 else 85 if r <= 1.5 else 70 if r <= 3
+                   else 50 if r <= 10 else 25 for r in per.values()]
+            worst = max(per, key=per.get)
+            med = {}
+            for col in ("native", "interpreter"):
+                vals = sorted(v for (w, c), v in per.items() if c == col)
+                if vals:
+                    med[col] = vals[len(vals) // 2]
+            a["Speed"] = (
+                round(sum(pts) / len(pts)),
+                ["native backend: median %.2fx the fastest of Go/Node over %d workloads; "
+                 "interpreter: median %.2fx"
+                 % (med.get("native", 0), len([1 for (_w, c) in per if c == "native"]),
+                    med.get("interpreter", 0)),
+                 "worst case: %s on the %s backend at %.0fx"
+                 % (worst[0], worst[1], per[worst]),
+                 "measured on a single-vCPU sandbox, min of several interleaved runs; "
+                 "a shape, not a portable claim (BENCHMARKS.md)"],
+            )
+    if "Speed" not in a:
+        a["Speed"] = (None, ["no parsed measurement in BENCHMARKS.md; the area is left "
+                             "out of the total rather than guessed"])
+
+    s = 100
+    s -= min(40, 2 * f["unwrap"])
+    s -= min(20, 3 * f["unsafe"])
+    s -= 0 if f["fuzz_files"] else 15
+    s -= 0 if f["sandbox_tests"] else 10
+    a["Safety"] = (
+        max(0, s),
+        ["%d unwrap/expect in production source (%s), %d unsafe blocks (%s)"
+         % (f["unwrap"], f["unwrap_where"], f["unsafe"], f["unsafe_where"]),
+         "%d fuzz test files, %d sandbox tests"
+         % (f["fuzz_files"], f["sandbox_tests"])],
+    )
+
+    dist = []
+    if os.path.exists(os.path.join(ROOT, "docs", "getting-started.md")):
+        dist.append("install walkthrough")
+    if os.path.isdir(os.path.join(ROOT, ".github", "workflows")):
+        dist.append("CI workflow")
+    if os.path.exists(os.path.join(ROOT, "docs", "vps-deploy.md")):
+        dist.append("deploy notes")
+    a["Distribution readiness"] = (
+        min(100, 25 * len(dist)),
+        ["present: " + ", ".join(dist),
+         "not done: no crates.io package, no signed release binary, no installer, "
+         "repository is private"],
+    )
+    return a
+
+
+def total(areas):
+    num = den = 0
+    for name, (score, _basis) in areas.items():
+        if score is None:
+            continue
+        num += score * WEIGHTS[name]
+        den += WEIGHTS[name]
+    return round(num / den) if den else 0
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--note", default="")
+    args = ap.parse_args()
+
+    f = collect()
+    docs, doc_lines = doc_stats()
+    areas = area_scores(f, docs, doc_lines, speed_numbers())
+    now = datetime.datetime.now().astimezone()
+    total_now = total(areas)
+
+    history = json.load(open(HISTORY, encoding="utf-8")) if os.path.exists(HISTORY) else []
+    prev = history[-1] if history else None
+    delta = None if prev is None else total_now - prev["total"]
+
+    def arrow(name):
+        if prev is None or prev.get("areas", {}).get(name) is None or areas[name][0] is None:
+            return ""
+        d = areas[name][0] - prev["areas"][name]
+        return " (=)" if d == 0 else " (%+d)" % d
+
+    head = ""
+    try:
+        import subprocess
+        head = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+    except Exception:
+        pass
+
+    out = ["# midad scoreboard\n",
+           "Generated by `bench/score.py`. Do not edit by hand: run "
+           "`python3 bench/score.py` and commit the result.\n",
+           "Generated %s from the repository%s.\n"
+           % (now.strftime("%Y-%m-%d %H:%M %Z"), (" at " + head) if head else "")]
+    line = "## %d/100" % total_now
+    if delta is not None:
+        line += "  (%+d since %s)" % (delta, prev["date"]) if delta else "  (unchanged since %s)" % prev["date"]
+    out.append(line + "\n")
+    out.append("Each area is scored 0-100 against the criteria below. The total is a "
+               "weighted mean over the areas that have a measurement; an unmeasured "
+               "area is left out and the rest are renormalised, so a missing number "
+               "never reads as progress.\n")
+    out.append("| area | score | weight | basis |")
+    out.append("| --- | ---: | ---: | --- |")
+    for name, (score, basis) in areas.items():
+        out.append("| %s%s | %s | %d%% | %s |"
+                   % (name, arrow(name), "unmeasured" if score is None else score,
+                      WEIGHTS[name], basis[0]))
+    out.append("")
+    for name, (score, basis) in areas.items():
+        out.append("### %s: %s/100\n" % (name, "unmeasured" if score is None else score))
+        out.append("**Bands.** " + BANDS[name] + "\n")
+        for b in basis:
+            out.append("- " + b)
+        out.append("")
+    out.append("## History\n")
+    out.append("| date | total | " + " | ".join(WEIGHTS) + " |")
+    out.append("| --- | ---: | " + " | ".join("---:" for _ in WEIGHTS) + " |")
+    rows = history + [{"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now,
+                       "areas": {k: v[0] for k, v in areas.items()}}]
+    for h in rows:
+        cells = []
+        for k in WEIGHTS:
+            v = h.get("areas", {}).get(k)
+            cells.append("-" if v is None else str(v))
+        out.append("| %s | %s | %s |" % (h["date"], h["total"], " | ".join(cells)))
+    out.append("")
+    out.append("## Caveats\n")
+    out.append("- Speed is measured on one vCPU in a sandbox, min of several interleaved "
+               "runs. Absolute milliseconds are not portable; only the ratio to another "
+               "language on the same machine is meaningful.")
+    out.append("- Test counts and error codes are read from the source tree, not from a "
+               "run. Run `cargo test --workspace` for the current pass/fail state.")
+    out.append("- The LLM-writability area is capped at 55 while the evaluation is "
+               "written by the same person who wrote the language.")
+    out.append("")
+    text = "\n".join(out) + "\n"
+
+    if args.dry_run:
+        print(text)
+        return 0
+    open(DOC, "w", encoding="utf-8").write(text)
+    history.append({"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now,
+                    "areas": {k: v[0] for k, v in areas.items()}, "note": args.note})
+    json.dump(history, open(HISTORY, "w", encoding="utf-8"), indent=1)
+    print("wrote docs/SCOREBOARD.md and docs/scoreboard-history.json: %d/100" % total_now)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -76,21 +76,60 @@ async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response 
             Err(_) => return json_response(400, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("invalid JSON body".to_string()))])))),
         }
     };
+    // A request that no route claims and that names a file is answered from
+    // disk without touching the interpreter, so static files do not queue
+    // behind a route that is busy.
+    if matches!(method.as_str(), "GET" | "HEAD") && !state.routes.matches(&method, &path) {
+        if let Some(root) = state.static_root.as_deref() {
+            if let Some((bytes, ct)) = read_static(root, &path) {
+                let body = if method == "HEAD" { Body::empty() } else { Body::from(bytes) };
+                let mut r = Response::new(body);
+                *r.status_mut() = StatusCode::OK;
+                r.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static(ct));
+                return r;
+            }
+        }
+    }
     let resp = {
-        // One runtime is shared by every request, so a request that waits too
-        // long for it is refused instead of piling up behind it.
-        let mut guard = match tokio::time::timeout(QUEUE_WAIT, rt.lock()).await {
-            Ok(g) => g,
-            Err(_) => {
+        // A route body is synchronous and CPU-bound, so the lock wait and the
+        // call both happen on the blocking pool instead of on an async worker.
+        // Before this, one slow route stopped the whole server on a one-core
+        // box: a static file took 433 ms behind a 481 ms route, because the
+        // only worker thread was inside the interpreter. Handlers still run one
+        // at a time - the lock is what keeps the shared state coherent - but the
+        // server keeps accepting connections and serving static files while one
+        // is working.
+        let rt = rt.clone();
+        let job_path = path.clone();
+        let job_method = method.clone();
+        let job = tokio::task::spawn_blocking(move || {
+            let queued = Instant::now();
+            let mut guard = loop {
+                match rt.try_lock() {
+                    Ok(g) => break g,
+                    Err(_) if queued.elapsed() >= QUEUE_WAIT => return None,
+                    Err(_) => std::thread::sleep(Duration::from_millis(1)),
+                }
+            };
+            guard.fuel = REQUEST_FUEL;
+            guard.deadline = Some(Instant::now() + REQUEST_BUDGET);
+            Some(guard.handle(&job_method, &job_path, query, headers, body))
+        });
+        match job.await {
+            Ok(Some(r)) => r,
+            Ok(None) => {
                 return json_response(
                     503,
                     &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("server busy".to_string()))]))),
                 )
             }
-        };
-        guard.fuel = REQUEST_FUEL;
-        guard.deadline = Some(Instant::now() + REQUEST_BUDGET);
-        guard.handle(&method, &path, query, headers, body)
+            Err(_) => {
+                return json_response(
+                    500,
+                    &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("route failed".to_string()))]))),
+                )
+            }
+        }
     };
     // a route can ask for a non-JSON body (respond_html sets this);
     // everything else stays JSON
@@ -138,6 +177,35 @@ async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response 
         }
     }
     r
+}
+
+/// Does a route in the program claim this method and path? Cheap enough to run
+/// before the interpreter is touched, so a request that no route claims can be
+/// answered from disk without waiting for the runtime lock.
+#[derive(Clone)]
+struct Routes {
+    /// (method, segments); a segment starting with ':' matches any one segment
+    rules: Vec<(String, Vec<String>)>,
+}
+
+impl Routes {
+    fn from_program(prog: &midad_core::ast::Program<'_>) -> Self {
+        let rules = prog
+            .routes
+            .iter()
+            .map(|r| (r.method.to_string(), r.path.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect()))
+            .collect();
+        Routes { rules }
+    }
+
+    fn matches(&self, method: &str, path: &str) -> bool {
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        self.rules.iter().any(|(m, rule)| {
+            m == method
+                && rule.len() == segs.len()
+                && rule.iter().zip(&segs).all(|(r, s)| r.starts_with(':') || r == s)
+        })
+    }
 }
 
 fn content_type_of(p: &std::path::Path) -> &'static str {
@@ -189,6 +257,7 @@ fn read_static(root: &std::path::Path, url_path: &str) -> Option<(Vec<u8>, &'sta
 struct AppState {
     rt: Shared,
     static_root: Option<Arc<std::path::PathBuf>>,
+    routes: Routes,
 }
 
 pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Result<(), String> {
@@ -202,12 +271,13 @@ pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Resu
         }
         None => None,
     };
+    let routes = Routes::from_program(rt.prog);
     let shared: Shared = Arc::new(tokio::sync::Mutex::new(rt));
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;
         eprintln!("mdx: listening on http://{addr}");
-        let app = Router::new().fallback(handler).with_state(AppState { rt: shared, static_root });
+        let app = Router::new().fallback(handler).with_state(AppState { rt: shared, static_root, routes });
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }
