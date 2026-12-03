@@ -87,10 +87,10 @@ fn lex<'a>(text: &'a str, base: usize) -> Result<Vec<Lexed<'a>>, Diagnostic> {
             out.push(Lexed { tok: Tok::Str(v), start: base + s, len: i - s });
         } else {
             let two = text.get(i..i + 2).unwrap_or("");
-            if ["==", "!=", "<=", ">="].contains(&two) {
+            if ["==", "!=", "<=", ">=", "&&", "||"].contains(&two) {
                 out.push(Lexed { tok: Tok::Op(&text[i..i + 2]), start: base + i, len: 2 });
                 i += 2;
-            } else if "+-*/%<>()[]{},:".contains(c as char) {
+            } else if "+-*/%<>()[]{},:!".contains(c as char) {
                 out.push(Lexed { tok: Tok::Op(&text[i..i + 1]), start: base + i, len: 1 });
                 i += 1;
             } else {
@@ -151,8 +151,8 @@ impl<'a> P<'a> {
 
     fn binop(&self) -> Option<(BinOp, u8)> {
         Some(match self.peek()? {
-            Tok::Ident("or") => (BinOp::Or, 1),
-            Tok::Ident("and") => (BinOp::And, 2),
+            Tok::Ident("or") | Tok::Op("||") => (BinOp::Or, 1),
+            Tok::Ident("and") | Tok::Op("&&") => (BinOp::And, 2),
             Tok::Op("==") => (BinOp::Eq, 3),
             Tok::Op("!=") => (BinOp::Ne, 3),
             Tok::Op("<") => (BinOp::Lt, 3),
@@ -184,7 +184,7 @@ impl<'a> P<'a> {
 
     fn unary(&mut self) -> Result<Expr<'a>, Diagnostic> {
         let (st, ln) = self.here();
-        if self.is_op("-") || self.is_kw("not") {
+        if self.is_op("-") || self.is_kw("not") || self.is_op("!") {
             let op = if self.is_op("-") { UnOp::Neg } else { UnOp::Not };
             self.pos += 1;
             let inner = self.unary()?;

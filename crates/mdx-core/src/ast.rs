@@ -21,10 +21,10 @@ pub enum Type {
 impl Type {
     pub fn parse(s: &str) -> Option<Type> {
         Some(match s {
-            "int" => Type::Int,
+            "number" | "int" => Type::Int,
             "float" => Type::Float,
             "string" => Type::Str,
-            "bool" => Type::Bool,
+            "boolean" | "bool" => Type::Bool,
             "list" => Type::List,
             "map" => Type::Map,
             "any" => Type::Any,
@@ -34,10 +34,10 @@ impl Type {
     }
     pub fn name(self) -> &'static str {
         match self {
-            Type::Int => "int",
+            Type::Int => "number",
             Type::Float => "float",
             Type::Str => "string",
-            Type::Bool => "bool",
+            Type::Bool => "boolean",
             Type::List => "list",
             Type::Map => "map",
             Type::Any => "any",
@@ -76,7 +76,7 @@ pub struct Expr<'a> {
 /// `ControlFlow` nodes are `If` and `While`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stmt<'a> {
-    Let { name: &'a str, expr: Expr<'a>, span: Span },
+    Let { name: &'a str, expr: Expr<'a>, mutable: bool, span: Span },
     Set { name: &'a str, expr: Expr<'a>, span: Span },
     Return { expr: Option<Expr<'a>>, span: Span },
     If { cond: Expr<'a>, then: Vec<Stmt<'a>>, els: Vec<Stmt<'a>>, span: Span },
@@ -167,11 +167,27 @@ pub struct CommandBlock<'a> {
     pub span: Span,
 }
 
+/// A declaration from a ```types block. Preliminary: recorded for tooling
+/// and documentation; the checker does not yet resolve named types.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeDecl<'a> {
+    pub name: &'a str,
+    pub kind: TypeDeclKind<'a>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TypeDeclKind<'a> {
+    Alias(Type),
+    Interface(Vec<(&'a str, Type)>),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program<'a> {
     pub front: FrontmatterConfig,
     pub front_span: Span,
     pub states: Vec<StateDeclaration<'a>>,
+    pub type_decls: Vec<TypeDecl<'a>>,
     pub functions: Vec<FunctionBlock<'a>>,
     pub natives: Vec<NativeBridge<'a>>,
     pub intents: Vec<AiIntent<'a>>,

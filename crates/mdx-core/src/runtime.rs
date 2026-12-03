@@ -236,7 +236,7 @@ impl<'a> Runtime<'a> {
     fn block(&mut self, body: &'a [Stmt<'a>], scopes: &mut Scopes<'a>) -> R<Flow> {
         for s in body {
             match s {
-                Stmt::Let { name, expr, span } => {
+                Stmt::Let { name, expr, span, .. } => {
                     self.tick(*span)?;
                     let v = self.eval(expr, scopes)?;
                     if let Some(m) = scopes.last_mut() {

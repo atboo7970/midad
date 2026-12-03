@@ -114,7 +114,7 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
         }
     }
     for f in &prog.functions {
-        let mut scope = vec![f.params.iter().cloned().collect::<HashMap<_, _>>()];
+        let mut scope = vec![f.params.iter().map(|(n, t)| (*n, (*t, true))).collect::<HashMap<_, _>>()];
         cx.stmts(&f.body, &mut scope, f.ret);
         if f.ret != Void && !always_returns(&f.body) {
             cx.diags.push(Diagnostic::new("E0210", format!("function `{}` returns {} but not every path returns a value", f.name, f.ret.name()), f.span.start, f.span.len));
@@ -122,7 +122,7 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
     }
     for i in &prog.intents {
         if let Some(fb) = &i.fallback {
-            let mut scope = vec![i.params.iter().cloned().collect::<HashMap<_, _>>()];
+            let mut scope = vec![i.params.iter().map(|(n, t)| (*n, (*t, true))).collect::<HashMap<_, _>>()];
             if let Some(t) = cx.expr(fb, &mut scope) {
                 if !compat(i.output, t) {
                     cx.mismatch(i.output, t, fb);
@@ -139,7 +139,7 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
             cx.diags.push(Diagnostic::new("E0204", format!("route {} {} is defined twice", r.method, r.path), r.span.start, r.span.len));
         }
         seen_routes.push((r.method, r.path));
-        let mut scope = vec![HashMap::from([("req", Map)])];
+        let mut scope = vec![HashMap::from([("req", (Map, true))])];
         cx.stmts(&r.body, &mut scope, Map);
         if !always_returns(&r.body) {
             cx.diags.push(Diagnostic::new("E0210", format!("route {} {} must return a response (use `return respond(status, body)`)", r.method, r.path), r.span.start, r.span.len));
@@ -151,7 +151,7 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
             cx.diags.push(Diagnostic::new("E0204", format!("command `{}` is defined twice", c.name), c.span.start, c.span.len));
         }
         seen_cmds.push(c.name);
-        let mut scope = vec![HashMap::from([("args", List)])];
+        let mut scope = vec![HashMap::from([("args", (List, true))])];
         cx.stmts(&c.body, &mut scope, Void);
     }
     if let Some(r) = prog.routes.first() {
@@ -208,7 +208,7 @@ fn always_returns(body: &[Stmt]) -> bool {
     })
 }
 
-type Scope<'a> = Vec<HashMap<&'a str, Type>>;
+type Scope<'a> = Vec<HashMap<&'a str, (Type, bool)>>;
 
 impl<'p, 'a> Ctx<'p, 'a> {
     fn define(&mut self, name: &'a str, sig: Sig, span: Span) {
@@ -226,13 +226,13 @@ impl<'p, 'a> Ctx<'p, 'a> {
         self.diags.push(d);
     }
     fn lookup(&self, scope: &Scope<'a>, n: &str) -> Option<Type> {
-        scope.iter().rev().find_map(|m| m.get(n).copied()).or_else(|| self.globals.get(n).copied())
+        scope.iter().rev().find_map(|m| m.get(n).map(|v| v.0)).or_else(|| self.globals.get(n).copied())
     }
 
     fn stmts(&mut self, body: &[Stmt<'a>], scope: &mut Scope<'a>, ret: Type) {
         for s in body {
             match s {
-                Stmt::Let { name, expr, span } => {
+                Stmt::Let { name, expr, span, mutable } => {
                     if let Some(t) = self.expr(expr, scope) {
                         if t == Void {
                             self.diags.push(Diagnostic::new("E0231", "cannot bind a void value", expr.span.start, expr.span.len));
@@ -241,11 +241,14 @@ impl<'p, 'a> Ctx<'p, 'a> {
                             self.diags.push(Diagnostic::new("E0203", format!("`{name}` is already declared in this scope"), span.start, span.len));
                         }
                         if let Some(m) = scope.last_mut() {
-                            m.insert(name, t);
+                            m.insert(name, (t, *mutable));
                         }
                     }
                 }
                 Stmt::Set { name, expr, span } => {
+                    if let Some((_, false)) = scope.iter().rev().find_map(|m| m.get(name)) {
+                        self.diags.push(Diagnostic::new("E0234", format!("cannot assign to `{name}`: it is a `const`"), span.start, span.len).help(format!("declare it with `let {name} = ...` to make it mutable")));
+                    }
                     let want = self.lookup(scope, name);
                     let got = self.expr(expr, scope);
                     match (want, got) {

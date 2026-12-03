@@ -2,7 +2,7 @@
 //! blocks. Prose, frontmatter and non-mdx code fences are left untouched
 //! except for trailing whitespace and runs of blank lines.
 
-const CODE_KINDS: [&str; 4] = ["exec", "fn:", "route:", "command:"];
+const CODE_KINDS: [&str; 4] = ["exec", "fn", "route:", "command:"];
 
 fn is_code_info(info: &str) -> bool {
     CODE_KINDS.iter().any(|k| if k.ends_with(':') { info.starts_with(k) } else { info == *k })
@@ -13,7 +13,7 @@ fn is_state(info: &str) -> bool {
 }
 
 fn is_mdx_block(info: &str) -> bool {
-    is_code_info(info) || is_state(info) || info == "ai:intent" || info.starts_with("native:")
+    is_code_info(info) || is_state(info) || info == "types" || info == "ai:intent" || info.starts_with("native:")
 }
 
 pub fn format_source(src: &str) -> String {
@@ -56,12 +56,13 @@ pub fn format_source(src: &str) -> String {
             }
             blank = false;
             if is_code_info(info) {
-                let word = t.split(|c: char| c.is_whitespace() || c == '(').next().unwrap_or("");
-                if word == "end" || word == "else" {
+                // braces drive indentation: a leading `}` dedents first, a
+                // trailing `{` indents the following lines (`} else {` nets 0)
+                if t.starts_with('}') {
                     depth = depth.saturating_sub(1);
                 }
                 out.push(format!("{}{}", "  ".repeat(depth), norm_stmt(t)));
-                if word == "else" || (word == "if" || word == "while") && (t.ends_with(" then") || t.ends_with(" do")) {
+                if t.ends_with('{') {
                     depth += 1;
                 }
             } else if is_state(info) {
@@ -98,28 +99,24 @@ pub fn format_source(src: &str) -> String {
     out.join("\n")
 }
 
-/// Normalize `a   =   b` style spacing around the first `=` for let/set, and
-/// `key:   value` for header lines. Expressions themselves are not rewritten.
+/// Normalize `a   =   b` style spacing in let/const bindings (including an
+/// optional type annotation). Expressions themselves are not rewritten.
 fn norm_stmt(t: &str) -> String {
-    for kw in ["let ", "set "] {
+    for kw in ["let ", "const "] {
         if let Some(rest) = t.strip_prefix(kw) {
             if let Some((n, e)) = rest.split_once('=') {
                 return format!("{kw}{} = {}", n.trim(), e.trim());
             }
         }
     }
-    for key in ["params:", "returns:"] {
-        if let Some(rest) = t.strip_prefix(key) {
-            return format!("{key} {}", rest.trim());
-        }
-    }
     t.to_string()
 }
 
 fn norm_state(t: &str) -> String {
+    let t = t.strip_suffix(';').unwrap_or(t);
     if let Some((n, rest)) = t.split_once(':') {
         if let Some((ty, v)) = rest.split_once('=') {
-            return format!("{}: {} = {}", n.trim(), ty.trim(), v.trim());
+            return format!("{}: {} = {};", n.trim(), ty.trim(), v.trim());
         }
     }
     t.to_string()
