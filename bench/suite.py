@@ -46,6 +46,18 @@ def main():
         else:
             print("  native refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:120]))
 
+    print("building mdx programs through the C backend")
+    c_bins = {}
+    for n in NAMES:
+        out = os.path.join(BIN, "c-" + n)
+        r = subprocess.run([MDX, "build", "--native-all", "--backend", "c",
+                            os.path.join(WORK, n + ".md"), "-o", out],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            c_bins[n] = out
+        else:
+            print("  C backend refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:110]))
+
     rows = []
     for n in NAMES:
         cmds = {
@@ -54,6 +66,8 @@ def main():
         }
         if n in nat_bins:
             cmds["native"] = [nat_bins[n]]
+        if n in c_bins:
+            cmds["c"] = [c_bins[n]]
         if n not in NO_INTERP:
             cmds["mdx"] = [MDX, "run", os.path.join(WORK, n + ".md")]
         outs, times = {}, {}
@@ -67,19 +81,18 @@ def main():
         same = len(set(outs.values())) == 1
         rows.append((n, times, same, outs))
         nat = ("native %7.1f ms | " % times["native"]) if "native" in times else "native    n/a    | "
+        ccol = ("c %7.1f ms | " % times["c"]) if "c" in times else "c    n/a       | "
         interp = ("mdx %8.1f ms | " % times["mdx"]) if "mdx" in times else "mdx    skipped   | "
-        print("%-10s %s%sgo %7.1f ms | node %7.1f ms | same output: %s"
-              % (n, interp, nat, times["go"], times["node"], same))
+        print("%-10s %s%s%sgo %7.1f ms | node %7.1f ms | same output: %s"
+              % (n, interp, nat, ccol, times["go"], times["node"], same))
 
-    print("\n| workload | mdx | Go | Node | mdx vs Go | mdx vs Node |")
+    print("\n| workload | mdx interpreter | mdx native (Cranelift) | mdx native (C) | Go | Node |")
     print("| --- | --- | --- | --- | --- | --- |")
     for n, t, same, _ in rows:
-        if "mdx" not in t:
-            print("| %s | not run (minutes interpreted) | %.0f ms | %.0f ms | %.2fx | %.2fx |"
-                  % (n, t["native"], t["go"], t["node"], t["native"] / t["go"], t["native"] / t["node"]))
-            continue
-        print("| %s | %.0f ms | %.1f ms | %.1f ms | %.1fx | %.1fx |"
-              % (n, t["mdx"], t["go"], t["node"], t["mdx"] / t["go"], t["mdx"] / t["node"]))
+        f = lambda k: ("%.0f ms" % t[k]) if k in t else "n/a"
+        print("| %s | %s | %s | %s | %s | %s |"
+              % (n, f("mdx"), f("native"), f("c"), f("go"), f("node")))
+    print()
     for n, t, same, outs in rows:
         if not same:
             print("OUTPUT MISMATCH in %s: %r" % (n, outs))

@@ -188,7 +188,29 @@ down.
 ## 8. Where we actually stand on speed
 
 The `heavy` workload (two billion iterations, about two seconds of work, so
-process startup is noise) says: **native is 1.44x slower than Go** (2292 ms vs
-1586 ms), level with Node. On the millisecond workloads native is in Go's range
-and sometimes ahead. Until the codegen gap on sustained loops closes, the
-honest phrasing is "near Go", and the memo's pitch says near, not faster.
+process startup is noise) is the one that measures code generation rather than
+startup:
+
+| | `heavy` |
+| --- | --- |
+| mdx, C backend (`--backend c`) | **739 ms** |
+| Go 1.26.6 | 1584 ms |
+| mdx, Cranelift | 2296 ms |
+| Node 22 | 2374 ms |
+
+The C backend is **2.1x faster than Go** here and 3.1x faster than our Cranelift
+path, because an optimizing C compiler strength-reduces the constant `% 7` and
+`% 13` that Cranelift leaves as hardware `idiv`. Its hello binary is 20 KB
+against Go's 2.3 MB, and peak RSS on the loop workloads is 1.5 MB.
+
+The caveat is coverage, and it is a big one: the C backend compiles the scalar
+subset only (numbers, booleans, string literals, `print`, `if`, `while`,
+arithmetic, calls). Lists, maps, options, results, `?`, `if let` and most
+builtins are refused by name, so five of the seven CPU workloads still run
+through Cranelift or the interpreter. The Cranelift path stays level with Go on
+small programs and 1.45x behind on `heavy`.
+
+So the standing phrasing is: "2.1x faster than Go on a sustained numeric loop,
+over a subset of the language; near Go elsewhere." Closing the coverage gap in
+the C backend is what turns that into a whole-language claim, and that is the
+next milestone, not a finished result.

@@ -50,7 +50,7 @@ const USAGE: &str = "usage:
   mdx run   <file.md> [--listen ADDR] [command args...]
   mdx build <file.md> [-o OUT]        bundle interpreter + source into one executable
   mdx build <file.md> --native FN [-o OUT]   AOT-compile function FN to a native executable
-  mdx build <file.md> --native-all [-o OUT]  AOT-compile the whole program (exec + functions)
+  mdx build <file.md> --native-all [-o OUT] [--backend c]  AOT-compile the whole program (exec + functions)
   mdx fmt   <file.md> [--check|--stdout]
   mdx ast   <file.md>                 dump the AST";
 
@@ -79,7 +79,7 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let path_idx = rest.iter().enumerate().position(|(i, a)| !a.starts_with('-') && (i == 0 || (rest[i - 1] != "-o" && rest[i - 1] != "--listen")));
+    let path_idx = rest.iter().enumerate().position(|(i, a)| !a.starts_with('-') && (i == 0 || (rest[i - 1] != "-o" && rest[i - 1] != "--listen" && rest[i - 1] != "--backend")));
     let Some(path) = path_idx.and_then(|i| rest.get(i)) else {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
@@ -151,6 +151,19 @@ fn build(src: &str, path: &str, flags: &[String]) -> ExitCode {
             eprintln!("parse failed");
             return ExitCode::FAILURE;
         };
+        let use_c = flags.iter().position(|f| f == "--backend").and_then(|i| flags.get(i + 1)).is_some_and(|v| v == "c");
+        if use_c {
+            return match mdx_native::c_backend::build_program_c(&prog, &out) {
+                Ok(()) => {
+                    println!("built {out} (native executable via C, whole program)");
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("c backend failed: {e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         return match mdx_native::build_program_executable(&prog, &out) {
             Ok(()) => {
                 println!("built {out} (native executable, whole program)");

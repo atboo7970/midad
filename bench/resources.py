@@ -198,19 +198,31 @@ def main():
             nat_bins[n] = out
         else:
             print("  native refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:120]))
+    c_bins = {}
+    for n in NATIVE:
+        out = os.path.join(BIN, "c-" + n)
+        r = subprocess.run([MDX, "build", "--native-all", "--backend", "c",
+                            os.path.join(WORK, n + ".md"), "-o", out],
+                           capture_output=True, text=True)
+        if r.returncode == 0:
+            c_bins[n] = out
+        else:
+            print("  C backend refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:110]))
 
     print("\n## Memory and startup, per workload\n")
-    print("| workload | mdx interp | mdx native | Go | Node |")
-    print("| --- | --- | --- | --- | --- |")
+    print("| workload | mdx interp | mdx native (Cranelift) | mdx native (C) | Go | Node |")
+    print("| --- | --- | --- | --- | --- | --- |")
     rows = []
     for n in ALL:
         interp = run_measured([MDX, "run", os.path.join(WORK, n + ".md")])
         native = run_measured([nat_bins[n]]) if n in nat_bins else (None, None)
+        cb = run_measured([c_bins[n]]) if n in c_bins else (None, None)
         go = run_measured([go_bins[n]])
         node = run_measured(["node", os.path.join(WORK, n + ".js")])
-        rows.append((n, interp, native, go, node))
+        rows.append((n, interp, native, cb, go, node))
         fmt = lambda t: "%.0f ms / %.1f MB" % (t[0], t[1] / 1024.0) if t[0] is not None else "n/a"
-        print("| %s | %s | %s | %s | %s |" % (n, fmt(interp), fmt(native), fmt(go), fmt(node)))
+        print("| %s | %s | %s | %s | %s | %s |"
+              % (n, fmt(interp), fmt(native), fmt(cb), fmt(go), fmt(node)))
 
     print("\n## Startup and artifact size\n")
     subprocess.run(["go", "build", "-o", os.path.join(BIN, "go-hello"),
@@ -231,6 +243,17 @@ def main():
               % (hello_nat[0], os.path.getsize(nat_hello) / 1048576.0))
     else:
         print("| mdx (native) | n/a | build refused hello: %s | |" % (r.stderr or r.stdout).strip()[:80])
+    c_hello = os.path.join(BIN, "c-hello")
+    r = subprocess.run([MDX, "build", "--native-all", "--backend", "c",
+                        os.path.join(ROOT, "bench", "hello.md"), "-o", c_hello],
+                       capture_output=True, text=True)
+    if r.returncode == 0:
+        hello_c = run_measured([c_hello], reps=11)
+        print("| mdx (native, C backend) | %.1f ms | C hello binary | %.2f MB |"
+              % (hello_c[0], os.path.getsize(c_hello) / 1048576.0))
+    else:
+        print("| mdx (native, C backend) | n/a | build refused hello: %s | |"
+              % (r.stderr or r.stdout).strip()[:80])
     print("| Go | %.1f ms | Go hello binary | %.2f MB |"
           % (hello_go[0], os.path.getsize(os.path.join(BIN, "go-hello")) / 1048576.0))
     print("| Node | %.1f ms | hello.js + node runtime | %d B script, %.1f MB runtime |"

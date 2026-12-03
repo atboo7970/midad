@@ -138,26 +138,44 @@ tables and caveats: [BENCHMARKS.md](BENCHMARKS.md).
 | 200 splits and joins | 2.6 ms | 8.4 ms | 1.9 ms | 22.8 ms |
 | HTTP, 8 keep-alive connections | 78,118 req/s | (same server) | 69,961 req/s | 45,426 req/s |
 
-Two things these numbers do **not** say. They do not say mdx generates better
-code than Go: native wins three rows, Go wins two, and at these sizes much of
-each Go time is process startup, so a workload with seconds of real work would
-separate the two properly. And the native path covers the whole benchmark suite
-but not the whole language: `state` blocks, routes and commands still build
-interpreted, where they are far behind. The interpreter column is the honest
-number for everything outside the native subset.
+Those rows are milliseconds, so much of each Go time is process startup. The
+workload that removes that is `heavy`: two billion iterations, about two
+seconds of real work.
+
+| `heavy`, 2e9 iterations | time | against Go |
+| --- | --- | --- |
+| mdx, C backend (`--backend c`) | **739 ms** | **2.1x faster** |
+| Go | 1584 ms | |
+| mdx, Cranelift | 2296 ms | 1.45x slower |
+| Node | 2374 ms | |
+
+The C backend emits the typed subset as C and compiles it with `cc -O2`, so an
+optimizing compiler does the strength reduction Cranelift does not do (constant
+`% 7` and `% 13` become multiply-and-shift). Its hello-world binary is 20 KB
+against Go's 2.3 MB and its peak RSS on the loop workloads is 1.5 MB.
+
+What that number does **not** say: the C backend covers the scalar subset only
+(numbers, booleans, string literals, `print`, `if`, `while`, calls), so it
+refuses lists, maps, options, results and most builtins by name rather than
+guessing, and it needs a C compiler at build time. Five of the seven workloads
+above still run through Cranelift or the interpreter. `state` blocks, routes and
+commands build interpreted, where they are far behind. Extending the C backend
+over the collections is the next step, and until then the honest claim is "2.1x
+faster than Go on a sustained numeric loop, over a subset of the language".
 
 Memory and CPU are measured the same way:
 
 | | mdx | Go | Node |
 | --- | --- | --- | --- |
-| peak RSS, 20,000,000 additions | 2.1 MB (native) | 1.8 MB | 50.5 MB |
-| startup, hello world | 0.5 ms (native), 4.8 ms (interpreter) | 0.7 ms | 19.6 ms |
+| peak RSS, 20,000,000 additions | 1.5 MB (C backend), 2.1 MB (Cranelift) | 1.8 MB | 50.5 MB |
+| startup, hello world | 0.4 ms (C backend), 0.5 ms (Cranelift), 5.4 ms (interpreter) | 0.7 ms | 19.7 ms |
 | HTTP server, idle RSS | 4.8 MB | 6.6 MB | 46.0 MB |
 | HTTP server, CPU per request | 0.033 ms | 0.030 ms | 0.190 ms |
 
 The interpreter's 12.4 MB peak is the Rust binary's own mappings, not the work.
-A stripped native binary is 1.2 MB against Go's 2.3 MB; unstripped it is 5.6 MB,
-because it carries the Rust runtime and its symbols.
+A stripped Cranelift binary is 1.2 MB against Go's 2.3 MB; unstripped it is
+5.6 MB, because it carries the Rust runtime and its symbols. The C-backend
+binary is 20 KB, since it links only libc.
 
 ## Security model
 
