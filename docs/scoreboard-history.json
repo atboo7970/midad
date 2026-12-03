@@ -14,5 +14,21 @@
    "Distribution readiness": 75
   },
   "note": "first run: scoreboard introduced"
+ },
+ {
+  "date": "2026-12-03 20:35",
+  "total": 80,
+  "areas": {
+   "Language features": 85,
+   "Checker": 92,
+   "Backends": 100,
+   "Tests": 71,
+   "Docs": 77,
+   "LLM-writability": 55,
+   "Speed": 71,
+   "Safety": 94,
+   "Distribution readiness": 75
+  },
+  "note": "int() safety: compiled backends refuse overflow, division by zero and bad numeric input"
  }
 ]

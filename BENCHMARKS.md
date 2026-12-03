@@ -139,6 +139,13 @@ line saying so, and `--backend cranelift` forces the old path. Same workloads, s
 | maps (20k puts) | 6.0 ms | 6.0 ms | 3.5 ms | 31.8 ms |
 | loops (20M adds) | 6.2 ms | 0.4 ms (folded at compile time) | 6.4 ms | 37.2 ms |
 
+**Re-measured Dec 3, with overflow checks on by default:** `heavy` takes 1543 ms
+checked and 1393 ms with `MIDAD_C_UNCHECKED=1`, min of 5 runs on the one-vCPU
+sandbox. So the safety checks cost about 11% on the most arithmetic-heavy
+workload. The 772 ms in the table above was taken earlier without those checks
+and does not reproduce on the same box today; the ratio between the two new
+numbers is the part to trust.
+
 Every row prints the same line as the interpreter and as Go; `bench/suite.py`
 fails loudly on a mismatch, and `crates/midad-native/tests/c_backend.rs` rebuilds
 the whole suite through the C backend in CI and checks the values.

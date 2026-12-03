@@ -106,6 +106,8 @@ Fix: `int_or(string, number): number` or a `result`-returning parse.
 
 **Fixed (Dec 3):** `int.parse(s)` and `float.parse(s)` return an option (None when the text is not a number), and `int_or(s, n)` / `float_or(s, n)` return a fallback. `int()` itself still aborts on a bad string, because changing its return type would break every existing program; use the parse form for user input.
 
+**Also fixed (Dec 3, later):** the parse forms now exist in the C and Cranelift backends as well, not only in the interpreter. Before this, `int("abc")` in a compiled program returned `0` and `int.parse("abc")` returned `Some(0)`; both now refuse. `int()` of a float outside the i64 range is an error instead of saturating to the maximum.
+
 ## Smaller things
 
 - `number` is `i64` and `float` is separate with no implicit conversion, so

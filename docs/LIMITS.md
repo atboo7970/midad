@@ -98,6 +98,25 @@ inserts a value with HTML escaping on, `{{! expr }}` inserts it raw, and
 - **`ai:intent` blocks only run their `fallback:`**; there is no LLM provider in
   this build.
 
+## Integer safety
+
+- **Checked by default in every backend.** `+ - * / %` refuse to overflow: the
+  interpreter and the Cranelift JIT stop with `R0001: integer overflow` or
+  `division by zero`, and a C build prints `mdx: integer overflow in addition`
+  and exits 70. A compiled program no longer dies on SIGFPE and no longer wraps
+  around to a wrong number.
+- **The checks cost something.** On the 2e9-iteration `heavy` workload the C
+  backend takes 1543 ms with checks and 1393 ms without (about 11% slower), min
+  of 5 runs on one vCPU. `MIDAD_C_UNCHECKED=1 midad build ...` restores the old
+  behaviour for benchmarking only; do not ship a binary built that way.
+- **`int()` refuses rather than guesses.** A string that is not a whole number,
+  or a float outside the i64 range, is an error instead of a zero or a
+  saturated maximum. For input that may be bad, use `int.parse(s)` (an option)
+  or `int_or(s, n)` (a fallback); both now work in the interpreter, the C
+  backend and the JIT.
+- **`float` arithmetic is unchecked.** `f64` overflow becomes `inf`, not an
+  error, and there is no integer type wider than i64.
+
 ## Not built at all
 
 - WebAssembly target, JS target, mobile targets.

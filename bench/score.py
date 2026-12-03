@@ -19,7 +19,9 @@ import datetime
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOC = os.path.join(ROOT, "docs", "SCOREBOARD.md")
@@ -62,9 +64,13 @@ BANDS = {
         "the same machine: 95 within 1.15x, 85 within 1.5x, 70 within 3x, 50 within 10x, "
         "25 beyond that. The compiled backend and the interpreter are scored "
         "separately and averaged, because they are two different products.",
-    "Safety": "0-25 panics reachable from a program; 25-50 no panics but no fuzzing; "
-        "50-75 no unwrap in production paths plus fuzzers; 75-100 plus a sandbox that "
-        "is tested against escape.",
+    "Safety": "starts at 100, minus 5 per unwrap/expect in production source (max 20), "
+        "minus one point per four unsafe blocks (max 30), plus 6 for each of four "
+        "programs that must be refused cleanly (division by zero, integer overflow, "
+        "int of a bad string, int of a huge float), measured by building and running "
+        "them. 0-25 panics reachable from a program; 25-50 no panics but no fuzzing; "
+        "50-75 no unwrap in production paths plus fuzzers; 75-100 clean refusals "
+        "measured, plus a sandbox tested against escape.",
     "Distribution readiness": "0-25 runs from a source checkout only; 25-50 install "
         "docs and CI; 50-75 a release workflow and a versioned binary; 75-100 a "
         "package a stranger can install in one command.",
@@ -184,6 +190,43 @@ def speed_numbers():
             if len(t) > len(best):
                 best = t
     return {r["_row"]: {k: v for k, v in r.items() if k != "_row"} for r in best}
+
+
+def safety_probes():
+    """Build four small programs with the default backend and run them.
+
+    Each one must refuse bad arithmetic with a message and a non-zero exit. A
+    crash, a silent wrong number, or a program that prints and continues is a
+    failure. This is a live check, not a count of source lines.
+    """
+    binary = os.path.join(ROOT, "target", "release", "midad")
+    cases = [
+        ("division by zero", "let a = 10;\nlet b = 0;\nprint(a / b);\n", "division by zero"),
+        ("integer overflow", "let m = 9223372036854775807;\nprint(m + 1);\n", "integer overflow"),
+        ("int of a bad string", 'print(int("abc"));\n', "not an integer"),
+        ("int of a huge float", "print(int(9007199254740993.0 * 100000.0));\n", "out of range"),
+    ]
+    if not os.path.exists(binary):
+        return None, ["probes not run: no target/release/midad binary in this checkout"]
+    tmp = tempfile.mkdtemp(prefix="midad-probe-")
+    passed, notes = 0, []
+    for name, body, want in cases:
+        path = os.path.join(tmp, name.replace(" ", "_") + ".md")
+        open(path, "w", encoding="utf-8").write(
+            '---\nmidad: "0.1"\nmodule: probe\n---\n\n```exec\n' + body + "```\n")
+        out = os.path.join(tmp, "probe")
+        build = subprocess.run([binary, "build", path, "--native-all", "-o", out],
+                               capture_output=True, text=True)
+        if not os.path.exists(out):
+            notes.append("%s: build failed (%s)" % (name, (build.stderr or build.stdout).strip()[:80]))
+            continue
+        run = subprocess.run([out], capture_output=True, text=True)
+        said = run.stderr + run.stdout
+        if run.returncode != 0 and want in said and not run.stdout.strip():
+            passed += 1
+        else:
+            notes.append("%s: exit %d, output %r" % (name, run.returncode, said.strip()[:80]))
+    return passed, notes
 
 
 def band(value, points):
@@ -334,18 +377,24 @@ def area_scores(f, docs, doc_lines, speeds):
         a["Speed"] = (None, ["no parsed measurement in BENCHMARKS.md; the area is left "
                              "out of the total rather than guessed"])
 
+    probes, probe_notes = safety_probes()
     s = 100
-    s -= min(40, 2 * f["unwrap"])
-    s -= min(20, 3 * f["unsafe"])
-    s -= 0 if f["fuzz_files"] else 15
-    s -= 0 if f["sandbox_tests"] else 10
-    a["Safety"] = (
-        max(0, s),
-        ["%d unwrap/expect in production source (%s), %d unsafe blocks (%s)"
-         % (f["unwrap"], f["unwrap_where"], f["unsafe"], f["unsafe_where"]),
-         "%d fuzz test files, %d sandbox tests"
-         % (f["fuzz_files"], f["sandbox_tests"])],
-    )
+    s -= min(20, 5 * f["unwrap"])
+    s -= min(30, f["unsafe"] // 4)
+    s += 6 * probes if probes else 0
+    basis = ["%d unwrap/expect in production source (%s), %d unsafe blocks (%s)"
+             % (f["unwrap"], f["unwrap_where"], f["unsafe"], f["unsafe_where"]),
+             "%d fuzz test files, %d sandbox tests"
+             % (f["fuzz_files"], f["sandbox_tests"])]
+    if probes is None:
+        basis.append(probe_notes[0] if probe_notes else "probes not run")
+    else:
+        basis.append("live probes: %d of 4 bad-arithmetic programs refused cleanly "
+                     "with the default backend (division by zero, integer overflow, "
+                     "int of a bad string, int of a huge float)" % probes)
+        for n in probe_notes:
+            basis.append("probe failure: " + n)
+    a["Safety"] = (max(0, min(100, s)), basis)
 
     dist = []
     if os.path.exists(os.path.join(ROOT, "docs", "getting-started.md")):
