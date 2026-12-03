@@ -140,9 +140,17 @@ imports:
 
 An imported file contributes its declarations and nothing else: its `exec`,
 routes and commands never run, and its `permissions:` are ignored, so a library
-cannot widen what the program that imports it is allowed to do. The files are
-merged before checking, so the interpreter and both native backends see one
-program. [examples/ledger](examples/ledger) is a working project, and it is in
+cannot widen what the program that imports it is allowed to do.
+
+Each imported file is a module, reached through its name: `rows.row(...)`,
+`money.total(doc)`, `html("view.page")`. The name is the file's `module:`, or
+what an import line asks for with `as`. Inside its own file a module keeps
+writing its own declarations unqualified. Two files may both declare `add`;
+`rows.add` and `cart.add` are different names, and `midad check` suggests the
+qualified spelling when you forget it.
+
+The files are merged before checking, so the interpreter and both native
+backends see one program. [examples/ledger](examples/ledger) is a working project, and it is in
 the parity gate: all three paths print the same output.
 [examples/notes-app](examples/notes-app) is a framework-sized one: routes in
 `main.md`, state in `lib/store.md`, validation in `lib/validate.md`, the HTML in

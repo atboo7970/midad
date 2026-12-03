@@ -7,7 +7,10 @@ use miette::{Diagnostic as MDiag, LabeledSpan, NamedSource, Report, SourceCode};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const MAGIC: &[u8; 8] = b"MDXPACK1";
+const MAGIC: &[u8; 8] = b"MDXPACK2";
+/// Bundles written before modules had names recorded every file as `start,end`
+/// and are still readable: their alias is the file's module name.
+const MAGIC_V1: &[u8; 8] = b"MDXPACK1";
 
 #[derive(Debug, thiserror::Error)]
 #[error("{code}: {message}")]
@@ -49,7 +52,12 @@ fn report(path: &str, src: &str, d: &Diagnostic) {
 
 /// Render a diagnostic against the file it actually points at.
 fn report_diag(sources: &Sources, d: &Diagnostic) {
-    let (i, local) = sources.localize(d);
+    let (i, mut local) = sources.localize(d);
+    // A module's names exist only inside the compiler; the message has to show
+    // the name the user wrote, or it points at code that is nowhere on screen.
+    local.message = sources.display(&local.message);
+    local.label = sources.display(&local.label);
+    local.help = local.help.map(|h| sources.display(&h));
     let path = sources.files.get(i).map(|f| f.path.display().to_string()).unwrap_or_else(|| "<unknown>".to_string());
     if d.is_warning() {
         eprintln!("warning: {}: {}", local.code, local.message);
@@ -141,7 +149,7 @@ fn embedded_source() -> Option<Sources> {
     let exe = std::env::current_exe().ok()?;
     let bytes = std::fs::read(exe).ok()?;
     let n = bytes.len();
-    if n < 16 || &bytes[n - 8..] != MAGIC {
+    if n < 16 || (&bytes[n - 8..] != MAGIC && &bytes[n - 8..] != MAGIC_V1) {
         return None;
     }
     let len = u64::from_le_bytes(bytes[n - 16..n - 8].try_into().ok()?) as usize;
@@ -158,7 +166,9 @@ fn encode_embedded(sources: &Sources) -> String {
         if i > 0 {
             out.push(' ');
         }
-        out.push_str(&format!("{},{}", f.start, f.end));
+        // `start,end,alias,module`: a bundle is re-analyzed when it runs, so it
+        // has to carry the names the sources were written with.
+        out.push_str(&format!("{},{},{},{}", f.start, f.end, f.alias, f.module));
     }
     out.push('\n');
     out.push_str(&sources.buf);
@@ -172,13 +182,27 @@ fn decode_embedded(payload: &str) -> Option<Sources> {
     let buf = it.next()?.to_string();
     let mut files = Vec::with_capacity(n);
     for r in ranges.split(' ').filter(|s| !s.is_empty()) {
-        let (a, b) = r.split_once(',')?;
-        files.push(midad_core::project::FileEntry { path: PathBuf::from("<embedded>"), start: a.parse().ok()?, end: b.parse().ok()? });
+        let mut parts = r.split(',');
+        let start = parts.next()?.parse().ok()?;
+        let end = parts.next()?.parse().ok()?;
+        let alias = parts.next().unwrap_or("").to_string();
+        let module = parts.next().unwrap_or("").to_string();
+        files.push(midad_core::project::FileEntry { path: PathBuf::from("<embedded>"), start, end, module, alias });
     }
     if files.len() != n {
         return None;
     }
-    Some(Sources { buf, files, entry: 0 })
+    // A version 1 bundle carries no alias: fall back to each file's module.
+    for f in files.iter_mut() {
+        if f.alias.is_empty() {
+            let text = buf.get(f.start..f.end).unwrap_or("");
+            let module = midad_core::project::frontmatter_of(text).map(|m| m.module).unwrap_or_default();
+            f.module = module.clone();
+            f.alias = module;
+        }
+    }
+    let aliases = files.iter().skip(1).map(|f| f.alias.clone()).collect();
+    Some(Sources { buf, files, entry: 0, aliases })
 }
 
 fn main() -> ExitCode {

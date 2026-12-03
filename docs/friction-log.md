@@ -109,6 +109,50 @@ Fix: `int_or(string, number): number` or a `result`-returning parse.
 
 **Also fixed (Dec 3, later):** the parse forms now exist in the C and Cranelift backends as well, not only in the interpreter. Before this, `int("abc")` in a compiled program returned `0` and `int.parse("abc")` returned `Some(0)`; both now refuse. `int()` of a float outside the i64 range is an error instead of saturating to the maximum.
 
+## 11. One namespace for every file
+
+Every file's declarations landed in one flat namespace, so two libraries could
+not both have a `total`, and a program with three imports read as one long list
+of function names with no sign of which file each came from. `examples/ledger`
+worked only because its three libraries happened to choose different names.
+
+Workaround: prefix names by hand (`rows_pad`, `money_total`), which is a naming
+convention the checker cannot enforce and a reader cannot trust.
+Fix: modules.
+
+**Fixed (Dec 4):** each imported file is a module. Its declarations are reached
+through its name (`money.total`), or through an alias an import line asks for
+(`./lib/money.md as cash`). Inside its own file a module keeps calling its own
+functions unqualified. Two files may declare the same name. The rename happens
+at merge time and changes names only, so the interpreter and both native
+backends were untouched; diagnostics map the merged name back to `module.name`
+before printing.
+
+Cost, stated plainly: this changed the language. A program that imported a file
+and called its functions unqualified stops checking, with `E0242` and a help
+line naming the module to call instead. Nothing was released, and every example
+and test in the repo was updated in the same change.
+
+## 12. `store.count` could not be written at all
+
+Assignment is a statement whose target is a plain identifier, so `store.count =
+5` is a parse error, and a module cannot export a state its importers may write.
+Reading works (`print(str(store.count))`), writing does not.
+
+Workaround: a module function that does the write (`store.set_count(5)`), which
+is also the better shape: state stays owned by the module that declares it.
+Fix: none planned. A setter is one line and keeps the invariant that state has
+one owner.
+
+## 13. A template cannot take parameters
+
+`html("view.page")` renders in the caller's scope, so a template used from two
+places has to be given its data through names both callers happen to have.
+
+Workaround: build HTML in functions, which is what `lib/view.md` does; keep
+`html:` templates for pages whose data is in scope.
+Fix: `html("page", {"notes": xs})` binding names for the holes.
+
 ## Smaller things
 
 - `number` is `i64` and `float` is separate with no implicit conversion, so

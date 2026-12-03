@@ -84,8 +84,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
     })
 }
 
-fn capability(name: &str) -> Option<&'static str> {
-    Some(match name {
+fn capability(name: &str) -> Option<&'static str> {    Some(match name {
         "fs.read" | "read_file" => "fs_read",
         "fs.write" | "write_file" => "fs_write",
         "env.get" => "env",
@@ -121,6 +120,21 @@ fn compat(want: Type, got: Type) -> bool {
     want == got || want == Any || got == Any
 }
 
+/// A name without its module prefix: `store__add` reads as `add` in a message
+/// about the name itself, because the module is not what is being criticized.
+fn unmodule(n: &str) -> &str {
+    match n.rsplit_once("__") {
+        Some((_, rest)) if !rest.is_empty() => rest,
+        _ => n,
+    }
+}
+
+/// If `full` is `module__short`, the module. Used to point at the qualified
+/// spelling when a plain name does not resolve.
+fn module_of<'s>(full: &'s str, short: &str) -> Option<&'s str> {
+    full.strip_suffix(short)?.strip_suffix("__").filter(|m| !m.is_empty())
+}
+
 pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
     let mut cx = Ctx { prog, fns: HashMap::new(), globals: HashMap::new(), diags: vec![], cur_ret: Void };
     let perms = &prog.front.permissions;
@@ -146,19 +160,22 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
     for f in &prog.functions {
         cx.define(f.name, Sig { params: f.params.iter().map(|p| p.1).collect(), ret: f.ret }, f.span);
         // A warning, not an error: `myFunc` runs, it just reads badly next to
-        // every other name in a midad program.
-        if first_upper(f.name).is_some() {
+        // every other name in a midad program. An imported function is judged
+        // on the name its author wrote, not on `module__name`.
+        let shown = unmodule(f.name);
+        if first_upper(shown).is_some() {
             cx.diags.push(
-                Diagnostic::warn("W005", format!("function `{}` is not snake_case", f.name), f.span.start, f.span.len)
-                    .help(format!("write `{}`", snake(f.name))),
+                Diagnostic::warn("W005", format!("function `{shown}` is not snake_case"), f.span.start, f.span.len)
+                    .help(format!("write `{}`", snake(shown))),
             );
         }
     }
     for s in &prog.states {
-        if first_upper(s.name).is_some() {
+        let shown = unmodule(s.name);
+        if first_upper(shown).is_some() {
             cx.diags.push(
-                Diagnostic::warn("W006", format!("state `{}` is not snake_case", s.name), s.span.start, s.span.len)
-                    .help(format!("write `{}`", snake(s.name))),
+                Diagnostic::warn("W006", format!("state `{shown}` is not snake_case"), s.span.start, s.span.len)
+                    .help(format!("write `{}`", snake(shown))),
             );
         }
         if cx.globals.insert(s.name, s.ty).is_some() {
@@ -499,7 +516,14 @@ impl<'p, 'a> Ctx<'p, 'a> {
             }
             ExprKind::Ident(n) => match self.lookup(scope, n) {
                 Some(t) => Some(t),
-                None => err(self, "E0241", format!("unknown variable `{n}`")),
+                None => {
+                    let mut d = Diagnostic::new("E0241", format!("unknown variable `{n}`"), e.span.start, e.span.len);
+                    if let Some(module) = self.prog.states.iter().find_map(|s| module_of(s.name, n)) {
+                        d = d.help(format!("state `{n}` is declared in module `{module}`: write `{module}.{n}`"));
+                    }
+                    self.diags.push(d);
+                    None
+                }
             },
             ExprKind::List(items) => {
                 let mut ok = true;
@@ -560,7 +584,13 @@ impl<'p, 'a> Ctx<'p, 'a> {
         } else if let Some((p, r)) = builtin(name) {
             (p.iter().map(|s| s.to_vec()).collect(), r)
         } else {
-            self.diags.push(Diagnostic::new("E0242", format!("unknown function `{name}`"), e.span.start, e.span.len));
+            let mut d = Diagnostic::new("E0242", format!("unknown function `{name}`"), e.span.start, e.span.len);
+            // The most common mistake after namespacing: calling a function
+            // that is there, under its module. Say where it lives.
+            if let Some(module) = self.prog.functions.iter().find_map(|f| module_of(f.name, name)) {
+                d = d.help(format!("`{name}` is declared in module `{module}`: call it as `{module}.{name}`"));
+            }
+            self.diags.push(d);
             return None;
         };
         if name == "html" {
@@ -576,7 +606,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
                         }
                     }
                     None => self.diags.push(
-                        Diagnostic::new("E0254", format!("no `html:{t}` block in this file"), e.span.start, e.span.len)
+                        Diagnostic::new("E0254", format!("no `html:{t}` block in this program"), e.span.start, e.span.len)
                             .help("add a ```html:NAME block with that name"),
                     ),
                 }

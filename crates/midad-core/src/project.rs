@@ -15,9 +15,9 @@
 //! path. Without that rule a library could escalate the program that uses it,
 //! which is the one property this language exists to keep.
 
-use crate::ast::{FrontmatterConfig, Program};
+use crate::ast::*;
 use crate::diag::Diagnostic;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 /// One source file inside [`Sources::buf`].
@@ -27,6 +27,11 @@ pub struct FileEntry {
     /// Byte range of this file in [`Sources::buf`].
     pub start: usize,
     pub end: usize,
+    /// The module name from this file's frontmatter.
+    pub module: String,
+    /// What this file's declarations are prefixed with when it is imported:
+    /// the module name, or the `as` name on the import line.
+    pub alias: String,
 }
 
 /// A program's source files, concatenated. `files[entry]` is the file the user
@@ -35,6 +40,9 @@ pub struct Sources {
     pub buf: String,
     pub files: Vec<FileEntry>,
     pub entry: usize,
+    /// Every module alias in the program. A dotted name is resolved against
+    /// this set, and a mangled name is shown to the user as `module.name`.
+    pub aliases: BTreeSet<String>,
 }
 
 impl Sources {
@@ -47,7 +55,13 @@ impl Sources {
             buf.push('\n');
         }
         let end = buf.len();
-        Sources { buf, files: vec![FileEntry { path: path.to_path_buf(), start: 0, end }], entry: 0 }
+        let module = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
+        Sources {
+            buf,
+            files: vec![FileEntry { path: path.to_path_buf(), start: 0, end, module: module.clone(), alias: module }],
+            entry: 0,
+            aliases: BTreeSet::new(),
+        }
     }
 
     /// The file that contains byte offset `off`.
@@ -75,6 +89,35 @@ impl Sources {
         self.files.get(self.entry).map(|f| f.path.as_path()).unwrap_or(Path::new("<none>"))
     }
 
+    /// Show a name the way the user wrote it: `store__add` is `store.add`.
+    /// Every diagnostic goes through here, so an error never quotes a name
+    /// that exists only inside the compiler.
+    pub fn display(&self, s: &str) -> String {
+        if self.aliases.is_empty() {
+            return s.to_string();
+        }
+        let mut out = String::with_capacity(s.len());
+        let mut cur = String::new();
+        for ch in s.chars() {
+            if ch.is_ascii_alphanumeric() || ch == '_' || ch == '.' {
+                cur.push(ch);
+            } else {
+                out.push_str(&self.unmunge(&cur));
+                cur.clear();
+                out.push(ch);
+            }
+        }
+        out.push_str(&self.unmunge(&cur));
+        out
+    }
+
+    fn unmunge(&self, token: &str) -> String {
+        match token.split_once("__") {
+            Some((module, rest)) if !rest.is_empty() && self.aliases.contains(module) => format!("{module}.{rest}"),
+            _ => token.to_string(),
+        }
+    }
+
     /// Rewrite a diagnostic that carries an offset in the shared buffer into
     /// one that carries an offset in its own file, plus that file's index.
     pub fn localize(&self, d: &Diagnostic) -> (usize, Diagnostic) {
@@ -89,7 +132,7 @@ impl Sources {
 
 /// Read the frontmatter of one file without parsing its blocks. Used while
 /// resolving the import graph, before the buffer exists.
-fn frontmatter_of(src: &str) -> Option<FrontmatterConfig> {
+pub fn frontmatter_of(src: &str) -> Option<FrontmatterConfig> {
     let mut lines = src.split_inclusive('\n');
     let first = lines.next()?;
     if first.trim_end() != "---" {
@@ -109,6 +152,8 @@ struct Loader {
     buf: String,
     files: Vec<FileEntry>,
     seen: BTreeMap<PathBuf, usize>,
+    /// Module alias to the file that took it, so two files cannot share one.
+    aliases: BTreeMap<String, usize>,
     stack: Vec<PathBuf>,
     diags: Vec<Diagnostic>,
     entry: usize,
@@ -116,8 +161,9 @@ struct Loader {
 
 impl Loader {
     /// Load `path` and, depth first, everything it imports. `importer` is the
-    /// index of the file that named it, so an error points there.
-    fn visit(&mut self, path: &Path, importer: Option<usize>) -> Option<usize> {
+    /// index of the file that named it, so an error points there; `alias` is
+    /// the name the import line asked for, if any.
+    fn visit(&mut self, path: &Path, importer: Option<usize>, alias: Option<String>) -> Option<usize> {
         let at = importer.map(|i| self.files[i].start).unwrap_or(0);
         let canon = match std::fs::canonicalize(path) {
             Ok(c) => c,
@@ -149,46 +195,69 @@ impl Loader {
                 return None;
             }
         };
+        let front = frontmatter_of(&text);
+        if front.is_none() && importer.is_some() {
+            self.diags.push(
+                Diagnostic::new(
+                    "E0314",
+                    format!("`{}` is imported but is not a midad program", path.display()),
+                    at,
+                    1,
+                )
+                .help("an imported file needs the same YAML frontmatter as any other program: `---`, `midad: \"0.1\"`, `module: name`, `---`"),
+            );
+        }
+        let module = front.as_ref().map(|f| f.module.clone()).unwrap_or_default();
+        let alias = match alias {
+            Some(a) => a,
+            None if !module.is_empty() => module.clone(),
+            None => path.file_stem().and_then(|s| s.to_str()).unwrap_or("module").replace(['-', '.'], "_"),
+        };
+        if importer.is_some() {
+            if !is_module_ident(&alias) {
+                self.diags.push(
+                    Diagnostic::new("E0318", format!("`{alias}` cannot be a module alias"), at, 1)
+                        .help("an alias is letters, digits and `_`, and cannot start with a digit"),
+                );
+            } else if RESERVED_ALIASES.contains(&alias.as_str()) {
+                self.diags.push(
+                    Diagnostic::new("E0318", format!("`{alias}` already names a builtin module"), at, 1)
+                        .help("`int.parse`, `time.now`, `json.get`, `fs.read` and `env.get` already use these prefixes; import this file `as another_name`"),
+                );
+            } else if let Some(other) = self.aliases.get(&alias).copied() {
+                let other_path = self.files.get(other).map(|f| short(&f.path)).unwrap_or_default();
+                self.diags.push(
+                    Diagnostic::new("E0312", format!("two imported files are both module `{alias}`"), at, 1)
+                        .help(format!("`{other_path}` and `{}`; import one of them `as another_name`", short(&canon))),
+                );
+            }
+            self.aliases.insert(alias.clone(), self.files.len());
+        }
         let start = self.buf.len();
         self.buf.push_str(&text);
         if !self.buf.ends_with('\n') {
             self.buf.push('\n');
         }
         let end = self.buf.len();
-        self.files.push(FileEntry { path: path.to_path_buf(), start, end });
+        self.files.push(FileEntry { path: path.to_path_buf(), start, end, module, alias });
         let idx = self.files.len() - 1;
         self.seen.insert(canon.clone(), idx);
         if importer.is_none() {
             self.entry = idx;
         }
-        let imports = match frontmatter_of(&text) {
-            Some(f) => f.imports,
-            None => {
-                if importer.is_some() {
-                    self.diags.push(
-                        Diagnostic::new(
-                            "E0314",
-                            format!("`{}` is imported but is not a midad program", path.display()),
-                            start,
-                            1,
-                        )
-                        .help("an imported file needs the same YAML frontmatter as any other program: `---`, `midad: \"0.1\"`, `module: name`, `---`"),
-                    );
-                }
-                Vec::new()
-            }
-        };
+        let imports = front.map(|f| f.imports).unwrap_or_default();
         self.stack.push(canon);
-        for imp in &imports {
+        for spec in &imports {
+            let (imp, want) = split_import(spec);
             if !imp.ends_with(".md") {
                 self.diags.push(Diagnostic::new("E0313", format!("import `{imp}` must name a `.md` file"), start, 1));
                 continue;
             }
             let child = match path.parent() {
-                Some(p) if !p.as_os_str().is_empty() => p.join(imp),
-                _ => PathBuf::from(imp),
+                Some(p) if !p.as_os_str().is_empty() => p.join(&imp),
+                _ => PathBuf::from(&imp),
             };
-            self.visit(&child, Some(idx));
+            self.visit(&child, Some(idx), want);
         }
         self.stack.pop();
         Some(idx)
@@ -206,12 +275,15 @@ pub fn load(entry: &Path) -> (Sources, Vec<Diagnostic>) {
         buf: String::new(),
         files: Vec::new(),
         seen: BTreeMap::new(),
+        aliases: BTreeMap::new(),
         stack: Vec::new(),
         diags: Vec::new(),
         entry: 0,
     };
-    l.visit(entry, None);
-    (Sources { buf: l.buf, files: l.files, entry: l.entry }, l.diags)
+    l.visit(entry, None, None);
+    let aliases: BTreeSet<String> =
+        l.files.iter().enumerate().filter(|(i, _)| *i != l.entry).map(|(_, f)| f.alias.clone()).collect();
+    (Sources { buf: l.buf, files: l.files, entry: l.entry, aliases }, l.diags)
 }
 
 /// Parse every file, merge the declarations into the entry program, and check
@@ -219,7 +291,7 @@ pub fn load(entry: &Path) -> (Sources, Vec<Diagnostic>) {
 pub fn analyze(sources: &Sources) -> (Option<Program<'_>>, Vec<Diagnostic>) {
     let mut diags = Vec::new();
     let mut entry_prog: Option<Program<'_>> = None;
-    let mut imported: Vec<Program<'_>> = Vec::new();
+    let mut imported: Vec<(usize, Program<'_>)> = Vec::new();
     for (i, f) in sources.files.iter().enumerate() {
         match crate::parse::parse_at(&sources.buf, f.start, f.end) {
             Err(d) => diags.push(d),
@@ -228,7 +300,7 @@ pub fn analyze(sources: &Sources) -> (Option<Program<'_>>, Vec<Diagnostic>) {
                 if i == sources.entry {
                     entry_prog = Some(prog);
                 } else {
-                    imported.push(prog);
+                    imported.push((i, prog));
                 }
             }
         }
@@ -236,7 +308,14 @@ pub fn analyze(sources: &Sources) -> (Option<Program<'_>>, Vec<Diagnostic>) {
     let Some(mut prog) = entry_prog else {
         return (None, diags);
     };
-    for p in imported {
+    // Namespacing happens here and nowhere else. The entry file keeps its own
+    // names and only gains the qualified references to other modules; every
+    // imported file has its declarations and their references renamed to
+    // `module__name`, and then merges as if it had always been written that way.
+    rename_program(&mut prog, None, &sources.aliases);
+    for (i, mut p) in imported {
+        let alias = sources.files.get(i).map(|f| f.alias.clone()).unwrap_or_default();
+        rename_program(&mut p, Some(&alias), &sources.aliases);
         merge_into(&mut prog, p, &mut diags);
     }
     diags.extend(crate::check::check(&prog));
@@ -256,8 +335,8 @@ fn merge_into<'a>(into: &mut Program<'a>, from: Program<'a>, diags: &mut Vec<Dia
     ) {
         if existing.iter().any(|e| key(e) == name) {
             diags.push(
-                Diagnostic::new("E0312", format!("duplicate {kind} `{name}`: it is declared in more than one file"), span.start, span.len)
-                    .help("declarations from imported files share one namespace with the importing program"),
+                Diagnostic::new("E0200", format!("duplicate {kind} `{name}`: it is declared twice in one file"), span.start, span.len)
+                    .help("two files may declare the same name; each name is declared once per file"),
             );
         }
     }
@@ -349,4 +428,287 @@ pub fn lint(sources: &Sources, root: &Path) -> Vec<Diagnostic> {
         }
     }
     out
+}
+
+/// Prefixes that dotted builtins already use: `int.parse`, `float.parse`,
+/// `time.now`, `json.get`, `fs.read`, `env.get`. A module alias may not take
+/// one of these names, or `int.parse` would mean two different things.
+/// Kept in step with the dotted names in `check::builtin`.
+pub const RESERVED_ALIASES: &[&str] = &["int", "float", "time", "json", "fs", "env"];
+
+fn is_module_ident(s: &str) -> bool {
+    let mut c = s.chars();
+    matches!(c.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+        && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Split `lib/store.md as store` into the path and the alias it asked for.
+fn split_import(spec: &str) -> (String, Option<String>) {
+    let s = spec.trim();
+    match s.rsplit_once(" as ") {
+        Some((p, a)) if !p.trim().is_empty() && !a.trim().is_empty() => {
+            (p.trim().to_string(), Some(a.trim().to_string()))
+        }
+        _ => (s.to_string(), None),
+    }
+}
+
+/// A name that exists only after the merge, so it cannot borrow from the
+/// source buffer. One short string per declaration, leaked once for the life
+/// of the process: `midad run` renames a few dozen names and exits, so this is
+/// bounded by the size of the program, not by anything a user does repeatedly.
+/// It is the only leak in the compiler and it is deliberate.
+fn mangle<'a>(alias: &str, name: &str) -> &'a str {
+    Box::leak(format!("{alias}__{name}").into_boxed_str())
+}
+
+/// Rewrites one file's names. A name is rewritten in two cases: a qualified
+/// name (`store.add`) resolves to the merged name of that declaration, and an
+/// imported file's own declaration or reference to it gains that file's
+/// prefix. Nothing else changes, so every span still points at the bytes the
+/// user wrote.
+struct Renamer<'x, 'a> {
+    /// `None` for the entry file: its own declarations keep their names.
+    alias: Option<&'x str>,
+    aliases: &'x BTreeSet<String>,
+    /// What this file declares. A reference to one of these is this module's
+    /// own declaration, unless a local of the same name is in scope.
+    own: &'x BTreeSet<&'a str>,
+    templates: &'x BTreeSet<&'a str>,
+    locals: BTreeSet<&'a str>,
+}
+
+impl<'x, 'a> Renamer<'x, 'a> {
+    fn nested(&self, locals: BTreeSet<&'a str>) -> Renamer<'x, 'a> {
+        Renamer { alias: self.alias, aliases: self.aliases, own: self.own, templates: self.templates, locals }
+    }
+
+    /// The name a reference should resolve to, or `None` to leave it alone.
+    fn name(&self, n: &str) -> Option<&'a str> {
+        if let Some((module, rest)) = n.split_once('.') {
+            if !rest.is_empty() && !rest.contains('.') && self.aliases.contains(module) {
+                return Some(mangle(module, rest));
+            }
+            return None;
+        }
+        if self.locals.contains(n) {
+            return None;
+        }
+        match self.alias {
+            Some(a) if self.own.contains(n) => Some(mangle(a, n)),
+            _ => None,
+        }
+    }
+
+    /// `html("NAME")` names a template in a string, so the string is renamed.
+    fn template(&self, t: &str) -> Option<String> {
+        if let Some((module, rest)) = t.split_once('.') {
+            if !rest.is_empty() && self.aliases.contains(module) {
+                return Some(format!("{module}__{rest}"));
+            }
+            return None;
+        }
+        match self.alias {
+            Some(a) if self.templates.contains(t) => Some(format!("{a}__{t}")),
+            _ => None,
+        }
+    }
+
+    fn expr(&self, e: &mut Expr<'a>) {
+        match &mut e.kind {
+            ExprKind::Ident(n) => {
+                if let Some(new) = self.name(n) {
+                    *n = new;
+                }
+            }
+            ExprKind::Call(name, args) => {
+                let is_html = *name == "html";
+                if let Some(new) = self.name(name) {
+                    *name = new;
+                }
+                if is_html {
+                    if let Some(Expr { kind: ExprKind::Str(t), .. }) = args.first_mut() {
+                        if let Some(new) = self.template(t) {
+                            *t = new;
+                        }
+                    }
+                }
+                for a in args.iter_mut() {
+                    self.expr(a);
+                }
+            }
+            ExprKind::List(items) => {
+                for i in items.iter_mut() {
+                    self.expr(i);
+                }
+            }
+            ExprKind::Map(pairs) => {
+                for (k, v) in pairs.iter_mut() {
+                    self.expr(k);
+                    self.expr(v);
+                }
+            }
+            ExprKind::Unary(_, inner) | ExprKind::Try(inner) => self.expr(inner),
+            ExprKind::Binary(_, l, r) => {
+                self.expr(l);
+                self.expr(r);
+            }
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::OptNone => {}
+        }
+    }
+
+    fn stmts(&self, v: &mut [Stmt<'a>]) {
+        for s in v.iter_mut() {
+            self.stmt(s);
+        }
+    }
+
+    fn stmt(&self, s: &mut Stmt<'a>) {
+        match s {
+            Stmt::Let { expr, .. } => self.expr(expr),
+            // `count = count + 1` names its target in a field, not in an
+            // expression, so a module that assigns its own state has to be
+            // renamed here too. A local of the same name wins, as everywhere.
+            Stmt::Set { name, expr, .. } => {
+                if let Some(new) = self.name(name) {
+                    *name = new;
+                }
+                self.expr(expr);
+            }
+            Stmt::Return { expr, .. } => {
+                if let Some(e) = expr {
+                    self.expr(e)
+                }
+            }
+            Stmt::If { cond, then, els, .. } => {
+                self.expr(cond);
+                self.stmts(then);
+                self.stmts(els);
+            }
+            Stmt::IfLet { expr, then, els, .. } => {
+                self.expr(expr);
+                self.stmts(then);
+                self.stmts(els);
+            }
+            Stmt::While { cond, body, .. } => {
+                self.expr(cond);
+                self.stmts(body);
+            }
+            Stmt::Par { lo, hi, body, .. } => {
+                self.expr(lo);
+                self.expr(hi);
+                self.stmts(body);
+            }
+            Stmt::Call { expr, .. } => self.expr(expr),
+        }
+    }
+
+    fn nodes(&self, ns: &mut [crate::html::Node<'a>]) {
+        for n in ns.iter_mut() {
+            match n {
+                crate::html::Node::Text(pieces) => self.pieces(pieces),
+                crate::html::Node::Element { attrs, children, .. } => {
+                    for a in attrs.iter_mut() {
+                        if let Some(v) = &mut a.value {
+                            self.pieces(v);
+                        }
+                    }
+                    self.nodes(children);
+                }
+                crate::html::Node::Doctype => {}
+            }
+        }
+    }
+
+    fn pieces(&self, pieces: &mut [crate::html::Piece<'a>]) {
+        for p in pieces.iter_mut() {
+            if let crate::html::Piece::Hole { expr, .. } = p {
+                self.expr(expr);
+            }
+        }
+    }
+}
+
+/// Every name a local binding introduces, so a local that shadows a
+/// module-level name is not renamed.
+fn collect_locals<'a>(v: &[Stmt<'a>], out: &mut BTreeSet<&'a str>) {
+    for s in v {
+        match s {
+            Stmt::Let { name, .. } => {
+                out.insert(name);
+            }
+            Stmt::IfLet { name, then, els, .. } => {
+                out.insert(name);
+                collect_locals(then, out);
+                collect_locals(els, out);
+            }
+            Stmt::If { then, els, .. } => {
+                collect_locals(then, out);
+                collect_locals(els, out);
+            }
+            Stmt::While { body, .. } => collect_locals(body, out),
+            Stmt::Par { var, acc, body, .. } => {
+                out.insert(var);
+                out.insert(acc);
+                collect_locals(body, out);
+            }
+            Stmt::Set { .. } | Stmt::Return { .. } | Stmt::Call { .. } => {}
+        }
+    }
+}
+
+/// Rename one file. `alias` is `None` for the entry file.
+fn rename_program<'a>(p: &mut Program<'a>, alias: Option<&str>, aliases: &BTreeSet<String>) {
+    let own: BTreeSet<&'a str> = p
+        .functions
+        .iter()
+        .map(|f| f.name)
+        .chain(p.states.iter().map(|s| s.name))
+        .chain(p.intents.iter().map(|i| i.name))
+        .chain(p.natives.iter().map(|n| n.name))
+        .chain(p.type_decls.iter().map(|t| t.name))
+        .collect();
+    let templates: BTreeSet<&'a str> = p.html.iter().map(|h| h.name).collect();
+    if let Some(a) = alias {
+        for s in &mut p.states {
+            s.name = mangle(a, s.name);
+        }
+        for t in &mut p.type_decls {
+            t.name = mangle(a, t.name);
+        }
+        for f in &mut p.functions {
+            f.name = mangle(a, f.name);
+        }
+        for n in &mut p.natives {
+            n.name = mangle(a, n.name);
+        }
+        for i in &mut p.intents {
+            i.name = mangle(a, i.name);
+        }
+        for h in &mut p.html {
+            h.name = mangle(a, h.name);
+        }
+    }
+    let r = Renamer { alias, aliases, own: &own, templates: &templates, locals: BTreeSet::new() };
+    for f in &mut p.functions {
+        let mut locals: BTreeSet<&'a str> = f.params.iter().map(|(n, _)| *n).collect();
+        collect_locals(&f.body, &mut locals);
+        r.nested(locals).stmts(&mut f.body);
+    }
+    for i in &mut p.intents {
+        if let Some(fb) = &mut i.fallback {
+            let locals: BTreeSet<&'a str> = i.params.iter().map(|(n, _)| *n).collect();
+            r.nested(locals).expr(fb);
+        }
+    }
+    r.stmts(&mut p.exec);
+    for rt in &mut p.routes {
+        r.stmts(&mut rt.body);
+    }
+    for c in &mut p.commands {
+        r.stmts(&mut c.body);
+    }
+    for h in &mut p.html {
+        r.nodes(&mut h.nodes);
+    }
 }

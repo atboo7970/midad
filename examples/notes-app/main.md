@@ -28,25 +28,25 @@ Start it with `midad run .` from this directory, then:
 ## Routes
 
 ```route:GET /
-return respond_html(200, page(all_notes()));
+return respond_html(200, view.page(store.all_notes()));
 ```
 
 ```route:GET /notes
-return respond(200, all_notes());
+return respond(200, store.all_notes());
 ```
 
 ```route:POST /notes
-let problem = check_note(req);
+let problem = validate.check_note(req);
 if (problem != "") {
   return respond(400, {"error": problem});
 }
-let created = add_note(get(get(req, "body"), "title"));
+let created = store.add_note(get(get(req, "body"), "title"));
 return respond(201, created);
 ```
 
 ```route:GET /notes/:id
 let id = int_or(get(get(req, "params"), "id"), -1);
-let found = find_note(id);
+let found = store.find_note(id);
 if (is_none(found)) {
   return respond(404, {"error": "no note with that id"});
 }
@@ -55,7 +55,7 @@ return respond(200, unwrap_or(found, {}));
 
 ```route:DELETE /notes/:id
 let id = int_or(get(get(req, "params"), "id"), -1);
-if (not remove_note(id)) {
+if (not store.remove_note(id)) {
   return respond(404, {"error": "no note with that id"});
 }
 return respond(204, {});

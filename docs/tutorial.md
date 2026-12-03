@@ -354,8 +354,12 @@ function pad(s: string, width: number): string {
 ```
 
 Whatever it declares (functions, state, types, `html:` templates) joins this
-program. What it does **not** do is run: its `exec`, its routes and its commands
-are dropped, so importing a library can never start something.
+program, under the file's module name. `lib/format.md` declares `module: format`,
+so its function is called `format.pad(...)` from here. Inside `format.md` itself
+it is still just `pad`, because that is the file's own code.
+
+What it does **not** do is run: its `exec`, its routes and its commands are
+dropped, so importing a library can never start something.
 
 Its `permissions:` are dropped too. Only the importing file's frontmatter grants
 anything, which is what stops a library from widening the program that uses it.

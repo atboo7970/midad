@@ -21,8 +21,8 @@ const doc = "coffee:12,paper:7,ink:23";
 const lines = split(doc, ",");
 let i = 0;
 while (i < len(lines)) {
-  print(row(str(at(lines, i))));
+  print(rows.row(str(at(lines, i))));
   i = i + 1;
 }
-print("total " + str(total(doc)));
+print("total " + str(money.total(doc)));
 ```

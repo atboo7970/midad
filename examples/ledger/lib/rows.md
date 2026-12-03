@@ -15,6 +15,6 @@ diamond in it and every file is still loaded exactly once.
 ```fn
 function row(line: string): string {
   const parts = split(line, ":");
-  return pad(str(at(parts, 0)), 10) + str(amount(line));
+  return text.pad(str(at(parts, 0)), 10) + str(money.amount(line));
 }
 ```

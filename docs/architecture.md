@@ -58,6 +58,18 @@ offset back to a path, line and column with `Sources::localize`.
 The declarations are merged into the entry program, and the entry program's
 frontmatter is the only one kept. That is the whole permissions rule: since the
 checker reads `prog.front.permissions`, an imported file's grant cannot exist.
+
+Modules are a rename, not a mechanism. Before merging, `rename_program` walks
+one file and rewrites its declaration names to `alias__name`, plus every
+reference to them inside that file, and rewrites qualified names (`money.total`,
+`store.count`, `html("view.page")`) in every file to the same merged form. Only
+name strings change: spans still point at the source bytes, and nothing
+downstream of `project.rs` knows that modules exist, which is why the
+interpreter and both native backends needed no change at all. The merged names
+are allocated with `Box::leak` (one short string per declaration, for the life
+of the process) because the AST borrows its names from the source buffer. A
+`Sources::display` pass turns a merged name back into `module.name` before any
+diagnostic is printed.
 `exec`, `routes` and `commands` are simply not merged.
 
 Nothing downstream knows about imports. The interpreter, the C backend and the

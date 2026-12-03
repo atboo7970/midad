@@ -37,5 +37,8 @@ The split is the point, and it is enforced rather than suggested:
   has one place to look.
 - The module name of every imported file matches its file name, which
   `midad check .` verifies with `W004`.
+- Each file is a module, so the route that renders the page says
+  `view.page(store.all_notes())` and nothing has to be guessed from context.
+  Inside `lib/store.md`, its own functions call each other unqualified.
 
 `midad check .` on this directory reports `ok (4 files)`.

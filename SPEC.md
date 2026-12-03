@@ -102,16 +102,40 @@ imports:
   grant, and imported code is checked against it, so a library that reads a
   file is legal only where the program that imports it granted that path. A
   library cannot widen the program that uses it.
-- Declarations from every file share one namespace. Two functions with the same
-  name in two files is an error (`E0312`), as is a state, type, native bridge,
-  intent or template with the same name.
+- Each imported file is a **module**, and its declarations are reached through
+  its name: `money.total(...)`, `store.count`, `html("view.page")`. The name is
+  the `module:` in the file's frontmatter, or the alias an import line asks for:
+
+  ```yaml
+  imports:
+    - ./lib/money.md
+    - ./lib/format.md as fmt
+  ```
+
+- Two files may declare the same function, state or template: `store.add` and
+  `cart.add` are different names, and neither is in the way of the other. What
+  cannot collide is the alias: two imported files may not take the same one
+  (`E0312`), and an alias may not be a name a builtin already uses, such as
+  `int` or `time` (`E0318`).
+- Inside its own file a module writes its declarations unqualified: `total` in
+  `money.md` calls `cents(...)` in `money.md` as `cents(...)`, and reads and
+  writes its own state the same way. Qualifying is for the other side of the
+  module boundary.
+- The rename happens at merge time and changes names only. Spans, routes and the
+  shape of the AST are untouched, so the checker, the interpreter and both
+  native backends never learn that modules exist. Every diagnostic is shown with
+  the name the user wrote (`money.total`), never the merged one.
+- `persist:` writes state by its merged name, so an imported module's state is
+  stored as `module__name`. The entry file's own state is unaffected.
 - A file reached twice is loaded once (diamond imports are fine).
 - An imported file must itself be a midad program, frontmatter included
   (`E0314`).
 
 Errors: `E0310` import cycle (the message names the chain), `E0311` a file that
-cannot be read or does not exist, `E0312` duplicate declaration, `E0313` an
-import that is not a `.md` file, `E0314` an imported file that is not a program.
+cannot be read or does not exist, `E0312` two imported files taking the same
+alias, `E0313` an import that is not a `.md` file, `E0314` an imported file that
+is not a program, `E0318` an alias that is not a name or that a builtin already
+uses. A name declared twice in one file is `E0200`.
 `E0315`, `E0316` and `E0317` report an imported file that carries an `exec`
 block, routes or commands: those are dropped, and a file that looks like it runs
 and silently does not is the one outcome worth refusing outright.
@@ -217,7 +241,7 @@ E0110-E0111 names/function declarations, E0120-E0182 block syntax,
 E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
 E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions,
-E0310-E0317 imports and projects.
+E0310-E0318 imports, modules and projects.
 
 ## 7. Runtime semantics (implemented)
 

@@ -293,7 +293,8 @@ process. It is not per-request storage.
 
 ## Split a program across files
 
-`main.md` imports a library and calls what it declares:
+`main.md` imports a library and calls what it declares, through the library's
+module name:
 
 ```yaml
 imports:
@@ -301,8 +302,12 @@ imports:
 ```
 
 ```exec
-print("total " + str(total("a:1,b:2")));
+print("total " + str(money.total("a:1,b:2")));
 ```
+
+Want a different name on this side? Ask for one: `- ./lib/money.md as cash`
+makes it `cash.total(...)`. Two files may both declare `total`; the module name
+is what tells them apart.
 
 `lib/money.md` is a normal midad file whose declarations join the program:
 
@@ -321,8 +326,8 @@ function total(doc: string): number {
 ```
 
 Import a file twice, through two different importers, and it still loads once.
-Import the same function name from two files and `midad check` refuses it
-(`E0312`) instead of picking one.
+Import two files that both want the same module name and `midad check` refuses
+it (`E0312`) instead of picking one: rename one of them with `as`.
 
 ## Build it
 
