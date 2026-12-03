@@ -157,6 +157,8 @@ the parity gate: all three paths print the same output.
 [lib/midad-web](lib/midad-web), a small web framework written in midad itself
 (responses, request reading, validation, view) and vendored into the app the way
 a project without a package manager vendors anything.
+[examples/links-app](examples/links-app) is the second app on the same framework,
+with a different shape: it redirects, it generates codes, and it counts visits.
 
 Full guide: [docs/getting-started.md](docs/getting-started.md).
 
