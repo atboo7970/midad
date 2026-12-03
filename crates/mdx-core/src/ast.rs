@@ -71,7 +71,6 @@ pub enum ExprKind<'a> {
     Float(f64),
     Str(String),
     Bool(bool),
-    Null,
     /// The `None` literal: an empty Option value.
     OptNone,
     Ident(&'a str),

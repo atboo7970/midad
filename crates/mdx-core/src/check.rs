@@ -205,7 +205,7 @@ pub fn has_perm(list: &[String], target: &str) -> bool {
 
 fn is_const(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::Null | ExprKind::OptNone => true,
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::OptNone => true,
         ExprKind::List(v) => v.iter().all(is_const),
         ExprKind::Map(v) => v.iter().all(|(k, x)| is_const(k) && is_const(x)),
         ExprKind::Unary(UnOp::Neg, i) => is_const(i),
@@ -353,7 +353,6 @@ impl<'p, 'a> Ctx<'p, 'a> {
             ExprKind::Str(_) => Some(Str),
             ExprKind::Bool(_) => Some(Bool),
             ExprKind::OptNone => Some(Opt),
-            ExprKind::Null => Some(Any),
             ExprKind::Try(inner) => {
                 match self.expr(inner, scope) {
                     Some(Opt) | Some(Res) | Some(Any) => {}

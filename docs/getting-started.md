@@ -144,9 +144,11 @@ Native-compiled functions support options with scalar payloads: `number?`,
 `float?`, `boolean?` (boxed and reference-counted like strings) alongside
 `string?`. The payload type is inferred from the `Some(...)` values the
 function returns, so every `return Some(x)` in one function must wrap the
-same scalar type. `Some`/`None`, `is_some`/`is_none`, `unwrap_or` and
-`if let Some(v)` all work; the `?` operator and `result` are still
-interpreter-only, and option-typed function parameters are not supported in
+same scalar type. `Some`/`None`, `is_some`/`is_none`, `unwrap_or`,
+`if let Some(v)` and the `?` operator all work, interpreted and natively.
+`result` with `Ok`/`Err`/`is_ok`/`is_err`/`unwrap_or`/`if let Ok`/`if let Err`
+and `?` propagation works the same way (Err payloads are strings in native
+builds). Option- and result-typed function parameters are not supported in
 native builds yet.
 
 ### No null in JSON
@@ -154,6 +156,11 @@ native builds yet.
 `json.parse` never produces `null`: JSON `null` becomes `None`, and invalid
 JSON also returns `None` instead of `null`. `json.stringify` writes `None`
 back out as `null`, so round-trips keep working.
+
+The `null` literal itself is gone from the language: it remains accepted as
+a deprecated alias for `None` so older programs keep running, but new code
+should write `None`. (`is_null` still exists for the runtime's internal
+"missing value" cases, like reading an absent map key.)
 
 ### Lists in native builds
 

@@ -181,3 +181,10 @@ fn json_roundtrip_writes_none_back_as_null() {
     let out = run(src, "");
     assert_eq!(out, Ok("{\"a\":null}\n".to_string()));
 }
+
+#[test]
+fn null_literal_is_a_deprecated_alias_for_none() {
+    let src = "```exec\nlet x = null;\nprint(is_none(x));\nprint(x);\nprint(is_null(x));\n```\n";
+    let out = run(src, "");
+    assert_eq!(out, Ok("true\nNone\nfalse\n".to_string()));
+}

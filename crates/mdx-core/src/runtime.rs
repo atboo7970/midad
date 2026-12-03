@@ -384,7 +384,6 @@ impl<'a> Runtime<'a> {
             ExprKind::Str(s) => Value::Str(s.clone()),
             ExprKind::Bool(b) => Value::Bool(*b),
             ExprKind::OptNone => Value::Option(None),
-            ExprKind::Null => Value::Null,
             ExprKind::Try(inner) => match self.eval(inner, scopes)? {
                 Value::Option(Some(v)) => *v,
                 Value::Option(None) => {

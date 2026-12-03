@@ -215,7 +215,9 @@ impl<'a> P<'a> {
             Tok::Str(v) => Ok(Expr { kind: ExprKind::Str(v), span }),
             Tok::Ident("true") => Ok(Expr { kind: ExprKind::Bool(true), span }),
             Tok::Ident("false") => Ok(Expr { kind: ExprKind::Bool(false), span }),
-            Tok::Ident("null") => Ok(Expr { kind: ExprKind::Null, span }),
+            // `null` is a deprecated alias for `None`, kept so older programs
+            // still run; new code should write None
+            Tok::Ident("null") => Ok(Expr { kind: ExprKind::OptNone, span }),
             Tok::Ident("None") => Ok(Expr { kind: ExprKind::OptNone, span }),
             Tok::Ident(name) if matches!(name, "and" | "or" | "not") => {
                 Err(bad(st, ln, "operator used where a value was expected"))

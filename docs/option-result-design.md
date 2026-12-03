@@ -1,6 +1,6 @@
 # Option/Result design proposal (not yet implemented)
 
-Status: partially implemented, Dec 3 2026. Landed (interpreter): flat `option` type (matching the existing flat `list`/`map`), `Some`/`None`, `is_some`/`is_none`/`unwrap_or`, `if let Some`, `T?` sugar, stdlib signatures returning options, `?` propagation, flat `result` type with `Ok`/`Err`/`is_ok`/`is_err`/`if let Ok`/`if let Err`. Also landed: `null` removal from json.parse (JSON null and invalid JSON both become `None`). Pending: native lowering of options/results; lists/maps in native builds. Implements the "no null" goal: today the
+Status: implemented, Dec 3 2026. Interpreter and native (JIT + AOT): flat `option` type (matching the existing flat `list`/`map`), `Some`/`None`, `is_some`/`is_none`/`unwrap_or`, `if let Some`, `T?` sugar, stdlib signatures returning options, `?` propagation, flat `result` type with `Ok`/`Err`/`is_ok`/`is_err`/`unwrap_or`/`if let Ok`/`if let Err`, and lists/maps as native locals, parameters and returns. Also landed: `null` removal from json.parse (JSON null and invalid JSON both become `None`), and the `null` literal is a deprecated alias for `None`. Remaining native limits: option/result values cannot be function parameters, and Err payloads are strings only. Implements the "no null" goal: today the
 interpreter has `Value::Null` (it leaks in through `json.parse`), and stdlib
 failures return `""`/`false`. This design replaces both.
 
