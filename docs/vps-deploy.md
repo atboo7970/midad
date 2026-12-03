@@ -1,27 +1,27 @@
-# Running an mdx site on a VPS
+# Running an midad site on a VPS
 
-A route in mdx is a function in the `.md` file, so the page is built by the mdx
+A route in midad is a function in the `.md` file, so the page is built by the midad
 binary at request time. Any host that can run a Linux binary works. Static
 hosts (Netlify, GitHub Pages, S3) cannot serve a routed site as is; export the
-static version with `mdx run site.md export` only when the page needs no
+static version with `midad run site.md export` only when the page needs no
 request-time logic.
 
 ## 1. Build the binary
 
-    cargo build --release -p mdx
-    # target/release/mdx
+    cargo build --release -p midad
+    # target/release/midad
 
 Copy the binary and the site folder to the server:
 
-    scp target/release/mdx you@your-vps:/opt/mdx/mdx
-    scp -r site you@your-vps:/opt/mdx/site
+    scp target/release/midad you@your-vps:/opt/midad/midad
+    scp -r site you@your-vps:/opt/midad/site
 
 The server needs no Rust, Node or other runtime. Only the binary, the `.md`
 file and any file the routes read (here `landing.html`).
 
 ## 2. Check the listen permission
 
-`mdx run` binds an address only when the file grants it:
+`midad run` binds an address only when the file grants it:
 
     permissions:
       listen: ["127.0.0.1:8787"]
@@ -32,24 +32,24 @@ address outside it is refused at startup.
 
 ## 3. Run it by hand first
 
-    cd /opt/mdx/site
-    /opt/mdx/mdx run site.md
-    # mdx: listening on http://127.0.0.1:8787
+    cd /opt/midad/site
+    /opt/midad/midad run site.md
+    # midad: listening on http://127.0.0.1:8787
 
     curl -s localhost:8787/health
 
 ## 4. systemd unit
 
-`/etc/systemd/system/mdx-site.service`:
+`/etc/systemd/system/midad-site.service`:
 
     [Unit]
-    Description=mdx site
+    Description=midad site
     After=network.target
 
     [Service]
     Type=simple
-    WorkingDirectory=/opt/mdx/site
-    ExecStart=/opt/mdx/mdx run site.md
+    WorkingDirectory=/opt/midad/site
+    ExecStart=/opt/midad/midad run site.md
     Restart=always
     RestartSec=2
     User=www-data
@@ -58,14 +58,14 @@ address outside it is refused at startup.
     PrivateTmp=true
     ProtectSystem=strict
     ProtectHome=true
-    ReadWritePaths=/opt/mdx/site
+    ReadWritePaths=/opt/midad/site
 
     [Install]
     WantedBy=multi-user.target
 
     sudo systemctl daemon-reload
-    sudo systemctl enable --now mdx-site
-    journalctl -u mdx-site -f
+    sudo systemctl enable --now midad-site
+    journalctl -u midad-site -f
 
 `ReadWritePaths` is there because a command such as `export` writes into the
 working directory, and because `persist:` (below) writes a state file there.
@@ -98,7 +98,7 @@ then `certbot --nginx -d example.com`.
 
 Edit the `.md` file (or copy a new one), then:
 
-    sudo systemctl restart mdx-site
+    sudo systemctl restart midad-site
 
 The file is read at startup; there is no reload signal.
 

@@ -1,4 +1,4 @@
-# What mdx is for
+# What midad is for
 
 A short, honest memo. What problem this language exists to solve, what it
 plausibly solves, what it does not, and what we would have to measure before
@@ -41,7 +41,7 @@ and "safe but slow": Python needed a decade to make the GIL optional
 [docs](https://docs.python.org/3/howto/free-threading-python.html)), and the
 fast-and-safe option has its own costs, below.
 
-## 2. What mdx plausibly addresses
+## 2. What midad plausibly addresses
 
 **A program is a Markdown file.** The file that explains what a program does is
 the program. No build config, no `package.json`, no virtualenv, no lockfile, no
@@ -58,8 +58,8 @@ not a build that exists. This is the direct answer to (b): the dangerous thing
 about generated code is usually what it is allowed to touch, and here that is a
 short list a human can read in the header.
 
-**Two execution modes from one source.** `mdx run` interprets, which is slow
-but never refuses; `mdx build --native-all` compiles the typed subset through
+**Two execution modes from one source.** `midad run` interprets, which is slow
+but never refuses; `midad build --native-all` compiles the typed subset through
 Cranelift to a real binary, which is fast. A program outside the subset is
 refused with the call that is not supported, never silently downgraded. The
 measured gap, on the same seven workloads: interpreter 3,438 ms vs native 8.8 ms
@@ -70,7 +70,7 @@ pushes ([BENCHMARKS.md](../BENCHMARKS.md)).
 HTTP server 4.8 MB of RSS at 0.033 ms of CPU per request. Those are measured
 numbers on one vCPU, not aspirations.
 
-## 3. What mdx does not address
+## 3. What midad does not address
 
 - **It is not a systems language.** There is no borrow checker. Memory is
   reference-counted blocks with copy-on-write collections; the runtime is
@@ -96,11 +96,11 @@ numbers on one vCPU, not aspirations.
 The Go team's own 2025 post opens by calling verbosity "one of the oldest and
 most persistent complaints about Go"
 ([go.dev/blog/error-syntax](https://go.dev/blog/error-syntax)). The pattern is
-`if err != nil { return err }` repeated at every call. mdx uses `Result<T, E>`
+`if err != nil { return err }` repeated at every call. midad uses `Result<T, E>`
 with `?`-style propagation and `unwrap_or`, so the happy path stays linear and
 the failure path is visible at the signature. Go also makes "absent" a zero
 value (empty string, 0, nil pointer, nil interface that is not nil), which is a
-recurring source of bugs; mdx has `Option` with an explicit `None`, and
+recurring source of bugs; midad has `Option` with an explicit `None`, and
 `Some`/`unwrap_or` in the type system.
 
 **Rust: the safety is real and the ergonomics cost is real.** The Rust project
@@ -109,14 +109,14 @@ use… Async Rust is Rust on hard mode"
 ([Rust Project Goals, 2025](https://goals.rust-lang.org/2025h1/async.html)).
 Lifetimes, `Pin`, `Send + Sync`, and choosing between runtime ecosystems are
 costs paid on every program, including the ones that will never be
-performance-critical. mdx gives up the guarantees that create those costs
+performance-critical. midad gives up the guarantees that create those costs
 (no borrow checker, no lifetimes, no async colouring: I/O inside a program is
 blocking, and concurrency is not part of the language yet, the server runs
 requests on a thread pool) and pays for it with reference counting. That is a real trade, and it is the wrong trade for a kernel and the
 right one for a script that fetches a page and writes a report.
 
 **Both: the program is not the artifact you hand someone.** In Go and Rust a
-program is a repository plus a module path plus a toolchain version. mdx's
+program is a repository plus a module path plus a toolchain version. midad's
 answer is one file, with its permissions, its code and its documentation in the
 same place.
 
@@ -126,7 +126,7 @@ The evidence so far says models are good at plausible code and bad at knowing
 what is safe to do with it. So a language that wants to be AI-friendly should
 optimise for **verification**, not for looking like training data:
 
-- **One canonical form.** One way to write a construct; `mdx fmt` normalises.
+- **One canonical form.** One way to write a construct; `midad fmt` normalises.
   Generated code is then comparable and diffable. (The AI-first language `toke`
   makes the same argument from the grammar side
   ([tokelang.dev](https://tokelang.dev/docs/about/design/)).)
@@ -144,7 +144,7 @@ optimise for **verification**, not for looking like training data:
   because the typed subset is checked, and its refusal message names the call
   it could not compile, which is exactly the feedback a generating model needs.
 
-What we do **not** have yet, and should not claim: no evaluation of mdx against
+What we do **not** have yet, and should not claim: no evaluation of midad against
 an LLM benchmark, no comparison of generation accuracy against Python or Go, no
 canonical-form guarantee strong enough to make two correct programs
 byte-identical, and no proof that the permission header stops a determined
@@ -153,7 +153,7 @@ process is the OS's, not ours).
 
 ## 6. The pitch, in one sentence
 
-**mdx is a small language where the program is a readable Markdown file, the
+**midad is a small language where the program is a readable Markdown file, the
 permissions it needs are declared in the same file and enforced by the engine,
 and the same source runs interpreted or compiles to a native binary near Go
 speed.**
@@ -163,9 +163,9 @@ down.
 
 ## 7. What we would have to prove
 
-1. **Generation accuracy.** Same task set, mdx vs Python vs Go vs TypeScript,
+1. **Generation accuracy.** Same task set, midad vs Python vs Go vs TypeScript,
    N models, scored on correctness and on whether the program stays inside its
-   declared capabilities. If mdx does not win, the AI argument is decoration.
+   declared capabilities. If midad does not win, the AI argument is decoration.
 2. **Sandbox strength.** An adversarial suite: a program that tries to escape
    its grants, in the interpreter and in native builds. Today the grants are
    enforced at the call sites we wrote; that is not the same as a hardened
@@ -176,9 +176,9 @@ down.
 4. **Ergonomics, measured.** Time-to-first-working-program for people who have
    not seen the language, and error-recovery rate. The Go and Rust complaints
    above are documented; that our answer is better is not.
-5. **A real program.** One non-trivial service built in mdx, with its
+5. **A real program.** One non-trivial service built in midad, with its
    dependencies counted, so "no supply chain" means something concrete.
-6. **LLM-writes-mdx.** Give a model the specification only, ask for N small
+6. **LLM-writes-midad.** Give a model the specification only, ask for N small
    programs (parse a file, sum a column, serve a route, handle a bad input),
    and measure the share that parse, type-check and run correctly. Then the
    same tasks in a mainstream language, same model, same prompt budget. Report
@@ -193,9 +193,9 @@ startup:
 
 | | `heavy` |
 | --- | --- |
-| mdx, C backend (`--backend c`) | **772 ms** |
+| midad, C backend (`--backend c`) | **772 ms** |
 | Go 1.26.6 | 1580 ms |
-| mdx, Cranelift | 2299 ms |
+| midad, Cranelift | 2299 ms |
 | Node 22 | 2379 ms |
 
 The C backend is **2.0x faster than Go** here and 3.0x faster than our Cranelift

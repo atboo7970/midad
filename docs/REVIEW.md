@@ -17,7 +17,7 @@ Nothing here has been reviewed by an outside party.
 - `examples/`, `site/`, `docs/` — the programs we ship as examples.
 
 Method: read the security-relevant paths in full, then attack them from the
-outside with small mdx programs (`/tmp/sec/probe*.md` during the pass), and run
+outside with small midad programs (`/tmp/sec/probe*.md` during the pass), and run
 `cargo test --workspace` and `cargo clippy --workspace --all-targets`.
 
 ## Summary
@@ -45,7 +45,7 @@ for them, so no check ran at check time and none at runtime either.
 Proof, before the fix. A file with no `permissions:` block at all:
 
     ---
-    mdx: "0.1"
+    midad: "0.1"
     module: probe
     ---
     ```exec
@@ -54,11 +54,11 @@ Proof, before the fix. A file with no `permissions:` block at all:
     print(unwrap_or(http_get("https://example.com"), "NO_NET"));
     ```
 
-`mdx check` said `ok`, and `mdx run` printed the host name, wrote the file and
+`midad check` said `ok`, and `midad run` printed the host name, wrote the file and
 fetched the page.
 
-Why it is critical: an mdx HTTP route can put request input into `read_file`.
-With no permission enforcement, one route is enough to turn any mdx server into
+Why it is critical: an midad HTTP route can put request input into `read_file`.
+With no permission enforcement, one route is enough to turn any midad server into
 an arbitrary file read (and with `write_file`, a file write) as the server user.
 The declared capability model was decorative.
 
@@ -136,7 +136,7 @@ only stops interpreter loops.
 calls `panic!`, and a panic that crosses an `extern "C"` boundary aborts the
 process rather than unwinding. A list index bug therefore kills a long-running
 native program instead of reporting an error. Fixed: `mdx_rt_oob` now prints
-`mdx runtime error: list index out of bounds` and calls `std::process::abort()`,
+`midad runtime error: list index out of bounds` and calls `std::process::abort()`,
 so no panic ever unwinds across the C ABI, and the trap is documented as a trap
 in `mdx-rt`.
 
@@ -235,7 +235,7 @@ overwrite (last wins), and there is no length limit on keys or values.
   output. The two stdlib implementations are separate code and can drift.
 - **L6. `write_file` is not atomic.** A failed write leaves a partial file;
   `persist` does it right (write to `.tmp`, then rename).
-- **L7. `mdx build` writes `<out>.o` and `<out>.main.c` next to the output** and
+- **L7. `midad build` writes `<out>.o` and `<out>.main.c` next to the output** and
   only removes them on success, and it needs `cc` and
   `target/release/libmdx_rt.a` (overridable with `MDX_RT_A`).
 

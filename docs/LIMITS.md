@@ -13,7 +13,7 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
   string keys is the only record.
 - **No generics, no closures, no function values.** You cannot pass a function
   to another function.
-- **No tests framework and no debugger.** `mdx check`, `mdx fmt` and running the
+- **No tests framework and no debugger.** `midad check`, `midad fmt` and running the
   program are the tooling.
 
 ## Types
@@ -34,7 +34,7 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
 
 ## Backends
 
-The C backend (`mdx build --native-all`, the default when `cc` exists) covers a
+The C backend (`midad build --native-all`, the default when `cc` exists) covers a
 subset and refuses the rest by name rather than miscompiling it:
 
 - `state` blocks, `ai` blocks, routes, commands, FFI
@@ -45,7 +45,7 @@ subset and refuses the rest by name rather than miscompiling it:
 - a variable whose name is a C keyword (`short`, `int`, `free`, `main`, ...)
 
 Anything on that list runs in the interpreter and needs `--backend cranelift`
-or plain `mdx run`. Cranelift in turn refuses `par`.
+or plain `midad run`. Cranelift in turn refuses `par`.
 
 ## Concurrency
 
@@ -82,7 +82,7 @@ inserts a value with HTML escaping on, `{{! expr }}` inserts it raw, and
   you built yourself goes in through `{{! expr }}`.
 - **No whitespace control.** Text is emitted exactly as written: no trimming and
   no pretty-printing, so nested elements come out on one line.
-- **Interpreter only.** The C backend refuses `html` by name, so `mdx build
+- **Interpreter only.** The C backend refuses `html` by name, so `midad build
   --native-all` fails on a program that renders a template.
 - **Sibling lines must share one indentation.** A dedent that lands between two
   levels is an error (`E0253`), not something to guess at.
@@ -101,6 +101,6 @@ inserts a value with HTML escaping on, `{{! expr }}` inserts it raw, and
 ## Not built at all
 
 - WebAssembly target, JS target, mobile targets.
-- A language server, editor integration, or a real formatter beyond `mdx fmt`.
+- A language server, editor integration, or a real formatter beyond `midad fmt`.
 - Incremental builds; every `--native-all` build calls `cc` on the whole program.
 - A license file: all rights reserved until one is chosen.

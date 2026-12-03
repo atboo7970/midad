@@ -1,5 +1,5 @@
 ---
-mdx: "0.1"
+midad: "0.1"
 module: mdx_site
 permissions:
   listen: ["127.0.0.1:8787"]
@@ -8,15 +8,15 @@ permissions:
   eval: true
 ---
 
-# mdx landing page
+# midad landing page
 
-The landing page for mdx: `landing.html` is the template, this file serves it
+The landing page for midad: `landing.html` is the template, this file serves it
 and fills in the request counter.
 
 Two ways to use it:
 
-    mdx run site.md            # serve it at http://127.0.0.1:8787
-    mdx run site.md export     # write a static index.html (for Netlify etc.)
+    midad run site.md            # serve it at http://127.0.0.1:8787
+    midad run site.md export     # write a static index.html (for Netlify etc.)
 
 ## State
 

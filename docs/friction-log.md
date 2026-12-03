@@ -1,6 +1,6 @@
 # Friction log
 
-What actually got in the way while writing real mdx programs. Everything here
+What actually got in the way while writing real midad programs. Everything here
 was hit while building `examples/job-tracker/` and `site/`; nothing is
 speculative. Each entry says what was missing, how it was worked around, and
 what it would cost to fix.
@@ -67,7 +67,7 @@ Fix: allow a `*` path segment that matches the rest of the path.
 
 A form post (`application/x-www-form-urlencoded`) is rejected with
 `invalid JSON body` before the route body runs, so an HTML form cannot post to
-an mdx route today.
+an midad route today.
 
 Workaround: none; the site has no form.
 Fix: pass the raw body and let the route parse it.
@@ -75,7 +75,7 @@ Fix: pass the raw body and let the route parse it.
 ## 7. `print` does not exist in the native path
 
 `print` is interpreter-only. A program that logs cannot be built with
-`mdx build --native`.
+`midad build --native`.
 
 Workaround: return values instead of printing.
 Fix: lower `print` to the runtime shim.

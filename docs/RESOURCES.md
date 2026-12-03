@@ -1,12 +1,12 @@
 # Resources, parallelism, and the gaps
 
-This note is about machine resources: cores, threads, memory. It says what mdx
+This note is about machine resources: cores, threads, memory. It says what midad
 does today, what it does not, and the order in which the gaps are worth closing.
 Every number here is measured on the same single-vCPU sandbox as
 [BENCHMARKS.md](../BENCHMARKS.md), and the one thing that cannot be measured on
 it is stated as such rather than estimated and dressed up.
 
-## What mdx does today
+## What midad does today
 
 **The interpreter is one thread and holds no garbage collector.** A program
 runs to completion on the thread that started it. There is no GC, no finalizer,
@@ -15,7 +15,7 @@ server included, is 4.9 MB.
 
 **The HTTP server is async at the socket level and serialized at the program
 level.** It runs on a multi-threaded Tokio runtime, so connections are accepted
-and parsed on several threads, but the mdx runtime itself sits behind a single
+and parsed on several threads, but the midad runtime itself sits behind a single
 `tokio::sync::Mutex` (`crates/mdx-cli/src/serve.rs`). Every request takes that
 lock and executes the program inline on a runtime thread. So the server can keep
 many sockets busy and cannot run two handlers at once. Measured on one vCPU:
@@ -111,7 +111,7 @@ before designing syntax for it.
 
 ## What this note does not claim
 
-mdx does not solve the main problems of current languages. It addresses a
+midad does not solve the main problems of current languages. It addresses a
 narrower set: programs that are plain text, permissions checked before the
 program runs, and a small runtime. On resources it is behind Go and Node today
 in the two places that matter most: it uses one core, and it never reclaims

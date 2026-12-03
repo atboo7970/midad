@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>mdx - Markdown files that run</title>
-<meta name="description" content="mdx is a language where one Markdown file holds your prose, your functions, your HTTP routes and your CLI. Type-checked, interpreted, or compiled to machine code.">
+<title>midad - Markdown files that run</title>
+<meta name="description" content="midad is a language where one Markdown file holds your prose, your functions, your HTTP routes and your CLI. Type-checked, interpreted, or compiled to machine code.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0f14'/%3E%3Cpath d='M9 22V10l7 7 7-7v12' stroke='%235eead4' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
   :root{
@@ -150,7 +150,7 @@
   <div class="wrap nav">
     <a class="brand" href="#top">
       <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0d1117" stroke="rgba(255,255,255,.1)"/><path d="M9 22V10l7 7 7-7v12" stroke="#5eead4" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
-      mdx
+      midad
     </a>
     <nav class="links">
       <a href="#play">Playground</a>
@@ -169,7 +169,7 @@
       <div>
         <span class="badge"><span class="dot"></span> v0.1 preview</span>
         <h1>Markdown files<br><span class="grad">that run.</span></h1>
-        <p class="lede">One <code class="inline">.md</code> file holds your prose, your functions, your HTTP routes and your CLI. mdx type-checks it, runs it in an interpreter, or compiles the hot functions to machine code with Cranelift. No bundler, no runtime to install, no second language for the docs.</p>
+        <p class="lede">One <code class="inline">.md</code> file holds your prose, your functions, your HTTP routes and your CLI. midad type-checks it, runs it in an interpreter, or compiles the hot functions to machine code with Cranelift. No bundler, no runtime to install, no second language for the docs.</p>
         <div class="cta">
           <a class="btn btn-primary" href="#play">Try it in the browser <span aria-hidden="true">&rarr;</span></a>
           <a class="btn btn-ghost" href="#limits">Read the honest limits</a>
@@ -179,7 +179,7 @@
       <div class="card reveal">
         <div class="card-top"><span class="tl"></span><span class="tl"></span><span class="tl"></span><span class="name">fib.md</span></div>
         <pre><code><span class="c">---</span>
-<span class="c">mdx: "0.1"</span>
+<span class="c">midad: "0.1"</span>
 <span class="c">module: fib</span>
 <span class="c">---</span>
 
@@ -203,7 +203,7 @@ print(str(fib(<span class="n">20</span>)));<span id="typed"></span><span class="
     <div class="wrap">
       <p class="eyebrow">What it is</p>
       <h2>Prose and code, one artifact</h2>
-      <p class="sub">A Markdown file with an <code class="inline">mdx:</code> header is a program. A plain note without one never executes.</p>
+      <p class="sub">A Markdown file with an <code class="inline">midad:</code> header is a program. A plain note without one never executes.</p>
       <div class="cards">
         <div class="feat reveal"><div class="ico">#</div><h3>The Markdown is the source</h3><p>Fenced blocks are the program: functions, routes, commands and state live next to the explanation of why they exist. No generated docs to drift.</p></div>
         <div class="feat reveal"><div class="ico">!</div><h3>Checked before it runs</h3><p>The checker reads every block and reports errors with codes and spans. Conditions must be booleans; numbers and floats never mix implicitly.</p></div>
@@ -216,7 +216,7 @@ print(str(fib(<span class="n">20</span>)));<span id="typed"></span><span class="
   <section id="play">
     <div class="wrap">
       <p class="eyebrow">Playground</p>
-      <h2>Run a real mdx program here</h2>
+      <h2>Run a real midad program here</h2>
       <p class="sub">This is the same engine the CLI runs, on this server, with no files, no network and a small step budget. Edit the code and press Run.</p>
       <div class="play">
         <div class="card">
@@ -226,7 +226,7 @@ print(str(fib(<span class="n">20</span>)));<span id="typed"></span><span class="
             <button class="tab" role="tab" aria-selected="false" data-i="2">lists &amp; json</button>
             <button class="tab" role="tab" aria-selected="false" data-i="3">result</button>
           </div>
-          <textarea id="src" spellcheck="false" aria-label="mdx source"></textarea>
+          <textarea id="src" spellcheck="false" aria-label="midad source"></textarea>
           <div class="run-bar">
             <button class="btn btn-primary" id="run">Run <span aria-hidden="true">&#9654;</span></button>
             <span class="hint">No file or network access. 0.8s budget, 200k steps.</span>
@@ -248,18 +248,18 @@ print(str(fib(<span class="n">20</span>)));<span id="typed"></span><span class="
         <div class="card">
           <div class="card-top"><span class="name">shell</span></div>
 <pre><code><span class="c"># check, run, compile</span>
-mdx check app.md
-mdx run app.md
-mdx build app.md --native fib -o app
+midad check app.md
+midad run app.md
+midad build app.md --native fib -o app
 
 <span class="c"># a file with routes serves them</span>
-mdx run site.md      <span class="c"># -> 127.0.0.1:8787</span></code></pre>
+midad run site.md      <span class="c"># -> 127.0.0.1:8787</span></code></pre>
         </div>
         <div>
           <ol class="steps">
-            <li>Write a Markdown file and give it a header: <code>mdx: "0.1"</code> and a <code>module</code> name.</li>
+            <li>Write a Markdown file and give it a header: <code>midad: "0.1"</code> and a <code>module</code> name.</li>
             <li>Put functions in <code>```fn</code> blocks, top-level code in <code>```exec</code>.</li>
-            <li>Run <code>mdx check</code> for errors, then <code>mdx run</code>.</li>
+            <li>Run <code>midad check</code> for errors, then <code>midad run</code>.</li>
             <li>Add a <code>```route:GET /</code> block and the same file becomes a server, if the frontmatter grants <code>listen</code>.</li>
           </ol>
         </div>
@@ -290,10 +290,10 @@ print(str(fib(<span class="n">20</span>)));
         </div>
         <div class="card">
           <div class="card-top"><span class="name">output</span></div>
-<pre><code><span class="c">$ mdx run fib.md</span>
+<pre><code><span class="c">$ midad run fib.md</span>
 <span class="n">6765</span>
 
-<span class="c">$ mdx build fib.md --native fib -o fib</span>
+<span class="c">$ midad build fib.md --native fib -o fib</span>
 <span class="c">$ ./fib</span>
 <span class="n">6765</span></code></pre>
         </div>
@@ -309,7 +309,7 @@ print(str(fib(<span class="n">20</span>)));
       <div class="limits">
         <div class="limit"><span class="tick">&#9679;</span><span><b>No package registry.</b> Dependencies are not solved yet.</span></div>
         <div class="limit"><span class="tick">&#9679;</span><span><b>No JavaScript interop.</b> There is no npm, no Bun and no JS runtime underneath.</span></div>
-        <div class="limit"><span class="tick">&#9679;</span><span><b>No published binaries.</b> You build mdx from source with Cargo.</span></div>
+        <div class="limit"><span class="tick">&#9679;</span><span><b>No published binaries.</b> You build midad from source with Cargo.</span></div>
         <div class="limit"><span class="tick">&#9679;</span><span><b>Native is a subset.</b> Numbers, floats, booleans, strings, options, results, lists and maps; the rest stays interpreted.</span></div>
         <div class="limit"><span class="tick">&#9679;</span><span><b>No date functions.</b> No <code class="inline">now()</code>, no parse, no format.</span></div>
         <div class="limit"><span class="tick">&#9679;</span><span><b>Server is minimal.</b> No TLS, no request log, no static files, no timeouts.</span></div>
@@ -322,9 +322,9 @@ print(str(fib(<span class="n">20</span>)));
 
 <footer>
   <div class="wrap foot">
-    <span>mdx 0.1 preview</span>
+    <span>midad 0.1 preview</span>
     <span>&middot;</span>
-    <span>served by <code class="inline">mdx run site.md</code></span>
+    <span>served by <code class="inline">midad run site.md</code></span>
     <span class="right">{{served}} requests served</span>
   </div>
 </footer>
@@ -363,7 +363,7 @@ print(str(fib(<span class="n">20</span>)));
   var samples = [
     '# Fibonacci: recursion, types, print\n```fn\nfunction fib(n: number): number {\n  if (n < 2) {\n    return n;\n  }\n  return fib(n - 1) + fib(n - 2);\n}\n```\n\n```exec\nlet i = 0;\nwhile (i <= 10) {\n  print(str(i) + " -> " + str(fib(i)));\n  i = i + 1;\n}\n```\n',
     '# Strings are reference counted and immutable\n```exec\nconst name = "markdown";\nprint(upper(name));\nprint(replace(name, "down", "up"));\nprint(str(len(name)));\nprint(str(starts_with(name, "mark")));\nlet parts = split("a,b,c", ",");\nprint(str(len(parts)));\nprint(join(parts, " + "));\n```\n',
-    '# Lists and maps, then JSON\n```state\nitems: list = [1, 2, 3];\n```\n\n```exec\nitems = push(items, 4);\nprint(json.stringify(items));\nconst cfg = {"name": "mdx", "version": 1};\nprint(json.stringify(put(cfg, "preview", true)));\nprint(unwrap_or(json_get("{\\"a\\": {\\"b\\": 7}}", "a.b"), "missing"));\n```\n',
+    '# Lists and maps, then JSON\n```state\nitems: list = [1, 2, 3];\n```\n\n```exec\nitems = push(items, 4);\nprint(json.stringify(items));\nconst cfg = {"name": "midad", "version": 1};\nprint(json.stringify(put(cfg, "preview", true)));\nprint(unwrap_or(json_get("{\\"a\\": {\\"b\\": 7}}", "a.b"), "missing"));\n```\n',
     '# Results instead of exceptions\n```fn\nfunction parse_int(text: string): result {\n  if (contains("0123456789", text)) {\n    return Ok(int(text));\n  }\n  return Err("not a number: " + text);\n}\n```\n\n```exec\nprint(str(unwrap_or(parse_int("42"), 0)));\nif let Err(msg) = parse_int("nope") {\n  print("error: " + msg);\n}\n```\n'
   ];
 

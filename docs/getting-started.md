@@ -1,7 +1,7 @@
-# Getting started with mdx
+# Getting started with midad
 
-An mdx program is a Markdown file. Prose is documentation; fenced blocks are
-code. A file only runs when its frontmatter says `mdx: "0.1"` — a plain note
+An midad program is a Markdown file. Prose is documentation; fenced blocks are
+code. A file only runs when its frontmatter says `midad: "0.1"` — a plain note
 never executes.
 
 ## Your first program
@@ -9,7 +9,7 @@ never executes.
 Save this as `hello.md`:
 
     ---
-    mdx: "0.1"
+    midad: "0.1"
     module: hello
     ---
 
@@ -27,12 +27,12 @@ Save this as `hello.md`:
 
 Run it with the interpreter:
 
-    mdx run hello.md
+    midad run hello.md
 
 Compile `greet` to a native executable:
 
-    mdx build hello.md --native greet -o greet
-    ./ greet mdx        # prints: hello, mdx!
+    midad build hello.md --native greet -o greet
+    ./ greet midad        # prints: hello, midad!
 
 ## The language today
 
@@ -50,11 +50,11 @@ Compile `greet` to a native executable:
 ## Stdlib (files, http, json)
 
 Available in both the interpreter and native builds. Every one of them needs its
-capability granted in the frontmatter; without it `mdx check` rejects the call
+capability granted in the frontmatter; without it `midad check` rejects the call
 with `E0300`:
 
     ---
-    mdx: "0.1"
+    midad: "0.1"
     module: files
     permissions:
       fs_read: ["data.json", "out.txt"]
@@ -83,12 +83,12 @@ still reaches that other host (docs/REVIEW.md, H5).
 
 ## CLI
 
-    mdx check file.md              # type-check and lint
-    mdx run file.md                # run the exec block (and serve routes, if any)
-    mdx run file.md <command>      # run a ```command block
-    mdx build file.md -o app       # bundle interpreter + source into one file
-    mdx build file.md --native f -o app   # AOT-compile function f to machine code
-    mdx fmt file.md                # format in place
+    midad check file.md              # type-check and lint
+    midad run file.md                # run the exec block (and serve routes, if any)
+    midad run file.md <command>      # run a ```command block
+    midad build file.md -o app       # bundle interpreter + source into one file
+    midad build file.md --native f -o app   # AOT-compile function f to machine code
+    midad fmt file.md                # format in place
 
 ## Options (v1, interpreter only)
 
@@ -97,14 +97,14 @@ is the empty option.
 
     function pick(flag: boolean): option {
       if (flag) {
-        return Some("mdx");
+        return Some("midad");
       }
       return None;
     }
 
     const a = pick(true);
     print(str(is_some(a)));          // true
-    print(unwrap_or(a, "default"));  // mdx
+    print(unwrap_or(a, "default"));  // midad
 
 Builtins: `Some(x)`, `is_some(o)`, `is_none(o)`, `unwrap_or(o, default)`,
 plus `if let Some(x) = ... { } else { }` destructuring (works in the
@@ -121,7 +121,7 @@ code, and `Result<T, E>` (see docs/option-result-design.md).
   types in one function keep it in the interpreter. A result argument whose
   Err payload type disagrees with the callee parameter's is refused at
   compile time rather than misread.
-- Routes and commands still need the interpreter (`mdx run` / bundled
+- Routes and commands still need the interpreter (`midad run` / bundled
   builds).
 - `http_get` shells out to `curl`; native executables need curl installed.
 - Integer division by zero traps the native path (the interpreter reports a
