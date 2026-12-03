@@ -133,6 +133,7 @@ pub struct Runtime<'a> {
     pub max_depth: u32,
     /// Compiled blocks for the fast path, keyed by the statement list's address
     /// and length. `None` means the block is outside the subset.
+    frame_pool: Vec<Scope<'a>>,
     vm_cache: HashMap<(usize, usize), Option<std::sync::Arc<crate::vm::Program<'a>>>, std::hash::BuildHasherDefault<FastHash>>,
     depth: u32,
     /// Wall-clock deadline; `None` means no limit.
@@ -215,6 +216,7 @@ impl<'a> Runtime<'a> {
             dirty: false,
             pending: None,
             max_depth: 10_000,
+            frame_pool: Vec::new(),
             vm_cache: HashMap::default(),
             depth: 0,
             deadline: None,
@@ -815,7 +817,11 @@ impl<'a> Runtime<'a> {
         if f.params.len() != args.len() {
             return rt(span, format!("`{name}` expects {} argument(s)", f.params.len()));
         }
-        let mut frame = Scope::new();
+        // Reuse a frame from the pool: a recursive function otherwise pays two
+        // heap allocations (the scope vec and its variable vec) on every call,
+        // which for `fib` is most of the call cost.
+        let mut frame = self.frame_pool.pop().unwrap_or_default();
+        frame.vars.clear();
         for ((pn, pt), v) in f.params.iter().zip(args) {
             if !type_ok(*pt, &v) {
                 return rt(span, format!("argument `{pn}` of `{name}` must be {}, found {}", pt.name(), v.type_name()));
@@ -835,6 +841,10 @@ impl<'a> Runtime<'a> {
             Flow::Return(v) => v,
             Flow::Next => Value::Null,
         };
+        if let Some(mut s) = scopes.pop() {
+            s.vars.clear();
+            self.frame_pool.push(s);
+        }
         if f.ret != Type::Void && !type_ok(f.ret, &out) {
             return rt(span, format!("`{name}` must return {}, got {}", f.ret.name(), out.type_name()));
         }
