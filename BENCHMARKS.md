@@ -60,19 +60,22 @@ Measured the same way (3 runs, median, whole process):
 | loops (20M adds) | 6.8 ms | 4789 ms | 7.5 ms | 57.6 ms |
 | fib(27) | 1.5 ms | 228 ms | 2.4 ms | 34.5 ms |
 | strcat (200k appends) | 1.0 ms | 8 ms | 7.4 ms | 28.6 ms |
+| lists (20k push + read back) | 1.0 ms | 24.9 ms | 1.5 ms | 36.2 ms |
+| json (2k records) | 11.4 ms | 18.3 ms | 40.9 ms | 34.7 ms |
 
-Native is faster than Go on these three as measured, including process startup.
+Native is faster than Go on all five as measured, including process startup.
 That is the honest reading of the numbers and no more: at these sizes a large
 part of each Go time is process startup, so the ratios say "same order, native
 slightly ahead here", not "the backend generates better code than Go". A
 workload with seconds of real work is what would separate them, and the suite
-does not have one yet.
+does not have one yet. Every native run prints exactly what the interpreter
+prints for the same workload; `bench/suite.py` compares the two.
 
-Coverage is partial, and the benchmark table above shows it: 3 of the 7 CPU
-workloads compile whole-program today (`loops`, `strcat`, `fib`). The other four
-need builtins the native backend does not have yet (`split`, `keys`, `int` on a
-string, and lists of strings), and a program outside the subset is refused with
-a message naming the call, never silently interpreted. `state` blocks, routes and
+Coverage is partial, and the benchmark table above shows it: 5 of the 7 CPU
+workloads compile whole-program today (`loops`, `strcat`, `fib`, `lists`,
+`json`). The other two need lists of strings, which the native backend does not
+represent yet (`split`/`join` and `keys`), and a program outside the subset is
+refused with a message naming the call, never silently interpreted. `state` blocks, routes and
 commands are also refused by a whole-program build for now.
 
 ## HTTP server

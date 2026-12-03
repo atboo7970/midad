@@ -1078,6 +1078,7 @@ struct Helpers {
     print_str: FuncId,
     print_list: FuncId,
     print_map: FuncId,
+    parse_int: FuncId,
 }
 
 /// Return value from a native call.
@@ -1619,6 +1620,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_print_str", mdx_rt::mdx_rt_print_str as *const u8);
     jb.symbol("mdx_rt_print_list", mdx_rt::mdx_rt_print_list as *const u8);
     jb.symbol("mdx_rt_print_map", mdx_rt::mdx_rt_print_map as *const u8);
+    jb.symbol("mdx_rt_parse_int", mdx_rt::mdx_rt_parse_int as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -1717,6 +1719,9 @@ fn compile_into<M: Module>(
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let print_map = module
             .declare_function("mdx_rt_print_map", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let parse_int = module
+            .declare_function("mdx_rt_parse_int", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let mut noarg = Signature::new(CallConv::SystemV);
         noarg.returns.push(AbiParam::new(types::I64));
@@ -1838,7 +1843,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("mdx_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_map }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_map, parse_int }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -3560,6 +3565,40 @@ fn build_expr<'s, M: Module>(
             match results.first() {
                 Some(v) => V::plain(*v, Ty::Int),
                 None => return Err(NativeError::Backend("strlen produced no value".into())),
+            }
+        }
+        // int(x): identity for a number, a cast for a float, a parse for a
+        // string (which aborts on non-numeric text, exactly like the interpreter)
+        ExprKind::Call("int", args) if args.len() == 1 => {
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            match v.ty {
+                Ty::Int => V { val: v.val, ty: Ty::Int, owned: false },
+                Ty::Float => {
+                    let i = cx.builder.ins().fcvt_to_sint(types::I64, v.val);
+                    V::plain(i, Ty::Int)
+                }
+                Ty::Str => {
+                    let callee = module.declare_func_in_func(helpers.parse_int, cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[v.val]);
+                    drop_temp(cx, v, helpers, module);
+                    let results = cx.builder.inst_results(call);
+                    match results.first() {
+                        Some(r) => V::plain(*r, Ty::Int),
+                        None => return Err(NativeError::Backend("int() produced no value".into())),
+                    }
+                }
+                _ => return Err(NativeError::Unsupported("int() takes a number or a string in native subset".into())),
+            }
+        }
+        ExprKind::Call("float", args) if args.len() == 1 => {
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            match v.ty {
+                Ty::Float => V { val: v.val, ty: Ty::Float, owned: false },
+                Ty::Int => {
+                    let f = cx.builder.ins().fcvt_from_sint(types::F64, v.val);
+                    V::plain(f, Ty::Float)
+                }
+                _ => return Err(NativeError::Unsupported("float() takes a number in native subset".into())),
             }
         }
         ExprKind::Call("str", args) if args.len() == 1 => {

@@ -736,6 +736,25 @@ fn str_of(p: i64) -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(d, n as usize) }.to_vec()
 }
 
+/// Parse an integer from a string block, aborting on text that is not one.
+/// This matches the interpreter's `int()`: `int.parse()` is the option-returning
+/// form and never aborts.
+#[no_mangle]
+pub extern "C" fn mdx_rt_parse_int(p: i64) -> i64 {
+    let bytes = str_of(p);
+    match std::str::from_utf8(&bytes).ok().and_then(|t| t.trim().parse::<i64>().ok()) {
+        Some(v) => v,
+        None => mdx_rt_bad_number(),
+    }
+}
+
+/// Trap: `int()` on a string that is not a number.
+#[no_mangle]
+pub extern "C" fn mdx_rt_bad_number() -> ! {
+    eprintln!("mdx runtime error: not a number");
+    std::process::abort()
+}
+
 /// Print an integer and a newline.
 #[no_mangle]
 pub extern "C" fn mdx_rt_print_i64(v: i64) {

@@ -133,12 +133,13 @@ tables and caveats: [BENCHMARKS.md](BENCHMARKS.md).
 | `fib(27)` | 1.5 ms | 228 ms | 2.4 ms | 34.5 ms |
 | 200,000 string appends | 1.0 ms | 8 ms | 7.4 ms | 28.6 ms |
 | HTTP, 8 keep-alive connections | 78,118 req/s | (same server) | 69,961 req/s | 45,426 req/s |
-| 20,000 pushes into a list | not yet native | 25 ms | 1.5 ms | 36.2 ms |
+| 20,000 pushes into a list | 1.0 ms | 24.9 ms | 1.5 ms | 36.2 ms |
+| building 2,000 JSON records | 11.4 ms | 18.3 ms | 40.9 ms | 34.7 ms |
 
 Two things these numbers do **not** say. They do not say mdx generates better
 code than Go: at these sizes much of the Go time is process startup, and a
 workload with seconds of real work would separate the two properly. And they do
-not cover the whole language: three of seven CPU workloads compile natively
+not cover the whole language: five of seven CPU workloads compile natively
 today, and the rest still run interpreted, where they are far behind. The
 interpreter column is the honest number for everything outside the native
 subset.
@@ -167,8 +168,8 @@ write real programs; the tooling and the native backend are still filling in.
 Done:
 
 - Interpreter with the full language, a static checker and a permission audit
-- Cranelift native backend: JIT, AOT functions, and whole-program AOT for the
-  typed subset, with `print`
+- Cranelift native backend: JIT, AOT functions, whole-program AOT for the typed
+  subset with `print`, `int`/`float` conversion and collection printing
 - HTTP server: routing, params, query, headers in and out, static files,
   catch-all routes, JSON bodies
 - `option`/`result` with `?`, `if let` and `unwrap_or`
@@ -176,7 +177,7 @@ Done:
 
 Next:
 
-- Native coverage for `split`, `keys`, string-valued lists, `int` on strings,
+- Native coverage for `split`/`join` and `keys` (string-valued lists), plus
   `state` blocks, routes and commands
 - Fuzzing on the parser, checker and JSON path; Miri or a sanitizer run; server
   stress tests
