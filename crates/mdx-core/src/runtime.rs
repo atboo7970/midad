@@ -111,6 +111,11 @@ pub struct Response {
     pub body: Value,
     /// Set when a route asked for a non-JSON body (`respond_html`).
     pub content_type: Option<String>,
+    /// Extra response headers a route set with `respond(status, body, headers)`.
+    pub headers: Vec<(String, String)>,
+    /// True only when no route matched the path, so a server can fall through to
+    /// static files before answering 404.
+    pub not_found: bool,
 }
 
 pub struct Runtime<'a> {
@@ -208,13 +213,19 @@ impl<'a> Runtime<'a> {
     }
 
     /// Dispatch an HTTP request to the first matching route.
-    pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<String, Value>, body: Value) -> Response {
+    pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<String, Value>, headers: BTreeMap<String, Value>, body: Value) -> Response {
         let prog = self.prog;
         let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         let mut path_matched = false;
         for r in &prog.routes {
-            let rsegs: Vec<&str> = r.path.split('/').filter(|s| !s.is_empty()).collect();
-            if rsegs.len() != segs.len() {
+            let mut rsegs: Vec<&str> = r.path.split('/').filter(|s| !s.is_empty()).collect();
+            // a trailing `*` matches the rest of the path, so `route:GET /files/*`
+            // is a prefix route and `route:GET /*` is a catch-all
+            let star = rsegs.last() == Some(&"*");
+            if star {
+                rsegs.pop();
+            }
+            if (!star && rsegs.len() != segs.len()) || (star && segs.len() < rsegs.len()) {
                 continue;
             }
             let mut params = BTreeMap::new();
@@ -228,6 +239,9 @@ impl<'a> Runtime<'a> {
             if !ok {
                 continue;
             }
+            if star {
+                params.insert("*".to_string(), Value::Str(segs[rsegs.len()..].join("/")));
+            }
             path_matched = true;
             if r.method != method {
                 continue;
@@ -237,6 +251,7 @@ impl<'a> Runtime<'a> {
                 ("path".to_string(), Value::Str(path.to_string())),
                 ("params".to_string(), Value::Map(Arc::new(params))),
                 ("query".to_string(), Value::Map(Arc::new(query))),
+                ("headers".to_string(), Value::Map(Arc::new(headers))),
                 ("body".to_string(), body),
             ])));
             let mut scopes = vec![HashMap::from([("req", req)])];
@@ -249,11 +264,23 @@ impl<'a> Runtime<'a> {
                     if let Err(e) = self.persist_if_dirty() {
                         return err_response(500, &e.message);
                     }
-                    let content_type = match m.get("content_type") {
-                        Some(Value::Str(s)) => Some(s.clone()),
-                        _ => None,
-                    };
-                    Response { status, body: m.get("body").cloned().unwrap_or(Value::Null), content_type }
+                    let mut headers = Vec::new();
+                    if let Some(Value::Map(hs)) = m.get("headers") {
+                        for (k, v) in hs.iter() {
+                            if let Value::Str(v) = v {
+                                headers.push((k.clone(), v.clone()));
+                            }
+                        }
+                    }
+                    let content_type = headers
+                        .iter()
+                        .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
+                        .map(|(_, v)| v.clone())
+                        .or_else(|| match m.get("content_type") {
+                            Some(Value::Str(s)) => Some(s.clone()),
+                            _ => None,
+                        });
+                    Response { status, body: m.get("body").cloned().unwrap_or(Value::Null), content_type, headers, not_found: false }
                 }
                 Ok(_) => err_response(500, "route did not return a response"),
                 Err(e) => err_response(500, &e.message),
@@ -262,7 +289,9 @@ impl<'a> Runtime<'a> {
         if path_matched {
             err_response(405, "method not allowed")
         } else {
-            err_response(404, "not found")
+            let mut r = err_response(404, "not found");
+            r.not_found = true;
+            r
         }
     }
 
@@ -743,6 +772,60 @@ impl<'a> Runtime<'a> {
                     _ => bad("cannot convert to float"),
                 }
             }
+            // parsing must never abort the program: these return an option
+            "int.parse" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(s) => Ok(Value::Option(s.trim().parse::<i64>().ok().map(|i| Box::new(Value::Int(i))))),
+                    _ => bad("expected string"),
+                }
+            }
+            "float.parse" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(s) => Ok(Value::Option(s.trim().parse::<f64>().ok().map(|f| Box::new(Value::Float(f))))),
+                    _ => bad("expected string"),
+                }
+            }
+            "int_or" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Str(s), Value::Int(d)) => Ok(Value::Int(s.trim().parse::<i64>().unwrap_or(*d))),
+                    _ => bad("expected (string, int)"),
+                }
+            }
+            "float_or" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Str(s), Value::Float(d)) => Ok(Value::Float(s.trim().parse::<f64>().unwrap_or(*d))),
+                    (Value::Str(s), Value::Int(d)) => Ok(Value::Float(s.trim().parse::<f64>().unwrap_or(*d as f64))),
+                    _ => bad("expected (string, number)"),
+                }
+            }
+            // walk an already-parsed JSON value, so a document is parsed once
+            "json.at" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (v, Value::Str(path)) => {
+                        let mut cur = v;
+                        for part in path.split('.').filter(|p| !p.is_empty()) {
+                            cur = match cur {
+                                Value::Map(m) => match m.get(part) {
+                                    Some(x) => x,
+                                    None => return Ok(Value::Option(None)),
+                                },
+                                Value::List(l) => match part.parse::<usize>().ok().and_then(|i| l.get(i)) {
+                                    Some(x) => x,
+                                    None => return Ok(Value::Option(None)),
+                                },
+                                _ => return Ok(Value::Option(None)),
+                            };
+                        }
+                        Ok(cur.clone())
+                    }
+                    _ => bad("expected (value, string)"),
+                }
+            }
             "print" => {
                 need(1)?;
                 let line = a[0].display();
@@ -877,10 +960,37 @@ impl<'a> Runtime<'a> {
                 }
             }
             "respond" => {
-                need(2)?;
+                if a.len() != 2 && a.len() != 3 {
+                    return bad("expected (status, body) or (status, body, headers)");
+                }
+                let extra = if a.len() == 3 {
+                    match a.pop() {
+                        Some(Value::Map(m)) => {
+                            let mut hs = BTreeMap::new();
+                            for (k, v) in m.iter() {
+                                match v {
+                                    Value::Str(s) => {
+                                        hs.insert(k.clone(), Value::Str(s.clone()));
+                                    }
+                                    _ => return bad("response header values must be strings"),
+                                }
+                            }
+                            Some(Value::Map(Arc::new(hs)))
+                        }
+                        _ => return bad("headers must be a map of string values"),
+                    }
+                } else {
+                    None
+                };
                 let body = a.pop().unwrap_or(Value::Null);
                 match a.pop() {
-                    Some(Value::Int(s)) if (100..600).contains(&s) => Ok(Value::Map(Arc::new(BTreeMap::from([("status".to_string(), Value::Int(s)), ("body".to_string(), body)])))),
+                    Some(Value::Int(s)) if (100..600).contains(&s) => {
+                        let mut m = BTreeMap::from([("status".to_string(), Value::Int(s)), ("body".to_string(), body)]);
+                        if let Some(hs) = extra {
+                            m.insert("headers".to_string(), hs);
+                        }
+                        Ok(Value::Map(Arc::new(m)))
+                    }
                     _ => bad("status must be an int from 100 to 599"),
                 }
             }
@@ -961,6 +1071,43 @@ impl<'a> Runtime<'a> {
                 need(0)?;
                 let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
                 Ok(Value::Int(ms))
+            }
+            // epoch milliseconds -> "YYYY-MM-DDTHH:MM:SS.mmmZ" in UTC
+            "time.iso" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Int(ms) => Ok(Value::Str(iso_from_ms(*ms))),
+                    _ => bad("expected int (epoch milliseconds)"),
+                }
+            }
+            // epoch milliseconds -> "YYYY-MM-DD" in UTC
+            "time.date" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Int(ms) => Ok(Value::Str(iso_from_ms(*ms)[..10].to_string())),
+                    _ => bad("expected int (epoch milliseconds)"),
+                }
+            }
+            // ISO-8601 -> epoch milliseconds, None when the text is not a date
+            "time.parse" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(s) => Ok(Value::Option(ms_from_iso(s).map(|ms| Box::new(Value::Int(ms))))),
+                    _ => bad("expected string"),
+                }
+            }
+            // shift by whole days; DST does not exist in UTC, so this is exact
+            "time.add_days" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Int(ms), Value::Int(days)) => days
+                        .checked_mul(86_400_000)
+                        .and_then(|d| ms.checked_add(d))
+                        .map(Value::Int)
+                        .ok_or(())
+                        .or_else(|_| bad("date out of range")),
+                    _ => bad("expected (int, int)"),
+                }
             }
             "eval_source" => {
                 need(1)?;
@@ -1056,8 +1203,113 @@ fn http_get_follow(url: &str, net: &[String], span: Span) -> R<Option<String>> {
     Ok(None)
 }
 
+/// Days since 1970-01-01 to a civil date, Howard Hinnant's algorithm.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// Civil date to days since 1970-01-01.
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let mp = if m > 2 { m - 3 } else { m + 9 } as u64;
+    let doy = (153 * mp + 2) / 5 + d as u64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+fn iso_from_ms(ms: i64) -> String {
+    let days = ms.div_euclid(86_400_000);
+    let rem = ms.rem_euclid(86_400_000);
+    let (y, m, d) = civil_from_days(days);
+    let (hh, mm, ss, mmm) = (rem / 3_600_000, (rem / 60_000) % 60, (rem / 1000) % 60, rem % 1000);
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}.{mmm:03}Z")
+}
+
+/// Parse `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM`, `...:SS`, optional `.mmm`, optional
+/// `Z` or `+HH:MM` / `-HH:MM`. Returns None for anything else instead of failing
+/// the program.
+fn ms_from_iso(s: &str) -> Option<i64> {
+    let t = s.trim();
+    let (date, rest) = match t.split_once(['T', ' ']) {
+        Some((d, r)) => (d, Some(r)),
+        None => (t, None),
+    };
+    let mut dp = date.split('-');
+    let y: i64 = dp.next()?.parse().ok()?;
+    let m: u32 = dp.next()?.parse().ok()?;
+    let d: u32 = dp.next()?.parse().ok()?;
+    if dp.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) || !(1..=9999).contains(&y) {
+        return None;
+    }
+    let mut secs: i64 = 0;
+    let mut millis: i64 = 0;
+    let mut offset_min: i64 = 0;
+    if let Some(rest) = rest {
+        let mut body = rest.trim();
+        if let Some(b) = body.strip_suffix(['Z', 'z']) {
+            body = b;
+        } else if let Some(pos) = body.rfind(['+', '-']) {
+            let sign = if body.as_bytes()[pos] == b'+' { 1 } else { -1 };
+            let off = &body[pos + 1..];
+            let (oh, om) = off.split_once(':')?;
+            let oh: i64 = oh.parse().ok()?;
+            let om: i64 = om.parse().ok()?;
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            offset_min = sign * (oh * 60 + om);
+            body = &body[..pos];
+        }
+        let mut tp = body.split(':');
+        let hh: i64 = tp.next()?.parse().ok()?;
+        let mm: i64 = tp.next()?.parse().ok()?;
+        let ss_part = tp.next();
+        if hh > 23 || mm > 59 {
+            return None;
+        }
+        if let Some(sp) = ss_part {
+            let (ss, frac) = match sp.split_once('.') {
+                Some((a, b)) => (a, Some(b)),
+                None => (sp, None),
+            };
+            let ss: i64 = ss.parse().ok()?;
+            if ss > 60 {
+                return None;
+            }
+            secs = ss;
+            if let Some(f) = frac {
+                let mut f = f.to_string();
+                f.truncate(3);
+                while f.len() < 3 {
+                    f.push('0');
+                }
+                millis = f.parse().ok()?;
+            }
+        }
+        if tp.next().is_some() {
+            return None;
+        }
+        secs += hh * 3600 + mm * 60;
+    }
+    let days = days_from_civil(y, m, d);
+    Some(days * 86_400_000 + secs * 1000 + millis - offset_min * 60_000)
+}
+
 fn err_response(status: i64, msg: &str) -> Response {
     Response {
+        headers: Vec::new(),
+        not_found: false,
         status,
         body: Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))]))),
         content_type: None,

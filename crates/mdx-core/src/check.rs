@@ -30,6 +30,10 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "json_get" => (vec![&[Str], &[Str]], Opt),
         "str" => (vec![ALL], Str),
         "int" => (vec![&[Int, Float, Str]], Int),
+        "int.parse" => (vec![&[Str]], Opt),
+        "float.parse" => (vec![&[Str]], Opt),
+        "int_or" => (vec![&[Str], &[Int]], Int),
+        "float_or" => (vec![&[Str], &[Float, Int]], Float),
         "float" => (vec![&[Int, Float, Str]], Float),
         "print" => (vec![ALL], Void),
         "push" => (vec![&[List], ALL], List),
@@ -50,6 +54,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "is_ok" => (vec![&[Res]], Bool),
         "is_err" => (vec![&[Res]], Bool),
         "json.parse" => (vec![&[Str]], Any),
+        "json.at" => (vec![ALL, &[Str]], Any),
         "json.stringify" => (vec![ALL], Str),
         "respond" => (vec![&[Int], ALL], Map),
         "respond_html" => (vec![&[Int], &[Str]], Map),
@@ -67,6 +72,10 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "sort" => (vec![&[List]], List),
         "starts_with" => (vec![&[Str], &[Str]], Bool),
         "time.now" => (vec![], Int),
+        "time.iso" => (vec![&[Int]], Str),
+        "time.date" => (vec![&[Int]], Str),
+        "time.parse" => (vec![&[Str]], Opt),
+        "time.add_days" => (vec![&[Int], &[Int]], Int),
         "fs.read" => (vec![&[Str]], Str),
         "fs.write" => (vec![&[Str], &[Str]], Bool),
         "env.get" => (vec![&[Str]], Str),
@@ -97,7 +106,7 @@ pub fn net_ok(list: &[String], url: &str) -> bool {
         }
         None => return false,
     };
-    list.iter().any(|p| *p == base)
+    list.contains(&base)
 }
 
 pub fn perm_ok(cap: &str, list: &[String], target: &str) -> bool {
@@ -491,7 +500,10 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 }
             }
         }
-        if args.len() != params.len() {
+        // `respond(status, body)` and `respond(status, body, headers)` are both valid
+        let arity_ok = args.len() == params.len()
+            || (name == "respond" && args.len() == 3 && params.len() == 2);
+        if !arity_ok {
             self.diags.push(Diagnostic::new("E0243", format!("`{name}` takes {} argument(s), got {}", params.len(), args.len()), e.span.start, e.span.len));
             return Some(ret);
         }

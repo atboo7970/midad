@@ -47,7 +47,8 @@ fn json_response(status: u16, body: &Value) -> Response {
     r
 }
 
-async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
+async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response {
+    let rt: Shared = state.rt.clone();
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
     let mut query = BTreeMap::new();
@@ -55,6 +56,12 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
         for kv in q.split('&').filter(|s| !s.is_empty()) {
             let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
             query.insert(pct_decode(k), Value::Str(pct_decode(v)));
+        }
+    }
+    let mut headers = BTreeMap::new();
+    for (k, v) in req.headers().iter() {
+        if let Ok(v) = v.to_str() {
+            headers.insert(k.as_str().to_string(), Value::Str(v.to_string()));
         }
     }
     let bytes = match to_bytes(req.into_body(), 1 << 20).await {
@@ -83,10 +90,11 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
         };
         guard.fuel = REQUEST_FUEL;
         guard.deadline = Some(Instant::now() + REQUEST_BUDGET);
-        guard.handle(&method, &path, query, body)
+        guard.handle(&method, &path, query, headers, body)
     };
     // a route can ask for a non-JSON body (respond_html sets this);
     // everything else stays JSON
+    let extra_headers = resp.headers.clone();
     if let Some(ct) = resp.content_type.clone() {
         let text = match &resp.body {
             Value::Str(s) => s.clone(),
@@ -98,18 +106,108 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
         if let Ok(v) = header::HeaderValue::from_str(&ct) {
             r.headers_mut().insert(header::CONTENT_TYPE, v);
         }
+        for (k, v) in &extra_headers {
+            if k.eq_ignore_ascii_case("content-type") {
+                continue;
+            }
+            if let (Ok(name), Ok(val)) = (header::HeaderName::from_bytes(k.as_bytes()), header::HeaderValue::from_str(v)) {
+                r.headers_mut().insert(name, val);
+            }
+        }
         return r;
     }
-    json_response(u16::try_from(resp.status).unwrap_or(500), &resp.body)
+    // nothing matched: serve a static file if the program declared a directory
+    if resp.not_found {
+        if let (Some(root), "GET" | "HEAD") = (state.static_root.as_deref(), method.as_str()) {
+            if let Some((bytes, ct)) = read_static(root, &path) {
+                let body = if method == "HEAD" { Body::empty() } else { Body::from(bytes) };
+                let mut r = Response::new(body);
+                *r.status_mut() = StatusCode::OK;
+                r.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static(ct));
+                return r;
+            }
+        }
+    }
+    let mut r = json_response(u16::try_from(resp.status).unwrap_or(500), &resp.body);
+    for (k, v) in &resp.headers {
+        if k.eq_ignore_ascii_case("content-type") {
+            continue;
+        }
+        if let (Ok(name), Ok(val)) = (header::HeaderName::from_bytes(k.as_bytes()), header::HeaderValue::from_str(v)) {
+            r.headers_mut().insert(name, val);
+        }
+    }
+    r
 }
 
-pub fn serve(rt: Runtime<'static>, addr: &str) -> Result<(), String> {
+fn content_type_of(p: &std::path::Path) -> &'static str {
+    match p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("html") | Some("htm") => "text/html; charset=utf-8",
+        Some("css") => "text/css; charset=utf-8",
+        Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
+        Some("json") => "application/json",
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg") | Some("jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("woff") => "font/woff",
+        Some("woff2") => "font/woff2",
+        Some("txt") | Some("md") => "text/plain; charset=utf-8",
+        Some("pdf") => "application/pdf",
+        Some("wasm") => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Serve one file from the static root. Returns None for anything that is not a
+/// regular file inside the root, so `..`, symlinks out of the tree and missing
+/// files all fall through to the 404.
+fn read_static(root: &std::path::Path, url_path: &str) -> Option<(Vec<u8>, &'static str)> {
+    let rel = url_path.trim_start_matches('/');
+    let mut p = root.to_path_buf();
+    for seg in rel.split('/').filter(|s| !s.is_empty()) {
+        if seg == ".." || seg == "." || seg.contains('\\') || seg.contains('\0') {
+            return None;
+        }
+        p.push(seg);
+    }
+    if rel.is_empty() || url_path.ends_with('/') {
+        p.push("index.html");
+    }
+    let canon = std::fs::canonicalize(&p).ok()?;
+    if !canon.starts_with(root) || !canon.is_file() {
+        return None;
+    }
+    let bytes = std::fs::read(&canon).ok()?;
+    let ct = content_type_of(&canon);
+    Some((bytes, ct))
+}
+
+#[derive(Clone)]
+struct AppState {
+    rt: Shared,
+    static_root: Option<Arc<std::path::PathBuf>>,
+}
+
+pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Result<(), String> {
+    let static_root = match static_dir {
+        Some(d) => {
+            let p = std::fs::canonicalize(d).map_err(|e| format!("static: cannot use {d}: {e}"))?;
+            if !p.is_dir() {
+                return Err(format!("static: {d} is not a directory"));
+            }
+            Some(Arc::new(p))
+        }
+        None => None,
+    };
     let shared: Shared = Arc::new(tokio::sync::Mutex::new(rt));
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;
         eprintln!("mdx: listening on http://{addr}");
-        let app = Router::new().fallback(handler).with_state(shared);
+        let app = Router::new().fallback(handler).with_state(AppState { rt: shared, static_root });
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }

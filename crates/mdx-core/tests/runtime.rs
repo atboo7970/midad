@@ -80,10 +80,10 @@ fn routes_dispatch() {
     assert!(d.is_empty(), "{d:?}");
     let prog = prog.expect("program");
     let mut rt = Runtime::new(&prog).expect("rt");
-    let r = rt.handle("POST", "/inc/5", BTreeMap::new(), Value::Null);
+    let r = rt.handle("POST", "/inc/5", BTreeMap::new(), BTreeMap::new(), Value::Null);
     assert_eq!((r.status, r.body.to_json().to_string()), (200, "{\"n\":5}".to_string()));
-    assert_eq!(rt.handle("GET", "/inc/5", BTreeMap::new(), Value::Null).status, 405);
-    assert_eq!(rt.handle("GET", "/x", BTreeMap::new(), Value::Null).status, 404);
+    assert_eq!(rt.handle("GET", "/inc/5", BTreeMap::new(), BTreeMap::new(), Value::Null).status, 405);
+    assert_eq!(rt.handle("GET", "/x", BTreeMap::new(), BTreeMap::new(), Value::Null).status, 404);
 }
 
 #[test]
@@ -253,4 +253,59 @@ fn building_a_collection_is_not_quadratic() {
     let el = t.elapsed();
     assert_eq!(out, Ok("100000\n".to_string()));
     assert!(el.as_secs_f64() < 2.0, "50k pushes + 50k puts took {el:?}; the aggregate copy is back");
+}
+
+#[test]
+fn parsing_never_aborts_the_program() {
+    let out = run(
+        "```exec\nprint(json.stringify(int.parse(\"42\")));\nprint(json.stringify(int.parse(\"abc\")));\nprint(json.stringify(float.parse(\"1.5\")));\nprint(json.stringify(float.parse(\"\")));\nprint(str(int_or(\"7\", 0)));\nprint(str(int_or(\"nope\", -1)));\nprint(str(float_or(\"2.5\", 0.0)));\nprint(str(float_or(\"nope\", 9.5)));\nif let Some(n) = int.parse(\"12\") {\n  print(str(n * 2));\n}\n```\n",
+        "",
+    );
+    assert_eq!(
+        out,
+        Ok("42\nnull\n1.5\nnull\n7\n-1\n2.5\n9.5\n24\n".to_string())
+    );
+}
+
+#[test]
+fn json_is_parsed_once_then_walked() {
+    let out = run(
+        "```exec\nconst doc = json.parse(\"{\\\"a\\\": {\\\"b\\\": [10, 20, {\\\"c\\\": \\\"deep\\\"}]}}\");\nprint(json.stringify(json.at(doc, \"a.b.1\")));\nprint(json.stringify(json.at(doc, \"a.b.2.c\")));\nprint(json.stringify(json.at(doc, \"a.missing\")));\nprint(json.stringify(json.at(doc, \"a.b.9\")));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("20\n\"deep\"\nnull\nnull\n".to_string()));
+}
+
+#[test]
+fn date_helpers_round_trip() {
+    let out = run(
+        "```exec\nconst t = 1767225600123;\nprint(time.iso(t));\nprint(time.date(t));\nprint(str(unwrap_or(time.parse(\"2026-01-01T00:00:00.123Z\"), 0)));\nprint(time.iso(unwrap_or(time.parse(\"2026-01-01\"), 0)));\nprint(time.date(unwrap_or(time.parse(\"2026-03-01T12:30:00+02:00\"), 0)));\nprint(str(is_none(time.parse(\"not a date\"))));\nprint(time.iso(time.add_days(t, 31)));\nprint(time.iso(time.add_days(t, -1)));\n```\n",
+        "",
+    );
+    assert_eq!(
+        out,
+        Ok("2026-01-01T00:00:00.123Z\n2026-01-01\n1767225600123\n2026-01-01T00:00:00.000Z\n2026-03-01\ntrue\n2026-02-01T00:00:00.123Z\n2025-12-31T00:00:00.123Z\n".to_string())
+    );
+}
+
+#[test]
+fn route_headers_wildcard_and_404() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  listen: [\"127.0.0.1:1\"]\n---\n```route:GET /h\nreturn respond(200, {\"ok\": true}, {\"x-test\": \"1\", \"content-type\": \"application/json\"});\n```\n```route:GET /files/*\nreturn respond(200, {\"rest\": get(get(req, \"params\"), \"*\")});\n```\n```route:GET /whoami\nreturn respond(200, {\"ua\": get(get(req, \"headers\"), \"x-agent\")});\n```\n";
+    let (prog, d) = analyze(src);
+    assert!(d.is_empty(), "{d:?}");
+    let prog = prog.expect("prog");
+    let mut rt = Runtime::new(&prog).expect("runtime");
+    let mut headers = BTreeMap::new();
+    headers.insert("x-agent".to_string(), Value::Str("mdx-test".to_string()));
+    let r = rt.handle("GET", "/h", BTreeMap::new(), headers.clone(), Value::Null);
+    assert_eq!(r.status, 200);
+    assert_eq!(r.headers, vec![("content-type".to_string(), "application/json".to_string()), ("x-test".to_string(), "1".to_string())]);
+    let r = rt.handle("GET", "/files/a/b/c.txt", BTreeMap::new(), headers.clone(), Value::Null);
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body.to_json()["rest"], "a/b/c.txt");
+    let r = rt.handle("GET", "/whoami", BTreeMap::new(), headers.clone(), Value::Null);
+    assert_eq!(r.body.to_json()["ua"], "mdx-test");
+    let r = rt.handle("GET", "/nope", BTreeMap::new(), headers, Value::Null);
+    assert_eq!(r.status, 404);
+    assert!(r.not_found, "a 404 from no matching route must be marked for static fallback");
 }

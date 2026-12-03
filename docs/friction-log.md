@@ -16,6 +16,8 @@ language.
 Workaround: keep dates as strings, compute nothing.
 Fix: `now(): number`, `date_format(number, string): string`, `date_parse(string): option<number>`.
 
+**Fixed (Dec 3):** `time.now()` gives epoch ms, `time.iso(ms)` an ISO-8601 UTC string, `time.date(ms)` the date part, `time.parse(text)` an option of epoch ms (None, never an abort), `time.add_days(ms, n)` shifts by whole days. UTC only; no timezone database is bundled.
+
 ## 2. `json_get` re-parses the whole document on every call
 
 Every `json_get(text, key)` runs `serde_json::from_str` on the full string. A
@@ -25,6 +27,8 @@ it is invisible, but this is O(fields x size) and would show at a few MB.
 Workaround: none; keep files small.
 Fix: parse once into a value and index it (`json_parse(text): result<json, string>`
 plus `json_at(value, path)`).
+
+**Fixed (Dec 3):** `json.parse(text)` once, then `json.at(value, "a.b.0.c")` walks the parsed value without parsing again.
 
 ## 3. `json_get` returns strings for everything
 
@@ -46,6 +50,8 @@ the same site without another route.
 Workaround: one HTML route, CSS inline.
 Fix: `req.headers` map, and a `respond(status, body, headers)` shape.
 
+**Fixed (Dec 3):** `get(get(req, "headers"), "user-agent")` reads request headers (lowercase names), and `respond(200, body, {"cache-control": "no-store"})` sets response headers. `content-type` in that map replaces the JSON default.
+
 ## 5. A site cannot render its own 404
 
 An unmatched path returns the server's JSON `404` before any route runs, and
@@ -54,6 +60,8 @@ its own page.
 
 Workaround: link only to paths that exist.
 Fix: allow a `*` path segment that matches the rest of the path.
+
+**Fixed (Dec 3):** a trailing `*` in a route path matches the rest of the path, so `route:GET /*` is a catch-all and `route:GET /files/*` is a prefix route (the rest arrives as `get(get(req, "params"), "*")`). Unmatched paths still answer 404 JSON when no catch-all exists.
 
 ## 6. Only JSON request bodies are accepted
 
@@ -96,10 +104,12 @@ They parse strings, but a non-numeric string is a hard error rather than a
 Workaround: none, or validate with `contains`/`chars` first.
 Fix: `int_or(string, number): number` or a `result`-returning parse.
 
+**Fixed (Dec 3):** `int.parse(s)` and `float.parse(s)` return an option (None when the text is not a number), and `int_or(s, n)` / `float_or(s, n)` return a fallback. `int()` itself still aborts on a bad string, because changing its return type would break every existing program; use the parse form for user input.
+
 ## Smaller things
 
 - `number` is `i64` and `float` is separate with no implicit conversion, so
   mixing them is a type error at every site.
 - State resets on restart unless the frontmatter sets `persist: <file>`. This
   is documented now (docs/vps-deploy.md) but was not before.
-- No static file serving, so every asset is either inlined or another route.
+- ~~No static file serving~~ **Fixed (Dec 3):** `static: "./public"` in the frontmatter serves files for any path no route matched, with content types by extension, `index.html` for `/`, and `..`/symlink escapes refused. Blocking file reads happen inside the request handler, which is fine for small assets and is not yet offloaded to a blocking pool.

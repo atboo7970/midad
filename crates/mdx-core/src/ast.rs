@@ -133,6 +133,9 @@ pub struct FrontmatterConfig {
     pub entry: Option<String>,
     #[serde(default)]
     pub persist: Option<String>,
+    /// Directory served for paths no route matched (`static: "./public"`).
+    #[serde(default, rename = "static")]
+    pub static_dir: Option<String>,
     #[serde(default)]
     pub dependencies: BTreeMap<String, String>,
     #[serde(default)]

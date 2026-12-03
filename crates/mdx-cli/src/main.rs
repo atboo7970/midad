@@ -251,7 +251,7 @@ fn run(src: String, path: &str, flags: &[String]) -> ExitCode {
         }
         None => granted.iter().find(|g| *g != "*").cloned().unwrap_or_else(|| "127.0.0.1:8080".to_string()),
     };
-    match serve::serve(rt, &addr) {
+    match serve::serve(rt, &addr, prog.front.static_dir.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
