@@ -85,16 +85,16 @@
       "interpreter": {
         "exit": 1,
         "stdout": "",
-        "stderr": "/home/sandbox/mdx/examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[/home/sandbox/mdx/examples/plain.md:1:1]\n 1 \u2502 # Just a R",
+        "stderr": "examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[examples/plain.md:1:1]\n 1 \u2502 # Just a README\n   \u00b7 \u252c\n   \u00b7 \u2570\u2500\u2500 not an executa",
         "output": ""
       },
       "cranelift": {
         "built": false,
-        "error": "/home/sandbox/mdx/examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[/home/sandbox/mdx/examples/plain.md:1:1]\n 1 \u2502 # Just a R"
+        "error": "examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[examples/plain.md:1:1]\n 1 \u2502 # Just a README\n   \u00b7 \u252c\n   \u00b7 \u2570\u2500\u2500 not an executa"
       },
       "c": {
         "built": false,
-        "error": "/home/sandbox/mdx/examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[/home/sandbox/mdx/examples/plain.md:1:1]\n 1 \u2502 # Just a R"
+        "error": "examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[examples/plain.md:1:1]\n 1 \u2502 # Just a README\n   \u00b7 \u252c\n   \u00b7 \u2570\u2500\u2500 not an executa"
       },
       "match": true,
       "agree": true

@@ -419,6 +419,22 @@ impl<'a> Runtime<'a> {
                     let v = stack.pop().unwrap_or(Value::Null);
                     slots[i as usize] = v;
                 }
+                Instr::CmpJump { cmp, slot, k, to } => {
+                    let bin = match cmp {
+                        crate::vm::Cmp::Lt => BinOp::Lt,
+                        crate::vm::Cmp::Le => BinOp::Le,
+                        crate::vm::Cmp::Gt => BinOp::Gt,
+                        crate::vm::Cmp::Ge => BinOp::Ge,
+                        crate::vm::Cmp::Eq => BinOp::Eq,
+                        crate::vm::Cmp::Ne => BinOp::Ne,
+                    };
+                    let out = binop(&bin, slots[slot as usize].clone(), p.consts[k as usize].clone(), span)?;
+                    match out {
+                        Value::Bool(true) => {}
+                        Value::Bool(false) => ip = to as usize,
+                        other => return rt(span, format!("condition must be bool, found {}", other.type_name())),
+                    }
+                }
                 Instr::AddConst(i, k) => {
                     let cur = slots[i as usize].clone();
                     slots[i as usize] = binop(&BinOp::Add, cur, p.consts[k as usize].clone(), span)?;

@@ -528,3 +528,26 @@ workload against the 323x it was. The remaining gap is not instruction count: it
 is that a Go loop is a handful of machine instructions and this is a dispatch
 loop over tagged values. Closing it needs a different execution model, not a
 peephole.
+
+## The loop test, fused (measured)
+
+`while (i < 20000000)` compiled to a `Load`, a `PushK`, a compare and a
+`JumpIfFalse` on every iteration. `CmpJump` makes an `ident <op> literal` test
+one instruction, for `<`, `<=`, `>`, `>=`, `==` and `!=`.
+
+Interleaved min of 3 runs (`loops`) and 2 (`the rest`), same machine, same
+binaries:
+
+| workload | before | after | change |
+| --- | ---: | ---: | ---: |
+| `loops` (20M additions) | 1777.9 ms | 1589.6 ms | -10.6% |
+| `strcat` | 5.9 ms | 5.6 ms | -5.3% |
+| `splitjoin` | 7.4 ms | 7.1 ms | -3.2% |
+| `lists` | 16.0 ms | 15.5 ms | -3.1% |
+| `maps` | 16.0 ms | 15.8 ms | -1.3% |
+
+Same output on every workload. Together with the counter fusion, `loops` went
+from 1973.3 ms to 1589.6 ms, -19.4%, and Go on the same machine is 6.1 ms, so
+the interpreter is about 260x slower on a loop that Go turns into a handful of
+machine instructions. Two peepholes do not close that, and this note does not
+claim they do.

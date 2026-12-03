@@ -28,7 +28,10 @@ REFUSAL_MARKER = "E0001"
 
 def run(cmd, timeout=RUN_TIMEOUT):
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        # Relative paths, run from the repository root: an absolute path would
+        # be written into examples-parity.json, which is committed, and would
+        # publish whoever's build directory produced it.
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=ROOT)
         return p.returncode, p.stdout, (p.stderr or "").strip()
     except subprocess.TimeoutExpired as e:
         out = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
@@ -43,8 +46,8 @@ def main():
     tmp = tempfile.mkdtemp(prefix="mdx-parity-")
     rows, bad = [], []
     for name in sorted(n for n in os.listdir(EX) if n.endswith(".md")):
-        path = os.path.join(EX, name)
-        src = open(path, encoding="utf-8").read()
+        path = os.path.join("examples", name)
+        src = open(os.path.join(EX, name), encoding="utf-8").read()
         server = any(m in src for m in SERVER_MARKERS)
         rc, out, err = run([BIN, "run", path], timeout=3 if server else RUN_TIMEOUT)
         refusal = (not server) and rc not in (0, None) and REFUSAL_MARKER in err
@@ -58,7 +61,7 @@ def main():
         for backend in ("cranelift", "c"):
             exe = os.path.join(tmp, name + "." + backend)
             b = subprocess.run([BIN, "build", "--native-all", "--backend", backend, path, "-o", exe],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True, cwd=ROOT)
             if b.returncode != 0 or not os.path.exists(exe):
                 row[backend] = {"built": False,
                                 "error": (b.stderr or b.stdout).strip()[:200]}

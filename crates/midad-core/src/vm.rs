@@ -18,6 +18,17 @@
 use crate::ast::{BinOp, Expr, ExprKind, Span, Stmt, UnOp};
 use crate::runtime::Value;
 
+/// The comparison a fused loop test performs.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cmp {
+    Lt,
+    Le,
+    Gt,
+    Ge,
+    Eq,
+    Ne,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Instr {
     PushK(u32),
@@ -44,6 +55,10 @@ pub enum Instr {
     Call(u32, u8),
     /// One unit of fuel, carrying the span used for errors.
     Tick(u32),
+    /// `slots[i] <op> consts[k]`, and jump to `to` when it is false: the loop
+    /// condition `i < 20000000`, which is otherwise a Load, a PushK, a compare
+    /// and a jump on every iteration.
+    CmpJump { cmp: Cmp, slot: u16, k: u32, to: u32 },
     /// `slots[i] = slots[i] + consts[k]`: the counter pattern `n = n + 1`,
     /// which is a Load, a PushK, an Add and a Store as four instructions and
     /// one here.
@@ -143,13 +158,23 @@ impl<'a> Compiler<'a> {
                     let at = self.span(*span);
                     let start = self.code.len() as u32;
                     self.code.push(Instr::Tick(at));
-                    self.expr(cond)?;
+                    let fused = self.cmp_jump(cond, start);
                     let jf = self.code.len();
-                    self.code.push(Instr::JumpIfFalse(0));
+                    match fused {
+                        Some(i) => self.code.push(i),
+                        None => {
+                            self.expr(cond)?;
+                            self.code.push(Instr::JumpIfFalse(0));
+                        }
+                    }
                     self.block(body, false)?;
                     self.code.push(Instr::Jump(start));
                     let end = self.code.len() as u32;
-                    self.code[jf] = Instr::JumpIfFalse(end);
+                    if let Some(Instr::CmpJump { cmp, slot, k, .. }) = fused {
+                        self.code[jf] = Instr::CmpJump { cmp, slot, k, to: end };
+                    } else {
+                        self.code[jf] = Instr::JumpIfFalse(end);
+                    }
                 }
                 Stmt::Call { expr, span } => {
                     let at = self.span(*span);
@@ -186,6 +211,30 @@ impl<'a> Compiler<'a> {
         let idx = self.slot(name)?;
         let k = self.k(v);
         Some(Instr::AddConst(idx, k))
+    }
+
+    /// `ident <op> literal` as one fused instruction, when the ident is a slot
+    /// and the literal is an int or a float. `to` is filled in by the caller.
+    fn cmp_jump(&mut self, cond: &Expr<'a>, _start: u32) -> Option<Instr> {
+        let ExprKind::Binary(op, l, r) = &cond.kind else { return None };
+        let cmp = match op {
+            BinOp::Lt => Cmp::Lt,
+            BinOp::Le => Cmp::Le,
+            BinOp::Gt => Cmp::Gt,
+            BinOp::Ge => Cmp::Ge,
+            BinOp::Eq => Cmp::Eq,
+            BinOp::Ne => Cmp::Ne,
+            _ => return None,
+        };
+        let ExprKind::Ident(n) = &l.kind else { return None };
+        let v = match &r.kind {
+            ExprKind::Int(i) => Value::Int(*i),
+            ExprKind::Float(f) => Value::Float(*f),
+            _ => return None,
+        };
+        let slot = self.slot(n)?;
+        let k = self.k(v);
+        Some(Instr::CmpJump { cmp, slot, k, to: 0 })
     }
 
     fn expr(&mut self, e: &'a Expr<'a>) -> C<()> {
