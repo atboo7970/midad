@@ -82,13 +82,25 @@ Measured the same way (3 runs, median, whole process):
 
 | workload | native | interpreter | Go | Node |
 | --- | --- | --- | --- | --- |
-| loops (20M adds) | 8.8 ms | 2934 ms | 6.4 ms | 39.9 ms |
-| strcat (200k appends) | 1.4 ms | 7 ms | 6.1 ms | 22.3 ms |
-| splitjoin (200 splits + joins) | 2.6 ms | 9 ms | 1.9 ms | 22.8 ms |
-| lists (20k push + read back) | 1.0 ms | 19 ms | 1.2 ms | 25.7 ms |
-| maps (20k puts) | 5.9 ms | 20 ms | 3.6 ms | 28.8 ms |
-| json (2k records) | 8.2 ms | 18 ms | 29.7 ms | 25.5 ms |
-| fib(27) | 1.4 ms | 157 ms | 1.8 ms | 29.0 ms |
+| loops (20M adds) | 5.7 ms | 2464 ms | 6.5 ms | 37.4 ms |
+| strcat (200k appends) | 0.5 ms | 5.5 ms | 5.7 ms | 21.7 ms |
+| splitjoin (200k chars) | 2.9 ms | 6.4 ms | 1.7 ms | 21.1 ms |
+| lists (20k push) | 0.7 ms | 13.5 ms | 1.2 ms | 23.1 ms |
+| maps (20k puts) | 3.5 ms | 14.9 ms | 3.4 ms | 30.4 ms |
+| json (2k records) | 1.0 ms | 11.7 ms | 29.6 ms | 24.2 ms |
+| fib(27) | 1.1 ms | 108 ms | 1.7 ms | 26.4 ms |
+| heavy (2e9 iterations) | 878 ms | not run | 1558 ms | 2355 ms |
+
+All of it: one vCPU, whole process including startup, min of 3 runs, Go 1.26
+and Node 22 on the same machine, native backend built with the overflow checks
+that are on by default. Read the ratios as a shape, not as portable numbers:
+another machine will move every one of them.
+
+Against Go the compiled backend now wins six of eight (loops 1.14x, strcat
+11.4x, lists 1.7x, json 29.6x, fib 1.55x, heavy 1.77x), ties on maps (1.03x
+slower) and loses on splitjoin (1.7x slower). Against Node it wins all eight,
+by 2.7x to 43x. The interpreter is a different story: it beats Go on strcat and
+json, and loses badly on loops (379x) and fib (63x).
 
 The interpreter column was re-measured on Dec 3 after the scope change described
 below; the native column is from the earlier run. Measured before and after on
@@ -134,6 +146,26 @@ push a fresh map per iteration. Scopes are now short association lists scanned
 from the newest binding, which removes the string hashing from the hottest path
 in the interpreter and costs no allocation for an empty scope. The numbers above
 are that change, measured on the same machine.
+
+
+## What changed on Dec 3 (native backend)
+
+Three measured steps, each on the same box, min of 3-5 runs:
+
+- **`split()` allocation**: it took a list node, a growing item array and one
+  string header per piece. Now it counts pieces first and takes one allocation
+  for the whole result. splitjoin 4.5 -> 3.8 ms.
+- **Value representation**: a value carried every payload field inline, so a
+  list of 200 string pieces touched 80 bytes per piece against Go's 16. The
+  payload is now a tagged union of 16 bytes. splitjoin 3.7 -> 2.7 ms, maps
+  5.7 -> 4.1 ms, lists 0.9 -> 0.7 ms, json 1.2 -> 0.9 ms, heavy 1545 -> 878 ms.
+- **Map growth**: maps start at 32 slots and grow by four, so 20k puts rehash
+  five times instead of twelve. maps 4.1 -> 3.4 ms.
+
+Separately, the release profile now uses thin LTO and one codegen unit. That
+only affects the Rust binary, not the C backend, and it costs build time (about
+five minutes from cold instead of half a minute). Measured on the interpreter:
+fib 129 -> 108 ms, maps 17 -> 14 ms, json 14 -> 11 ms, loops 2632 -> 2464 ms.
 
 ## The C backend (`midad build --backend c`)
 

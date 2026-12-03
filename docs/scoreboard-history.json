@@ -94,5 +94,21 @@
    "Distribution readiness": 100
   },
   "note": "ci: real test gate and a release build workflow; stale one-shot workflow removed"
+ },
+ {
+  "date": "2026-12-03 21:40",
+  "total": 83,
+  "areas": {
+   "Language features": 85,
+   "Checker": 92,
+   "Backends": 100,
+   "Tests": 71,
+   "Docs": 77,
+   "LLM-writability": 55,
+   "Speed": 73,
+   "Safety": 94,
+   "Distribution readiness": 100
+  },
+  "note": "native: 16-byte values, cheaper split, faster map growth, thin LTO; six of eight workloads now ahead of Go"
  }
 ]
