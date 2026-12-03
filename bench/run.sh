@@ -3,7 +3,7 @@
 set -e
 cargo build --release -q
 MDX=target/release/midad
-BENCH=target/release/mdx-bench
+BENCH=target/release/midad-bench
 mkdir -p /tmp/mdxbench
 (cd bench/gosrv && go build -o /tmp/mdxbench/gosrv main.go)
 go build -o /tmp/mdxbench/fibgo bench/fib.go

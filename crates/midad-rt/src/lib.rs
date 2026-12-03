@@ -1,0 +1,1135 @@
+//! Runtime support for mdx native code, shared by the JIT (linked into the
+//! mdx binaries) and AOT executables (linked as libmidad_rt.a).
+//!
+//! Strings are reference-counted heap blocks `[refcount: i64][len: i64][bytes...]`.
+//! - Blocks with refcount -1 are static (string literals in the data section,
+//!   the shared empty block) and are never freed.
+//! - Everything else starts at refcount 1 and is freed when it reaches 0.
+//!
+//! Strings are immutable, so reference counting cannot cycle.
+//!
+//! # Safety
+//!
+//! Every `unsafe` block in this crate relies on the same invariants, and this
+//! module is the only place that may break them:
+//!
+//! - A block pointer is always one produced by `alloc_block`/`list_alloc`/
+//!   `map_alloc`, or one of the static blocks (`EMPTY`, `NONE_SENTINEL`, the
+//!   data-section literals) whose first word is `-1`.
+//! - The header is `[refcount: i64][bytes_after_header: i64]`, and the second
+//!   word is exactly the allocation size minus 16, so `decref` can rebuild the
+//!   `Vec` it was freed from.
+//! - A pointer passed in by generated code is owned by the caller for the
+//!   duration of the call; functions that return a new block hand over one
+//!   reference.
+//! - `midad_rt_list_at`/`list_set` check their index and abort through
+//!   `midad_rt_oob` instead of reading out of bounds.
+//! - `midad_rt_box_value` is only called on a block from `midad_rt_box_i64`; the
+//!   callers check `is_some` first.
+#![deny(clippy::unwrap_used, clippy::expect_used)]
+
+/// The shared empty string block: static, never freed.
+static EMPTY: [i64; 2] = [-1, 0];
+
+/// The None sentinel: a distinct static whose address is the None value.
+/// Its first i64 reads as refcount -1, so incref/decref treat it as static.
+static NONE_SENTINEL: i64 = -1;
+
+/// The None value (a unique sentinel pointer).
+#[no_mangle]
+pub extern "C" fn midad_rt_opt_none() -> i64 {
+    &NONE_SENTINEL as *const i64 as i64
+}
+
+/// 1 if the option holds a value (pointer is not the None sentinel), else 0.
+#[no_mangle]
+pub extern "C" fn midad_rt_opt_is_some(p: i64) -> i64 {
+    i64::from(p != midad_rt_opt_none())
+}
+
+/// Return the payload if Some, else `default`.
+#[no_mangle]
+pub extern "C" fn midad_rt_opt_unwrap_or(o: i64, default: i64) -> i64 {
+    if midad_rt_opt_is_some(o) == 1 {
+        o
+    } else {
+        default
+    }
+}
+
+/// Box a scalar as an option payload. The 8 payload bytes are stored as an
+/// ordinary block's byte content (`[refcount][len=8][payload]`), so the
+/// existing incref/decref helpers manage it without special cases.
+#[no_mangle]
+pub extern "C" fn midad_rt_box_i64(v: i64) -> i64 {
+    alloc_block(&v.to_le_bytes())
+}
+
+/// Read the 8-byte payload of a boxed scalar. Only valid on midad_rt_box_i64 blocks.
+#[no_mangle]
+pub extern "C" fn midad_rt_box_value(p: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned((p + 16) as *const i64) }
+}
+
+/// unwrap_or for boxed scalars: payload if Some, else `default`.
+#[no_mangle]
+pub extern "C" fn midad_rt_opt_unwrap_or_i64(o: i64, default: i64) -> i64 {
+    if midad_rt_opt_is_some(o) == 1 { midad_rt_box_value(o) } else { default }
+}
+
+// ---- Lists (native v1: lists of numbers) ----
+//
+// Layout: [refcount: i64][bytes_after_header: i64][len: i64][cap: i64][data...]
+// The second slot keeps the allocated byte count after the 16-byte header so
+// the shared decref (which reads it to free) works unchanged. Copy-on-write:
+// push/set mutate in place only when the list has a single reference, and
+// always return a block the caller owns one reference to.
+
+const LIST_HDR: usize = 32;
+
+unsafe fn list_parts(p: i64) -> (i64, i64) {
+    let len = unsafe { std::ptr::read_unaligned((p + 16) as *const i64) };
+    let cap = unsafe { std::ptr::read_unaligned((p + 24) as *const i64) };
+    (len, cap)
+}
+
+fn list_alloc(len: i64, cap: i64) -> i64 {
+    let total = LIST_HDR + 8 * cap as usize;
+    let mut block: Vec<u8> = Vec::with_capacity(total);
+    block.extend_from_slice(&1i64.to_le_bytes());
+    block.extend_from_slice(&((total - 16) as i64).to_le_bytes());
+    block.extend_from_slice(&len.to_le_bytes());
+    block.extend_from_slice(&cap.to_le_bytes());
+    block.resize(total, 0);
+    debug_assert_eq!(block.len(), block.capacity());
+    let ptr = block.as_ptr() as i64;
+    std::mem::forget(block);
+    ptr
+}
+
+/// A new empty list (refcount 1).
+#[no_mangle]
+pub extern "C" fn midad_rt_list_new() -> i64 {
+    list_alloc(0, 0)
+}
+
+fn list_write(p: i64, i: i64, v: i64) {
+    unsafe { std::ptr::write_unaligned((p + LIST_HDR as i64 + 8 * i) as *mut i64, v) };
+}
+
+fn list_read(p: i64, i: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned((p + LIST_HDR as i64 + 8 * i) as *const i64) }
+}
+
+/// Borrow `p` and return a list the caller owns, with room for one more item.
+/// In place (incref) when uniquely referenced with spare capacity, else a
+/// fresh copy; the input reference is never consumed.
+fn list_reserve_owned(p: i64) -> i64 {
+    let rc = refcount(p);
+    let (len, cap) = unsafe { list_parts(p) };
+    if rc == 1 && len < cap {
+        midad_rt_str_incref(p);
+        return p;
+    }
+    let new_cap = if rc == 1 { cap.max(4) * 2 } else { cap.max(len + 1) };
+    let np = list_alloc(len, new_cap);
+    for i in 0..len {
+        list_write(np, i, list_read(p, i));
+    }
+    np
+}
+
+/// Append `v`; returns the (possibly moved) list, owned by the caller.
+#[no_mangle]
+pub extern "C" fn midad_rt_list_push(p: i64, v: i64) -> i64 {
+    let p = list_reserve_owned(p);
+    let (len, _) = unsafe { list_parts(p) };
+    list_write(p, len, v);
+    unsafe { std::ptr::write_unaligned((p + 16) as *mut i64, len + 1) };
+    p
+}
+
+/// Set index `i` to `v`; traps on out of bounds. Returns the list, owned.
+#[no_mangle]
+pub extern "C" fn midad_rt_list_set(p: i64, i: i64, v: i64) -> i64 {
+    let (len, _) = unsafe { list_parts(p) };
+    if i < 0 || i >= len {
+        midad_rt_oob();
+    }
+    // borrow in, owned out: incref when mutating in place, else a fresh copy
+    let p = if refcount(p) == 1 {
+        midad_rt_str_incref(p);
+        p
+    } else {
+        let np = list_alloc(len, len.max(1));
+        for j in 0..len {
+            list_write(np, j, list_read(p, j));
+        }
+        np
+    };
+    list_write(p, i, v);
+    p
+}
+
+/// The number of items.
+#[no_mangle]
+pub extern "C" fn midad_rt_list_len(p: i64) -> i64 {
+    unsafe { list_parts(p) }.0
+}
+
+/// Item at index `i`; traps on out of bounds.
+#[no_mangle]
+pub extern "C" fn midad_rt_list_at(p: i64, i: i64) -> i64 {
+    let (len, _) = unsafe { list_parts(p) };
+    if i < 0 || i >= len {
+        midad_rt_oob();
+    }
+    list_read(p, i)
+}
+
+/// Trap: list index out of bounds. Aborts with a message; a panic must not
+/// unwind across the C ABI, and native programs have no error channel yet.
+#[no_mangle]
+pub extern "C" fn midad_rt_oob() -> ! {
+    eprintln!("mdx runtime error: list index out of bounds");
+    std::process::abort()
+}
+
+// ---- Maps (native v1: string keys, number values) ----
+//
+// Layout: [refcount: i64][bytes_after_header: i64][len: i64][slots: i64]
+//         then `slots` open-addressing slots of [key_block_ptr: i64][value: i64].
+// An empty slot has key_block_ptr == 0. `slots` is always a power of two and
+// at least 8, and the table grows when len * 4 > slots * 3, so lookups are
+// O(1) expected instead of the linear scan this started as.
+//
+// A map owns one reference to each key it holds. Because of those interior
+// pointers, maps are released by midad_rt_map_decref, not the plain decref.
+//
+// Iteration order (keys(), printing) is sorted by key bytes, matching the
+// interpreter's BTreeMap so a native program prints exactly what the
+// interpreter prints for the same source.
+
+const MAP_HDR: usize = 32;
+
+unsafe fn map_parts(p: i64) -> (i64, i64) {
+    let len = unsafe { std::ptr::read_unaligned((p + 16) as *const i64) };
+    let slots = unsafe { std::ptr::read_unaligned((p + 24) as *const i64) };
+    (len, slots)
+}
+
+fn map_alloc_slots(len: i64, slots: i64) -> i64 {
+    let total = MAP_HDR + 16 * slots as usize;
+    let mut block: Vec<u8> = Vec::with_capacity(total);
+    block.extend_from_slice(&1i64.to_le_bytes());
+    block.extend_from_slice(&((total - 16) as i64).to_le_bytes());
+    block.extend_from_slice(&len.to_le_bytes());
+    block.extend_from_slice(&slots.to_le_bytes());
+    block.resize(total, 0);
+    debug_assert_eq!(block.len(), block.capacity());
+    let ptr = block.as_ptr() as i64;
+    std::mem::forget(block);
+    ptr
+}
+
+fn map_slot(p: i64, i: i64) -> (i64, i64) {
+    let base = p + MAP_HDR as i64 + 16 * i;
+    unsafe {
+        (
+            std::ptr::read_unaligned(base as *const i64),
+            std::ptr::read_unaligned((base + 8) as *const i64),
+        )
+    }
+}
+
+fn map_set_slot(p: i64, i: i64, k: i64, v: i64) {
+    let base = p + MAP_HDR as i64 + 16 * i;
+    unsafe {
+        std::ptr::write_unaligned(base as *mut i64, k);
+        std::ptr::write_unaligned((base + 8) as *mut i64, v);
+    }
+}
+
+/// FNV-1a over the key bytes. Any stable hash works here; keys are compared
+/// byte-for-byte after probing, so collisions only cost time.
+fn map_hash(key: i64) -> u64 {
+    let bytes = unsafe { block_bytes(key) };
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in bytes {
+        h ^= u64::from(*b);
+        h = h.wrapping_mul(0x1000_0000_01b3);
+    }
+    h
+}
+
+/// The slot holding `key`, or None. Linear probing from the key's hash.
+fn map_find(p: i64, key: i64) -> Option<i64> {
+    let (_, slots) = unsafe { map_parts(p) };
+    if slots == 0 {
+        return None;
+    }
+    let mask = (slots - 1) as u64;
+    let mut i = (map_hash(key) & mask) as i64;
+    for _ in 0..slots {
+        let (k, _) = map_slot(p, i);
+        if k == 0 {
+            return None;
+        }
+        if midad_rt_streq(k, key) == 1 {
+            return Some(i);
+        }
+        i = (i + 1) & mask as i64;
+    }
+    None
+}
+
+/// Insert an entry into `p` that has room for it, assuming the key is absent.
+fn map_insert_new(p: i64, key: i64, v: i64) {
+    let (_, slots) = unsafe { map_parts(p) };
+    let mask = (slots - 1) as u64;
+    let mut i = (map_hash(key) & mask) as i64;
+    for _ in 0..slots {
+        let (k, _) = map_slot(p, i);
+        if k == 0 {
+            map_set_slot(p, i, key, v);
+            return;
+        }
+        i = (i + 1) & mask as i64;
+    }
+    // unreachable with the load factor above; keep it a clean trap
+    midad_rt_bad_split();
+}
+
+/// A new empty map (refcount 1).
+#[no_mangle]
+pub extern "C" fn midad_rt_map_new() -> i64 {
+    map_alloc_slots(0, 8)
+}
+
+/// A uniquely owned copy of `m` with room for one more entry. The input
+/// reference is never consumed.
+fn map_reserve_owned(m: i64) -> i64 {
+    let rc = refcount(m);
+    let (len, slots) = unsafe { map_parts(m) };
+    let need_grow = (len + 1) * 4 > slots * 3;
+    if rc == 1 && !need_grow {
+        midad_rt_str_incref(m);
+        return m;
+    }
+    let new_slots = if need_grow { slots.max(4) * 2 } else { slots };
+    let nm = map_alloc_slots(len, new_slots);
+    for i in 0..slots {
+        let (k, v) = map_slot(m, i);
+        if k != 0 {
+            midad_rt_str_incref(k);
+            map_insert_new(nm, k, v);
+        }
+    }
+    nm
+}
+
+/// Insert or overwrite `key` -> `v`. Borrows `m` and `key`; returns an owned map.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_put(m: i64, key: i64, v: i64) -> i64 {
+    let m = map_reserve_owned(m);
+    if let Some(i) = map_find(m, key) {
+        let (k, _) = map_slot(m, i);
+        map_set_slot(m, i, k, v);
+        return m;
+    }
+    let (len, _) = unsafe { map_parts(m) };
+    midad_rt_str_incref(key);
+    map_insert_new(m, key, v);
+    unsafe { std::ptr::write_unaligned((m + 16) as *mut i64, len + 1) };
+    m
+}
+
+/// The value for `key`; traps when the key is missing.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_get(m: i64, key: i64) -> i64 {
+    match map_find(m, key) {
+        Some(i) => map_slot(m, i).1,
+        None => midad_rt_missing_key(),
+    }
+}
+
+/// Trap: a map lookup for a key that is not there.
+#[no_mangle]
+pub extern "C" fn midad_rt_missing_key() -> ! {
+    eprintln!("mdx runtime error: map key not found");
+    std::process::abort()
+}
+
+/// 1 when `key` is present, else 0.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_has(m: i64, key: i64) -> i64 {
+    i64::from(map_find(m, key).is_some())
+}
+
+/// Decrement the map's refcount; at 0, release every key and free the block.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_decref(m: i64) {
+    let rc = refcount(m);
+    if rc == -1 {
+        return;
+    }
+    if rc > 1 {
+        unsafe { std::ptr::write_unaligned(m as *mut i64, rc - 1) };
+        return;
+    }
+    let (_, slots) = unsafe { map_parts(m) };
+    for i in 0..slots {
+        let (k, _) = map_slot(m, i);
+        if k != 0 {
+            midad_rt_str_decref(k);
+        }
+    }
+    let total = MAP_HDR + 16 * slots as usize;
+    drop(unsafe { Vec::from_raw_parts(m as *mut u8, total, total) });
+}
+
+/// Lexicographic byte-order comparison of two string blocks: -1, 0 or 1.
+#[no_mangle]
+pub extern "C" fn midad_rt_str_cmp(a: i64, b: i64) -> i64 {
+    let x = unsafe { block_bytes(a) };
+    let y = unsafe { block_bytes(b) };
+    match x.cmp(y) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+/// Decimal rendering of an integer as a fresh string block.
+#[no_mangle]
+pub extern "C" fn midad_rt_int_to_str(v: i64) -> i64 {
+    alloc_block(v.to_string().as_bytes())
+}
+
+/// "true" / "false" as a fresh string block.
+#[no_mangle]
+pub extern "C" fn midad_rt_bool_to_str(b: i64) -> i64 {
+    alloc_block(if b != 0 { b"true" } else { b"false" })
+}
+
+/// Pointer to the shared empty string block.
+#[no_mangle]
+pub extern "C" fn midad_rt_empty() -> i64 {
+    &EMPTY as *const i64 as i64
+}
+
+fn alloc_block(bytes: &[u8]) -> i64 {
+    let total = 16 + bytes.len();
+    let mut block: Vec<u8> = Vec::with_capacity(total);
+    block.extend_from_slice(&1i64.to_le_bytes()); // refcount
+    block.extend_from_slice(&(bytes.len() as i64).to_le_bytes());
+    block.extend_from_slice(bytes);
+    debug_assert_eq!(block.len(), block.capacity());
+    let ptr = block.as_ptr() as i64;
+    std::mem::forget(block);
+    ptr
+}
+
+/// Build the static block layout (refcount -1) for a &str, used for string
+/// literals embedded in compiled data sections.
+pub fn block_of(s: &str) -> Vec<u8> {
+    let mut block = Vec::with_capacity(16 + s.len());
+    block.extend_from_slice(&(-1i64).to_le_bytes());
+    block.extend_from_slice(&(s.len() as i64).to_le_bytes());
+    block.extend_from_slice(s.as_bytes());
+    block
+}
+
+/// Read the bytes of a block.
+///
+/// # Safety
+/// `p` must point to a `[refcount][len][bytes...]` block produced by this
+/// runtime (heap block or compiled data section).
+pub unsafe fn block_bytes(p: i64) -> &'static [u8] {
+    let len = unsafe { std::ptr::read_unaligned((p + 8) as *const i64) } as usize;
+    unsafe { std::slice::from_raw_parts((p + 16) as *const u8, len) }
+}
+
+fn refcount(p: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned(p as *const i64) }
+}
+
+/// Increment the refcount (no-op for static blocks).
+#[no_mangle]
+pub extern "C" fn midad_rt_str_incref(p: i64) {
+    let rc = refcount(p);
+    if rc == -1 {
+        return;
+    }
+    unsafe { std::ptr::write_unaligned(p as *mut i64, rc + 1) };
+}
+
+/// Decrement the refcount, freeing the block at 0 (no-op for static blocks).
+#[no_mangle]
+pub extern "C" fn midad_rt_str_decref(p: i64) {
+    let rc = refcount(p);
+    if rc == -1 {
+        return;
+    }
+    if rc <= 1 {
+        let len = unsafe { std::ptr::read_unaligned((p + 8) as *const i64) } as usize;
+        let total = 16 + len;
+        drop(unsafe { Vec::from_raw_parts(p as *mut u8, total, total) });
+        return;
+    }
+    unsafe { std::ptr::write_unaligned(p as *mut i64, rc - 1) };
+}
+
+/// Allocate an owned block (refcount 1) from raw parts.
+///
+/// # Safety
+/// `src` must point to at least `len` readable bytes, or be null.
+#[no_mangle]
+pub unsafe extern "C" fn midad_rt_str_new(src: *const u8, len: i64) -> i64 {
+    if len <= 0 || src.is_null() {
+        return alloc_block(&[]);
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(src, len as usize) };
+    alloc_block(bytes)
+}
+
+/// Safe wrapper around [`midad_rt_str_new`] for Rust callers.
+pub fn str_new(bytes: &[u8]) -> i64 {
+    unsafe { midad_rt_str_new(bytes.as_ptr(), bytes.len() as i64) }
+}
+
+/// Concatenate two blocks; returns a new owned block (refcount 1).
+#[no_mangle]
+pub extern "C" fn midad_rt_concat(a: i64, b: i64) -> i64 {
+    let (ab, bb) = unsafe { (block_bytes(a), block_bytes(b)) };
+    let mut bytes = Vec::with_capacity(ab.len() + bb.len());
+    bytes.extend_from_slice(ab);
+    bytes.extend_from_slice(bb);
+    alloc_block(&bytes)
+}
+
+/// Byte length of a block.
+#[no_mangle]
+pub extern "C" fn midad_rt_strlen(a: i64) -> i64 {
+    unsafe { block_bytes(a) }.len() as i64
+}
+
+/// Pointer to the bytes of a block.
+#[no_mangle]
+pub extern "C" fn midad_rt_str_data(a: i64) -> *const u8 {
+    unsafe { block_bytes(a) }.as_ptr()
+}
+
+/// Byte equality of two blocks (0/1).
+#[no_mangle]
+pub extern "C" fn midad_rt_streq(a: i64, b: i64) -> i64 {
+    let eq = unsafe { block_bytes(a) == block_bytes(b) };
+    i64::from(eq)
+}
+
+// --- stdlib: files, http, json ----------------------------------------------
+// v1 error model: failures return the empty string / 0. Result<T,E> error
+// handling is a language-level TODO.
+
+fn block_to_string(p: i64) -> String {
+    String::from_utf8_lossy(unsafe { block_bytes(p) }).into_owned()
+}
+
+/// Read an entire file into a new owned block; empty string on failure.
+#[no_mangle]
+pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
+    let p = block_to_string(path);
+    match std::fs::read(&p) {
+        Ok(bytes) => alloc_block(&bytes),
+        Err(_) => midad_rt_opt_none(),
+    }
+}
+
+/// Write a string block to a file; 1 on success, 0 on failure.
+#[no_mangle]
+pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
+    let p = block_to_string(path);
+    let c = unsafe { block_bytes(contents) };
+    i64::from(std::fs::write(&p, c).is_ok())
+}
+
+/// HTTP GET the URL body into a new owned block; empty string on failure.
+/// v1 shells out to curl with a 30s timeout.
+#[no_mangle]
+pub extern "C" fn midad_rt_http_get(url: i64) -> i64 {
+    let u = block_to_string(url);
+    // `--` ends option parsing: a URL that starts with `-` must never reach
+    // curl as a flag. No `-L`: a native program has no permission table, so a
+    // redirect hop cannot be re-checked and redirects are not followed at all.
+    let out = std::process::Command::new("curl")
+        .args([
+            "-fsS",
+            "--proto",
+            "=http,https",
+            "--max-filesize",
+            "16777216",
+            "--max-time",
+            "30",
+            "--",
+            &u,
+        ])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => alloc_block(&o.stdout),
+        _ => midad_rt_opt_none(),
+    }
+}
+
+/// Get a value from a JSON document by dotted path ("a.b.0.c": object keys
+/// and array indices) as a new owned block. Strings are returned unquoted;
+/// numbers/bools/objects/arrays as JSON text. Missing paths and invalid JSON
+/// return the empty string.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_get(json: i64, key: i64) -> i64 {
+    let j = block_to_string(json);
+    let k = block_to_string(key);
+    let v: serde_json::Value = match serde_json::from_str(&j) {
+        Ok(v) => v,
+        Err(_) => return midad_rt_opt_none(),
+    };
+    match json_path(&v, &k) {
+        Some(serde_json::Value::String(s)) => alloc_block(s.as_bytes()),
+        Some(other) => alloc_block(other.to_string().as_bytes()),
+        None => midad_rt_opt_none(),
+    }
+}
+
+fn json_path<'a>(mut v: &'a serde_json::Value, path: &str) -> Option<&'a serde_json::Value> {
+    for part in path.split('.') {
+        v = match v {
+            serde_json::Value::Object(m) => m.get(part)?,
+            serde_json::Value::Array(arr) => arr.get(part.parse::<usize>().ok()?)?,
+            _ => return None,
+        };
+    }
+    Some(v)
+}
+
+/// Report a fatal runtime error and exit (native has no error channel yet;
+/// the interpreter reports a proper diagnostic).
+#[no_mangle]
+pub extern "C" fn midad_rt_div_zero() -> ! {
+    eprintln!("mdx runtime error: integer division by zero");
+    std::process::exit(1);
+}
+
+// ---- Results (native v1: Ok payload scalar or string, Err string) ----
+//
+// Layout: an ordinary block whose 16-byte body is [tag: i64][payload: i64].
+// tag 0 = Ok scalar (payload is 8 bytes of bits), 1 = Ok string, 2 = Err
+// string. String payloads are owned references released by
+// midad_rt_res_decref. The header keeps the generic incref working unchanged;
+// only decref needs the tag.
+
+const RES_OK_SCALAR: i64 = 0;
+const RES_OK_STR: i64 = 1;
+const RES_ERR_STR: i64 = 2;
+const RES_ERR_SCALAR: i64 = 3;
+const RES_ERR_LIST: i64 = 4;
+const RES_ERR_MAP: i64 = 5;
+const RES_ERR_OPT: i64 = 6;
+
+fn res_new(tag: i64, payload: i64) -> i64 {
+    let mut body = [0u8; 16];
+    body[0..8].copy_from_slice(&tag.to_le_bytes());
+    body[8..16].copy_from_slice(&payload.to_le_bytes());
+    alloc_block(&body)
+}
+
+/// Ok(scalar bits).
+#[no_mangle]
+pub extern "C" fn midad_rt_res_ok_i64(bits: i64) -> i64 {
+    res_new(RES_OK_SCALAR, bits)
+}
+
+/// Ok(string). Takes ownership of one reference to `s`.
+#[no_mangle]
+pub extern "C" fn midad_rt_res_ok_str(s: i64) -> i64 {
+    res_new(RES_OK_STR, s)
+}
+
+/// Err(string). Takes ownership of one reference to `s`.
+#[no_mangle]
+pub extern "C" fn midad_rt_res_err(s: i64) -> i64 {
+    res_new(RES_ERR_STR, s)
+}
+
+/// Err(scalar bits).
+#[no_mangle]
+pub extern "C" fn midad_rt_res_err_scalar(bits: i64) -> i64 {
+    res_new(RES_ERR_SCALAR, bits)
+}
+
+/// Err(list). Takes ownership of one reference to the list block.
+#[no_mangle]
+pub extern "C" fn midad_rt_res_err_list(l: i64) -> i64 {
+    res_new(RES_ERR_LIST, l)
+}
+
+/// Err(map). Takes ownership of one reference to the map block.
+#[no_mangle]
+pub extern "C" fn midad_rt_res_err_map(m: i64) -> i64 {
+    res_new(RES_ERR_MAP, m)
+}
+
+/// Err(option). The payload is the option representation itself (the None
+/// sentinel or a string/boxed-scalar block).
+#[no_mangle]
+pub extern "C" fn midad_rt_res_err_opt(o: i64) -> i64 {
+    res_new(RES_ERR_OPT, o)
+}
+
+/// The tag of a result block (0 = Ok scalar, 1 = Ok string, 2 = Err string,
+/// 3 = Err scalar, 4 = Err list, 5 = Err map, 6 = Err option).
+#[no_mangle]
+pub extern "C" fn midad_rt_res_tag(p: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned((p + 16) as *const i64) }
+}
+
+/// 1 when the result is Err, else 0.
+#[no_mangle]
+pub extern "C" fn midad_rt_res_is_err(p: i64) -> i64 {
+    i64::from(midad_rt_res_tag(p) >= RES_ERR_STR)
+}
+
+/// The 8-byte payload slot (scalar bits or a string block pointer).
+#[no_mangle]
+pub extern "C" fn midad_rt_res_payload(p: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned((p + 24) as *const i64) }
+}
+
+/// unwrap_or for scalar results: payload if Ok, else `default`.
+/// Does not touch the result's refcount; the caller releases it.
+#[no_mangle]
+pub extern "C" fn midad_rt_res_unwrap_or_i64(r: i64, default: i64) -> i64 {
+    if midad_rt_res_tag(r) == RES_OK_SCALAR {
+        midad_rt_res_payload(r)
+    } else {
+        default
+    }
+}
+
+/// unwrap_or for string results. Consumes the caller's reference to `r`;
+/// `default` must already be owned by the caller. Returns an owned string:
+/// the payload with a fresh reference, or `default`.
+#[no_mangle]
+pub extern "C" fn midad_rt_res_unwrap_or_str(r: i64, default: i64) -> i64 {
+    if midad_rt_res_tag(r) == RES_OK_STR {
+        let payload = midad_rt_res_payload(r);
+        midad_rt_str_incref(payload);
+        midad_rt_res_decref(r);
+        payload
+    } else {
+        midad_rt_res_decref(r);
+        default
+    }
+}
+
+/// Decrement a result's refcount; at 0, release any string payload and free.
+#[no_mangle]
+pub extern "C" fn midad_rt_res_decref(p: i64) {
+    let rc = refcount(p);
+    if rc == -1 {
+        return;
+    }
+    if rc <= 1 {
+        let tag = midad_rt_res_tag(p);
+        let payload = midad_rt_res_payload(p);
+        match tag {
+            // strings, lists and boxed scalars share the block header
+            RES_OK_STR | RES_ERR_STR | RES_ERR_LIST => midad_rt_str_decref(payload),
+            RES_ERR_MAP => midad_rt_map_decref(payload),
+            RES_ERR_OPT
+                if payload != midad_rt_opt_none() => {
+                    midad_rt_str_decref(payload);
+                }
+            _ => {}
+        }
+        let len = unsafe { std::ptr::read_unaligned((p + 8) as *const i64) } as usize;
+        let total = 16 + len;
+        drop(unsafe { Vec::from_raw_parts(p as *mut u8, total, total) });
+        return;
+    }
+    unsafe { std::ptr::write_unaligned(p as *mut i64, rc - 1) };
+}
+
+/// Number of entries in a map.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_len(m: i64) -> i64 {
+    unsafe { map_parts(m) }.0
+}
+
+/// The i-th occupied slot of a map, in table order. Used by callers that walk
+/// every entry (printing sorts by key first, so the table order never shows).
+fn map_nth_occupied(m: i64, i: i64) -> (i64, i64) {
+    let (_, slots) = unsafe { map_parts(m) };
+    let mut seen = 0;
+    for s in 0..slots {
+        let e = map_slot(m, s);
+        if e.0 != 0 {
+            if seen == i {
+                return e;
+            }
+            seen += 1;
+        }
+    }
+    midad_rt_oob()
+}
+
+/// The key (a string block pointer) of map entry `i`, in table order.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_key_at(m: i64, i: i64) -> i64 {
+    map_nth_occupied(m, i).0
+}
+
+/// The value of map entry `i`, in table order.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_val_at(m: i64, i: i64) -> i64 {
+    map_nth_occupied(m, i).1
+}
+
+/// Every occupied key, sorted by bytes: the interpreter's BTreeMap order.
+fn map_sorted_keys(m: i64) -> Vec<i64> {
+    let (_, slots) = unsafe { map_parts(m) };
+    let mut keys = Vec::new();
+    for i in 0..slots {
+        let (k, _) = map_slot(m, i);
+        if k != 0 {
+            keys.push(k);
+        }
+    }
+    keys.sort_by(|a, b| unsafe { block_bytes(*a) }.cmp(unsafe { block_bytes(*b) }));
+    keys
+}
+
+// ---- Printing ----
+// `print` inside compiled code. The text must match the interpreter's
+// `Value::display`: ints as-is, floats via Rust's `{f}`, booleans as
+// true/false, strings raw, lists and maps as compact JSON.
+
+fn out(bytes: &[u8]) {
+    use std::io::Write as _;
+    let mut o = std::io::stdout();
+    let _ = o.write_all(bytes);
+    let _ = o.write_all(b"\n");
+}
+
+fn str_of(p: i64) -> Vec<u8> {
+    let n = midad_rt_strlen(p);
+    if n <= 0 {
+        return Vec::new();
+    }
+    let d = midad_rt_str_data(p);
+    if d.is_null() {
+        return Vec::new();
+    }
+    unsafe { std::slice::from_raw_parts(d, n as usize) }.to_vec()
+}
+
+/// Parse an integer from a string block, aborting on text that is not one.
+/// This matches the interpreter's `int()`: `int.parse()` is the option-returning
+/// form and never aborts.
+#[no_mangle]
+pub extern "C" fn midad_rt_parse_int(p: i64) -> i64 {
+    let bytes = str_of(p);
+    match std::str::from_utf8(&bytes).ok().and_then(|t| t.trim().parse::<i64>().ok()) {
+        Some(v) => v,
+        None => midad_rt_bad_number(),
+    }
+}
+
+/// Trap: `int()` on a string that is not a number.
+#[no_mangle]
+pub extern "C" fn midad_rt_bad_number() -> ! {
+    eprintln!("mdx runtime error: not a number");
+    std::process::abort()
+}
+
+/// Print an integer and a newline.
+#[no_mangle]
+pub extern "C" fn midad_rt_print_i64(v: i64) {
+    out(v.to_string().as_bytes());
+}
+
+/// Print a float and a newline.
+#[no_mangle]
+pub extern "C" fn midad_rt_print_f64(v: f64) {
+    out(format!("{v}").as_bytes());
+}
+
+/// Print true/false and a newline.
+#[no_mangle]
+pub extern "C" fn midad_rt_print_bool(b: i64) {
+    out(if b != 0 { b"true" } else { b"false" });
+}
+
+/// Print a string block and a newline.
+#[no_mangle]
+pub extern "C" fn midad_rt_print_str(p: i64) {
+    out(&str_of(p));
+}
+
+/// Print a list of numbers as `[1,2,3]`.
+#[no_mangle]
+pub extern "C" fn midad_rt_print_list(p: i64) {
+    let n = midad_rt_list_len(p);
+    let mut s = String::from("[");
+    for i in 0..n {
+        if i > 0 {
+            s.push(',');
+        }
+        s.push_str(&midad_rt_list_at(p, i).to_string());
+    }
+    s.push(']');
+    out(s.as_bytes());
+}
+
+// ---- String lists: split, join, map keys ----
+//
+// A list of strings uses the same block layout as a list of numbers: each slot
+// holds a pointer to a string block, and the list owns one reference to every
+// element. Releasing one therefore needs midad_rt_str_list_decref, which releases
+// the elements before freeing the block itself.
+
+fn list_from_owned(items: Vec<i64>) -> i64 {
+    let n = items.len() as i64;
+    let p = list_alloc(n, n.max(1));
+    for (i, v) in items.into_iter().enumerate() {
+        list_write(p, i as i64, v);
+    }
+    p
+}
+
+fn find_sub(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    if needle.is_empty() || needle.len() > hay.len() || from > hay.len() - needle.len() {
+        return None;
+    }
+    (from..=hay.len() - needle.len()).find(|&i| &hay[i..i + needle.len()] == needle)
+}
+
+/// Trap: split() with an empty separator would never advance.
+#[no_mangle]
+pub extern "C" fn midad_rt_bad_split() -> ! {
+    eprintln!("mdx runtime error: split() needs a non-empty separator");
+    std::process::abort()
+}
+
+/// Split `s` on every occurrence of `sep`; returns a list the caller owns.
+#[no_mangle]
+pub extern "C" fn midad_rt_split(s: i64, sep: i64) -> i64 {
+    let hay = unsafe { block_bytes(s) };
+    let needle = unsafe { block_bytes(sep) };
+    if needle.is_empty() {
+        midad_rt_bad_split();
+    }
+    let mut parts = Vec::new();
+    let mut start = 0usize;
+    while let Some(i) = find_sub(hay, needle, start) {
+        parts.push(alloc_block(&hay[start..i]));
+        start = i + needle.len();
+    }
+    parts.push(alloc_block(&hay[start..]));
+    list_from_owned(parts)
+}
+
+/// Join a list of strings with `sep`; returns a fresh string block.
+#[no_mangle]
+pub extern "C" fn midad_rt_join(l: i64, sep: i64) -> i64 {
+    let sep_bytes = unsafe { block_bytes(sep) };
+    let n = midad_rt_list_len(l);
+    let mut total = 0usize;
+    for i in 0..n {
+        total += unsafe { block_bytes(list_read(l, i)) }.len();
+        if i > 0 {
+            total += sep_bytes.len();
+        }
+    }
+    let mut buf = Vec::with_capacity(total);
+    for i in 0..n {
+        if i > 0 {
+            buf.extend_from_slice(sep_bytes);
+        }
+        buf.extend_from_slice(unsafe { block_bytes(list_read(l, i)) });
+    }
+    alloc_block(&buf)
+}
+
+/// Every key of a map, in order, as a list the caller owns.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_keys(m: i64) -> i64 {
+    let mut items = Vec::new();
+    for k in map_sorted_keys(m) {
+        midad_rt_str_incref(k);
+        items.push(k);
+    }
+    list_from_owned(items)
+}
+
+/// Release a list of strings: elements first, then the block.
+#[no_mangle]
+pub extern "C" fn midad_rt_str_list_decref(p: i64) {
+    let rc = refcount(p);
+    if rc == -1 {
+        return;
+    }
+    if rc > 1 {
+        unsafe { std::ptr::write_unaligned(p as *mut i64, rc - 1) };
+        return;
+    }
+    let n = midad_rt_list_len(p);
+    for i in 0..n {
+        midad_rt_str_decref(list_read(p, i));
+    }
+    let (_, cap) = unsafe { list_parts(p) };
+    let total = LIST_HDR + 8 * cap as usize;
+    drop(unsafe { Vec::from_raw_parts(p as *mut u8, total, total) });
+}
+
+/// Print a string-keyed map of numbers as `{"a":1}`.
+#[no_mangle]
+pub extern "C" fn midad_rt_print_map(p: i64) {
+    // sorted by key, matching the interpreter's BTreeMap order
+    let mut s = String::from("{");
+    for (i, k) in map_sorted_keys(p).into_iter().enumerate() {
+        if i > 0 {
+            s.push(',');
+        }
+        let key = String::from_utf8_lossy(&str_of(k)).replace('\\', "\\\\").replace('"', "\\\"");
+        s.push('"');
+        s.push_str(&key);
+        s.push_str("\":");
+        let v = map_find(p, k).map(|slot| map_slot(p, slot).1).unwrap_or(0);
+        s.push_str(&v.to_string());
+    }
+    s.push('}');
+    out(s.as_bytes());
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+    //! Exercises the unsafe block layouts: every test either checks a value or
+    //! leaves a block to be freed, so running these under Miri (or a sanitizer)
+    //! checks the header arithmetic, the copy-on-write paths and the refcounts.
+    use super::*;
+
+    fn text(p: i64) -> String {
+        String::from_utf8(str_of(p)).expect("utf8")
+    }
+
+    #[test]
+    fn strings_round_trip_and_free() {
+        let a = midad_rt_int_to_str(42);
+        assert_eq!(text(a), "42");
+        let b = midad_rt_bool_to_str(1);
+        assert_eq!(text(b), "true");
+        let c = midad_rt_concat(a, b);
+        assert_eq!(text(c), "42true");
+        midad_rt_str_decref(a);
+        midad_rt_str_decref(b);
+        midad_rt_str_decref(c);
+        let e = midad_rt_empty();
+        assert_eq!(text(e), "");
+    }
+
+    #[test]
+    fn list_grows_in_place_when_unique_and_copies_when_shared() {
+        let mut l = midad_rt_list_new();
+        for i in 0..5 {
+            // push borrows its input and returns an owned list, so the old
+            // reference has to be released here
+            let old = l;
+            l = midad_rt_list_push(l, i);
+            midad_rt_str_decref(old);
+        }
+        assert_eq!(midad_rt_list_len(l), 5);
+        assert_eq!(midad_rt_list_at(l, 4), 4);
+        // shared: the push must not touch the original
+        midad_rt_str_incref(l);
+        let copy = midad_rt_list_push(l, 99);
+        assert_eq!(midad_rt_list_len(l), 5);
+        assert_eq!(midad_rt_list_len(copy), 6);
+        let old_copy = copy;
+        let set = midad_rt_list_set(copy, 0, 7);
+        midad_rt_str_decref(old_copy);
+        assert_eq!(midad_rt_list_at(set, 0), 7);
+        // l still holds the extra reference taken for the sharing check
+        midad_rt_str_decref(l);
+        midad_rt_str_decref(l);
+        midad_rt_str_decref(set);
+    }
+
+    #[test]
+    fn map_put_get_has_and_keys() {
+        let mut m = midad_rt_map_new();
+        let k = midad_rt_int_to_str(1);
+        let old = m;
+        m = midad_rt_map_put(m, k, 10);
+        midad_rt_map_decref(old);
+        assert_eq!(midad_rt_map_len(m), 1);
+        assert_eq!(midad_rt_map_has(m, k), 1);
+        assert_eq!(midad_rt_map_get(m, k), 10);
+        assert_eq!(text(midad_rt_map_key_at(m, 0)), "1");
+        assert_eq!(midad_rt_map_val_at(m, 0), 10);
+        let missing = midad_rt_int_to_str(2);
+        assert_eq!(midad_rt_map_has(m, missing), 0);
+        midad_rt_str_decref(missing);
+        midad_rt_str_decref(k);
+        midad_rt_map_decref(m);
+    }
+
+    #[test]
+    fn options_and_results_round_trip() {
+        let some = midad_rt_box_i64(7);
+        assert_eq!(midad_rt_opt_is_some(some), 1);
+        assert_eq!(midad_rt_box_value(some), 7);
+        assert_eq!(midad_rt_opt_unwrap_or_i64(some, 0), 7);
+        let none = midad_rt_opt_none();
+        assert_eq!(midad_rt_opt_is_some(none), 0);
+        assert_eq!(midad_rt_opt_unwrap_or_i64(none, 3), 3);
+        midad_rt_str_decref(some);
+
+        let ok = midad_rt_res_ok_i64(11);
+        assert_eq!(midad_rt_res_is_err(ok), 0);
+        assert_eq!(midad_rt_res_payload(ok), 11);
+        midad_rt_res_decref(ok);
+        let msg = midad_rt_int_to_str(5);
+        let err = midad_rt_res_err(msg);
+        assert_eq!(midad_rt_res_is_err(err), 1);
+        assert_eq!(text(midad_rt_res_payload(err)), "5");
+        midad_rt_res_decref(err);
+    }
+
+    #[test]
+    fn printing_reads_only_its_own_block() {
+        let s = midad_rt_int_to_str(123);
+        midad_rt_print_i64(1);
+        midad_rt_print_f64(1.5);
+        midad_rt_print_bool(1);
+        midad_rt_print_bool(0);
+        midad_rt_print_str(s);
+        let mut l = midad_rt_list_new();
+        let old = l;
+        l = midad_rt_list_push(l, 1);
+        midad_rt_str_decref(old);
+        let old = l;
+        l = midad_rt_list_push(l, 2);
+        midad_rt_str_decref(old);
+        midad_rt_print_list(l);
+        let mut m = midad_rt_map_new();
+        let k = midad_rt_int_to_str(9);
+        let old = m;
+        m = midad_rt_map_put(m, k, 3);
+        midad_rt_map_decref(old);
+        midad_rt_print_map(m);
+        midad_rt_str_decref(k);
+        midad_rt_str_decref(s);
+        midad_rt_str_decref(l);
+        midad_rt_map_decref(m);
+    }
+}

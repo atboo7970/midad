@@ -46,7 +46,7 @@ failures return `""`/`false`. This design replaces both.
 
 ## Implementation steps (in order)
 
-1. mdx-core ast: `Type::Optional(Box<Type>)` (Type stops being Copy) or a
+1. midad-core ast: `Type::Optional(Box<Type>)` (Type stops being Copy) or a
    flat `Type::OptInt/OptFloat/OptStr/OptBool` v1 to avoid the Copy refactor.
    Decision point: flat v1 is 2x faster to build; generic is the right end
    state.

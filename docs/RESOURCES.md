@@ -16,7 +16,7 @@ server included, is 4.9 MB.
 **The HTTP server is async at the socket level and serialized at the program
 level.** It runs on a multi-threaded Tokio runtime, so connections are accepted
 and parsed on several threads, but the midad runtime itself sits behind a single
-`tokio::sync::Mutex` (`crates/mdx-cli/src/serve.rs`). Every request takes that
+`tokio::sync::Mutex` (`crates/midad-cli/src/serve.rs`). Every request takes that
 lock and executes the program inline on a runtime thread. So the server can keep
 many sockets busy and cannot run two handlers at once. Measured on one vCPU:
 0.033 ms of CPU per request and about 8,000 requests per second, level with Go's

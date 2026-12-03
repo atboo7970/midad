@@ -9,10 +9,10 @@ Nothing here has been reviewed by an outside party.
 
 ## What was reviewed
 
-- `crates/mdx-core/src/{parse,check,runtime,expr,ast,fmt}.rs` — parser, checker,
+- `crates/midad-core/src/{parse,check,runtime,expr,ast,fmt}.rs` — parser, checker,
   interpreter and the capability model.
-- `crates/mdx-cli/src/{main,serve}.rs` — CLI and the HTTP server.
-- `crates/mdx-native/src/lib.rs` and `crates/mdx-rt/src/lib.rs` — the Cranelift
+- `crates/midad-cli/src/{main,serve}.rs` — CLI and the HTTP server.
+- `crates/midad-native/src/lib.rs` and `crates/midad-rt/src/lib.rs` — the Cranelift
   backend, its JIT shim and the reference-counted runtime.
 - `examples/`, `site/`, `docs/` — the programs we ship as examples.
 
@@ -39,7 +39,7 @@ Each entry says what changed and what is still true.
 The frontmatter `permissions:` block is the language's capability model, and
 `fs.read` / `fs.write` enforced it. But the builtins that the docs and every
 example actually use are the older names `read_file`, `write_file` and
-`http_get`, and `capability()` in `crates/mdx-core/src/check.rs` returned `None`
+`http_get`, and `capability()` in `crates/midad-core/src/check.rs` returned `None`
 for them, so no check ran at check time and none at runtime either.
 
 Proof, before the fix. A file with no `permissions:` block at all:
@@ -74,7 +74,7 @@ given), `docs/getting-started.md`.
 
 Tests: `file_and_net_builtins_need_permission`,
 `computed_file_target_needs_wildcard`, `net_grant_covers_paths_under_the_host`,
-`net_grant_does_not_cover_another_host` in `crates/mdx-core/tests/analyze.rs`.
+`net_grant_does_not_cover_another_host` in `crates/midad-core/tests/analyze.rs`.
 
 ### C2. Argument injection into `curl` in `http_get`
 
@@ -84,20 +84,20 @@ curl as an option. `http_get("--version")` returned curl's version banner;
 `http_get("-o/tmp/x")` writes a file, `-K <file>` reads a config file, and a
 route that passes request input into `http_get` hands those flags to curl.
 
-Fixed in both engines (`crates/mdx-core/src/runtime.rs`,
-`crates/mdx-rt/src/lib.rs`): the URL now comes after `--`, and the call is
+Fixed in both engines (`crates/midad-core/src/runtime.rs`,
+`crates/midad-rt/src/lib.rs`): the URL now comes after `--`, and the call is
 pinned to `--proto =http,https` and `--max-filesize 16777216`.
 
 Test: `http_get_treats_a_leading_dash_as_a_url` in
-`crates/mdx-core/tests/runtime.rs`.
+`crates/midad-core/tests/runtime.rs`.
 
 ## High — fixed in the second pass
 
 ### H1. The native runtime enforces no permissions at all
 
 The checker rejects a literal target without a grant, and the interpreter
-re-checks at call time (C1 fix). The native path does not: `mdx_rt_read_file`,
-`mdx_rt_write_file` and `mdx_rt_http_get` take no permission argument and know
+re-checks at call time (C1 fix). The native path does not: `midad_rt_read_file`,
+`midad_rt_write_file` and `midad_rt_http_get` take no permission argument and know
 nothing about the frontmatter. A program checked once with `fs_read: ["*"]` and
 compiled to a binary keeps that full access forever, and the AOT binary can be
 handed to anyone.
@@ -132,24 +132,24 @@ only stops interpreter loops.
 
 ### H3. Panics in the native runtime abort the process
 
-`mdx_rt_oob` and `mdx_rt_div_zero` are `extern "C"` functions; `mdx_rt_oob`
+`midad_rt_oob` and `midad_rt_div_zero` are `extern "C"` functions; `midad_rt_oob`
 calls `panic!`, and a panic that crosses an `extern "C"` boundary aborts the
 process rather than unwinding. A list index bug therefore kills a long-running
-native program instead of reporting an error. Fixed: `mdx_rt_oob` now prints
+native program instead of reporting an error. Fixed: `midad_rt_oob` now prints
 `midad runtime error: list index out of bounds` and calls `std::process::abort()`,
 so no panic ever unwinds across the C ABI, and the trap is documented as a trap
-in `mdx-rt`.
+in `midad-rt`.
 
 ### H4. String results from JIT calls leak
 
-In `crates/mdx-native/src/lib.rs`, the `(Some(Ty::Str), _)` arms do
+In `crates/midad-native/src/lib.rs`, the `(Some(Ty::Str), _)` arms do
 `String::from_utf8_lossy(block_bytes(f(...)))` and copy the bytes but never
 release the returned block. The `OptS`, `ListI`, `MapS` and `Res*` arms do
 release theirs. A loop that calls a compiled function returning a string grows
 the heap without bound.
 
 Fixed: the string arms copy the bytes out and then call
-`mdx_rt_str_decref` on the returned block, the same way the option, list, map
+`midad_rt_str_decref` on the returned block, the same way the option, list, map
 and result arms already did.
 
 ### H5. `http_get` follows redirects anywhere
@@ -209,21 +209,21 @@ overwrite (last wins), and there is no length limit on keys or values.
 
 ## Low — open
 
-- **L1. Clippy is clean.** Fixed: `mdx_rt_str_new` is now `unsafe extern "C"`
+- **L1. Clippy is clean.** Fixed: `midad_rt_str_new` is now `unsafe extern "C"`
   with a `# Safety` section and a safe `str_new` wrapper for Rust callers, and
   the remaining warnings were fixed rather than silenced (needless borrows,
   `matches!`, `contains`, let-else to `?`, doc list indentation, `[lints]` in
-  `mdx-bench`, an explicit `#[allow(unreachable_patterns)]` with a comment on
+  `midad-bench`, an explicit `#[allow(unreachable_patterns)]` with a comment on
   the defensive arm in the codegen). `cargo clippy --workspace --all-targets`
   now reports zero warnings and zero errors.
 - **L2. `unsafe` documentation.** Fixed by documenting the invariants where
-  they are established rather than repeating a comment on every block: `mdx-rt`
+  they are established rather than repeating a comment on every block: `midad-rt`
   has a `# Safety` module section listing the block layout, the static-block
   rule, ownership of returned blocks and the bounds check; the JIT shim has a
   `# Safety contract` section listing the arity, signature and ownership rules;
-  the FFI call in `mdx-core` carries a `// SAFETY:` note; `mdx_rt_str_new` has a
+  the FFI call in `midad-core` carries a `// SAFETY:` note; `midad_rt_str_new` has a
   `# Safety` section.
-- **L3. `mdx_rt_box_value` does not check for the None sentinel.** It reads
+- **L3. `midad_rt_box_value` does not check for the None sentinel.** It reads
   `p + 16` unconditionally; the callers check `is_some` first, but the function
   itself is unsafe to call on `None`.
 - **L4. Unreachable match patterns** in the native codegen produce warnings
@@ -237,18 +237,18 @@ overwrite (last wins), and there is no length limit on keys or values.
   `persist` does it right (write to `.tmp`, then rename).
 - **L7. `midad build` writes `<out>.o` and `<out>.main.c` next to the output** and
   only removes them on success, and it needs `cc` and
-  `target/release/libmdx_rt.a` (overridable with `MDX_RT_A`).
+  `target/release/libmidad_rt.a` (overridable with `MDX_RT_A`).
 
 ## Architecture notes
 
-- Two engines, one language: the interpreter (`mdx-core`) and the Cranelift
-  backend (`mdx-native` + `mdx-rt`). Every stdlib function exists twice, written
+- Two engines, one language: the interpreter (`midad-core`) and the Cranelift
+  backend (`midad-native` + `midad-rt`). Every stdlib function exists twice, written
   by hand in two places (`json_get`, `http_get`, `read_file`, string ops). This
   is the largest structural risk in the repository: C1 and C2 were both a
   consequence of the second copy being written later and differently.
 - The block layout (refcount and length in band, `-1` for static, copy-on-write
   lists and maps, immutable strings) is coherent and the refcount discipline in
-  `mdx-rt` is consistent. The risk is not the layout, it is the number of places
+  `midad-rt` is consistent. The risk is not the layout, it is the number of places
   that build blocks by hand in generated C.
 - The capability model is a good design and is now enforced on the interpreter
   path at both check time and runtime. It needs the same treatment in the native

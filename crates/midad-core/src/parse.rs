@@ -1,0 +1,961 @@
+//! Block splitting (pulldown-cmark, used only to find fenced code blocks and
+//! ignore prose) and construction of the AST. Everything inside an
+//! executable block is parsed by our own code.
+//!
+//! Surface syntax (v0.1) is TypeScript-like: `let`/`const`, `function`
+//! declarations, braces for blocks, `;` statement terminators, `//` comments.
+//! One statement per line; the formatter keeps it that way.
+use crate::ast::*;
+use crate::diag::Diagnostic;
+use crate::expr::parse_expr;
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag};
+
+/// A parsed signature: name, parameters and return type.
+type Sig<'a> = (&'a str, Vec<(&'a str, Type)>, Type);
+
+type Line<'a> = (usize, &'a str); // (absolute byte offset of trimmed text, trimmed text)
+
+fn lines_of(src: &str, start: usize, end: usize) -> Vec<Line<'_>> {
+    let mut out = Vec::new();
+    let mut off = start;
+    for raw in src[start..end].split_inclusive('\n') {
+        let t = raw.trim_end_matches(['\n', '\r']);
+        let lead = t.len() - t.trim_start().len();
+        let tt = t.trim();
+        if !tt.is_empty() {
+            out.push((off + lead, tt));
+        }
+        off += raw.len();
+    }
+    out
+}
+
+fn err(code: &'static str, msg: impl Into<String>, start: usize, len: usize) -> Diagnostic {
+    Diagnostic::new(code, msg, start, len)
+}
+
+fn is_ident(s: &str) -> bool {
+    let mut c = s.chars();
+    matches!(c.next(), Some(ch) if ch.is_ascii_alphabetic() || ch == '_')
+        && c.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
+
+/// Strip a trailing `//` comment, respecting string literals.
+fn strip_comment(l: &str) -> &str {
+    let b = l.as_bytes();
+    let mut i = 0;
+    let mut in_str = false;
+    while i < b.len() {
+        match b[i] {
+            b'"' if !in_str => in_str = true,
+            b'"' => in_str = false,
+            b'\\' if in_str && i + 1 < b.len() => i += 1,
+            b'/' if !in_str && i + 1 < b.len() && b[i + 1] == b'/' => return l[..i].trim_end(),
+            _ => {}
+        }
+        i += 1;
+    }
+    l
+}
+
+/// Parse a type name. `Result<T, E>` is accepted syntactically and treated as
+/// `any` until the type system grows real support (documented in SPEC).
+fn parse_ty(s: &str, o: usize, diags: &mut Vec<Diagnostic>) -> Option<Type> {
+    let t = s.trim();
+    if (t.starts_with("Result<") || t.starts_with("Option<")) && t.ends_with('>') {
+        return Some(Type::Any);
+    }
+    match Type::parse(t) {
+        Some(ty) => Some(ty),
+        None => {
+            diags.push(err("E0121", format!("unknown type `{t}`"), o, t.len().max(1)).help("types: number, float, string, boolean, list, map, any"));
+            None
+        }
+    }
+}
+
+/// Returns Err only when the file is not a midad program at all, or the
+/// frontmatter is invalid. Block-level problems are returned as diagnostics
+/// next to a best-effort program.
+pub fn parse(src: &str) -> Result<(Program<'_>, Vec<Diagnostic>), Diagnostic> {
+    // --- frontmatter -------------------------------------------------
+    let not_exec = || {
+        err("E0001", "not an executable midad file: missing YAML frontmatter with a `midad:` version key", 0, 1)
+            .help("plain Markdown is never executed; start the file with `---`, `midad: \"0.1\"`, `module: name`, `---`. A file written before the rename may say `mdx: \"0.1\"` instead; that still works")
+    };
+    let first_nl = src.find('\n').ok_or_else(not_exec)?;
+    if src[..first_nl].trim_end() != "---" {
+        return Err(not_exec());
+    }
+    let fm_start = first_nl + 1;
+    let mut fm_end = None;
+    let mut off = fm_start;
+    for raw in src[fm_start..].split_inclusive('\n') {
+        if raw.trim_end() == "---" {
+            fm_end = Some((off, off + raw.len()));
+            break;
+        }
+        off += raw.len();
+    }
+    let (fm_text_end, body_start) = fm_end.ok_or_else(|| err("E0002", "frontmatter is never closed with `---`", 0, 3))?;
+    let fm_text = &src[fm_start..fm_text_end];
+    let value: serde_yaml::Value = serde_yaml::from_str(fm_text).map_err(|e| yaml_err(&e, src, fm_start))?;
+    let mapping = value.as_mapping();
+    let has_key = mapping.is_some_and(|m| m.contains_key("midad") || m.contains_key("mdx"));
+    if !has_key {
+        return Err(not_exec());
+    }
+    if mapping.is_some_and(|m| m.contains_key("midad") && m.contains_key("mdx")) {
+        return Err(err(
+            "E0006",
+            "frontmatter has both `midad:` and `mdx:` version keys",
+            0,
+            3,
+        )
+        .help("keep one: `midad: \"0.1\"`. `mdx:` is only for files written before the rename"));
+    }
+    let front: FrontmatterConfig = serde_yaml::from_str(fm_text).map_err(|e| yaml_err(&e, src, fm_start))?;
+    let front_span = Span { start: 0, len: body_start };
+
+    let mut diags = Vec::new();
+    if front.version != "0.1" {
+        diags.push(err("E0003", format!("unsupported language version `{}` (this parser supports \"0.1\")", front.version), 0, 3));
+    }
+    if !is_ident(&front.module) {
+        diags.push(err("E0004", format!("invalid module name `{}`", front.module), 0, 3).help("use letters, digits and underscores, starting with a letter"));
+    }
+
+    let mut prog = Program {
+        front,
+        front_span,
+        states: vec![],
+        type_decls: vec![],
+        functions: vec![],
+        natives: vec![],
+        intents: vec![],
+        exec: vec![],
+        routes: vec![],
+        commands: vec![],
+        html: vec![],
+    };
+
+    // --- block splitting ---------------------------------------------
+    let body = &src[body_start..];
+    let parser = Parser::new_ext(body, Options::empty()).into_offset_iter();
+    let mut pending: Option<(String, usize)> = None; // (info, abs range start)
+    for (ev, range) in parser {
+        match ev {
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => {
+                pending = Some((info.trim().to_string(), body_start + range.start));
+            }
+            Event::End(pulldown_cmark::TagEnd::CodeBlock) => {
+                if let Some((info, abs_start)) = pending.take() {
+                    let abs_end = body_start + range.end;
+                    handle_block(src, &info, abs_start, abs_end, &mut prog, &mut diags);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok((prog, diags))
+}
+
+fn yaml_err(e: &serde_yaml::Error, src: &str, fm_start: usize) -> Diagnostic {
+    let line0 = e.location().map(|l| l.line()).unwrap_or(1).saturating_sub(1);
+    let mut off = fm_start;
+    for (i, raw) in src[fm_start..].split_inclusive('\n').enumerate() {
+        if i == line0 {
+            return err("E0005", format!("invalid frontmatter: {e}"), off, raw.trim_end().len());
+        }
+        off += raw.len();
+    }
+    err("E0005", format!("invalid frontmatter: {e}"), fm_start, 1)
+}
+
+fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &mut Program<'a>, diags: &mut Vec<Diagnostic>) {
+    let _ = info;
+    let fence_line = src[start..end].lines().next().unwrap_or("");
+    let kind: &'a str = fence_line.trim_start().trim_start_matches(['`', '~']).split_whitespace().next().unwrap_or("");
+    let known = kind == "state" || kind == "exec" || kind == "fn" || kind == "types" || kind == "ai:intent" || kind.starts_with("native:") || kind.starts_with("route:") || kind.starts_with("command:") || kind.starts_with("html:");
+    if !known {
+        return; // ordinary code block: documentation only
+    }
+    // content = after the fence line, before the closing fence line
+    let block = &src[start..end];
+    let first_nl = match block.find('\n') {
+        Some(p) => p + 1,
+        None => return,
+    };
+    let mut content_end = end;
+    let last_line_start = block.trim_end_matches(['\n', '\r']).rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let last = block[last_line_start..].trim();
+    if last_line_start >= first_nl && (last.starts_with("```") || last.starts_with("~~~")) {
+        content_end = start + last_line_start;
+    }
+    let content_start = start + first_nl;
+    if content_start > content_end {
+        return;
+    }
+    let lines = lines_of(src, content_start, content_end);
+    let span = Span { start, len: first_nl.saturating_sub(1).max(1) };
+
+    if kind == "state" {
+        for (o, l) in &lines {
+            let l = strip_comment(l);
+            if l.is_empty() {
+                continue;
+            }
+            match parse_state(l, *o) {
+                Ok(s) => prog.states.push(s),
+                Err(d) => diags.push(d),
+            }
+        }
+    } else if kind == "types" {
+        let mut bp = BP { lines: &lines, cur: 0, diags };
+        bp.type_decls(prog);
+    } else if kind == "fn" {
+        let mut bp = BP { lines: &lines, cur: 0, diags };
+        bp.functions(prog);
+    } else if kind == "exec" {
+        let mut bp = BP { lines: &lines, cur: 0, diags };
+        prog.exec.extend(bp.stmts());
+    } else if let Some(method) = kind.strip_prefix("route:") {
+        let path: &'a str = fence_line.trim_start().trim_start_matches(['`', '~']).split_whitespace().nth(1).unwrap_or("");
+        if !["GET", "POST", "PUT", "PATCH", "DELETE"].contains(&method) {
+            diags.push(err("E0170", format!("unknown HTTP method `{method}`"), start, first_nl));
+            return;
+        }
+        if !path.starts_with('/') {
+            diags.push(err("E0171", "route path must start with `/`, e.g. ```route:GET /items/:id", start, first_nl));
+            return;
+        }
+        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let body = bp.stmts();
+        prog.routes.push(RouteBlock { method, path, body, span });
+    } else if let Some(name) = kind.strip_prefix("command:") {
+        if !is_ident(name) {
+            diags.push(err("E0110", format!("invalid command name `{name}`"), start, first_nl));
+            return;
+        }
+        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let body = bp.stmts();
+        prog.commands.push(CommandBlock { name, body, span });
+    } else if let Some(name) = kind.strip_prefix("html:") {
+        // Indentation is the nesting, so the trimmed `lines_of` list is not
+        // usable here: keep the leading whitespace and the byte offset.
+        if !is_ident(name) {
+            diags.push(err("E0110", format!("invalid html template name `{name}`"), start, first_nl));
+            return;
+        }
+        if prog.html.iter().any(|t| t.name == name) {
+            diags.push(err("E0252", format!("`html:{name}` is defined twice"), start, first_nl));
+            return;
+        }
+        let mut tlines: Vec<crate::html::Line<'a>> = Vec::new();
+        let mut off = content_start;
+        for raw in src[content_start..content_end].split_inclusive('\n') {
+            let body = raw.trim_end_matches(['\n', '\r']).trim_end();
+            if !body.trim().is_empty() {
+                let indent = body.len() - body.trim_start().len();
+                tlines.push((&src[off + indent..off + body.len()], indent, off + indent));
+            }
+            off += raw.len();
+        }
+        if tlines.is_empty() {
+            diags.push(err("E0251", format!("`html:{name}` block is empty"), start, first_nl));
+            return;
+        }
+        match crate::html::compile(&tlines) {
+            Ok(nodes) => prog.html.push(HtmlTemplate { name, nodes, span }),
+            Err(m) => diags.push(err("E0253", format!("`html:{name}`: {m}"), start, first_nl)),
+        }
+    } else if let Some(name) = kind.strip_prefix("native:") {
+        if !is_ident(name) {
+            diags.push(err("E0110", format!("invalid native name `{name}`"), start, first_nl));
+            return;
+        }
+        parse_native(name, &lines, span, prog, diags);
+    } else {
+        parse_intent(&lines, span, prog, diags);
+    }
+}
+
+fn split_kv(l: &str) -> Option<(&str, &str, usize)> {
+    let p = l.find(':')?;
+    let key = l[..p].trim();
+    let rest = &l[p + 1..];
+    let lead = rest.len() - rest.trim_start().len();
+    Some((key, rest.trim(), p + 1 + lead))
+}
+
+fn parse_state<'a>(l: &'a str, o: usize) -> Result<StateDeclaration<'a>, Diagnostic> {
+    let l = l.strip_suffix(';').unwrap_or(l).trim_end();
+    let (name, rest, rest_off) = split_kv(l).ok_or_else(|| err("E0120", "expected `name: type = value;`", o, l.len()))?;
+    if !is_ident(name) {
+        return Err(err("E0120", format!("invalid state name `{name}`"), o, name.len().max(1)));
+    }
+    let eq = rest.find('=').ok_or_else(|| err("E0120", "state declaration needs an initial value: `name: type = value;`", o, l.len()))?;
+    let ty_s = rest[..eq].trim();
+    let ty = Type::parse(ty_s).filter(|t| *t != Type::Void).ok_or_else(|| {
+        err("E0121", format!("unknown type `{ty_s}`"), o + rest_off, ty_s.len().max(1)).help("types: number, float, string, boolean, list")
+    })?;
+    let val = &rest[eq + 1..];
+    let lead = val.len() - val.trim_start().len();
+    let init = parse_expr(val.trim(), o + rest_off + eq + 1 + lead)?;
+    Ok(StateDeclaration { name, ty, init, span: Span { start: o, len: l.len() } })
+}
+
+/// Block parser: walks the trimmed lines of one fenced block. One statement
+/// per line; `{` opens a nested statement list, a line starting with `}`
+/// closes it.
+struct BP<'x, 'a> {
+    lines: &'x [Line<'a>],
+    cur: usize,
+    diags: &'x mut Vec<Diagnostic>,
+}
+
+impl<'x, 'a> BP<'x, 'a> {
+    fn peek(&self) -> Option<&'a str> {
+        self.lines.get(self.cur).map(|(_, l)| strip_comment(l))
+    }
+
+    /// Parse statements until a line starting with `}` (not consumed) or EOF.
+    fn stmts(&mut self) -> Vec<Stmt<'a>> {
+        let mut out = Vec::new();
+        while self.cur < self.lines.len() {
+            let (o, l) = self.lines[self.cur];
+            let t = strip_comment(l);
+            if t.is_empty() {
+                self.cur += 1;
+                continue;
+            }
+            if t.starts_with('}') {
+                return out;
+            }
+            self.cur += 1;
+            if let Some(s) = self.stmt(o, t) {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    /// Consume the closing `}` line of a block. Returns the text after `}`
+    /// (e.g. `else {`) when present.
+    fn close(&mut self, kw: &str, o: usize) -> Option<&'a str> {
+        match self.peek() {
+            Some(t) if t.starts_with('}') => {
+                self.cur += 1;
+                Some(t[1..].trim())
+            }
+            _ => {
+                self.diags.push(err("E0162", format!("`{kw}` block is missing a closing `}}`"), o, 2));
+                None
+            }
+        }
+    }
+
+    /// Extract `(cond) {` after the keyword. Returns the condition text and
+    /// its absolute offset.
+    fn cond_of(&mut self, t: &'a str, o: usize, kw: &str) -> Option<(&'a str, usize)> {
+        let rest = t[kw.len()..].trim_start();
+        let rest_off = o + kw.len() + (t[kw.len()..].len() - t[kw.len()..].trim_start().len());
+        let inner = if let Some(r) = rest.strip_prefix('(') {
+            // find the matching close paren
+            let b = r.as_bytes();
+            let mut depth = 1;
+            let mut i = 0;
+            let mut in_str = false;
+            while i < b.len() && depth > 0 {
+                match b[i] {
+                    b'"' if !in_str => in_str = true,
+                    b'"' => in_str = false,
+                    b'\\' if in_str && i + 1 < b.len() => i += 1,
+                    b'(' if !in_str => depth += 1,
+                    b')' if !in_str => depth -= 1,
+                    _ => {}
+                }
+                i += 1;
+            }
+            if depth == 0 && r[i..].trim() == "{" {
+                return Some((&r[..i - 1], rest_off + 1));
+            }
+            // optional parens omitted: accept `if cond {`
+            rest.strip_suffix('{').map(|c| (c.trim(), rest_off))
+        } else {
+            rest.strip_suffix('{').map(|c| (c.trim(), rest_off))
+        };
+        match inner {
+            Some((c, coff)) if !c.is_empty() => Some((c, coff)),
+            _ => {
+                self.diags.push(err("E0161", format!("`{kw}` needs a condition and an opening brace: `{kw} (condition) ...`"), o, t.len()));
+                None
+            }
+        }
+    }
+
+    fn stmt(&mut self, o: usize, t: &'a str) -> Option<Stmt<'a>> {
+        let span = Span { start: o, len: t.len() };
+        if let Some(body) = t.strip_prefix("if let ") {
+            // `if let Some(name) = expr {`, `if let Ok(name) = ...`, `if let Err(name) = ...`
+            let (pat, after_some) = if let Some(rest) = body.strip_prefix("Some(") {
+                (IfLetPat::Some, rest)
+            } else if let Some(rest) = body.strip_prefix("Ok(") {
+                (IfLetPat::Ok, rest)
+            } else if let Some(rest) = body.strip_prefix("Err(") {
+                (IfLetPat::Err, rest)
+            } else {
+                self.diags.push(err("E0164", "`if let` supports the `Some(name)`, `Ok(name)` and `Err(name)` patterns", o, t.len()));
+                return None;
+            };
+            let Some(close) = after_some.find(')') else {
+                self.diags.push(err("E0164", "expected `)` after the binding name", o, t.len()));
+                return None;
+            };
+            let name = after_some[..close].trim();
+            if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+                self.diags.push(err("E0164", format!("invalid binding name `{name}`"), o, t.len()));
+                return None;
+            }
+            let rest = after_some[close + 1..].trim();
+            let Some(expr_text) = rest.strip_prefix('=') else {
+                self.diags.push(err("E0164", "expected `=` after the binding", o, t.len()));
+                return None;
+            };
+            let expr_text = expr_text.trim().strip_suffix('{').map(str::trim_end).unwrap_or_else(|| expr_text.trim());
+            let coff = o + t.len() - t.trim_start_matches('{').len().max(expr_text.len());
+            let expr = match parse_expr(expr_text, coff) {
+                Ok(e) => e,
+                Err(d) => {
+                    self.diags.push(d);
+                    return None;
+                }
+            };
+            let then = self.stmts();
+            let mut els = Vec::new();
+            if let Some(rest) = self.close("if", o) {
+                if rest == "else {" {
+                    els = self.stmts();
+                    self.close("else", o);
+                } else if !rest.is_empty() {
+                    self.diags.push(err("E0163", format!("unexpected text after `}}`: `{rest}`"), o, t.len()));
+                }
+            }
+            return Some(Stmt::IfLet { pat, name, expr, then, els, span });
+        }
+        if t.starts_with("if ") || t.starts_with("if(") || t == "if" {
+            let (ct, coff) = self.cond_of(t, o, "if")?;
+            let cond = match parse_expr(ct, coff) {
+                Ok(c) => c,
+                Err(d) => {
+                    self.diags.push(d);
+                    return None;
+                }
+            };
+            let then = self.stmts();
+            let mut els = Vec::new();
+            if let Some(rest) = self.close("if", o) {
+                if rest == "else {" {
+                    els = self.stmts();
+                    self.close("else", o);
+                } else if let Some(ei) = rest.strip_prefix("else") {
+                    let ei = ei.trim();
+                    if ei.starts_with("if ") || ei.starts_with("if(") {
+                        if let Some(s) = self.stmt(o, ei) {
+                            els = vec![s];
+                        }
+                    } else if !rest.is_empty() {
+                        self.diags.push(err("E0163", format!("unexpected text after `}}`: `{rest}`"), o, t.len()));
+                    }
+                } else if !rest.is_empty() {
+                    self.diags.push(err("E0163", format!("unexpected text after `}}`: `{rest}`"), o, t.len()));
+                }
+            }
+            return Some(Stmt::If { cond, then, els, span });
+        }
+        if t.starts_with("while ") || t.starts_with("while(") || t == "while" {
+            let (ct, coff) = self.cond_of(t, o, "while")?;
+            let cond = match parse_expr(ct, coff) {
+                Ok(c) => c,
+                Err(d) => {
+                    self.diags.push(d);
+                    return None;
+                }
+            };
+            let body = self.stmts();
+            self.close("while", o);
+            return Some(Stmt::While { cond, body, span });
+        }
+        if t == "par" || t.starts_with("par ") {
+            return self.par(t, o, span);
+        }
+        if t == "}" || t.starts_with("else") {
+            self.diags.push(err("E0163", format!("unexpected `{t}` without an opening block"), o, t.len()));
+            return None;
+        }
+        for kw in ["let ", "const "] {
+            if t.strip_prefix(kw).is_some() {
+                let mutable = kw == "let ";
+                let (body, had) = self.semi(t);
+                let r = &body[kw.len()..];
+                let ro = o + kw.len();
+                let st = self.let_like(r, ro, span, mutable, true);
+                if st.is_some() && !had {
+                    self.missing_semi(o, t);
+                }
+                return st;
+            }
+        }
+        if let Some(r) = t.strip_prefix("return") {
+            let r = r.trim();
+            if r == ";" {
+                return Some(Stmt::Return { expr: None, span });
+            }
+            if r.is_empty() {
+                self.missing_semi(o, t);
+                return Some(Stmt::Return { expr: None, span });
+            }
+            let (body, had) = self.semi(t);
+            let after = &body["return".len()..];
+            let expr_txt = after.trim();
+            let eo = o + "return".len() + (after.len() - after.trim_start().len());
+            return match parse_expr(expr_txt, eo) {
+                Ok(e) => {
+                    if !had {
+                        self.missing_semi(o, t);
+                    }
+                    Some(Stmt::Return { expr: Some(e), span })
+                }
+                Err(d) => {
+                    self.diags.push(d);
+                    None
+                }
+            };
+        }
+        // assignment: `name = expr;` (name is a plain identifier)
+        if let Some(set) = self.assignment(o, t, span) {
+            return Some(set);
+        }
+        // call statement
+        let (body, had) = self.semi(t);
+        let lead = body.len() - body.trim_start().len();
+        match parse_expr(body.trim(), o + lead) {
+            Ok(e) if matches!(e.kind, ExprKind::Call(..)) => {
+                if !had {
+                    self.missing_semi(o, t);
+                }
+                Some(Stmt::Call { expr: e, span })
+            }
+            Ok(_) => {
+                self.diags.push(err("E0164", "unknown statement; expected let, const, return, if, while, an assignment or a call", o, t.len()));
+                None
+            }
+            Err(d) => {
+                self.diags.push(d);
+                None
+            }
+        }
+    }
+
+    /// Strip the statement-terminating `;`. Returns (body, had_semi); the
+    /// caller reports E0165 only when the statement itself parsed.
+    /// `par NAME in START..END with ACCUMULATOR {`
+    fn par(&mut self, t: &'a str, o: usize, span: Span) -> Option<Stmt<'a>> {
+        let rest = t[3..].trim_start();
+        let rest_off = o + 3 + (t[3..].len() - t[3..].trim_start().len());
+        let Some((var, after)) = rest.split_once(" in ") else {
+            self.diags.push(err(
+                "E0170",
+                "`par` needs a loop variable and a range: `par i in 0..n with total {`",
+                o,
+                t.len(),
+            ));
+            return None;
+        };
+        let var = var.trim();
+        if !is_ident(var) {
+            self.diags.push(err("E0170", format!("invalid loop variable `{var}` in `par`"), rest_off, var.len().max(1)));
+            return None;
+        }
+        let header = after.trim();
+        let Some(header) = header.strip_suffix('{').map(str::trim_end) else {
+            self.diags.push(err("E0161", "`par` needs an opening brace at the end of the line", o, t.len()));
+            return None;
+        };
+        let (range, acc) = match header.split_once(" with ") {
+            Some((r, a)) => (r.trim(), Some(a.trim())),
+            None => (header.trim(), None),
+        };
+        let Some(acc) = acc else {
+            self.diags.push(
+                err("E0171", "`par` needs an accumulator: `par i in 0..n with total {`", o, t.len())
+                    .help("iterations must be independent, so the only value they share is one they add to"),
+            );
+            return None;
+        };
+        if !is_ident(acc) {
+            self.diags.push(err("E0171", format!("invalid accumulator name `{acc}` in `par`"), o, t.len()));
+            return None;
+        }
+        let Some((lo_txt, hi_txt)) = range.split_once("..") else {
+            self.diags.push(err("E0172", "`par` needs a range written `START..END`", o, t.len()).help("the end is exclusive: `par i in 0..n` runs n times"));
+            return None;
+        };
+        let ro = o + t.find(range).unwrap_or(0);
+        let lo = match parse_expr(lo_txt.trim(), ro) {
+            Ok(e) => e,
+            Err(d) => {
+                self.diags.push(d);
+                return None;
+            }
+        };
+        let hi = match parse_expr(hi_txt.trim(), ro + lo_txt.len() + 2) {
+            Ok(e) => e,
+            Err(d) => {
+                self.diags.push(d);
+                return None;
+            }
+        };
+        let body = self.stmts();
+        self.close("par", o);
+        Some(Stmt::Par { var, lo, hi, acc, body, span })
+    }
+
+    fn semi(&self, t: &'a str) -> (&'a str, bool) {
+        match t.strip_suffix(';') {
+            Some(b) => (b, true),
+            None => (t, false),
+        }
+    }
+
+    fn missing_semi(&mut self, o: usize, t: &str) {
+        self.diags.push(err("E0165", "expected `;` at the end of the statement", o + t.len(), 1).help("terminate let/const/assignment/return/call statements with `;`"));
+    }
+
+    /// `name[: type] = expr` — used for let/const (declares) and plain
+    /// assignment (declares == false).
+    fn let_like(&mut self, r: &'a str, ro: usize, span: Span, mutable: bool, declares: bool) -> Option<Stmt<'a>> {
+        let eq = r.find('=')?;
+        let left = r[..eq].trim();
+        let expr_txt = r[eq + 1..].trim();
+        let eo = ro + eq + 1 + (r[eq + 1..].len() - r[eq + 1..].trim_start().len());
+        // left side: `name` or `name: type`
+        let (name, ann) = match left.split_once(':') {
+            Some((n, ty)) => (n.trim(), Some(ty.trim())),
+            None => (left, None),
+        };
+        if !is_ident(name) {
+            self.diags.push(err("E0160", format!("invalid variable name `{name}`"), ro, name.len().max(1)));
+            return None;
+        }
+        if let Some(ty) = ann {
+            if declares {
+                // annotation is validated but not yet stored in the AST
+                let ann_off = ro + r[..eq].find(':').unwrap_or(0) + 1 + (ty.len() - ty.trim_start().len());
+                parse_ty(ty, ann_off, self.diags);
+            } else {
+                self.diags.push(err("E0160", "type annotations are only allowed on `let`/`const` declarations", ro, left.len().max(1)));
+                return None;
+            }
+        }
+        match parse_expr(expr_txt, eo) {
+            Ok(expr) => Some(if declares { Stmt::Let { name, expr, mutable, span } } else { Stmt::Set { name, expr, span } }),
+            Err(d) => {
+                self.diags.push(d);
+                None
+            }
+        }
+    }
+
+    fn assignment(&mut self, o: usize, t: &'a str, span: Span) -> Option<Stmt<'a>> {
+        // `ident = ...` where `=` is not `==`, `<=`, `>=`, `!=`
+        let b = t.as_bytes();
+        let mut i = 0;
+        while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
+            i += 1;
+        }
+        // a line that is all identifier characters has no `=` to find
+        if i == 0 || i >= b.len() {
+            return None;
+        }
+        if !b[i].is_ascii_whitespace() && b[i] != b'=' {
+            return None;
+        }
+        let rest = &t[i..];
+        let after = rest.trim_start();
+        if !after.starts_with('=') || after.starts_with("==") {
+            return None;
+        }
+        // keyword guard: `let`/`const`/`return` handled earlier
+        let name = &t[..i];
+        if matches!(name, "if" | "while" | "else" | "function") {
+            return None;
+        }
+        let (body, had) = self.semi(t);
+        let st = self.let_like(body, o, span, false, false);
+        if st.is_some() && !had {
+            self.missing_semi(o, t);
+        }
+        let _ = name;
+        st
+    }
+
+    /// Parse ```fn blocks: one or more `function name(p: type): ret { ... }`.
+    fn functions(&mut self, prog: &mut Program<'a>) {
+        while self.cur < self.lines.len() {
+            let (o, l) = self.lines[self.cur];
+            let t = strip_comment(l);
+            if t.is_empty() {
+                self.cur += 1;
+                continue;
+            }
+            let span = Span { start: o, len: t.len() };
+            let Some(rest) = t.strip_prefix("function ") else {
+                self.diags.push(err("E0111", "a ```fn block holds `function name(param: type): return {` declarations", o, t.len()));
+                self.cur += 1;
+                continue;
+            };
+            self.cur += 1;
+            let ro = o + "function".len() + 1;
+            let Some((name, params, ret)) = self.signature(rest, ro) else {
+                // skip to the end of this function body for recovery
+                let _ = self.stmts();
+                self.close("function", o);
+                continue;
+            };
+            let body = self.stmts();
+            self.close("function", o);
+            prog.functions.push(FunctionBlock { name, params, ret, body, span });
+        }
+    }
+
+    /// `name(p: type, q: type): ret {`
+    fn signature(&mut self, t: &'a str, o: usize) -> Option<Sig<'a>> {
+        let p_open = t.find('(')?;
+        let name = t[..p_open].trim();
+        if !is_ident(name) {
+            self.diags.push(err("E0110", format!("invalid function name `{name}`"), o, name.len().max(1)));
+            return None;
+        }
+        let after = &t[p_open..];
+        let b = after.as_bytes();
+        let mut depth = 0;
+        let mut close = None;
+        let mut in_str = false;
+        for (i, &c) in b.iter().enumerate() {
+            match c {
+                b'"' if !in_str => in_str = true,
+                b'"' => in_str = false,
+                b'(' if !in_str => depth += 1,
+                b')' if !in_str => {
+                    depth -= 1;
+                    if depth == 0 {
+                        close = Some(i);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let ci = close?;
+        let params_txt = &after[1..ci];
+        let params_off = o + p_open + 1;
+        let mut params = Vec::new();
+        if !params_txt.trim().is_empty() {
+            let mut pos = 0;
+            for part in params_txt.split(',') {
+                let lead = part.len() - part.trim_start().len();
+                let pt = part.trim();
+                let at = params_off + pos + lead;
+                match pt.split_once(':') {
+                    Some((n, ty)) => {
+                        let n = n.trim();
+                        if !is_ident(n) {
+                            self.diags.push(err("E0130", format!("invalid parameter name `{n}`"), at, pt.len().max(1)));
+                        } else if let Some(ty) = parse_ty(ty, at + pt.len() - ty.len(), self.diags).filter(|t| *t != Type::Void) {
+                            params.push((n, ty));
+                        }
+                    }
+                    None => self.diags.push(err("E0130", "parameter must look like `name: type`", at, pt.len().max(1))),
+                }
+                pos += part.len() + 1;
+            }
+        }
+        let tail = after[ci + 1..].trim();
+        let ret = if let Some(rt) = tail.strip_prefix(':') {
+            let rt = rt.strip_suffix('{').map(str::trim_end).unwrap_or(rt.trim());
+            parse_ty(rt.trim(), o + p_open + ci + 2, self.diags)?
+        } else {
+            Type::Void
+        };
+        if !tail.ends_with('{') {
+            self.diags.push(err("E0111", "a function declaration must end with `{`", o, t.len()));
+            return None;
+        }
+        Some((name, params, ret))
+    }
+
+    /// Parse a ```types block: `type Name = <type>;` and
+    /// `interface Name { field: type; ... }` declarations.
+    fn type_decls(&mut self, prog: &mut Program<'a>) {
+        while self.cur < self.lines.len() {
+            let (o, l) = self.lines[self.cur];
+            let t = strip_comment(l);
+            if t.is_empty() {
+                self.cur += 1;
+                continue;
+            }
+            let span = Span { start: o, len: t.len() };
+            self.cur += 1;
+            if let Some(rest) = t.strip_prefix("type ") {
+                let body = rest.strip_suffix(';').unwrap_or(rest);
+                match body.split_once('=') {
+                    Some((n, ty)) => {
+                        let n = n.trim();
+                        if !is_ident(n) {
+                            self.diags.push(err("E0180", format!("invalid type name `{n}`"), o, n.len().max(1)));
+                            continue;
+                        }
+                        if let Some(ty) = parse_ty(ty, o + t.len() - ty.len(), self.diags) {
+                            prog.type_decls.push(TypeDecl { name: n, kind: TypeDeclKind::Alias(ty), span });
+                        }
+                    }
+                    None => self.diags.push(err("E0180", "a type alias looks like `type Name = <type>;`", o, t.len())),
+                }
+            } else if let Some(rest) = t.strip_prefix("interface ") {
+                let name = rest.strip_suffix('{').map(str::trim_end).unwrap_or(rest.trim());
+                if !is_ident(name) {
+                    self.diags.push(err("E0181", format!("invalid interface name `{name}`"), o, name.len().max(1)));
+                    continue;
+                }
+                let mut fields = Vec::new();
+                loop {
+                    match self.peek() {
+                        Some(fl) if fl.starts_with('}') => {
+                            self.cur += 1;
+                            break;
+                        }
+                        Some(_) => {
+                            let (fo, fl) = self.lines[self.cur];
+                            let fl = strip_comment(fl);
+                            self.cur += 1;
+                            let fb = fl.strip_suffix(';').unwrap_or(fl);
+                            match fb.split_once(':') {
+                                Some((n, ty)) => {
+                                    let n = n.trim();
+                                    if let Some(ty) = parse_ty(ty, fo + fl.len() - ty.len(), self.diags) {
+                                        if is_ident(n) {
+                                            fields.push((n, ty));
+                                        } else {
+                                            self.diags.push(err("E0181", format!("invalid field name `{n}`"), fo, n.len().max(1)));
+                                        }
+                                    }
+                                }
+                                None => self.diags.push(err("E0181", "an interface field looks like `name: type;`", fo, fl.len())),
+                            }
+                        }
+                        None => {
+                            self.diags.push(err("E0162", "interface is missing a closing `}`", o, t.len()));
+                            break;
+                        }
+                    }
+                }
+                prog.type_decls.push(TypeDecl { name, kind: TypeDeclKind::Interface(fields), span });
+            } else {
+                self.diags.push(err("E0182", "a ```types block holds `type Name = <type>;` and `interface Name {` declarations", o, t.len()));
+            }
+        }
+    }
+}
+
+fn parse_native<'a>(name: &'a str, lines: &[Line<'a>], span: Span, prog: &mut Program<'a>, diags: &mut Vec<Diagnostic>) {
+    let (mut lib, mut symbol, mut params, mut ret) = (None, None, Vec::new(), Type::Void);
+    for (o, l) in lines {
+        let l = strip_comment(l);
+        if l.is_empty() {
+            continue;
+        }
+        match split_kv(l) {
+            Some(("lib", v, _)) => lib = Some(v),
+            Some(("symbol", v, _)) => symbol = Some(v),
+            Some(("sig", v, ro)) => {
+                // (number, float) -> float
+                let parsed = (|| {
+                    let (a, r) = v.split_once("->")?;
+                    let a = a.trim().strip_prefix('(')?.strip_suffix(')')?;
+                    let mut ps = Vec::new();
+                    for p in a.split(',').map(str::trim).filter(|p| !p.is_empty()) {
+                        ps.push(Type::parse(p).filter(|t| *t != Type::Void)?);
+                    }
+                    Some((ps, Type::parse(r.trim())?))
+                })();
+                match parsed {
+                    Some((p, r)) => {
+                        params = p;
+                        ret = r;
+                    }
+                    None => diags.push(err("E0140", "signature must look like `(number, float) -> float`", o + ro, v.len().max(1))),
+                }
+            }
+            _ => diags.push(err("E0141", "unknown native field; expected lib, symbol or sig", *o, l.len())),
+        }
+    }
+    match (lib, symbol) {
+        (Some(lib), Some(symbol)) => prog.natives.push(NativeBridge { name, lib, symbol, params, ret, span }),
+        _ => diags.push(err("E0142", "native block needs both `lib:` and `symbol:`", span.start, span.len)),
+    }
+}
+
+fn parse_intent<'a>(lines: &[Line<'a>], span: Span, prog: &mut Program<'a>, diags: &mut Vec<Diagnostic>) {
+    let (mut name, mut params, mut output, mut prompt, mut fallback) = (None, Vec::new(), None, None, None);
+    for (o, l) in lines {
+        let l = strip_comment(l);
+        if l.is_empty() {
+            continue;
+        }
+        match split_kv(l) {
+            Some(("name", v, _)) if is_ident(v) => name = Some(v),
+            Some(("name", v, ro)) => diags.push(err("E0110", format!("invalid intent name `{v}`"), o + ro, v.len().max(1))),
+            Some(("input", v, ro)) => match parse_params(v, o + ro) {
+                Ok(p) => params = p,
+                Err(d) => diags.push(d),
+            },
+            Some(("output", v, ro)) => match Type::parse(v).filter(|t| !matches!(t, Type::Void | Type::List | Type::Map | Type::Any)) {
+                Some(t) => output = Some(t),
+                None => diags.push(err("E0121", "intent output must be number, float, string or boolean", o + ro, v.len().max(1))),
+            },
+            Some(("prompt", v, _)) => prompt = Some(v),
+            Some(("fallback", v, ro)) => match parse_expr(v, o + ro) {
+                Ok(e) => fallback = Some(e),
+                Err(d) => diags.push(d),
+            },
+            _ => diags.push(err("E0150", "unknown ai:intent field; expected name, input, output, prompt or fallback", *o, l.len())),
+        }
+    }
+    match (name, output, prompt) {
+        (Some(name), Some(output), Some(prompt)) => prog.intents.push(AiIntent { name, params, output, prompt, fallback, span }),
+        _ => diags.push(err("E0151", "ai:intent needs `name:`, `output:` and `prompt:`", span.start, span.len)),
+    }
+}
+
+fn parse_params(s: &str, off: usize) -> Result<Vec<(&str, Type)>, Diagnostic> {
+    let mut v = Vec::new();
+    if s.trim().is_empty() {
+        return Ok(v);
+    }
+    let mut pos = 0;
+    for part in s.split(',') {
+        let lead = part.len() - part.trim_start().len();
+        let t = part.trim();
+        let at = off + pos + lead;
+        let (n, ty) = t.split_once(':').ok_or_else(|| err("E0130", "parameter must look like `name: type`", at, t.len().max(1)))?;
+        let (n, ty) = (n.trim(), ty.trim());
+        if !is_ident(n) {
+            return Err(err("E0130", format!("invalid parameter name `{n}`"), at, t.len().max(1)));
+        }
+        let ty = Type::parse(ty).filter(|t| *t != Type::Void).ok_or_else(|| err("E0121", format!("unknown type `{ty}`"), at, t.len().max(1)))?;
+        v.push((n, ty));
+        pos += part.len() + 1;
+    }
+    Ok(v)
+}

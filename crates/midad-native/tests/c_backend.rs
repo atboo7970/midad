@@ -1,0 +1,404 @@
+//! Differential tests for the C backend: every program is compiled to C,
+//! built with the system compiler, and its printed output compared with the
+//! value the same program produces when interpreted. The tests skip (with a
+//! printed note) when no C compiler is installed, because the backend needs one.
+#![allow(clippy::expect_used)]
+
+use std::path::PathBuf;
+use std::process::Command;
+
+fn cc_available() -> bool {
+    Command::new("cc").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn analyze(src: &'static str) -> midad_core::ast::Program<'static> {
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.is_empty(), "static errors: {d:?}");
+    p.expect("program")
+}
+
+fn src_of(body: &str) -> &'static str {
+    Box::leak(
+        format!("---\nmdx: \"0.1\"\nmodule: t\n---\n{body}\n")
+            .into_boxed_str(),
+    )
+}
+
+/// Compile `body` through the C backend, run it, and return its stdout.
+fn run_c(body: &str) -> Option<String> {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return None;
+    }
+    let program = analyze(src_of(body));
+    let dir = std::env::temp_dir().join(format!("mdx-c-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+    let run = Command::new(&out).output().expect("run built program");
+    assert!(run.status.success(), "program exited {:?}", run.status);
+    Some(String::from_utf8_lossy(&run.stdout).to_string())
+}
+
+#[test]
+fn strings_concat_len_split_join() {
+    let body = r#"```exec
+let s = "";
+let i = 0;
+while (i < 3) {
+  s = s + "ab";
+  i = i + 1;
+}
+print(str(len(s)));
+const parts = split("a,b,c", ",");
+print(join(parts, "-"));
+print(str(len(parts)));
+if (s == "ababab") {
+  print("equal");
+} else {
+  print("different");
+}
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "6\na-b-c\n3\nequal\n");
+}
+
+/// In-place append must never change what another variable sees. `s` is
+/// appended to after `t` copies it, so the backend has to fall back to
+/// allocating a fresh buffer.
+#[test]
+fn aliased_string_keeps_its_value() {
+    let body = r#"```exec
+let s = "";
+let i = 0;
+while (i < 3) {
+  s = s + "ab";
+  i = i + 1;
+}
+let t = s;
+s = s + "cd";
+print(t);
+print(s);
+print(str(len(t)));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "ababab\nabababcd\n6\n");
+}
+
+#[test]
+fn lists_push_at_len() {
+    let body = r#"```exec
+let xs = [];
+let i = 0;
+while (i < 5) {
+  xs = push(xs, i * 2);
+  i = i + 1;
+}
+let j = 0;
+let sum = 0;
+while (j < len(xs)) {
+  sum = sum + int(at(xs, j));
+  j = j + 1;
+}
+print(str(sum));
+print(str(len(xs)));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "20\n5\n");
+}
+
+#[test]
+fn maps_put_get_keys() {
+    let body = r#"```exec
+let m = {};
+let i = 0;
+while (i < 100) {
+  m = put(m, "k" + str(i), i);
+  i = i + 1;
+}
+print(str(len(keys(m))));
+print(str(int(unwrap_or(get(m, "k42"), "0"))));
+print(str(int(unwrap_or(get(m, "absent"), "7"))));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "100\n42\n7\n");
+}
+
+#[test]
+fn json_get_and_arithmetic() {
+    let body = r#"```exec
+const doc = "{\"a\": 1, \"b\": \"two\", \"c\": 3}";
+print(str(int(unwrap_or(json_get(doc, "a"), "0")) + int(unwrap_or(json_get(doc, "c"), "0"))));
+print(unwrap_or(json_get(doc, "b"), "missing"));
+print(unwrap_or(json_get(doc, "zz"), "missing"));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "4\ntwo\nmissing\n");
+}
+
+#[test]
+fn functions_with_collection_parameters() {
+    let body = r#"```fn
+function total(xs: list): number {
+  let i = 0;
+  let sum = 0;
+  while (i < len(xs)) {
+    sum = sum + int(at(xs, i));
+    i = i + 1;
+  }
+  return sum;
+}
+```
+
+```exec
+let xs = [1, 2, 3, 4];
+print(str(total(xs)));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "10\n");
+}
+
+/// Options and results: constructors, `?`, and `if let` in both arms.
+#[test]
+fn options_results_and_question_mark() {
+    let body = r#"```fn
+function maybe(n: number): option {
+  if (n > 0) {
+    return Some(n * 2);
+  }
+  return None;
+}
+
+function twice(n: number): option {
+  let v = maybe(n)?;
+  return Some(int(v) + 1);
+}
+
+function checked(n: number): result {
+  if (n < 0) {
+    return Err("negative");
+  }
+  return Ok(n + 1);
+}
+```
+
+```exec
+if let Some(x) = twice(10) {
+  print(str(int(x)));
+} else {
+  print("none");
+}
+if let Some(y) = twice(-5) {
+  print(str(int(y)));
+} else {
+  print("none");
+}
+if let Ok(v) = checked(4) {
+  print(str(int(v)));
+}
+if let Err(e) = checked(-1) {
+  print(e);
+}
+print(str(is_some(maybe(1))));
+print(str(is_none(maybe(0))));
+print(str(is_ok(checked(1))));
+print(str(is_err(checked(-1))));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "21\nnone\n5\nnegative\ntrue\ntrue\ntrue\ntrue\n");
+}
+
+/// Checked arithmetic must catch what it claims to catch, and unchecked builds
+/// must stay fast enough to be worth choosing.
+#[test]
+fn checked_build_traps_on_division_by_zero() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let body = r#"```exec
+let zero = 0;
+print(str(1 / zero));
+```"#;
+    let program = analyze(src_of(body));
+    let dir = std::env::temp_dir().join(format!("mdx-c-chk-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("chk");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c_with(&program, &out_s, true).expect("build via C");
+    let run = Command::new(&out).output().expect("run");
+    assert!(!run.status.success(), "a division by zero must not exit 0");
+    let err = String::from_utf8_lossy(&run.stderr);
+    assert!(err.contains("division by zero"), "stderr was {err:?}");
+}
+
+/// Every shipped example the C backend can compile must print exactly what the
+/// interpreter prints for it. Examples it refuses are skipped here; they are
+/// covered by the refusal message test elsewhere.
+#[test]
+fn examples_match_the_interpreter() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mdx_bin = root.join("target/release/midad");
+    if !mdx_bin.exists() {
+        eprintln!("skipping: build the release binary first (cargo build --release)");
+        return;
+    }
+    let temp = std::env::temp_dir().join(format!("mdx-c-ex-{}", std::process::id()));
+    std::fs::create_dir_all(&temp).expect("temp dir");
+    let mut compared = 0;
+    let mut dirs = vec![root.join("docs/brief")];
+    dirs.push(root.join("examples"));
+    for dir in dirs {
+    for entry in std::fs::read_dir(&dir).expect("example dir") {
+        let path = entry.expect("entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).expect("read example");
+        let leaked: &'static str = Box::leak(text.into_boxed_str());
+        let (program, diags) = midad_core::analyze(leaked);
+        let Some(program) = program else { continue };
+        if !diags.is_empty() {
+            continue;
+        }
+        // build into the temp dir, never next to the source: an artifact in the
+        // tree is one `git add -A` away from being committed
+        let out = temp.join(path.file_stem().expect("stem").to_string_lossy().to_string());
+        let out_s = out.to_str().expect("utf-8 path").to_string();
+        if midad_native::c_backend::build_program_c(&program, &out_s).is_err() {
+            continue;
+        }
+        let native = Command::new(&out).output().expect("run native");
+        let interp = Command::new(&mdx_bin).arg("run").arg(&path).output().expect("run interpreter");
+        assert_eq!(
+            String::from_utf8_lossy(&native.stdout),
+            String::from_utf8_lossy(&interp.stdout),
+            "{} printed differently through the C backend",
+            path.display()
+        );
+        compared += 1;
+    }
+    }
+    assert!(compared > 0, "no example was compared; the test would prove nothing");
+}
+
+/// A `par` loop must print what the interpreter prints, and the thread count
+/// must not change the answer.
+#[test]
+fn par_loop_matches_the_interpreter() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let src = r#"---
+mdx: "0.1"
+module: par_test
+---
+
+# par_test
+
+```exec
+let total = 0;
+par i in 0..1000 with total {
+  if (i % 3 == 0) {
+    total = total + i;
+  }
+}
+print(str(total));
+
+let f = 0.0;
+par k in 0..10 with f {
+  f = f + 0.5;
+}
+print(str(f));
+```
+"#;
+    let dir = std::env::temp_dir().join(format!("mdx-par-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let src_path = dir.join("par_test.md");
+    std::fs::write(&src_path, src).expect("write source");
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (program, diags) = midad_core::analyze(leaked);
+    assert!(diags.is_empty(), "the par test program has diagnostics: {diags:?}");
+    let program = program.expect("par test program parses");
+    let out = dir.join("par_test");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("C backend builds par");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mdx_bin = root.join("target/release/midad");
+    let expected = if mdx_bin.exists() {
+        let interp = Command::new(&mdx_bin).arg("run").arg(&src_path).output().expect("run interpreter");
+        String::from_utf8_lossy(&interp.stdout).to_string()
+    } else {
+        // the values are stable: the interpreter and every thread count agree
+        String::new()
+    };
+    for threads in ["1", "3", "8"] {
+        let native = Command::new(&out).env("MIDAD_THREADS", threads).output().expect("run native");
+        let got = String::from_utf8_lossy(&native.stdout).to_string();
+        assert_eq!(got, "166833\n5\n", "par printed a different value with MIDAD_THREADS={threads}");
+        if !expected.is_empty() {
+            assert_eq!(got, expected, "par and the interpreter disagree with MIDAD_THREADS={threads}");
+        }
+    }
+}
+
+/// The whole benchmark suite must produce the same output through the C
+/// backend as it does interpreted. The expected values are the ones the
+/// interpreter prints for the same files.
+#[test]
+fn every_workload_prints_the_interpreted_value() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let cases = [
+        ("loops", "199999990000000\n"),
+        ("strcat", "10000\n"),
+        ("splitjoin", "297800\n"),
+        ("lists", "199990000\n"),
+        ("maps", "20000\n"),
+        ("json", "35000\n"),
+        ("fib", "196418\n"),
+    ];
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (name, want) in cases {
+        let path = root.join("bench/workloads").join(format!("{name}.md"));
+        let text = std::fs::read_to_string(&path).expect("read workload");
+        let leaked: &'static str = Box::leak(text.into_boxed_str());
+        let program = analyze(leaked);
+        let dir = std::env::temp_dir().join(format!("mdx-c-bench-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let out = dir.join(name);
+        let out_s = out.to_str().expect("utf-8 path").to_string();
+        midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+        let run = Command::new(&out).output().expect("run");
+        assert_eq!(
+            String::from_utf8_lossy(&run.stdout),
+            want,
+            "{name} printed a different value through the C backend"
+        );
+    }
+}
+
+/// The `html` block is interpreter-only: the C backend must refuse it by name
+/// instead of emitting a program that prints something else.
+#[test]
+fn html_block_is_refused_by_name() {
+    let program = analyze(src_of(
+        "```html:t\np {{ v }}\n```\n```exec\nlet v = \"x\";\nprint(html(\"t\"));\n```\n",
+    ));
+    let dir = std::env::temp_dir().join(format!("mdx-c-html-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    let err = midad_native::c_backend::build_program_c(&program, &out_s).expect_err("the C backend must refuse it");
+    let msg = err.to_string();
+    assert!(msg.contains("html"), "the refusal must name the block: {msg}");
+    assert!(!out.exists(), "a refused program must not leave a binary behind");
+}

@@ -15,7 +15,7 @@ servers = [("midad", [MDX, "run", "bench/health.md"], 9101), ("node", ["node", "
 for name, cmd, port in servers:
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)
-    out = subprocess.run(["target/release/mdx-bench", f"127.0.0.1:{port}", "/health", "8", "5"], capture_output=True, text=True).stdout.strip()
+    out = subprocess.run(["target/release/midad-bench", f"127.0.0.1:{port}", "/health", "8", "5"], capture_output=True, text=True).stdout.strip()
     p.send_signal(signal.SIGTERM); p.wait()
     res["http"].append({"name": name, "result": out})
 print(json.dumps(res, indent=1))

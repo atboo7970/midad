@@ -17,7 +17,7 @@ cd examples/job-tracker
 
 # build the AOT binary (the runtime archive is outside this directory, so
 # point the linker at it)
-MDX_RT_A=$(cd ../../target/release && pwd)/libmdx_rt.a \
+MDX_RT_A=$(cd ../../target/release && pwd)/libmidad_rt.a \
   ../../target/debug/mdxc tracker.md report -o tracker
 
 # run it: <today> <cutoff> as ISO dates
@@ -91,7 +91,7 @@ Everything below was hit for real while writing the ~60 lines above.
 8. **Records have no type.** There is no struct or record type, so each field
    is fetched by name at each use; a misspelled field name silently yields
    `""`, which is indistinguishable from an empty value.
-9. **Build friction.** The AOT linker resolves `target/release/libmdx_rt.a`
+9. **Build friction.** The AOT linker resolves `target/release/libmidad_rt.a`
    relative to the current directory, so building from this subdirectory
    fails unless `MDX_RT_A` is set (run.sh finds it). The runtime archive also
    has to be rebuilt after any runtime change, or the link fails with

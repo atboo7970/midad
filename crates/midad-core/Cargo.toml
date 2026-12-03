@@ -1,0 +1,16 @@
+[package]
+name = "midad-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+pulldown-cmark = { version = "0.13", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+serde_json = "1"
+thiserror = "2"
+libloading = "0.8"
+
+[lints]
+workspace = true

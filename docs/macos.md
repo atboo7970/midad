@@ -55,7 +55,7 @@ says whether `cc` or the code was at fault.
 `par` loops use pthreads, which macOS has, so the same check covers them:
 
 ```
-midad build bench/workloads/heavy_par.md --native-all -o /tmp/hp && MDX_THREADS=4 /tmp/hp
+midad build bench/workloads/heavy_par.md --native-all -o /tmp/hp && MIDAD_THREADS=4 /tmp/hp
 ```
 
 On an Apple-silicon Mac that last one is the first real multi-core measurement

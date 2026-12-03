@@ -1,0 +1,625 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <pthread.h>
+#include <unistd.h>
+
+/* `par` jobs: one per worker thread, with its own partial accumulator. */
+typedef struct { long lo, hi, acc; } MxParJobL;
+typedef struct { long lo, hi; double acc; } MxParJobD;
+
+/* Safety checks in generated code, off by default. `MX_CHECKS=1` in the
+   environment makes the backend emit the checked arithmetic below; the
+   benchmark in BENCHMARKS.md measures what they cost. */
+#ifndef MX_CHECKS
+#define MX_CHECKS 0
+#endif
+
+/* How many threads a `par` loop should use: MIDAD_THREADS if it is set to a
+   positive number, otherwise the machine's online CPUs, never more than the
+   loop has iterations. */
+static long mx_threads(long iters) {
+  long n = 1;
+  const char *e = getenv("MIDAD_THREADS");
+  if (e && *e) {
+    n = strtol(e, NULL, 10);
+    if (n < 1) n = 1;
+  } else {
+    long c = sysconf(_SC_NPROCESSORS_ONLN);
+    n = c > 0 ? c : 1;
+  }
+  if (n > 256) n = 256;
+  if (iters < 1) return 1;
+  if (n > iters) n = iters;
+  return n;
+}
+
+static void mx_trap(const char *what) {
+  fprintf(stderr, "mdx: %s\n", what);
+  exit(70);
+}
+
+#if MX_CHECKS
+static long mx_chk_add(long a, long b) {
+  long r;
+  if (__builtin_add_overflow(a, b, &r)) mx_trap("integer overflow in addition");
+  return r;
+}
+static long mx_chk_sub(long a, long b) {
+  long r;
+  if (__builtin_sub_overflow(a, b, &r)) mx_trap("integer overflow in subtraction");
+  return r;
+}
+static long mx_chk_mul(long a, long b) {
+  long r;
+  if (__builtin_mul_overflow(a, b, &r)) mx_trap("integer overflow in multiplication");
+  return r;
+}
+static long mx_chk_div(long a, long b) {
+  if (b == 0) mx_trap("division by zero");
+  if (a == (-9223372036854775807L - 1) && b == -1) mx_trap("integer overflow in division");
+  return a / b;
+}
+static long mx_chk_rem(long a, long b) {
+  if (b == 0) mx_trap("division by zero");
+  if (a == (-9223372036854775807LL - 1) && b == -1) return 0;
+  return a % b;
+}
+#endif
+
+typedef struct MxStr { long len, cap; char *p; int heap; } MxStr;
+typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP, MX_ERR, MX_SOME } MxTag;
+typedef struct MxVal MxVal;
+typedef struct MxList { long len, cap; MxVal *items; } MxList;
+typedef struct MxMap { long len, cap; MxStr **keys; MxVal *vals; unsigned char *state; } MxMap;
+
+struct MxVal {
+  MxTag tag;
+  long i;
+  double f;
+  MxStr *s;
+  MxList *l;
+  MxMap *m;
+  MxVal *inner; /* payload of an error value */
+};
+
+static MxVal mx_none(void);
+static MxList *mx_list_new(void);
+static MxMap *mx_map_new(void);
+
+static void *mx_alloc(size_t n) {
+  void *p = calloc(1, n ? n : 1);
+  if (!p) { fprintf(stderr, "mdx: out of memory\n"); exit(70); }
+  return p;
+}
+
+static void *mx_realloc(void *p, size_t n) {
+  void *q = realloc(p, n ? n : 1);
+  if (!q) { fprintf(stderr, "mdx: out of memory\n"); exit(70); }
+  return q;
+}
+
+/* The header and the characters share one allocation: a string costs one
+   allocation instead of two, which is most of what the map and split/join rows
+   spend their time on. */
+static MxStr *mx_str_new(const char *src, long len) {
+  MxStr *s = mx_alloc(sizeof(MxStr) + (size_t)len + 1);
+  s->len = len;
+  s->cap = len;
+  s->heap = 1;
+  s->p = (char *)(s + 1);
+  if (len > 0) memcpy(s->p, src, (size_t)len);
+  s->p[len] = 0;
+  return s;
+}
+
+/* A string that points into another string's buffer instead of owning one.
+   Nothing here ever frees a string, so a view stays valid for the life of the
+   program; it can never be appended to in place (heap is 0). */
+static MxStr *mx_str_view(char *p, long len) {
+  MxStr *s = mx_alloc(sizeof(MxStr));
+  s->len = len;
+  s->cap = len;
+  s->heap = 0;
+  s->p = p;
+  return s;
+}
+
+static MxStr *mx_concat(MxStr *a, MxStr *b) {
+  long n = a->len + b->len;
+  /* spare capacity, so a loop that appends to this string can grow in place */
+  long cap = n + n / 2 + 16;
+  MxStr *s = mx_alloc(sizeof(MxStr) + (size_t)cap + 1);
+  s->len = n;
+  s->heap = 1;
+  s->cap = cap;
+  s->p = (char *)(s + 1);
+  if (a->len > 0) memcpy(s->p, a->p, (size_t)a->len);
+  if (b->len > 0) memcpy(s->p + a->len, b->p, (size_t)b->len);
+  s->p[n] = 0;
+  return s;
+}
+
+/* Append in place. Only ever called for a string the compiler has proved is
+   the sole holder of its buffer (see `sole` in c_backend.rs): another variable
+   holding the same pointer would see the change, so the backend falls back to
+   mx_concat whenever a second reference exists. */
+static MxStr *mx_concat_own(MxStr *a, MxStr *b) {
+  /* a literal (or any string we did not allocate) cannot be reallocated, so
+     fall back to a fresh string; that is also the first iteration of a loop
+     whose variable started as a literal */
+  if (!a->heap) return mx_concat(a, b);
+  long need = a->len + b->len;
+  if (a->cap < need) {
+    long cap = a->cap * 2;
+    if (cap < need) cap = need;
+    if (cap < 32) cap = 32;
+    a = mx_realloc(a, sizeof(MxStr) + (size_t)cap + 1);
+    a->cap = cap;
+    a->p = (char *)(a + 1);
+  }
+  if (b->len > 0) memcpy(a->p + a->len, b->p, (size_t)b->len);
+  a->len = need;
+  a->p[need] = 0;
+  return a;
+}
+
+static MxStr *mx_of_bool(long v) {
+  return v ? mx_str_new("true", 4) : mx_str_new("false", 5);
+}
+
+static MxStr *mx_of_long(long v) {
+  char buf[32];
+  int n = snprintf(buf, sizeof buf, "%ld", v);
+  return mx_str_new(buf, n);
+}
+
+static MxStr *mx_of_double(double v) {
+  char buf[64];
+  int n = snprintf(buf, sizeof buf, "%.17g", v);
+  return mx_str_new(buf, n);
+}
+
+static int mx_streq(MxStr *a, MxStr *b) {
+  return a->len == b->len && memcmp(a->p, b->p, (size_t)a->len) == 0;
+}
+
+static long mx_parse_long(MxStr *s) { return strtol(s->p, NULL, 10); }
+static double mx_parse_double(MxStr *s) { return strtod(s->p, NULL); }
+
+static MxVal mx_some(MxVal payload) {
+  MxVal v;
+  memset(&v, 0, sizeof v);
+  v.tag = MX_SOME;
+  v.inner = mx_alloc(sizeof(MxVal));
+  *v.inner = payload;
+  return v;
+}
+
+static MxVal mx_some_payload(MxVal v) {
+  return v.tag == MX_SOME && v.inner ? *v.inner : v;
+}
+
+static MxVal mx_err(MxVal payload) {
+  MxVal v;
+  memset(&v, 0, sizeof v);
+  v.tag = MX_ERR;
+  v.inner = mx_alloc(sizeof(MxVal));
+  *v.inner = payload;
+  return v;
+}
+
+static MxVal mx_err_payload(MxVal v) {
+  return v.tag == MX_ERR && v.inner ? *v.inner : mx_none();
+}
+
+static MxVal mx_none(void) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_NONE; return v; }
+static MxVal mx_int(long i) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_INT; v.i = i; return v; }
+static MxVal mx_float(double f) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_FLOAT; v.f = f; return v; }
+static MxVal mx_bool(long b) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_BOOL; v.i = b; return v; }
+static MxVal mx_str(MxStr *s) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_STR; v.s = s; return v; }
+static MxVal mx_list_val(MxList *l) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_LIST; v.l = l; return v; }
+static MxVal mx_map_val(MxMap *m) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_MAP; v.m = m; return v; }
+
+static MxList *mx_as_list(MxVal v) {
+  return v.tag == MX_LIST ? v.l : mx_list_new();
+}
+
+static MxMap *mx_as_map(MxVal v) {
+  return v.tag == MX_MAP ? v.m : mx_map_new();
+}
+
+static long mx_as_long(MxVal v) {
+  if (v.tag == MX_SOME) v = mx_some_payload(v);
+  switch (v.tag) {
+    case MX_INT: case MX_BOOL: return v.i;
+    case MX_FLOAT: return (long)v.f;
+    case MX_STR: return mx_parse_long(v.s);
+    default: return 0;
+  }
+}
+
+static double mx_as_double(MxVal v) {
+  if (v.tag == MX_SOME) v = mx_some_payload(v);
+  switch (v.tag) {
+    case MX_INT: case MX_BOOL: return (double)v.i;
+    case MX_FLOAT: return v.f;
+    case MX_STR: return mx_parse_double(v.s);
+    default: return 0;
+  }
+}
+
+static MxStr *mx_to_str(MxVal v) {
+  switch (v.tag) {
+    case MX_SOME: return mx_to_str(mx_some_payload(v));
+    case MX_STR: return v.s;
+    case MX_FLOAT: return mx_of_double(v.f);
+    case MX_BOOL: return mx_of_bool(v.i);
+    case MX_INT: return mx_of_long(v.i);
+    case MX_NONE: return mx_str_new("None", 4);
+    default: return mx_str_new("[value]", 7);
+  }
+}
+
+static MxList *mx_list_new(void) {
+  MxList *l = mx_alloc(sizeof(MxList));
+  l->cap = 4;
+  l->items = mx_alloc(sizeof(MxVal) * 4);
+  return l;
+}
+
+static MxList *mx_list_lit(long n, MxVal *items) {
+  MxList *l = mx_alloc(sizeof(MxList));
+  l->len = n;
+  l->cap = n > 4 ? n : 4;
+  l->items = mx_alloc(sizeof(MxVal) * (size_t)l->cap);
+  if (n > 0) memcpy(l->items, items, sizeof(MxVal) * (size_t)n);
+  return l;
+}
+
+static MxList *mx_push(MxList *l, MxVal v) {
+  if (l->len == l->cap) {
+    l->cap *= 2;
+    l->items = mx_realloc(l->items, sizeof(MxVal) * (size_t)l->cap);
+  }
+  l->items[l->len++] = v;
+  return l;
+}
+
+static MxVal mx_at(MxList *l, long i) {
+  if (i < 0 || i >= l->len) return mx_none();
+  return l->items[i];
+}
+
+static MxMap *mx_map_new(void) {
+  MxMap *m = mx_alloc(sizeof(MxMap));
+  m->cap = 8;
+  m->keys = mx_alloc(sizeof(MxStr *) * 8);
+  m->vals = mx_alloc(sizeof(MxVal) * 8);
+  m->state = mx_alloc(8);
+  return m;
+}
+
+static unsigned long mx_hash(const char *s, long len) {
+  unsigned long h = 1469598103934665603UL;
+  for (long i = 0; i < len; i++) {
+    h ^= (unsigned char)s[i];
+    h *= 1099511628211UL;
+  }
+  return h;
+}
+
+static void mx_map_grow(MxMap *m) {
+  long old_cap = m->cap;
+  MxStr **old_keys = m->keys;
+  MxVal *old_vals = m->vals;
+  unsigned char *old_state = m->state;
+  m->cap = old_cap * 2;
+  m->keys = mx_alloc(sizeof(MxStr *) * (size_t)m->cap);
+  m->vals = mx_alloc(sizeof(MxVal) * (size_t)m->cap);
+  m->state = mx_alloc((size_t)m->cap);
+  m->len = 0;
+  for (long i = 0; i < old_cap; i++) {
+    if (!old_state[i]) continue;
+    unsigned long mask = (unsigned long)m->cap - 1;
+    unsigned long j = mx_hash(old_keys[i]->p, old_keys[i]->len) & mask;
+    while (m->state[j]) j = (j + 1) & mask;
+    m->state[j] = 1;
+    m->keys[j] = old_keys[i];
+    m->vals[j] = old_vals[i];
+    m->len++;
+  }
+  free(old_keys);
+  free(old_vals);
+  free(old_state);
+}
+
+static MxMap *mx_put(MxMap *m, MxStr *k, MxVal v) {
+  if ((m->len + 1) * 4 >= m->cap * 3) mx_map_grow(m);
+  unsigned long mask = (unsigned long)m->cap - 1;
+  unsigned long i = mx_hash(k->p, k->len) & mask;
+  while (m->state[i]) {
+    if (mx_streq(m->keys[i], k)) { m->vals[i] = v; return m; }
+    i = (i + 1) & mask;
+  }
+  m->state[i] = 1;
+  m->keys[i] = k;
+  m->vals[i] = v;
+  m->len++;
+  return m;
+}
+
+static MxVal mx_get(MxMap *m, MxStr *k) {
+  if (!m || m->cap == 0) return mx_none();
+  unsigned long mask = (unsigned long)m->cap - 1;
+  unsigned long i = mx_hash(k->p, k->len) & mask;
+  while (m->state[i]) {
+    if (mx_streq(m->keys[i], k)) return m->vals[i];
+    i = (i + 1) & mask;
+  }
+  return mx_none();
+}
+
+static MxMap *mx_map_lit(long n, MxStr **keys, MxVal *vals) {
+  MxMap *m = mx_map_new();
+  for (long i = 0; i < n; i++) mx_put(m, keys[i], vals[i]);
+  return m;
+}
+
+static long mx_has(MxMap *m, MxStr *k) {
+  if (!m || m->cap == 0) return 0;
+  unsigned long mask = (unsigned long)m->cap - 1;
+  unsigned long i = mx_hash(k->p, k->len) & mask;
+  while (m->state[i]) {
+    if (mx_streq(m->keys[i], k)) return 1;
+    i = (i + 1) & mask;
+  }
+  return 0;
+}
+
+static MxList *mx_keys(MxMap *m) {
+  MxList *l = mx_list_new();
+  for (long i = 0; i < m->cap; i++) {
+    if (m->state[i]) mx_push(l, mx_str(m->keys[i]));
+  }
+  return l;
+}
+
+static MxList *mx_split(MxStr *s, MxStr *sep) {
+  MxList *l = mx_list_new();
+  if (sep->len == 0) {
+    for (long i = 0; i < s->len; i++) mx_push(l, mx_str(mx_str_new(s->p + i, 1)));
+    return l;
+  }
+  char *start = s->p;
+  char *end = s->p + s->len;
+  while (1) {
+    char *hit = NULL;
+    for (char *p = start; p + sep->len <= end; p++) {
+      if (memcmp(p, sep->p, (size_t)sep->len) == 0) { hit = p; break; }
+    }
+    if (!hit) {
+      /* a view into the source, not a copy: splitting is O(n) scanning only */
+      mx_push(l, mx_str(mx_str_view(start, (long)(end - start))));
+      break;
+    }
+    mx_push(l, mx_str(mx_str_view(start, (long)(hit - start))));
+    start = hit + sep->len;
+  }
+  return l;
+}
+
+static MxStr *mx_upper(MxStr *s) {
+  MxStr *o = mx_str_new(s->p, s->len);
+  for (long i = 0; i < o->len; i++) {
+    if (o->p[i] >= 'a' && o->p[i] <= 'z') o->p[i] = (char)(o->p[i] - 32);
+  }
+  return o;
+}
+
+static MxStr *mx_lower(MxStr *s) {
+  MxStr *o = mx_str_new(s->p, s->len);
+  for (long i = 0; i < o->len; i++) {
+    if (o->p[i] >= 'A' && o->p[i] <= 'Z') o->p[i] = (char)(o->p[i] + 32);
+  }
+  return o;
+}
+
+static long mx_contains(MxStr *s, MxStr *needle) {
+  if (needle->len == 0) return 1;
+  for (long i = 0; i + needle->len <= s->len; i++) {
+    if (memcmp(s->p + i, needle->p, (size_t)needle->len) == 0) return 1;
+  }
+  return 0;
+}
+
+static MxStr *mx_replace(MxStr *s, MxStr *from, MxStr *to) {
+  if (from->len == 0) return mx_str_new(s->p, s->len);
+  long hits = 0;
+  for (long i = 0; i + from->len <= s->len; ) {
+    if (memcmp(s->p + i, from->p, (size_t)from->len) == 0) {
+      hits++;
+      i += from->len;
+    } else {
+      i++;
+    }
+  }
+  long total = s->len + hits * (to->len - from->len);
+  if (total < 0) total = 0;
+  MxStr *o = mx_str_new("", 0);
+  o->p = mx_alloc((size_t)total + 1);
+  o->len = 0;
+  o->cap = total;
+  for (long i = 0; i < s->len; ) {
+    if (i + from->len <= s->len && memcmp(s->p + i, from->p, (size_t)from->len) == 0) {
+      if (to->len > 0) memcpy(o->p + o->len, to->p, (size_t)to->len);
+      o->len += to->len;
+      i += from->len;
+    } else {
+      o->p[o->len++] = s->p[i++];
+    }
+  }
+  o->p[o->len] = 0;
+  return o;
+}
+
+static MxList *mx_chars(MxStr *s) {
+  MxList *l = mx_list_new();
+  for (long i = 0; i < s->len; i++) mx_push(l, mx_str(mx_str_view(s->p + i, 1)));
+  return l;
+}
+
+static MxStr *mx_trim(MxStr *s) {
+  long a = 0, b = s->len;
+  while (a < b && (s->p[a] == ' ' || s->p[a] == '\t' || s->p[a] == '\n' || s->p[a] == '\r')) a++;
+  while (b > a && (s->p[b - 1] == ' ' || s->p[b - 1] == '\t' || s->p[b - 1] == '\n' || s->p[b - 1] == '\r')) b--;
+  return mx_str_view(s->p + a, b - a);
+}
+
+static MxStr *mx_join(MxList *l, MxStr *sep) {
+  long total = 0;
+  for (long i = 0; i < l->len; i++) {
+    total += mx_to_str(l->items[i])->len;
+    if (i + 1 < l->len) total += sep->len;
+  }
+  MxStr *out = mx_alloc(sizeof(MxStr) + (size_t)total + 1);
+  char *buf = (char *)(out + 1);
+  long at = 0;
+  for (long i = 0; i < l->len; i++) {
+    MxStr *piece = mx_to_str(l->items[i]);
+    memcpy(buf + at, piece->p, (size_t)piece->len);
+    at += piece->len;
+    if (i + 1 < l->len) {
+      memcpy(buf + at, sep->p, (size_t)sep->len);
+      at += sep->len;
+    }
+  }
+  buf[total] = 0;
+  out->len = total;
+  out->cap = total;
+  out->heap = 1;
+  out->p = buf;
+  return out;
+}
+
+static MxStr *mx_unwrap_str(MxVal v, MxStr *fallback) {
+  if (v.tag == MX_NONE) return fallback;
+  return mx_to_str(v.tag == MX_SOME ? mx_some_payload(v) : v);
+}
+
+static long mx_unwrap_long(MxVal v, long fallback) {
+  if (v.tag == MX_NONE) return fallback;
+  return mx_as_long(v.tag == MX_SOME ? mx_some_payload(v) : v);
+}
+
+static double mx_unwrap_double(MxVal v, double fallback) {
+  if (v.tag == MX_NONE) return fallback;
+  return mx_as_double(v.tag == MX_SOME ? mx_some_payload(v) : v);
+}
+
+static long mx_len_val(MxVal v) {
+  switch (v.tag) {
+    case MX_STR: return v.s->len;
+    case MX_LIST: return v.l->len;
+    case MX_MAP: return v.m->len;
+    default: return 0;
+  }
+}
+
+/* Minimal JSON object lookup: finds "key" and returns its value as a string
+   (string contents without quotes, or the number text). Returns None when the
+   key is absent or the document is not an object we can scan. */
+static MxVal mx_json_get(MxStr *doc, MxStr *key) {
+  const char *p = doc->p;
+  const char *end = doc->p + doc->len;
+  while (p < end) {
+    if (*p != '"') { p++; continue; }
+    const char *ks = ++p;
+    while (p < end && *p != '"') {
+      if (*p == '\\' && p + 1 < end) p++;
+      p++;
+    }
+    const char *ke = p;
+    if (p < end) p++;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    if (p >= end || *p != ':') continue;
+    p++;
+    while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+    int is_key = (ke - ks) == key->len && memcmp(ks, key->p, (size_t)key->len) == 0;
+    if (p < end && *p == '"') {
+      const char *vs = ++p;
+      while (p < end && *p != '"') {
+        if (*p == '\\' && p + 1 < end) p++;
+        p++;
+      }
+      if (is_key) return mx_some(mx_str(mx_str_new(vs, (long)(p - vs))));
+      if (p < end) p++;
+      continue;
+    }
+    const char *vs = p;
+    while (p < end && *p != ',' && *p != '}' && *p != ' ' && *p != '\n') p++;
+    if (is_key) return mx_some(mx_str(mx_str_new(vs, (long)(p - vs))));
+  }
+  return mx_none();
+}
+
+static MxStr *mx_type_of(MxVal v) {
+  const char *name = "null";
+  switch (v.tag) {
+    case MX_INT: name = "int"; break;
+    case MX_FLOAT: name = "float"; break;
+    case MX_BOOL: name = "boolean"; break;
+    case MX_STR: name = "string"; break;
+    case MX_LIST: name = "list"; break;
+    case MX_MAP: name = "map"; break;
+    case MX_SOME: name = "option"; break;
+    case MX_ERR: name = "result"; break;
+    case MX_NONE: name = "null"; break;
+  }
+  return mx_str_new(name, (long)strlen(name));
+}
+
+static void mx_print_str(MxStr *s) {
+  printf("%.*s", (int)s->len, s->p);
+}
+
+static void mx_print_val(MxVal v) {
+  switch (v.tag) {
+    case MX_INT: printf("%ld", v.i); break;
+    case MX_BOOL: mx_print_str(mx_of_bool(v.i)); break;
+    case MX_FLOAT: printf("%.17g", v.f); break;
+    case MX_STR: mx_print_str(v.s); break;
+    case MX_NONE: printf("None"); break;
+    case MX_SOME:
+      printf("Some(");
+      mx_print_val(mx_some_payload(v));
+      printf(")");
+      break;
+    case MX_ERR:
+      printf("Err(");
+      mx_print_val(mx_err_payload(v));
+      printf(")");
+      break;
+    case MX_LIST:
+      printf("[");
+      for (long i = 0; i < v.l->len; i++) {
+        if (i) printf(", ");
+        mx_print_val(v.l->items[i]);
+      }
+      printf("]");
+      break;
+    case MX_MAP: {
+      printf("{");
+      int first = 1;
+      for (long i = 0; i < v.m->cap; i++) {
+        if (!v.m->state[i]) continue;
+        if (!first) printf(", ");
+        first = 0;
+        printf("\"%s\": ", v.m->keys[i]->p);
+        mx_print_val(v.m->vals[i]);
+      }
+      printf("}");
+      break;
+    }
+  }
+}

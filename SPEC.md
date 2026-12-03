@@ -2,7 +2,7 @@
 
 Status: parser, static checker, tree-walking interpreter, HTTP server, formatter
 and bundler are implemented. A Cranelift-based native backend for the typed
-subset is in progress (crates/mdx-native). No bytecode VM exists.
+subset is in progress (crates/midad-native). No bytecode VM exists.
 
 ## 1. Principles
 
