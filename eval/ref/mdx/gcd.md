@@ -1,10 +1,10 @@
-```fn:solve
-params: a: int, b: int
-returns: int
-while b != 0 do
-  let t = a % b
-  set a = b
-  set b = t
-end
-return a
+```fn
+function solve(a: number, b: number): number {
+  while (b != 0) {
+    let t = a % b;
+    a = b;
+    b = t;
+  }
+  return a;
+}
 ```

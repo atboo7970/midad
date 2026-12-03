@@ -1,5 +1,5 @@
-```fn:solve
-params: a: string, b: string
-returns: bool
-return join(sort(chars(lower(a))), "") == join(sort(chars(lower(b))), "")
+```fn
+function solve(a: string, b: string): bool {
+  return join(sort(chars(lower(a))), "") == join(sort(chars(lower(b))), "");
+}
 ```
