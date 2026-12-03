@@ -569,7 +569,11 @@ impl<'x, 'a> BP<'x, 'a> {
         while i < b.len() && (b[i].is_ascii_alphanumeric() || b[i] == b'_') {
             i += 1;
         }
-        if i == 0 || !b[i].is_ascii_whitespace() && b[i] != b'=' {
+        // a line that is all identifier characters has no `=` to find
+        if i == 0 || i >= b.len() {
+            return None;
+        }
+        if !b[i].is_ascii_whitespace() && b[i] != b'=' {
             return None;
         }
         let rest = &t[i..];
