@@ -88,6 +88,14 @@ static MxVal mx_none(void);
 static MxList *mx_list_new(void);
 static MxMap *mx_map_new(void);
 
+/* Like mx_alloc but without zeroing: only for buffers where every byte is
+   written before it is read (a hot allocation path). */
+static void *mx_alloc_raw(size_t n) {
+  void *p = malloc(n ? n : 1);
+  if (!p) { fprintf(stderr, "mdx: out of memory\n"); exit(70); }
+  return p;
+}
+
 static void *mx_alloc(size_t n) {
   void *p = calloc(1, n ? n : 1);
   if (!p) { fprintf(stderr, "mdx: out of memory\n"); exit(70); }
@@ -476,94 +484,42 @@ static MxList *mx_keys(MxMap *m) {
 }
 
 static MxList *mx_split(MxStr *s, MxStr *sep) {
-  MxList *l = mx_list_new();
   if (sep->len == 0) {
+    MxList *l = mx_list_new();
     for (long i = 0; i < s->len; i++) mx_push(l, mx_str(mx_str_new(s->p + i, 1)));
     return l;
   }
   char *start = s->p;
   char *end = s->p + s->len;
+  /* Count the pieces first, so the piece headers and the item array are one
+     allocation each instead of one per piece. */
+  long n = 1;
+  for (char *p = start; p + sep->len <= end;) {
+    if (memcmp(p, sep->p, (size_t)sep->len) == 0) { n++; p += sep->len; } else p++;
+  }
+  MxList *l = mx_alloc(sizeof(MxList));
+  l->cap = n;
+  l->items = mx_alloc_raw(sizeof(MxVal) * (size_t)n);
+  MxStr *block = mx_alloc_raw(sizeof(MxStr) * (size_t)n);
+  long at = 0;
   while (1) {
     char *hit = NULL;
     for (char *p = start; p + sep->len <= end; p++) {
       if (memcmp(p, sep->p, (size_t)sep->len) == 0) { hit = p; break; }
     }
-    if (!hit) {
-      /* a view into the source, not a copy: splitting is O(n) scanning only */
-      mx_push(l, mx_str(mx_str_view(start, (long)(end - start))));
-      break;
-    }
-    mx_push(l, mx_str(mx_str_view(start, (long)(hit - start))));
+    /* a view into the source, not a copy: splitting is O(n) scanning only */
+    MxStr *piece = &block[at];
+    piece->len = (long)((hit ? hit : end) - start);
+    piece->cap = piece->len;
+    piece->heap = 0;
+    piece->p = start;
+    l->items[at] = mx_str(piece);
+    at++;
+    if (!hit) break;
     start = hit + sep->len;
   }
+  l->len = at;
   return l;
-}
-
-static MxStr *mx_upper(MxStr *s) {
-  MxStr *o = mx_str_new(s->p, s->len);
-  for (long i = 0; i < o->len; i++) {
-    if (o->p[i] >= 'a' && o->p[i] <= 'z') o->p[i] = (char)(o->p[i] - 32);
-  }
-  return o;
-}
-
-static MxStr *mx_lower(MxStr *s) {
-  MxStr *o = mx_str_new(s->p, s->len);
-  for (long i = 0; i < o->len; i++) {
-    if (o->p[i] >= 'A' && o->p[i] <= 'Z') o->p[i] = (char)(o->p[i] + 32);
-  }
-  return o;
-}
-
-static long mx_contains(MxStr *s, MxStr *needle) {
-  if (needle->len == 0) return 1;
-  for (long i = 0; i + needle->len <= s->len; i++) {
-    if (memcmp(s->p + i, needle->p, (size_t)needle->len) == 0) return 1;
-  }
-  return 0;
-}
-
-static MxStr *mx_replace(MxStr *s, MxStr *from, MxStr *to) {
-  if (from->len == 0) return mx_str_new(s->p, s->len);
-  long hits = 0;
-  for (long i = 0; i + from->len <= s->len; ) {
-    if (memcmp(s->p + i, from->p, (size_t)from->len) == 0) {
-      hits++;
-      i += from->len;
-    } else {
-      i++;
-    }
-  }
-  long total = s->len + hits * (to->len - from->len);
-  if (total < 0) total = 0;
-  MxStr *o = mx_str_new("", 0);
-  o->p = mx_alloc((size_t)total + 1);
-  o->len = 0;
-  o->cap = total;
-  for (long i = 0; i < s->len; ) {
-    if (i + from->len <= s->len && memcmp(s->p + i, from->p, (size_t)from->len) == 0) {
-      if (to->len > 0) memcpy(o->p + o->len, to->p, (size_t)to->len);
-      o->len += to->len;
-      i += from->len;
-    } else {
-      o->p[o->len++] = s->p[i++];
-    }
-  }
-  o->p[o->len] = 0;
-  return o;
-}
-
-static MxList *mx_chars(MxStr *s) {
-  MxList *l = mx_list_new();
-  for (long i = 0; i < s->len; i++) mx_push(l, mx_str(mx_str_view(s->p + i, 1)));
-  return l;
-}
-
-static MxStr *mx_trim(MxStr *s) {
-  long a = 0, b = s->len;
-  while (a < b && (s->p[a] == ' ' || s->p[a] == '\t' || s->p[a] == '\n' || s->p[a] == '\r')) a++;
-  while (b > a && (s->p[b - 1] == ' ' || s->p[b - 1] == '\t' || s->p[b - 1] == '\n' || s->p[b - 1] == '\r')) b--;
-  return mx_str_view(s->p + a, b - a);
 }
 
 static MxStr *mx_join(MxList *l, MxStr *sep) {
