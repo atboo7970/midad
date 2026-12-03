@@ -793,3 +793,127 @@ pub extern "C" fn mdx_rt_print_map(p: i64) {
     s.push('}');
     out(s.as_bytes());
 }
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::expect_used)]
+    //! Exercises the unsafe block layouts: every test either checks a value or
+    //! leaves a block to be freed, so running these under Miri (or a sanitizer)
+    //! checks the header arithmetic, the copy-on-write paths and the refcounts.
+    use super::*;
+
+    fn text(p: i64) -> String {
+        String::from_utf8(str_of(p)).expect("utf8")
+    }
+
+    #[test]
+    fn strings_round_trip_and_free() {
+        let a = mdx_rt_int_to_str(42);
+        assert_eq!(text(a), "42");
+        let b = mdx_rt_bool_to_str(1);
+        assert_eq!(text(b), "true");
+        let c = mdx_rt_concat(a, b);
+        assert_eq!(text(c), "42true");
+        mdx_rt_str_decref(a);
+        mdx_rt_str_decref(b);
+        mdx_rt_str_decref(c);
+        let e = mdx_rt_empty();
+        assert_eq!(text(e), "");
+    }
+
+    #[test]
+    fn list_grows_in_place_when_unique_and_copies_when_shared() {
+        let mut l = mdx_rt_list_new();
+        for i in 0..5 {
+            // push borrows its input and returns an owned list, so the old
+            // reference has to be released here
+            let old = l;
+            l = mdx_rt_list_push(l, i);
+            mdx_rt_str_decref(old);
+        }
+        assert_eq!(mdx_rt_list_len(l), 5);
+        assert_eq!(mdx_rt_list_at(l, 4), 4);
+        // shared: the push must not touch the original
+        mdx_rt_str_incref(l);
+        let copy = mdx_rt_list_push(l, 99);
+        assert_eq!(mdx_rt_list_len(l), 5);
+        assert_eq!(mdx_rt_list_len(copy), 6);
+        let old_copy = copy;
+        let set = mdx_rt_list_set(copy, 0, 7);
+        mdx_rt_str_decref(old_copy);
+        assert_eq!(mdx_rt_list_at(set, 0), 7);
+        // l still holds the extra reference taken for the sharing check
+        mdx_rt_str_decref(l);
+        mdx_rt_str_decref(l);
+        mdx_rt_str_decref(set);
+    }
+
+    #[test]
+    fn map_put_get_has_and_keys() {
+        let mut m = mdx_rt_map_new();
+        let k = mdx_rt_int_to_str(1);
+        let old = m;
+        m = mdx_rt_map_put(m, k, 10);
+        mdx_rt_map_decref(old);
+        assert_eq!(mdx_rt_map_len(m), 1);
+        assert_eq!(mdx_rt_map_has(m, k), 1);
+        assert_eq!(mdx_rt_map_get(m, k), 10);
+        assert_eq!(text(mdx_rt_map_key_at(m, 0)), "1");
+        assert_eq!(mdx_rt_map_val_at(m, 0), 10);
+        let missing = mdx_rt_int_to_str(2);
+        assert_eq!(mdx_rt_map_has(m, missing), 0);
+        mdx_rt_str_decref(missing);
+        mdx_rt_str_decref(k);
+        mdx_rt_map_decref(m);
+    }
+
+    #[test]
+    fn options_and_results_round_trip() {
+        let some = mdx_rt_box_i64(7);
+        assert_eq!(mdx_rt_opt_is_some(some), 1);
+        assert_eq!(mdx_rt_box_value(some), 7);
+        assert_eq!(mdx_rt_opt_unwrap_or_i64(some, 0), 7);
+        let none = mdx_rt_opt_none();
+        assert_eq!(mdx_rt_opt_is_some(none), 0);
+        assert_eq!(mdx_rt_opt_unwrap_or_i64(none, 3), 3);
+        mdx_rt_str_decref(some);
+
+        let ok = mdx_rt_res_ok_i64(11);
+        assert_eq!(mdx_rt_res_is_err(ok), 0);
+        assert_eq!(mdx_rt_res_payload(ok), 11);
+        mdx_rt_res_decref(ok);
+        let msg = mdx_rt_int_to_str(5);
+        let err = mdx_rt_res_err(msg);
+        assert_eq!(mdx_rt_res_is_err(err), 1);
+        assert_eq!(text(mdx_rt_res_payload(err)), "5");
+        mdx_rt_res_decref(err);
+    }
+
+    #[test]
+    fn printing_reads_only_its_own_block() {
+        let s = mdx_rt_int_to_str(123);
+        mdx_rt_print_i64(1);
+        mdx_rt_print_f64(1.5);
+        mdx_rt_print_bool(1);
+        mdx_rt_print_bool(0);
+        mdx_rt_print_str(s);
+        let mut l = mdx_rt_list_new();
+        let old = l;
+        l = mdx_rt_list_push(l, 1);
+        mdx_rt_str_decref(old);
+        let old = l;
+        l = mdx_rt_list_push(l, 2);
+        mdx_rt_str_decref(old);
+        mdx_rt_print_list(l);
+        let mut m = mdx_rt_map_new();
+        let k = mdx_rt_int_to_str(9);
+        let old = m;
+        m = mdx_rt_map_put(m, k, 3);
+        mdx_rt_map_decref(old);
+        mdx_rt_print_map(m);
+        mdx_rt_str_decref(k);
+        mdx_rt_str_decref(s);
+        mdx_rt_str_decref(l);
+        mdx_rt_map_decref(m);
+    }
+}
