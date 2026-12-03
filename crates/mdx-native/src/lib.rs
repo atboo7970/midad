@@ -189,6 +189,25 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
     }
 }
 
+/// The native type of an expression including block types (lists, maps,
+/// options, results). Used to type `Err(...)` payloads; unknown forms give
+/// None.
+fn any_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option<Ty> {
+    if let Some(t) = scalar_ty(e, env, rets) {
+        return Some(t);
+    }
+    match &e.kind {
+        ExprKind::List(_) => Some(Ty::ListI),
+        ExprKind::Map(_) => Some(Ty::MapS),
+        ExprKind::Call(name, args) if *name == "Some" && args.len() == 1 => {
+            scalar_ty(&args[0], env, rets).and_then(opt_ty_of)
+        }
+        ExprKind::Call(name, _) => rets.get(name).and_then(|r| *r),
+        ExprKind::Ident(n) => env.get(n).copied(),
+        _ => None,
+    }
+}
+
 /// The payload type of an option or result expression, when statically
 /// known (for results this is the Ok payload; Err payloads are strings).
 fn payload_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option<Ty> {
@@ -394,7 +413,7 @@ fn infer_payload_param<'s>(
     let mut names = vec![name.to_string()];
     names.extend(bindings);
     let mut found = Vec::new();
-    pin_stmts(&f.body, &names, f.ret, env, rets, &mut found);
+    pin_stmts(&f.body, &names, f.ret, env, rets, &mut found, false);
     let first = *found.first()?;
     if !found.iter().all(|t| *t == first) {
         return None;
@@ -421,7 +440,7 @@ fn infer_param_err<'s>(
         return Some(Ty::Str);
     }
     let mut found = Vec::new();
-    pin_stmts(&f.body, &bindings, f.ret, env, rets, &mut found);
+    pin_stmts(&f.body, &bindings, f.ret, env, rets, &mut found, true);
     let first = match found.first() {
         Some(t) => *t,
         None => return Some(Ty::Str),
@@ -468,27 +487,37 @@ fn payload_bindings(stmts: &[Stmt<'_>], param: &str, pats: &[IfLetPat], out: &mu
     }
 }
 
-/// Pin a name's scalar type from one expression.
+/// Pin a name's scalar type from one expression. In `for_err` mode the
+/// name is an Err payload, where `len` and `unwrap_or` are ambiguous (both
+/// lists and strings have a length; options and results both unwrap), so
+/// only unambiguous pins apply and list/map uses pin their block type.
 fn pin_expr(
     e: &Expr<'_>,
     names: &[String],
     env: &HashMap<&str, Ty>,
     rets: &RetMap<'_>,
     out: &mut Vec<Ty>,
+    for_err: bool,
 ) {
     let is_name = |x: &Expr<'_>| matches!(&x.kind, ExprKind::Ident(n) if names.iter().any(|m| m == n));
     match &e.kind {
         ExprKind::Call(c, args) => {
-            if *c == "unwrap_or" && args.len() == 2 && is_name(&args[0]) {
+            if !for_err && *c == "unwrap_or" && args.len() == 2 && is_name(&args[0]) {
                 if let Some(t) = scalar_ty(&args[1], env, rets) {
                     out.push(t);
                 }
             }
-            if *c == "len" && args.len() == 1 && is_name(&args[0]) {
+            if !for_err && *c == "len" && args.len() == 1 && is_name(&args[0]) {
                 out.push(Ty::Str);
             }
+            if for_err && matches!(*c, "at" | "push" | "set_at") && !args.is_empty() && is_name(&args[0]) {
+                out.push(Ty::ListI);
+            }
+            if for_err && matches!(*c, "get" | "has" | "put") && !args.is_empty() && is_name(&args[0]) {
+                out.push(Ty::MapS);
+            }
             for a in args {
-                pin_expr(a, names, env, rets, out);
+                pin_expr(a, names, env, rets, out, for_err);
             }
         }
         ExprKind::Binary(op, l, r) => {
@@ -522,22 +551,22 @@ fn pin_expr(
                 }
                 _ => {}
             }
-            pin_expr(l, names, env, rets, out);
-            pin_expr(r, names, env, rets, out);
+            pin_expr(l, names, env, rets, out, for_err);
+            pin_expr(r, names, env, rets, out, for_err);
         }
         ExprKind::List(items) => {
             for i in items {
-                pin_expr(i, names, env, rets, out);
+                pin_expr(i, names, env, rets, out, for_err);
             }
         }
         ExprKind::Map(pairs) => {
             for (k, v) in pairs {
-                pin_expr(k, names, env, rets, out);
-                pin_expr(v, names, env, rets, out);
+                pin_expr(k, names, env, rets, out, for_err);
+                pin_expr(v, names, env, rets, out, for_err);
             }
         }
-        ExprKind::Unary(_, i) => pin_expr(i, names, env, rets, out),
-        ExprKind::Try(i) => pin_expr(i, names, env, rets, out),
+        ExprKind::Unary(_, i) => pin_expr(i, names, env, rets, out, for_err),
+        ExprKind::Try(i) => pin_expr(i, names, env, rets, out, for_err),
         _ => {}
     }
 }
@@ -549,11 +578,12 @@ fn pin_stmts(
     env: &HashMap<&str, Ty>,
     rets: &RetMap<'_>,
     out: &mut Vec<Ty>,
+    for_err: bool,
 ) {
     for st in stmts {
         match st {
             Stmt::Let { expr, .. } | Stmt::Set { expr, .. } | Stmt::Call { expr, .. } => {
-                pin_expr(expr, names, env, rets, out)
+                pin_expr(expr, names, env, rets, out, for_err)
             }
             Stmt::Return { expr: Some(e), .. } => {
                 if let ExprKind::Ident(n) = &e.kind {
@@ -563,21 +593,21 @@ fn pin_stmts(
                         }
                     }
                 }
-                pin_expr(e, names, env, rets, out);
+                pin_expr(e, names, env, rets, out, for_err);
             }
             Stmt::If { cond, then, els, .. } => {
-                pin_expr(cond, names, env, rets, out);
-                pin_stmts(then, names, ret, env, rets, out);
-                pin_stmts(els, names, ret, env, rets, out);
+                pin_expr(cond, names, env, rets, out, for_err);
+                pin_stmts(then, names, ret, env, rets, out, for_err);
+                pin_stmts(els, names, ret, env, rets, out, for_err);
             }
             Stmt::IfLet { expr, then, els, .. } => {
-                pin_expr(expr, names, env, rets, out);
-                pin_stmts(then, names, ret, env, rets, out);
-                pin_stmts(els, names, ret, env, rets, out);
+                pin_expr(expr, names, env, rets, out, for_err);
+                pin_stmts(then, names, ret, env, rets, out, for_err);
+                pin_stmts(els, names, ret, env, rets, out, for_err);
             }
             Stmt::While { cond, body, .. } => {
-                pin_expr(cond, names, env, rets, out);
-                pin_stmts(body, names, ret, env, rets, out);
+                pin_expr(cond, names, env, rets, out, for_err);
+                pin_stmts(body, names, ret, env, rets, out, for_err);
             }
             _ => {}
         }
@@ -656,15 +686,24 @@ fn fn_err_ty<'s>(
         errs: &ErrMap<'e>,
         out: &mut Vec<Ty>,
         waiting: &mut bool,
+        unknown_opt: &mut bool,
     ) {
         for st in stmts {
             match st {
                 Stmt::Return { expr: Some(e), .. } => {
                     match &e.kind {
                         ExprKind::Call(name, args) if *name == "Err" && args.len() == 1 => {
-                            match scalar_ty(&args[0], env, rets) {
+                            match any_ty(&args[0], env, rets) {
                                 Some(t) => out.push(t),
-                                None => *waiting = true,
+                                None => {
+                                    if matches!(args[0].kind, ExprKind::OptNone) {
+                                        // a bare None names no payload type; it
+                                        // agrees with any option-typed sibling
+                                        *unknown_opt = true;
+                                    } else {
+                                        *waiting = true;
+                                    }
+                                }
                             }
                         }
                         ExprKind::Call(cn, _) => {
@@ -687,10 +726,15 @@ fn fn_err_ty<'s>(
                     collect_try(e, rets, errs, out, waiting);
                 }
                 Stmt::Let { name, expr, .. } | Stmt::Set { name, expr, .. } => {
-                    if let Some(t) = scalar_ty(expr, env, rets) {
+                    if let Some(t) = any_ty(expr, env, rets) {
                         env.insert(name, t);
                     }
                     match &expr.kind {
+                        ExprKind::Call(cn, args) if *cn == "Err" && args.len() == 1 => {
+                            if let Some(t) = any_ty(&args[0], env, rets) {
+                                eenv.insert(name, t);
+                            }
+                        }
                         ExprKind::Call(cn, _) => {
                             if let Some(t) = errs.get(cn) {
                                 eenv.insert(name, *t);
@@ -714,10 +758,10 @@ fn fn_err_ty<'s>(
                     collect_try(cond, rets, errs, out, waiting);
                     let mut e1 = env.clone();
                     let mut r1 = eenv.clone();
-                    walk(then, &mut e1, &mut r1, rets, errs, out, waiting);
+                    walk(then, &mut e1, &mut r1, rets, errs, out, waiting, unknown_opt);
                     let mut e2 = env.clone();
                     let mut r2 = eenv.clone();
-                    walk(els, &mut e2, &mut r2, rets, errs, out, waiting);
+                    walk(els, &mut e2, &mut r2, rets, errs, out, waiting, unknown_opt);
                 }
                 Stmt::IfLet { pat, name, expr, then, els, .. } => {
                     collect_try(expr, rets, errs, out, waiting);
@@ -733,16 +777,16 @@ fn fn_err_ty<'s>(
                             e1.insert(name, t);
                         }
                     }
-                    walk(then, &mut e1, &mut r1, rets, errs, out, waiting);
+                    walk(then, &mut e1, &mut r1, rets, errs, out, waiting, unknown_opt);
                     let mut e2 = env.clone();
                     let mut r2 = eenv.clone();
-                    walk(els, &mut e2, &mut r2, rets, errs, out, waiting);
+                    walk(els, &mut e2, &mut r2, rets, errs, out, waiting, unknown_opt);
                 }
                 Stmt::While { cond, body, .. } => {
                     collect_try(cond, rets, errs, out, waiting);
                     let mut e1 = env.clone();
                     let mut r1 = eenv.clone();
-                    walk(body, &mut e1, &mut r1, rets, errs, out, waiting);
+                    walk(body, &mut e1, &mut r1, rets, errs, out, waiting, unknown_opt);
                 }
                 _ => {}
             }
@@ -768,14 +812,28 @@ fn fn_err_ty<'s>(
         .collect();
     let mut found = Vec::new();
     let mut waiting = false;
-    walk(&f.body, &mut env, &mut eenv, rets, errs, &mut found, &mut waiting);
+    let mut unknown_opt = false;
+    walk(&f.body, &mut env, &mut eenv, rets, errs, &mut found, &mut waiting, &mut unknown_opt);
     if waiting {
         return None;
     }
     let first = match found.first() {
         Some(t) => *t,
-        None => return Some(Ty::Str),
+        None => {
+            // an option payload of unknown type cannot be bound natively
+            return if unknown_opt { None } else { Some(Ty::Str) };
+        }
     };
+    if !matches!(
+        first,
+        Ty::Str | Ty::Int | Ty::Float | Ty::Bool | Ty::ListI | Ty::MapS
+            | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB
+    ) {
+        return None;
+    }
+    if unknown_opt && !first.is_opt() {
+        return None;
+    }
     if found.iter().all(|t| *t == first) {
         Some(first)
     } else {
@@ -942,6 +1000,12 @@ pub enum ErrVal {
     Int(i64),
     Float(f64),
     Bool(bool),
+    List(Vec<i64>),
+    Map(Vec<(String, i64)>),
+    OptInt(Option<i64>),
+    OptFloat(Option<f64>),
+    OptBool(Option<bool>),
+    OptStr(Option<String>),
 }
 
 impl From<&str> for ErrVal {
@@ -996,6 +1060,9 @@ struct Helpers {
     res_ok_str: FuncId,
     res_err: FuncId,
     res_err_scalar: FuncId,
+    res_err_list: FuncId,
+    res_err_map: FuncId,
+    res_err_opt: FuncId,
     res_is_err: FuncId,
     res_payload: FuncId,
     res_unwrap_or_i64: FuncId,
@@ -1039,7 +1106,7 @@ impl Jit {
                 args.len()
             )));
         }
-        for (a, want) in args.iter().zip(&sig.params) {
+        for (i, (a, want)) in args.iter().zip(&sig.params).enumerate() {
             let ok = matches!(
                 (a, want),
                 (Ret::Int(_), Ty::Int)
@@ -1061,6 +1128,17 @@ impl Jit {
                 return Err(NativeError::Unsupported(format!(
                     "type mismatch calling {name}: expected {want:?}, got {a:?}"
                 )));
+            }
+            if want.is_res() {
+                if let Some(Some(want_err)) = sig.param_errs.get(i) {
+                    if let Some(got) = ret_err_val(a).and_then(err_val_ty) {
+                        if got != *want_err {
+                            return Err(NativeError::Unsupported(format!(
+                                "Err payload mismatch calling {name}: expected {want_err:?}, got {got:?}"
+                            )));
+                        }
+                    }
+                }
             }
         }
         let ptr = self.module.get_finalized_function(sig.id);
@@ -1207,11 +1285,61 @@ impl Jit {
                 } else {
                     None
                 };
+                let list_copy = if tag == 4 {
+                    let n = mdx_rt::mdx_rt_list_len(payload);
+                    Some((0..n).map(|i| mdx_rt::mdx_rt_list_at(payload, i)).collect::<Vec<i64>>())
+                } else {
+                    None
+                };
+                let map_copy = if tag == 5 {
+                    let n = mdx_rt::mdx_rt_map_len(payload);
+                    let mut entries = Vec::new();
+                    for i in 0..n {
+                        let k = mdx_rt::mdx_rt_map_key_at(payload, i);
+                        let v = mdx_rt::mdx_rt_map_val_at(payload, i);
+                        entries.push((
+                            unsafe { String::from_utf8_lossy(mdx_rt::block_bytes(k)).into_owned() },
+                            v,
+                        ));
+                    }
+                    Some(entries)
+                } else {
+                    None
+                };
+                // an option payload is the None sentinel or a boxed scalar /
+                // string block; copy it before releasing the result
+                let opt_copy: Option<Option<ErrVal>> = if tag == 6 {
+                    if payload == mdx_rt::mdx_rt_opt_none() {
+                        Some(None)
+                    } else {
+                        let inner = match sig.ret_err {
+                            Some(Ty::OptS) => ErrVal::OptStr(Some(unsafe {
+                                String::from_utf8_lossy(mdx_rt::block_bytes(payload)).into_owned()
+                            })),
+                            Some(Ty::OptF) => ErrVal::OptFloat(Some(f64::from_bits(
+                                mdx_rt::mdx_rt_box_value(payload) as u64,
+                            ))),
+                            Some(Ty::OptB) => {
+                                ErrVal::OptBool(Some(mdx_rt::mdx_rt_box_value(payload) != 0))
+                            }
+                            _ => ErrVal::OptInt(Some(mdx_rt::mdx_rt_box_value(payload))),
+                        };
+                        Some(Some(inner))
+                    }
+                } else {
+                    None
+                };
                 mdx_rt::mdx_rt_res_decref(r);
                 let err_scalar = match sig.ret_err {
                     Some(Ty::Float) => ErrVal::Float(f64::from_bits(payload as u64)),
                     Some(Ty::Bool) => ErrVal::Bool(payload != 0),
                     _ => ErrVal::Int(payload),
+                };
+                let wrap_err = |e: ErrVal| match t {
+                    Ty::ResI => Ret::ResInt(Err(e)),
+                    Ty::ResF => Ret::ResFloat(Err(e)),
+                    Ty::ResB => Ret::ResBool(Err(e)),
+                    _ => Ret::ResStr(Err(e)),
                 };
                 match (tag, s_copy) {
                     (0, _) => match t {
@@ -1233,6 +1361,21 @@ impl Jit {
                         Ty::ResB => Ret::ResBool(Err(err_scalar)),
                         _ => Ret::ResStr(Err(err_scalar)),
                     },
+                    (4, _) => wrap_err(ErrVal::List(list_copy.unwrap_or_default())),
+                    (5, _) => wrap_err(ErrVal::Map(map_copy.unwrap_or_default())),
+                    (6, _) => match opt_copy {
+                        Some(Some(inner)) => wrap_err(inner),
+                        Some(None) => {
+                            let e = match sig.ret_err {
+                                Some(Ty::OptS) => ErrVal::OptStr(None),
+                                Some(Ty::OptF) => ErrVal::OptFloat(None),
+                                Some(Ty::OptB) => ErrVal::OptBool(None),
+                                _ => ErrVal::OptInt(None),
+                            };
+                            wrap_err(e)
+                        }
+                        None => return Err(NativeError::Backend("missing option Err payload".into())),
+                    },
                     _ => return Err(NativeError::Backend("unreachable result shim state".into())),
                 }
             }
@@ -1249,6 +1392,33 @@ impl Jit {
     }
 }
 
+/// The native type of an Err payload crossing the JIT boundary.
+fn err_val_ty(e: &ErrVal) -> Option<Ty> {
+    match e {
+        ErrVal::Str(_) => Some(Ty::Str),
+        ErrVal::Int(_) => Some(Ty::Int),
+        ErrVal::Float(_) => Some(Ty::Float),
+        ErrVal::Bool(_) => Some(Ty::Bool),
+        ErrVal::List(_) => Some(Ty::ListI),
+        ErrVal::Map(_) => Some(Ty::MapS),
+        ErrVal::OptInt(_) => Some(Ty::OptI),
+        ErrVal::OptFloat(_) => Some(Ty::OptF),
+        ErrVal::OptBool(_) => Some(Ty::OptB),
+        ErrVal::OptStr(_) => Some(Ty::OptS),
+    }
+}
+
+/// The Err payload of a result argument, when it is an Err.
+fn ret_err_val(a: &Ret) -> Option<&ErrVal> {
+    match a {
+        Ret::ResInt(r) => r.as_ref().err(),
+        Ret::ResFloat(r) => r.as_ref().err(),
+        Ret::ResBool(r) => r.as_ref().err(),
+        Ret::ResStr(r) => r.as_ref().err(),
+        _ => None,
+    }
+}
+
 fn err_to_block(e: &ErrVal) -> i64 {
     match e {
         ErrVal::Str(m) => {
@@ -1258,6 +1428,42 @@ fn err_to_block(e: &ErrVal) -> i64 {
         ErrVal::Int(v) => mdx_rt::mdx_rt_res_err_scalar(*v),
         ErrVal::Float(v) => mdx_rt::mdx_rt_res_err_scalar(v.to_bits() as i64),
         ErrVal::Bool(v) => mdx_rt::mdx_rt_res_err_scalar(i64::from(*v)),
+        ErrVal::List(items) => {
+            let mut l = mdx_rt::mdx_rt_list_new();
+            for v in items {
+                let n = mdx_rt::mdx_rt_list_push(l, *v);
+                mdx_rt::mdx_rt_str_decref(l);
+                l = n;
+            }
+            mdx_rt::mdx_rt_res_err_list(l)
+        }
+        ErrVal::Map(entries) => {
+            let mut m = mdx_rt::mdx_rt_map_new();
+            for (k, v) in entries {
+                let ks = mdx_rt::mdx_rt_str_new(k.as_ptr(), k.len() as i64);
+                let n = mdx_rt::mdx_rt_map_put(m, ks, *v);
+                mdx_rt::mdx_rt_str_decref(ks);
+                mdx_rt::mdx_rt_map_decref(m);
+                m = n;
+            }
+            mdx_rt::mdx_rt_res_err_map(m)
+        }
+        ErrVal::OptInt(o) => mdx_rt::mdx_rt_res_err_opt(match o {
+            Some(v) => mdx_rt::mdx_rt_box_i64(*v),
+            None => mdx_rt::mdx_rt_opt_none(),
+        }),
+        ErrVal::OptFloat(o) => mdx_rt::mdx_rt_res_err_opt(match o {
+            Some(v) => mdx_rt::mdx_rt_box_i64(v.to_bits() as i64),
+            None => mdx_rt::mdx_rt_opt_none(),
+        }),
+        ErrVal::OptBool(o) => mdx_rt::mdx_rt_res_err_opt(match o {
+            Some(v) => mdx_rt::mdx_rt_box_i64(i64::from(*v)),
+            None => mdx_rt::mdx_rt_opt_none(),
+        }),
+        ErrVal::OptStr(o) => mdx_rt::mdx_rt_res_err_opt(match o {
+            Some(v) => mdx_rt::mdx_rt_str_new(v.as_ptr(), v.len() as i64),
+            None => mdx_rt::mdx_rt_opt_none(),
+        }),
     }
 }
 
@@ -1353,6 +1559,9 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_res_ok_str", mdx_rt::mdx_rt_res_ok_str as *const u8);
     jb.symbol("mdx_rt_res_err", mdx_rt::mdx_rt_res_err as *const u8);
     jb.symbol("mdx_rt_res_err_scalar", mdx_rt::mdx_rt_res_err_scalar as *const u8);
+    jb.symbol("mdx_rt_res_err_list", mdx_rt::mdx_rt_res_err_list as *const u8);
+    jb.symbol("mdx_rt_res_err_map", mdx_rt::mdx_rt_res_err_map as *const u8);
+    jb.symbol("mdx_rt_res_err_opt", mdx_rt::mdx_rt_res_err_opt as *const u8);
     jb.symbol("mdx_rt_res_is_err", mdx_rt::mdx_rt_res_is_err as *const u8);
     jb.symbol("mdx_rt_res_payload", mdx_rt::mdx_rt_res_payload as *const u8);
     jb.symbol("mdx_rt_res_unwrap_or_i64", mdx_rt::mdx_rt_res_unwrap_or_i64 as *const u8);
@@ -1524,6 +1733,15 @@ fn compile_into<M: Module>(
         let res_err_scalar = module
             .declare_function("mdx_rt_res_err_scalar", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_err_list = module
+            .declare_function("mdx_rt_res_err_list", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_err_map = module
+            .declare_function("mdx_rt_res_err_map", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let res_err_opt = module
+            .declare_function("mdx_rt_res_err_opt", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let res_is_err = module
             .declare_function("mdx_rt_res_is_err", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1539,7 +1757,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("mdx_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref }
+        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -1656,6 +1874,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
     c.push_str("extern long mdx_rt_opt_is_some(long);\n");
     c.push_str("extern long mdx_rt_opt_unwrap_or(long, long);\n");
     c.push_str("extern long mdx_rt_box_value(long);\n");
+    c.push_str("extern long mdx_rt_opt_none(void);\n");
     c.push_str("extern long mdx_rt_list_len(long);\n");
     c.push_str("extern long mdx_rt_res_is_err(long);\n");
     c.push_str("extern long mdx_rt_res_tag(long);\n");
@@ -1694,14 +1913,71 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
         call_args.push(v);
     }
     let call = format!("{fname}({})", call_args.join(", "));
-    let err_scalar_print = match ret_err {
-        Some(Ty::Float) => {
-            "      union { long l; double d; } ue; ue.l = mdx_rt_res_payload(r);\n      printf(\"Err(%.17g)\\n\", ue.d);\n".to_string()
+    // Print an Err payload of any type (scalar, list, map, option), matching
+    // the interpreter's display formats.
+    let err_payload_print = {
+        let mut e = String::new();
+        e.push_str("      long t = mdx_rt_res_tag(r);\n");
+        e.push_str("      long pl = mdx_rt_res_payload(r);\n");
+        e.push_str("      if (t == 3) {\n");
+        match ret_err {
+            Some(Ty::Float) => {
+                e.push_str("        union { long l; double d; } ue; ue.l = pl;\n");
+                e.push_str("        printf(\"Err(%.17g)\\n\", ue.d);\n");
+            }
+            Some(Ty::Bool) => {
+                e.push_str("        printf(\"Err(%s)\\n\", pl ? \"true\" : \"false\");\n");
+            }
+            _ => e.push_str("        printf(\"Err(%ld)\\n\", pl);\n"),
         }
-        Some(Ty::Bool) => {
-            "      printf(\"Err(%s)\\n\", mdx_rt_res_payload(r) ? \"true\" : \"false\");\n".to_string()
+        e.push_str("      } else if (t == 4) {\n");
+        e.push_str("        fputs(\"Err([\", stdout);\n");
+        e.push_str("        for (long i = 0; i < mdx_rt_list_len(pl); i++) {\n");
+        e.push_str("          if (i) putchar(',');\n");
+        e.push_str("          printf(\"%ld\", mdx_rt_list_at(pl, i));\n");
+        e.push_str("        }\n");
+        e.push_str("        puts(\"])\");\n");
+        e.push_str("      } else if (t == 5) {\n");
+        e.push_str("        long mn = mdx_rt_map_len(pl);\n");
+        e.push_str("        long idx[mn];\n");
+        e.push_str("        for (long i = 0; i < mn; i++) idx[i] = i;\n");
+        e.push_str("        for (long i = 1; i < mn; i++) {\n");
+        e.push_str("          long ti = idx[i]; long j = i - 1;\n");
+        e.push_str("          while (j >= 0 && strcmp((const char*)mdx_rt_str_data(mdx_rt_map_key_at(pl, idx[j])), (const char*)mdx_rt_str_data(mdx_rt_map_key_at(pl, ti))) > 0) { idx[j+1] = idx[j]; j--; }\n");
+        e.push_str("          idx[j+1] = ti;\n");
+        e.push_str("        }\n");
+        e.push_str("        fputs(\"Err({\", stdout);\n");
+        e.push_str("        for (long i = 0; i < mn; i++) {\n");
+        e.push_str("          if (i) putchar(',');\n");
+        e.push_str("          long k = mdx_rt_map_key_at(pl, idx[i]);\n");
+        e.push_str("          putchar(34);\n");
+        e.push_str("          fwrite(mdx_rt_str_data(k), 1, (size_t)mdx_rt_strlen(k), stdout);\n");
+        e.push_str("          putchar(34); putchar(':');\n");
+        e.push_str("          printf(\"%ld\", mdx_rt_map_val_at(pl, idx[i]));\n");
+        e.push_str("        }\n");
+        e.push_str("        puts(\"})\");\n");
+        e.push_str("      } else {\n");
+        e.push_str("        if (pl == mdx_rt_opt_none()) {\n");
+        e.push_str("          puts(\"Err(None)\");\n");
+        e.push_str("        } else {\n");
+        match ret_err {
+            Some(Ty::OptS) => {
+                e.push_str("          fputs(\"Err(Some(\", stdout);\n");
+                e.push_str("          fwrite(mdx_rt_str_data(pl), 1, (size_t)mdx_rt_strlen(pl), stdout);\n");
+                e.push_str("          puts(\"))\");\n");
+            }
+            Some(Ty::OptF) => {
+                e.push_str("          union { long l; double d; } uo; uo.l = mdx_rt_box_value(pl);\n");
+                e.push_str("          printf(\"Err(Some(%.17g))\\n\", uo.d);\n");
+            }
+            Some(Ty::OptB) => {
+                e.push_str("          printf(\"Err(Some(%s))\\n\", mdx_rt_box_value(pl) ? \"true\" : \"false\");\n");
+            }
+            _ => e.push_str("          printf(\"Err(Some(%ld))\\n\", mdx_rt_box_value(pl));\n"),
         }
-        _ => "      printf(\"Err(%ld)\\n\", mdx_rt_res_payload(r));\n".to_string(),
+        e.push_str("        }\n");
+        e.push_str("      }\n");
+        e
     };
     match ret {
         None => c.push_str(&format!("  {call};\n")),
@@ -1757,7 +2033,6 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("  }\n");
             c.push_str("  puts(\"]\");\n");
         }
-        // note: insertion order; the interpreter's BTreeMap prints sorted keys
         Some(Ty::MapS) => {
             c.push_str(&format!("  long r = {call};\n"));
             c.push_str("  putchar('{');\n");
@@ -1790,7 +2065,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("      fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
             c.push_str("      puts(\")\");\n");
             c.push_str("    } else {\n");
-            c.push_str(&err_scalar_print);
+            c.push_str(&err_payload_print);
             c.push_str("    }\n");
             c.push_str("  } else {\n");
             c.push_str("    printf(\"Ok(%ld)\\n\", mdx_rt_res_payload(r));\n");
@@ -1805,7 +2080,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("      fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
             c.push_str("      puts(\")\");\n");
             c.push_str("    } else {\n");
-            c.push_str(&err_scalar_print);
+            c.push_str(&err_payload_print);
             c.push_str("    }\n");
             c.push_str("  } else {\n");
             c.push_str("    union { long l; double d; } u; u.l = mdx_rt_res_payload(r);\n");
@@ -1821,7 +2096,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("      fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
             c.push_str("      puts(\")\");\n");
             c.push_str("    } else {\n");
-            c.push_str(&err_scalar_print);
+            c.push_str(&err_payload_print);
             c.push_str("    }\n");
             c.push_str("  } else {\n");
             c.push_str("    printf(\"Ok(%s)\\n\", mdx_rt_res_payload(r) ? \"true\" : \"false\");\n");
@@ -1836,7 +2111,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("      fwrite(mdx_rt_str_data(e), 1, (size_t)mdx_rt_strlen(e), stdout);\n");
             c.push_str("      puts(\")\");\n");
             c.push_str("    } else {\n");
-            c.push_str(&err_scalar_print);
+            c.push_str(&err_payload_print);
             c.push_str("    }\n");
             c.push_str("  } else {\n");
             c.push_str("    fputs(\"Ok(\", stdout);\n");
@@ -2144,11 +2419,37 @@ fn err_ty_of(e: &Expr<'_>, cx: &BodyCx<'_, '_, '_>, funcs: &HashMap<String, Func
             ExprKind::Float(_) => Some(Ty::Float),
             ExprKind::Bool(_) => Some(Ty::Bool),
             ExprKind::Str(_) => Some(Ty::Str),
+            ExprKind::List(_) => Some(Ty::ListI),
+            ExprKind::Map(_) => Some(Ty::MapS),
+            ExprKind::Call(sn, sargs) if *sn == "Some" && sargs.len() == 1 => match &sargs[0].kind {
+                ExprKind::Int(_) => Some(Ty::OptI),
+                ExprKind::Float(_) => Some(Ty::OptF),
+                ExprKind::Bool(_) => Some(Ty::OptB),
+                ExprKind::Str(_) => Some(Ty::OptS),
+                ExprKind::Ident(n) => cx
+                    .vars
+                    .get(n)
+                    .map(|(_, t)| *t)
+                    .and_then(|t| match t {
+                        Ty::Int => Some(Ty::OptI),
+                        Ty::Float => Some(Ty::OptF),
+                        Ty::Bool => Some(Ty::OptB),
+                        Ty::Str => Some(Ty::OptS),
+                        _ => None,
+                    }),
+                _ => None,
+            },
             ExprKind::Ident(n) => cx
                 .vars
                 .get(n)
                 .map(|(_, t)| *t)
-                .filter(|t| matches!(t, Ty::Int | Ty::Float | Ty::Bool | Ty::Str)),
+                .filter(|t| {
+                    matches!(
+                        t,
+                        Ty::Int | Ty::Float | Ty::Bool | Ty::Str | Ty::ListI | Ty::MapS
+                            | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB
+                    )
+                }),
             _ => None,
         },
         ExprKind::Call(name, _) => funcs.get(*name).and_then(|s| s.ret_err),
@@ -2168,8 +2469,9 @@ fn build_stmts<'s, M: Module>(
             Stmt::Let { name, expr, .. } | Stmt::Set { name, expr, .. } => {
                 let v = build_expr(cx, expr, funcs, helpers, module)?;
                 if v.ty.is_res() {
-                    let e = err_ty_of(expr, cx, funcs).unwrap_or(Ty::Str);
-                    cx.err_env.insert(name, e);
+                    if let Some(e) = err_ty_of(expr, cx, funcs) {
+                        cx.err_env.insert(name, e);
+                    }
                 }
                 let var = if let Some((var, ty)) = cx.vars.get(name).copied() {
                     if ty != v.ty {
@@ -2367,9 +2669,14 @@ fn build_stmts<'s, M: Module>(
                     (mdx_core::ast::IfLetPat::Ok, Ty::ResI) => Ty::Int,
                     (mdx_core::ast::IfLetPat::Ok, Ty::ResF) => Ty::Float,
                     (mdx_core::ast::IfLetPat::Ok, Ty::ResB) => Ty::Bool,
-                    (mdx_core::ast::IfLetPat::Err, t) if t.is_res() => {
-                        err_ty_of(expr, cx, funcs).unwrap_or(Ty::Str)
-                    }
+                    (mdx_core::ast::IfLetPat::Err, t) if t.is_res() => match err_ty_of(expr, cx, funcs) {
+                        Some(t) => t,
+                        None => {
+                            return Err(NativeError::Unsupported(
+                                "if let Err needs a known Err payload type".into(),
+                            ))
+                        }
+                    },
                     _ => return Err(NativeError::Backend("unreachable if let payload".into())),
                 };
                 declare_var(cx.builder, name, payload_ty, &mut cx.vars);
@@ -2386,6 +2693,38 @@ fn build_stmts<'s, M: Module>(
                         emit_decref(cx, old, helpers, module);
                     }
                     cx.builder.def_var(var, bound.val);
+                } else if *pat == mdx_core::ast::IfLetPat::Err
+                    && (payload_ty == Ty::ListI || payload_ty == Ty::MapS || payload_ty.is_opt())
+                {
+                    // block Err payload (list, map or an option representation):
+                    // the payload is owned by the result block, so take a fresh
+                    // reference, then release the result
+                    let owned_v = own(cx, v, helpers, module);
+                    let callee = module.declare_func_in_func(helpers.res_payload, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[owned_v]);
+                    let results = cx.builder.inst_results(call);
+                    let raw = match results.first() {
+                        Some(r) => *r,
+                        None => return Err(NativeError::Backend("res_payload produced no value".into())),
+                    };
+                    // incref is a no-op on the None sentinel (static block)
+                    emit_incref(cx, raw, helpers, module);
+                    emit_decref_ty(cx, owned_v, v.ty, helpers, module);
+                    let dummy_id = match payload_ty {
+                        Ty::ListI => helpers.list_new,
+                        Ty::MapS => helpers.map_new,
+                        _ => helpers.opt_none,
+                    };
+                    let callee = module.declare_func_in_func(dummy_id, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[]);
+                    let dummy = match cx.builder.inst_results(call).first() {
+                        Some(r) => *r,
+                        None => return Err(NativeError::Backend("if let dummy produced no value".into())),
+                    };
+                    cx.builder.def_var(var, dummy);
+                    let old = cx.builder.use_var(var);
+                    emit_decref_ty(cx, old, payload_ty, helpers, module);
+                    cx.builder.def_var(var, raw);
                 } else if *pat == mdx_core::ast::IfLetPat::Err && payload_ty == Ty::Str {
                     let owned_v = own(cx, v, helpers, module);
                     let callee = module.declare_func_in_func(helpers.res_payload, &mut cx.builder.func);
@@ -2701,9 +3040,37 @@ fn build_expr<'s, M: Module>(
                         None => return Err(NativeError::Backend("res_err_scalar produced no value".into())),
                     }
                 }
+                Ty::ListI | Ty::MapS => {
+                    // the payload block is refcounted: hand the constructor
+                    // one owned reference
+                    let id = if v.ty == Ty::ListI {
+                        helpers.res_err_list
+                    } else {
+                        helpers.res_err_map
+                    };
+                    let o = own(cx, v, helpers, module);
+                    let callee = module.declare_func_in_func(id, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[o]);
+                    let results = cx.builder.inst_results(call);
+                    match results.first() {
+                        Some(r) => V { val: *r, ty: rty, owned: true },
+                        None => return Err(NativeError::Backend("res_err block produced no value".into())),
+                    }
+                }
+                t if t.is_opt() => {
+                    // the option representation itself is the payload
+                    let o = own(cx, v, helpers, module);
+                    let callee = module.declare_func_in_func(helpers.res_err_opt, &mut cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[o]);
+                    let results = cx.builder.inst_results(call);
+                    match results.first() {
+                        Some(r) => V { val: *r, ty: rty, owned: true },
+                        None => return Err(NativeError::Backend("res_err_opt produced no value".into())),
+                    }
+                }
                 _ => {
                     return Err(NativeError::Unsupported(
-                        "native Err() wraps strings and scalars for now".into(),
+                        "native Err() wraps strings, scalars, lists, maps and options for now".into(),
                     ))
                 }
             }
@@ -3048,7 +3415,7 @@ fn build_expr<'s, M: Module>(
                 )));
             }
             let mut argv = Vec::with_capacity(args.len());
-            for (a, want) in args.iter().zip(&sig.params) {
+            for (i, (a, want)) in args.iter().zip(&sig.params).enumerate() {
                 let prev_expect = cx.expect;
                 if want.is_res() || want.is_opt() {
                     cx.expect = Some(*want);
@@ -3061,6 +3428,18 @@ fn build_expr<'s, M: Module>(
                         "type mismatch in call to {name}: expected {want:?}, got {:?}",
                         v.ty
                     )));
+                }
+                // a result argument's Err payload must match the parameter's,
+                // or `if let Err(e)` on the parameter would mistype the payload
+                if want.is_res() && v.ty.is_res() {
+                    if let Some(Some(want_err)) = sig.param_errs.get(i) {
+                        let arg_err = err_ty_of(a, cx, funcs).unwrap_or(Ty::Str);
+                        if arg_err != *want_err {
+                            return Err(NativeError::Unsupported(format!(
+                                "Err payload mismatch in call to {name}: expected {want_err:?}, got {arg_err:?}"
+                            )));
+                        }
+                    }
                 }
                 argv.push(own(cx, v, helpers, module));
             }
