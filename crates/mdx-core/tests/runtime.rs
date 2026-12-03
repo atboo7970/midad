@@ -205,3 +205,52 @@ fn http_get_treats_a_leading_dash_as_a_url() {
     let out = run(src, "permissions:\n  net: [\"*\"]\n");
     assert_eq!(out, Ok("blocked\n".to_string()));
 }
+
+// Aggregates are shared (Arc) values. The interpreter takes a bare variable out
+// of its slot to mutate it in place, so these tests pin the value semantics
+// that must survive that optimisation: a copy taken before the mutation keeps
+// the old contents.
+#[test]
+fn aggregate_mutation_is_in_place_but_still_by_value() {
+    let out = run(
+        "```exec\nlet xs = [1];\nlet ys = xs;\nxs = push(xs, 2);\nprint(json.stringify(xs));\nprint(json.stringify(ys));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("[1,2]\n[1]\n".to_string()));
+}
+
+#[test]
+fn mutating_builtin_updates_the_passed_variable() {
+    let out = run(
+        "```exec\nlet xs = [3, 1, 2];\npush(xs, 9);\nprint(json.stringify(xs));\nxs = sort(xs);\nprint(json.stringify(xs));\nxs = set_at(xs, 0, 7);\nprint(json.stringify(xs));\nxs = remove_at(xs, 1);\nprint(json.stringify(xs));\nlet m = {\"a\": 1};\nm = put(m, \"b\", 2);\nprint(json.stringify(m));\nm = del(m, \"a\");\nprint(json.stringify(m));\n```\n",
+        "",
+    );
+    assert_eq!(
+        out,
+        Ok("[3,1,2,9]\n[1,2,3,9]\n[7,2,3,9]\n[7,3,9]\n{\"a\":1,\"b\":2}\n{\"b\":2}\n".to_string())
+    );
+}
+
+#[test]
+fn nested_and_copied_aggregate_calls_stay_correct() {
+    let out = run(
+        "```exec\nlet xs = [];\nlet i = 0;\nwhile (i < 100) {\n  xs = push(xs, i);\n  i = i + 1;\n}\nlet m = {};\nlet j = 0;\nwhile (j < 100) {\n  m = put(m, \"k\" + str(j), j);\n  j = j + 1;\n}\nprint(str(len(xs)) + \" \" + str(len(keys(m))) + \" \" + str(at(xs, 99)) + \" \" + str(get(m, \"k99\")));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("100 100 99 99\n".to_string()));
+}
+
+// Canary, not a benchmark: building a collection must not be quadratic. 50,000
+// pushes were ~12 s per 20,000 before the in-place fix, so anything near this
+// bound means the copy came back.
+#[test]
+fn building_a_collection_is_not_quadratic() {
+    let t = std::time::Instant::now();
+    let out = run(
+        "```exec\nlet xs = [];\nlet i = 0;\nwhile (i < 50000) {\n  xs = push(xs, i);\n  i = i + 1;\n}\nlet m = {};\nlet j = 0;\nwhile (j < 50000) {\n  m = put(m, str(j), j);\n  j = j + 1;\n}\nprint(str(len(xs) + len(keys(m))));\n```\n",
+        "",
+    );
+    let el = t.elapsed();
+    assert_eq!(out, Ok("100000\n".to_string()));
+    assert!(el.as_secs_f64() < 2.0, "50k pushes + 50k puts took {el:?}; the aggregate copy is back");
+}

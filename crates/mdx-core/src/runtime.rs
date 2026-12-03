@@ -1,5 +1,6 @@
 //! Tree-walking interpreter. The static checker (`check`) must pass first;
 //! the runtime still re-checks types dynamically and enforces permissions.
+use std::sync::Arc;
 use crate::ast::*;
 use crate::check::{has_perm, perm_ok};
 use std::collections::{BTreeMap, HashMap};
@@ -13,8 +14,8 @@ pub enum Value {
     Float(f64),
     Str(String),
     Bool(bool),
-    List(Vec<Value>),
-    Map(BTreeMap<String, Value>),
+    List(Arc<Vec<Value>>),
+    Map(Arc<BTreeMap<String, Value>>),
 }
 
 impl Value {
@@ -58,8 +59,8 @@ impl Value {
             J::Bool(b) => Value::Bool(*b),
             J::Number(n) => n.as_i64().map(Value::Int).unwrap_or_else(|| Value::Float(n.as_f64().unwrap_or(0.0))),
             J::String(s) => Value::Str(s.clone()),
-            J::Array(a) => Value::List(a.iter().map(Value::from_json).collect()),
-            J::Object(o) => Value::Map(o.iter().map(|(k, v)| (k.clone(), Value::from_json(v))).collect()),
+            J::Array(a) => Value::List(Arc::new(a.iter().map(Value::from_json).collect())),
+            J::Object(o) => Value::Map(Arc::new(o.iter().map(|(k, v)| (k.clone(), Value::from_json(v))).collect())),
         }
     }
     fn display(&self) -> String {
@@ -198,7 +199,7 @@ impl<'a> Runtime<'a> {
     pub fn run_command(&mut self, name: &str, args: Vec<String>) -> R<bool> {
         let prog = self.prog;
         let Some(c) = prog.commands.iter().find(|c| c.name == name) else { return Ok(false) };
-        let mut scopes = vec![HashMap::from([("args", Value::List(args.into_iter().map(Value::Str).collect()))])];
+        let mut scopes = vec![HashMap::from([("args", Value::List(Arc::new(args.into_iter().map(Value::Str).collect())))])];
         self.block(&c.body, &mut scopes)?;
         if self.dirty {
             self.persist()?;
@@ -231,13 +232,13 @@ impl<'a> Runtime<'a> {
             if r.method != method {
                 continue;
             }
-            let req = Value::Map(BTreeMap::from([
+            let req = Value::Map(Arc::new(BTreeMap::from([
                 ("method".to_string(), Value::Str(method.to_string())),
                 ("path".to_string(), Value::Str(path.to_string())),
-                ("params".to_string(), Value::Map(params)),
-                ("query".to_string(), Value::Map(query)),
+                ("params".to_string(), Value::Map(Arc::new(params))),
+                ("query".to_string(), Value::Map(Arc::new(query))),
                 ("body".to_string(), body),
-            ]));
+            ])));
             let mut scopes = vec![HashMap::from([("req", req)])];
             return match self.block(&r.body, &mut scopes) {
                 Ok(Flow::Return(Value::Map(m))) => {
@@ -428,7 +429,7 @@ impl<'a> Runtime<'a> {
                 Some(v) => v,
                 None => return rt(e.span, format!("unknown variable `{n}`")),
             },
-            ExprKind::List(items) => Value::List(items.iter().map(|i| self.eval(i, scopes)).collect::<R<Vec<_>>>()?),
+            ExprKind::List(items) => Value::List(Arc::new(items.iter().map(|i| self.eval(i, scopes)).collect::<R<Vec<_>>>()?)),
             ExprKind::Map(pairs) => {
                 let mut m = BTreeMap::new();
                 for (k, v) in pairs {
@@ -438,7 +439,7 @@ impl<'a> Runtime<'a> {
                     };
                     m.insert(k, self.eval(v, scopes)?);
                 }
-                Value::Map(m)
+                Value::Map(Arc::new(m))
             }
             ExprKind::Unary(op, inner) => match (op, self.eval(inner, scopes)?) {
                 (UnOp::Neg, Value::Int(i)) => match i.checked_neg() {
@@ -463,6 +464,44 @@ impl<'a> Runtime<'a> {
             }
             ExprKind::Call(name, args) => {
                 self.tick(e.span)?;
+                // `xs = push(xs, v)` and friends: when the collection argument is a
+                // bare variable, take it out of its slot and mutate it in place
+                // instead of cloning it into the argument vector. Cloning made every
+                // push/put O(n) and any loop building a collection O(n^2).
+                if let (Some(first), Some(fname)) = (args.first(), Some(*name)) {
+                    if let ExprKind::Ident(vn) = first.kind {
+                        let want_list = matches!(fname, "push" | "set_at" | "remove_at" | "sort");
+                        let want_map = matches!(fname, "put" | "del");
+                        let fits = (want_list || want_map)
+                            && scopes.iter().rev().find_map(|m| m.get(vn)).is_some_and(|v| {
+                                matches!((want_list, want_map, v), (true, _, Value::List(_)) | (_, true, Value::Map(_)))
+                            });
+                        if fits {
+                            // evaluate the other arguments first, so they still see the variable
+                            let rest = args[1..].iter().map(|a| self.eval(a, scopes)).collect::<R<Vec<_>>>()?;
+                            let mut taken = None;
+                            for m in scopes.iter_mut().rev() {
+                                if let Some(slot) = m.get_mut(vn) {
+                                    taken = Some(std::mem::replace(slot, Value::Null));
+                                    break;
+                                }
+                            }
+                            if let Some(t) = taken {
+                                let mut vals = Vec::with_capacity(rest.len() + 1);
+                                vals.push(t);
+                                vals.extend(rest);
+                                let out = self.call(fname, vals, e.span)?;
+                                for m in scopes.iter_mut().rev() {
+                                    if m.contains_key(vn) {
+                                        m.insert(vn, out.clone());
+                                        break;
+                                    }
+                                }
+                                return Ok(out);
+                            }
+                        }
+                    }
+                }
                 let vals = args.iter().map(|a| self.eval(a, scopes)).collect::<R<Vec<_>>>()?;
                 self.call(name, vals, e.span)?
             }
@@ -721,7 +760,7 @@ impl<'a> Runtime<'a> {
                 let v = a.pop().unwrap_or(Value::Null);
                 match a.pop() {
                     Some(Value::List(mut l)) => {
-                        l.push(v);
+                        Arc::make_mut(&mut l).push(v);
                         Ok(Value::List(l))
                     }
                     _ => bad("expected list"),
@@ -741,7 +780,7 @@ impl<'a> Runtime<'a> {
                 match (a.pop(), i) {
                     (Some(Value::List(mut l)), Some(Value::Int(i))) => match usize::try_from(i).ok().filter(|i| *i < l.len()) {
                         Some(i) => {
-                            l[i] = v;
+                            Arc::make_mut(&mut l)[i] = v;
                             Ok(Value::List(l))
                         }
                         None => bad("index out of range"),
@@ -754,9 +793,9 @@ impl<'a> Runtime<'a> {
                 match (&a[0], &a[1]) {
                     (Value::List(l), Value::Int(i)) => match usize::try_from(*i).ok().filter(|i| *i < l.len()) {
                         Some(i) => {
-                            let mut l = l.clone();
+                            let mut l = (**l).clone();
                             l.remove(i);
-                            Ok(Value::List(l))
+                            Ok(Value::List(Arc::new(l)))
                         }
                         None => bad("index out of range"),
                     },
@@ -783,7 +822,7 @@ impl<'a> Runtime<'a> {
                 let k = a.pop();
                 match (a.pop(), k) {
                     (Some(Value::Map(mut m)), Some(Value::Str(k))) => {
-                        m.insert(k, v);
+                        Arc::make_mut(&mut m).insert(k, v);
                         Ok(Value::Map(m))
                     }
                     _ => bad("expected (map, string, any)"),
@@ -794,7 +833,7 @@ impl<'a> Runtime<'a> {
                 let k = a.pop();
                 match (a.pop(), k) {
                     (Some(Value::Map(mut m)), Some(Value::Str(k))) => {
-                        m.remove(&k);
+                        Arc::make_mut(&mut m).remove(&k);
                         Ok(Value::Map(m))
                     }
                     _ => bad("expected (map, string)"),
@@ -803,7 +842,7 @@ impl<'a> Runtime<'a> {
             "keys" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Map(m) => Ok(Value::List(m.keys().cloned().map(Value::Str).collect())),
+                    Value::Map(m) => Ok(Value::List(Arc::new(m.keys().cloned().map(Value::Str).collect()))),
                     _ => bad("expected map"),
                 }
             }
@@ -823,7 +862,7 @@ impl<'a> Runtime<'a> {
                 need(2)?;
                 let body = a.pop().unwrap_or(Value::Null);
                 match a.pop() {
-                    Some(Value::Int(s)) if (100..600).contains(&s) => Ok(Value::Map(BTreeMap::from([
+                    Some(Value::Int(s)) if (100..600).contains(&s) => Ok(Value::Map(Arc::new(BTreeMap::from([
                         ("status".to_string(), Value::Int(s)),
                         ("body".to_string(), Value::Str(match body {
                             Value::Str(t) => t,
@@ -833,7 +872,7 @@ impl<'a> Runtime<'a> {
                             "content_type".to_string(),
                             Value::Str("text/html; charset=utf-8".to_string()),
                         ),
-                    ]))),
+                    ])))),
                     _ => bad("status must be an int from 100 to 599"),
                 }
             }
@@ -841,14 +880,14 @@ impl<'a> Runtime<'a> {
                 need(2)?;
                 let body = a.pop().unwrap_or(Value::Null);
                 match a.pop() {
-                    Some(Value::Int(s)) if (100..600).contains(&s) => Ok(Value::Map(BTreeMap::from([("status".to_string(), Value::Int(s)), ("body".to_string(), body)]))),
+                    Some(Value::Int(s)) if (100..600).contains(&s) => Ok(Value::Map(Arc::new(BTreeMap::from([("status".to_string(), Value::Int(s)), ("body".to_string(), body)])))),
                     _ => bad("status must be an int from 100 to 599"),
                 }
             }
             "split" => {
                 need(2)?;
                 match (&a[0], &a[1]) {
-                    (Value::Str(s), Value::Str(d)) if !d.is_empty() => Ok(Value::List(s.split(d.as_str()).map(|x| Value::Str(x.to_string())).collect())),
+                    (Value::Str(s), Value::Str(d)) if !d.is_empty() => Ok(Value::List(Arc::new(s.split(d.as_str()).map(|x| Value::Str(x.to_string())).collect()))),
                     _ => bad("expected (string, non-empty string)"),
                 }
             }
@@ -876,7 +915,7 @@ impl<'a> Runtime<'a> {
                 Ok(Value::Str(a[0].type_name().to_string()))
             }
             "chars" => match a.as_slice() {
-                [Value::Str(s)] => Ok(Value::List(s.chars().map(|c| Value::Str(c.to_string())).collect())),
+                [Value::Str(s)] => Ok(Value::List(Arc::new(s.chars().map(|c| Value::Str(c.to_string())).collect()))),
                 _ => bad("expected (string)"),
             },
             "join" => match a.as_slice() {
@@ -902,7 +941,7 @@ impl<'a> Runtime<'a> {
             },
             "sort" => match a.as_slice() {
                 [Value::List(l)] => {
-                    let mut l = l.clone();
+                    let mut l = (**l).clone();
                     if l.iter().all(|v| matches!(v, Value::Int(_))) {
                         l.sort_by_key(|v| if let Value::Int(i) = v { *i } else { 0 });
                     } else if l.iter().all(|v| matches!(v, Value::Str(_))) {
@@ -910,7 +949,7 @@ impl<'a> Runtime<'a> {
                     } else {
                         return bad("list must hold only ints or only strings");
                     }
-                    Ok(Value::List(l))
+                    Ok(Value::List(Arc::new(l)))
                 }
                 _ => bad("expected (list)"),
             },
@@ -931,11 +970,11 @@ impl<'a> Runtime<'a> {
                             return rt(span, "`eval_source` requires `eval: true` in permissions");
                         }
                         let r = crate::sandbox::run(src, 200_000, 800, 16 * 1024);
-                        Ok(Value::Map(BTreeMap::from([
+                        Ok(Value::Map(Arc::new(BTreeMap::from([
                             ("ok".to_string(), Value::Bool(r.ok)),
                             ("output".to_string(), Value::Str(r.output)),
                             ("error".to_string(), Value::Str(r.error)),
-                        ])))
+                        ]))))
                     }
                     _ => bad("expected a source string"),
                 }
@@ -1020,7 +1059,7 @@ fn http_get_follow(url: &str, net: &[String], span: Span) -> R<Option<String>> {
 fn err_response(status: i64, msg: &str) -> Response {
     Response {
         status,
-        body: Value::Map(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))])),
+        body: Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))]))),
         content_type: None,
     }
 }

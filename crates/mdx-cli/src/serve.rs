@@ -59,14 +59,14 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
     }
     let bytes = match to_bytes(req.into_body(), 1 << 20).await {
         Ok(b) => b,
-        Err(_) => return json_response(413, &Value::Map(BTreeMap::from([("error".to_string(), Value::Str("body too large".to_string()))]))),
+        Err(_) => return json_response(413, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("body too large".to_string()))])))),
     };
     let body = if bytes.is_empty() {
         Value::Null
     } else {
         match serde_json::from_slice::<serde_json::Value>(&bytes) {
             Ok(j) => Value::from_json(&j),
-            Err(_) => return json_response(400, &Value::Map(BTreeMap::from([("error".to_string(), Value::Str("invalid JSON body".to_string()))]))),
+            Err(_) => return json_response(400, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("invalid JSON body".to_string()))])))),
         }
     };
     let resp = {
@@ -77,7 +77,7 @@ async fn handler(State(rt): State<Shared>, req: Request<Body>) -> Response {
             Err(_) => {
                 return json_response(
                     503,
-                    &Value::Map(BTreeMap::from([("error".to_string(), Value::Str("server busy".to_string()))])),
+                    &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("server busy".to_string()))]))),
                 )
             }
         };
