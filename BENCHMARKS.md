@@ -160,13 +160,13 @@ own footprint. Median of three runs.
 | runtime | startup (hello) | artifact | artifact size |
 | --- | --- | --- | --- |
 | mdx, interpreter | 5.7 ms | `target/release/mdx` | 9.4 MB |
-| mdx, native | 0.5 ms | native `hello` binary | 5.4 MB |
+| mdx, native | 0.5 ms | native `hello` binary | 1.1 MB |
 | Go | 0.7 ms | Go `hello` binary | 2.3 MB |
 | Node | 25.0 ms | 21 B script + node runtime | 119.1 MB |
 
-The native binary is bigger than the Go one: it links the Rust standard library
-and the mdx runtime, and 5.4 MB is the honest cost of that today. Stripping and
-`panic=abort` are on the list, not in the numbers.
+The native binary is smaller than the Go one because it is linked with `-s`:
+without stripping it is 5.6 MB, since it carries the Rust standard library and
+the mdx runtime plus symbols. 1.1 MB stripped is the number that ships.
 
 HTTP server, 3,000 requests over 8 connections against the same `/health` route
 in each runtime. CPU is the server process tree's own `utime + stime` from

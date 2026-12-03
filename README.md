@@ -149,13 +149,13 @@ Memory and CPU are measured the same way:
 | | mdx | Go | Node |
 | --- | --- | --- | --- |
 | peak RSS, 20,000,000 additions | 2.2 MB (native) | 1.8 MB | 51.0 MB |
-| startup, hello world | 0.5 ms (native), 5.7 ms (interpreter) | 0.7 ms | 25.0 ms |
+| startup, hello world | 0.5 ms (native), 6.1 ms (interpreter) | 0.7 ms | 25.0 ms |
 | HTTP server, idle RSS | 4.8 MB | 6.6 MB | 46.0 MB |
 | HTTP server, CPU per request | 0.057 ms | 0.053 ms | 0.197 ms |
 
 The interpreter's 12.4 MB peak is the Rust binary's own mappings, not the work.
-Native binaries are 5.4 MB against Go's 2.3 MB, because they link the Rust
-runtime; that is on the list to fix, not hidden.
+A stripped native binary is 1.1 MB against Go's 2.3 MB; unstripped it is 5.6 MB,
+because it carries the Rust runtime and its symbols.
 
 ## Security model
 

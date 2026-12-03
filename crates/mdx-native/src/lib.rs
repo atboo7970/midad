@@ -2228,7 +2228,7 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
         .map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
     let rt = std::env::var("MDX_RT_A").unwrap_or_else(|_| "target/release/libmdx_rt.a".to_string());
     let status = std::process::Command::new("cc")
-        .args([&c_path, &obj_path, &rt, "-o", out])
+        .args([&c_path, &obj_path, &rt, "-s", "-o", out])
         .status();
     match status {
         Ok(s) if s.success() => {
@@ -2283,7 +2283,7 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
     );
     std::fs::write(&c_path, c_src).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
     let rt = std::env::var("MDX_RT_A").unwrap_or_else(|_| "target/release/libmdx_rt.a".to_string());
-    let status = std::process::Command::new("cc").args([&c_path, &obj_path, &rt, "-o", out]).status();
+    let status = std::process::Command::new("cc").args([&c_path, &obj_path, &rt, "-s", "-o", out]).status();
     match status {
         Ok(s) if s.success() => {
             let _ = std::fs::remove_file(&obj_path);
