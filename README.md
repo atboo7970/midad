@@ -153,8 +153,10 @@ The files are merged before checking, so the interpreter and both native
 backends see one program. [examples/ledger](examples/ledger) is a working project, and it is in
 the parity gate: all three paths print the same output.
 [examples/notes-app](examples/notes-app) is a framework-sized one: routes in
-`main.md`, state in `lib/store.md`, validation in `lib/validate.md`, the HTML in
-`lib/view.md`, and the split is enforced by the checker rather than suggested.
+`main.md`, state in `lib/store.md`, and everything else from
+[lib/midad-web](lib/midad-web), a small web framework written in midad itself
+(responses, request reading, validation, view) and vendored into the app the way
+a project without a package manager vendors anything.
 
 Full guide: [docs/getting-started.md](docs/getting-started.md).
 

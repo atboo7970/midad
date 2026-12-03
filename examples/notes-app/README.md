@@ -35,6 +35,9 @@ The split is the point, and it is enforced rather than suggested:
   if it wanted to, because an import cannot widen the program that imports it.
 - `lib/store.md` owns the state. Nothing else touches `notes`, so a wrong note
   has one place to look.
+- `lib/web/` is [midad-web](../../lib/midad-web) vendored in: responses, request
+  reading, validation and the page layout. A route body is now four lines,
+  because the shape of an answer is not decided per route.
 - The module name of every imported file matches its file name, which
   `midad check .` verifies with `W004`.
 - Each file is a module, so the route that renders the page says

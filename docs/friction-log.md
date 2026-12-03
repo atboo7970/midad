@@ -153,6 +153,21 @@ Workaround: build HTML in functions, which is what `lib/view.md` does; keep
 `html:` templates for pages whose data is in scope.
 Fix: `html("page", {"notes": xs})` binding names for the holes.
 
+## 14. A parameter declared `any` refused everything
+
+`function ok(body: any): map { return respond(200, body); }` was rejected at
+every call site: `type mismatch: expected any, found list`. Argument checking
+compared types for equality instead of compatibility, so `any` accepted only a
+value that was itself `any`, which is the one thing it exists to avoid.
+
+Workaround: declare the parameter as the exact type, or take a `map` and wrap.
+Fix: compare with `compat`.
+
+**Fixed (Dec 4):** argument checking uses `compat`, so `any` accepts any type.
+Found by writing `lib/midad-web`, which cannot exist without it: every response
+helper takes the body it is given. Regression test
+`an_any_parameter_accepts_every_type`.
+
 ## Smaller things
 
 - `number` is `i64` and `float` is separate with no implicit conversion, so
