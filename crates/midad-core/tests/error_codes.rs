@@ -170,3 +170,29 @@ fn e0304_persist_without_fs_permissions() {
         "---\nmidad: \"0.1\"\nmodule: t\npersist: \"state.json\"\n---\n\n```exec\nprint(1);\n```\n",
     );
 }
+
+#[test]
+fn e0110_invalid_command_name() {
+    expect("E0110", &format!("{HEAD}\n```command:1bad\nprint(1);\n```\n"));
+}
+
+#[test]
+fn e0249_return_inside_par() {
+    expect(
+        "E0249",
+        &format!("{HEAD}\n```exec\nlet total = 0;\npar i in 0..2 with total {{\n  return;\n}}\nprint(str(total));\n```\n"),
+    );
+}
+
+#[test]
+fn e0252_html_block_defined_twice() {
+    expect(
+        "E0252",
+        &format!("{HEAD}\n```html:page\np a\n```\n\n```html:page\np b\n```\n"),
+    );
+}
+
+#[test]
+fn e0254_missing_html_template() {
+    expect("E0254", &format!("{HEAD}\n```exec\nprint(html(\"nope\"));\n```\n"));
+}
