@@ -154,3 +154,11 @@ native builds yet.
 `json.parse` never produces `null`: JSON `null` becomes `None`, and invalid
 JSON also returns `None` instead of `null`. `json.stringify` writes `None`
 back out as `null`, so round-trips keep working.
+
+### Lists in native builds
+
+Native-compiled functions can build and use local lists of numbers:
+`[1, 2, 3]` literals, `push`, `set_at`, `at` and `len`. Lists are
+reference-counted with copy-on-write, so `let b = push(a, x)` keeps `a`
+unchanged, exactly like the interpreter. Lists cannot be function parameters
+or return types in native builds yet, and elements must be numbers.

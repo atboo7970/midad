@@ -57,6 +57,122 @@ pub extern "C" fn mdx_rt_opt_unwrap_or_i64(o: i64, default: i64) -> i64 {
     if mdx_rt_opt_is_some(o) == 1 { mdx_rt_box_value(o) } else { default }
 }
 
+// ---- Lists (native v1: lists of numbers) ----
+//
+// Layout: [refcount: i64][bytes_after_header: i64][len: i64][cap: i64][data...]
+// The second slot keeps the allocated byte count after the 16-byte header so
+// the shared decref (which reads it to free) works unchanged. Copy-on-write:
+// push/set mutate in place only when the list has a single reference, and
+// always return a block the caller owns one reference to.
+
+const LIST_HDR: usize = 32;
+
+unsafe fn list_parts(p: i64) -> (i64, i64) {
+    let len = unsafe { std::ptr::read_unaligned((p + 16) as *const i64) };
+    let cap = unsafe { std::ptr::read_unaligned((p + 24) as *const i64) };
+    (len, cap)
+}
+
+fn list_alloc(len: i64, cap: i64) -> i64 {
+    let total = LIST_HDR + 8 * cap as usize;
+    let mut block: Vec<u8> = Vec::with_capacity(total);
+    block.extend_from_slice(&1i64.to_le_bytes());
+    block.extend_from_slice(&((total - 16) as i64).to_le_bytes());
+    block.extend_from_slice(&len.to_le_bytes());
+    block.extend_from_slice(&cap.to_le_bytes());
+    block.resize(total, 0);
+    debug_assert_eq!(block.len(), block.capacity());
+    let ptr = block.as_ptr() as i64;
+    std::mem::forget(block);
+    ptr
+}
+
+/// A new empty list (refcount 1).
+#[no_mangle]
+pub extern "C" fn mdx_rt_list_new() -> i64 {
+    list_alloc(0, 0)
+}
+
+fn list_write(p: i64, i: i64, v: i64) {
+    unsafe { std::ptr::write_unaligned((p + LIST_HDR as i64 + 8 * i) as *mut i64, v) };
+}
+
+fn list_read(p: i64, i: i64) -> i64 {
+    unsafe { std::ptr::read_unaligned((p + LIST_HDR as i64 + 8 * i) as *const i64) }
+}
+
+/// Borrow `p` and return a list the caller owns, with room for one more item.
+/// In place (incref) when uniquely referenced with spare capacity, else a
+/// fresh copy; the input reference is never consumed.
+fn list_reserve_owned(p: i64) -> i64 {
+    let rc = refcount(p);
+    let (len, cap) = unsafe { list_parts(p) };
+    if rc == 1 && len < cap {
+        mdx_rt_str_incref(p);
+        return p;
+    }
+    let new_cap = if rc == 1 { cap.max(4) * 2 } else { cap.max(len + 1) };
+    let np = list_alloc(len, new_cap);
+    for i in 0..len {
+        list_write(np, i, list_read(p, i));
+    }
+    np
+}
+
+/// Append `v`; returns the (possibly moved) list, owned by the caller.
+#[no_mangle]
+pub extern "C" fn mdx_rt_list_push(p: i64, v: i64) -> i64 {
+    let p = list_reserve_owned(p);
+    let (len, _) = unsafe { list_parts(p) };
+    list_write(p, len, v);
+    unsafe { std::ptr::write_unaligned((p + 16) as *mut i64, len + 1) };
+    p
+}
+
+/// Set index `i` to `v`; traps on out of bounds. Returns the list, owned.
+#[no_mangle]
+pub extern "C" fn mdx_rt_list_set(p: i64, i: i64, v: i64) -> i64 {
+    let (len, _) = unsafe { list_parts(p) };
+    if i < 0 || i >= len {
+        mdx_rt_oob();
+    }
+    // borrow in, owned out: incref when mutating in place, else a fresh copy
+    let p = if refcount(p) == 1 {
+        mdx_rt_str_incref(p);
+        p
+    } else {
+        let np = list_alloc(len, len.max(1));
+        for j in 0..len {
+            list_write(np, j, list_read(p, j));
+        }
+        np
+    };
+    list_write(p, i, v);
+    p
+}
+
+/// The number of items.
+#[no_mangle]
+pub extern "C" fn mdx_rt_list_len(p: i64) -> i64 {
+    unsafe { list_parts(p) }.0
+}
+
+/// Item at index `i`; traps on out of bounds.
+#[no_mangle]
+pub extern "C" fn mdx_rt_list_at(p: i64, i: i64) -> i64 {
+    let (len, _) = unsafe { list_parts(p) };
+    if i < 0 || i >= len {
+        mdx_rt_oob();
+    }
+    list_read(p, i)
+}
+
+/// Trap: list index out of bounds.
+#[no_mangle]
+pub extern "C" fn mdx_rt_oob() -> ! {
+    panic!("mdx: list index out of bounds")
+}
+
 /// Pointer to the shared empty string block.
 #[no_mangle]
 pub extern "C" fn mdx_rt_empty() -> i64 {

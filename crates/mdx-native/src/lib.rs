@@ -77,12 +77,14 @@ pub enum Ty {
     OptF,
     /// Option<boolean>: boxed 0/1, same block layout as OptI.
     OptB,
+    /// List of numbers: an mdx_rt_list block (locals only in native v1).
+    ListI,
 }
 
 impl Ty {
     /// Pointer-with-refcount types managed by incref/decref.
     fn is_ptr(self) -> bool {
-        matches!(self, Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB)
+        matches!(self, Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI)
     }
     /// Option types (None sentinel or payload block).
     fn is_opt(self) -> bool {
@@ -190,7 +192,7 @@ impl Ty {
             Ty::Int => types::I64,
             Ty::Float => types::F64,
             Ty::Bool => types::I8,
-            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => types::I64, // block pointer / option sentinel
+            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI => types::I64, // block pointer / option sentinel / list block
         }
     }
 }
@@ -247,6 +249,11 @@ struct Helpers {
     box_i64: FuncId,
     box_value: FuncId,
     opt_unwrap_or_i64: FuncId,
+    list_new: FuncId,
+    list_push: FuncId,
+    list_set: FuncId,
+    list_len: FuncId,
+    list_at: FuncId,
 }
 
 /// Return value from a native call.
@@ -345,6 +352,11 @@ impl Jit {
                     "string-option-returning functions are not callable through the JIT shim yet".into(),
                 ))
             }
+            (Some(Ty::ListI), _) => {
+                return Err(NativeError::Unsupported(
+                    "list-returning functions are not callable through the JIT shim yet".into(),
+                ))
+            }
             (Some(Ty::OptI), 0) => Ret::OptInt(opt_i64(unsafe { let f: fn() -> i64 = std::mem::transmute(ptr); f() })),
             (Some(Ty::OptI), 1) => Ret::OptInt(opt_i64(unsafe { let f: fn(i64) -> i64 = std::mem::transmute(ptr); f(ints[0]) })),
             (Some(Ty::OptI), _) => Ret::OptInt(opt_i64(unsafe { let f: fn(i64, i64) -> i64 = std::mem::transmute(ptr); f(ints[0], ints[1]) })),
@@ -406,6 +418,11 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("mdx_rt_box_i64", mdx_rt::mdx_rt_box_i64 as *const u8);
     jb.symbol("mdx_rt_box_value", mdx_rt::mdx_rt_box_value as *const u8);
     jb.symbol("mdx_rt_opt_unwrap_or_i64", mdx_rt::mdx_rt_opt_unwrap_or_i64 as *const u8);
+    jb.symbol("mdx_rt_list_new", mdx_rt::mdx_rt_list_new as *const u8);
+    jb.symbol("mdx_rt_list_push", mdx_rt::mdx_rt_list_push as *const u8);
+    jb.symbol("mdx_rt_list_set", mdx_rt::mdx_rt_list_set as *const u8);
+    jb.symbol("mdx_rt_list_len", mdx_rt::mdx_rt_list_len as *const u8);
+    jb.symbol("mdx_rt_list_at", mdx_rt::mdx_rt_list_at as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -524,7 +541,27 @@ fn compile_into<M: Module>(
         let opt_unwrap_or_i64 = module
             .declare_function("mdx_rt_opt_unwrap_or_i64", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64 }
+        let mut three = Signature::new(CallConv::SystemV);
+        three.params.push(AbiParam::new(types::I64));
+        three.params.push(AbiParam::new(types::I64));
+        three.params.push(AbiParam::new(types::I64));
+        three.returns.push(AbiParam::new(types::I64));
+        let list_new = module
+            .declare_function("mdx_rt_list_new", Linkage::Import, &noarg)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let list_push = module
+            .declare_function("mdx_rt_list_push", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let list_set = module
+            .declare_function("mdx_rt_list_set", Linkage::Import, &three)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let list_len = module
+            .declare_function("mdx_rt_list_len", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let list_at = module
+            .declare_function("mdx_rt_list_at", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        Helpers { concat, strlen, streq, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at }
     };
 
     // Pass 1: declare every scalar-subset function.
@@ -611,7 +648,7 @@ fn ctype(t: Ty) -> &'static str {
         Ty::Int => "long",
         Ty::Float => "double",
         Ty::Bool => "signed char",
-        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => "long", // block pointer / option sentinel
+        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI => "long", // block pointer / option sentinel / list block
     }
 }
 
@@ -625,6 +662,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
     c.push_str("extern long mdx_rt_opt_is_some(long);\n");
     c.push_str("extern long mdx_rt_opt_unwrap_or(long, long);\n");
     c.push_str("extern long mdx_rt_box_value(long);\n");
+    c.push_str("extern long mdx_rt_list_len(long);\n");
     let sig_params: Vec<String> = params
         .iter()
         .enumerate()
@@ -649,6 +687,8 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
                 "  long {v} = mdx_rt_str_new((const unsigned char*)argv[{i}], (long)strlen(argv[{i}]));\n",
                 i = i + 1
             )),
+            // lists are never function parameters in native v1
+            Ty::ListI => c.push_str(&format!("  long {v} = 0;\n")),
         }
         call_args.push(v);
     }
@@ -696,6 +736,10 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>) -> String {
             c.push_str("  } else {\n");
             c.push_str("    puts(\"None\");\n");
             c.push_str("  }\n");
+        }
+        Some(Ty::ListI) => {
+            c.push_str(&format!("  long r = {call};\n"));
+            c.push_str("  printf(\"[%ld items]\\n\", mdx_rt_list_len(r));\n");
         }
     }
     c.push_str("  return 0;\n}\n");
@@ -869,6 +913,17 @@ fn zero<M: Module>(
         // the shared static empty string (refcount -1, never freed)
         Ty::Str => emit_empty(cx, helpers, module),
         Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => emit_opt_none(cx, helpers, module),
+        Ty::ListI => emit_list_new(cx, helpers, module),
+    }
+}
+
+fn emit_list_new<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) -> Result<cranelift_codegen::ir::Value, NativeError> {
+    let callee = module.declare_func_in_func(helpers.list_new, &mut cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[]);
+    let results = cx.builder.inst_results(call);
+    match results.first() {
+        Some(r) => Ok(*r),
+        None => Err(NativeError::Backend("list_new produced no value".into())),
     }
 }
 
@@ -903,8 +958,11 @@ fn build_stmts<'s, M: Module>(
                     if v.ty == Ty::Str {
                         let e = emit_empty(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
-                    } else if v.ty == Ty::OptS {
+                    } else if v.ty.is_opt() {
                         let e = emit_opt_none(cx, helpers, module)?;
+                        cx.builder.def_var(var, e);
+                    } else if v.ty == Ty::ListI {
+                        let e = emit_list_new(cx, helpers, module)?;
                         cx.builder.def_var(var, e);
                     }
                     var
@@ -1156,7 +1214,7 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
-                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => {
+                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
                     ))
@@ -1245,6 +1303,79 @@ fn build_expr<'s, M: Module>(
                 }
             }
         }
+        ExprKind::List(items) => {
+            let base = emit_list_new(cx, helpers, module)?;
+            let mut cur = V { val: base, ty: Ty::ListI, owned: true };
+            for it in items {
+                let v = build_expr(cx, it, funcs, helpers, module)?;
+                if v.ty != Ty::Int {
+                    return Err(NativeError::Unsupported(
+                        "native list literals only hold numbers for now".into(),
+                    ));
+                }
+                let callee = module.declare_func_in_func(helpers.list_push, &mut cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[cur.val, v.val]);
+                let results = cx.builder.inst_results(call);
+                let raw = match results.first() {
+                    Some(r) => *r,
+                    None => return Err(NativeError::Backend("list_push produced no value".into())),
+                };
+                cur = V { val: raw, ty: Ty::ListI, owned: true };
+            }
+            cur
+        }
+        ExprKind::Call("at", args) if args.len() == 2 => {
+            let l = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let i = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if l.ty != Ty::ListI || i.ty != Ty::Int {
+                return Err(NativeError::Unsupported(
+                    "native at() needs (list of numbers, number index)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.list_at, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[l.val, i.val]);
+            drop_temp(cx, l, helpers, module);
+            let results = cx.builder.inst_results(call);
+            match results.first() {
+                Some(r) => V::plain(*r, Ty::Int),
+                None => return Err(NativeError::Backend("list_at produced no value".into())),
+            }
+        }
+        ExprKind::Call("push", args) if args.len() == 2 => {
+            let l = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let v = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if l.ty != Ty::ListI || v.ty != Ty::Int {
+                return Err(NativeError::Unsupported(
+                    "native push() needs (list of numbers, number)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.list_push, &mut cx.builder.func);
+            // push borrows the input and returns an owned reference, so do not
+            // drop_temp(l) here; the assignment path decrefs the old binding.
+            let call = cx.builder.ins().call(callee, &[l.val, v.val]);
+            let results = cx.builder.inst_results(call);
+            match results.first() {
+                Some(r) => V { val: *r, ty: Ty::ListI, owned: true },
+                None => return Err(NativeError::Backend("list_push produced no value".into())),
+            }
+        }
+        ExprKind::Call("set_at", args) if args.len() == 3 => {
+            let l = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let i = build_expr(cx, &args[1], funcs, helpers, module)?;
+            let v = build_expr(cx, &args[2], funcs, helpers, module)?;
+            if l.ty != Ty::ListI || i.ty != Ty::Int || v.ty != Ty::Int {
+                return Err(NativeError::Unsupported(
+                    "native set_at() needs (list of numbers, number index, number)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.list_set, &mut cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[l.val, i.val, v.val]);
+            let results = cx.builder.inst_results(call);
+            match results.first() {
+                Some(r) => V { val: *r, ty: Ty::ListI, owned: true },
+                None => return Err(NativeError::Backend("list_set produced no value".into())),
+            }
+        }
         ExprKind::Call(name @ ("is_some" | "is_none"), args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
             if !v.ty.is_opt() {
@@ -1320,9 +1451,19 @@ fn build_expr<'s, M: Module>(
         }
         ExprKind::Call("len", args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if v.ty == Ty::ListI {
+                let callee = module.declare_func_in_func(helpers.list_len, &mut cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[v.val]);
+                drop_temp(cx, v, helpers, module);
+                let results = cx.builder.inst_results(call);
+                return match results.first() {
+                    Some(r) => Ok(V::plain(*r, Ty::Int)),
+                    None => Err(NativeError::Backend("list_len produced no value".into())),
+                };
+            }
             if v.ty != Ty::Str {
                 return Err(NativeError::Unsupported(
-                    "native len() only supports strings (no lists/maps yet)".into(),
+                    "native len() only supports strings and lists of numbers for now".into(),
                 ));
             }
             let callee = module.declare_func_in_func(helpers.strlen, &mut cx.builder.func);

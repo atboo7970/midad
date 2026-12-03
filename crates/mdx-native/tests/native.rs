@@ -204,3 +204,26 @@ fn bool_and_float_options() {
         other => panic!("unexpected {other:?}"),
     }
 }
+
+#[test]
+fn int_lists_build_index_and_sum() {
+    let p = prog("```fn\nfunction sum_squares(n: number): number {\n  let ns = [];\n  let i = 0;\n  while (i < n) {\n    ns = push(ns, i * i);\n    i = i + 1;\n  }\n  let s = 0;\n  let j = 0;\n  while (j < len(ns)) {\n    s = s + at(ns, j);\n    j = j + 1;\n  }\n  return s;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("sum_squares", &[Ret::Int(5)]), Ok(Ret::Int(30)));
+    assert_eq!(j.call("sum_squares", &[Ret::Int(0)]), Ok(Ret::Int(0)));
+}
+
+#[test]
+fn int_list_literal_and_set_at() {
+    let p = prog("```fn\nfunction bump(n: number): number {\n  let ns = [1, 2, 3];\n  ns = set_at(ns, 1, n);\n  return at(ns, 0) + at(ns, 1) + at(ns, 2) + len(ns);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("bump", &[Ret::Int(10)]), Ok(Ret::Int(17)));
+}
+
+#[test]
+fn int_list_copy_on_write_keeps_originals() {
+    let p = prog("```fn\nfunction both(n: number): number {\n  let a = [1, 2];\n  let b = push(a, n);\n  a = set_at(a, 0, 100);\n  return at(a, 0) * 1000 + at(b, 0) * 100 + len(a) * 10 + len(b);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    // a becomes [100, 2], b stays [1, 2, n]
+    assert_eq!(j.call("both", &[Ret::Int(7)]), Ok(Ret::Int(100_123)));
+}
