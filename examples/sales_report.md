@@ -1,6 +1,8 @@
 ---
 mdx: "0.1"
 module: salesreport
+permissions:
+  fs_read: ["*"]   # reads whatever file you point it at
 ---
 
 # Sales report

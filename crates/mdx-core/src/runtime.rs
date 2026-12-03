@@ -1,7 +1,7 @@
 //! Tree-walking interpreter. The static checker (`check`) must pass first;
 //! the runtime still re-checks types dynamically and enforces permissions.
 use crate::ast::*;
-use crate::check::has_perm;
+use crate::check::{has_perm, perm_ok};
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -577,10 +577,15 @@ impl<'a> Runtime<'a> {
             "read_file" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Str(p) => Ok(match std::fs::read_to_string(p.as_str()) {
-                        Ok(s) => Value::Option(Some(Box::new(Value::Str(s.into())))),
-                        Err(_) => Value::Option(None),
-                    }),
+                    Value::Str(p) => {
+                        if !perm_ok("fs_read", &perms.fs_read, p) {
+                            return rt(span, format!("`read_file` on \"{p}\" denied: missing `fs_read` permission"));
+                        }
+                        Ok(match std::fs::read_to_string(p.as_str()) {
+                            Ok(s) => Value::Option(Some(Box::new(Value::Str(s.into())))),
+                            Err(_) => Value::Option(None),
+                        })
+                    }
                     _ => bad("expected string path"),
                 }
             }
@@ -588,6 +593,9 @@ impl<'a> Runtime<'a> {
                 need(2)?;
                 match (&a[0], &a[1]) {
                     (Value::Str(p), Value::Str(c)) => {
+                        if !perm_ok("fs_write", &perms.fs_write, p) {
+                            return rt(span, format!("`write_file` on \"{p}\" denied: missing `fs_write` permission"));
+                        }
                         Ok(Value::Bool(std::fs::write(p.as_str(), c.as_str()).is_ok()))
                     }
                     _ => bad("expected (string path, string contents)"),
@@ -597,8 +605,23 @@ impl<'a> Runtime<'a> {
                 need(1)?;
                 match &a[0] {
                     Value::Str(u) => {
+                        if !perm_ok("net", &perms.net, u) {
+                            return rt(span, format!("`http_get` on \"{u}\" denied: missing `net` permission"));
+                        }
+                        // `--` ends option parsing: a URL that starts with `-`
+                        // must never reach curl as a flag.
                         let out = std::process::Command::new("curl")
-                            .args(["-fsSL", "--max-time", "30", u.as_str()])
+                            .args([
+                                "-fsSL",
+                                "--proto",
+                                "=http,https",
+                                "--max-filesize",
+                                "16777216",
+                                "--max-time",
+                                "30",
+                                "--",
+                                u.as_str(),
+                            ])
                             .output();
                         match out {
                             Ok(o) if o.status.success() => Ok(Value::Option(Some(Box::new(

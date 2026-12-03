@@ -3,6 +3,8 @@ mdx: "0.1"
 module: mdx_site
 permissions:
   listen: ["127.0.0.1:8787"]
+  fs_read: ["landing.html"]
+  fs_write: ["index.html"]
 ---
 
 # mdx landing page

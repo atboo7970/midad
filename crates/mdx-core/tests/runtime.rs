@@ -135,7 +135,7 @@ fn question_mark_propagates_none_and_unwraps_some() {
 #[test]
 fn question_mark_works_inside_nested_blocks() {
     let src = "```fn\nfunction deep(flag: boolean): string? {\n  let i = 0;\n  while (i < 2) {\n    if (i == 1) {\n      let v = read_file(\"/definitely/missing-mdx-file\")?;\n      print(v);\n    }\n    i = i + 1;\n  }\n  return Some(\"done\");\n}\n```\n```exec\nprint(unwrap_or(deep(true), \"propagated\"));\n```\n";
-    let out = run(src, "");
+    let out = run(src, "permissions:\n  fs_read: [\"/definitely/missing-mdx-file\"]\n");
     assert_eq!(out, Ok("propagated\n".to_string()));
 }
 
@@ -187,4 +187,21 @@ fn null_literal_is_a_deprecated_alias_for_none() {
     let src = "```exec\nlet x = null;\nprint(is_none(x));\nprint(x);\nprint(is_null(x));\n```\n";
     let out = run(src, "");
     assert_eq!(out, Ok("true\nNone\nfalse\n".to_string()));
+}
+
+#[test]
+fn string_ordering_and_str_of_scalars() {
+    let out = run(
+        "```exec\nconst a = \"2026-11-01\";\nconst b = \"2026-11-03\";\nprint(str(a < b) + \" \" + str(a >= b) + \" \" + str(a < a) + \" \" + str(a <= a));\nprint(str(-42) + \" \" + str(true) + \" \" + str(\"x\"));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("true false false true\n-42 true x\n".to_string()));
+}
+
+#[test]
+fn http_get_treats_a_leading_dash_as_a_url() {
+    // a URL that starts with `-` must not reach curl as an option
+    let src = "```exec\nprint(unwrap_or(http_get(\"--version\"), \"blocked\"));\n```\n";
+    let out = run(src, "permissions:\n  net: [\"*\"]\n");
+    assert_eq!(out, Ok("blocked\n".to_string()));
 }

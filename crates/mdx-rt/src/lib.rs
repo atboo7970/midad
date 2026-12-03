@@ -302,6 +302,30 @@ pub extern "C" fn mdx_rt_map_decref(m: i64) {
     drop(unsafe { Vec::from_raw_parts(m as *mut u8, total, total) });
 }
 
+/// Lexicographic byte-order comparison of two string blocks: -1, 0 or 1.
+#[no_mangle]
+pub extern "C" fn mdx_rt_str_cmp(a: i64, b: i64) -> i64 {
+    let x = unsafe { block_bytes(a) };
+    let y = unsafe { block_bytes(b) };
+    match x.cmp(y) {
+        std::cmp::Ordering::Less => -1,
+        std::cmp::Ordering::Equal => 0,
+        std::cmp::Ordering::Greater => 1,
+    }
+}
+
+/// Decimal rendering of an integer as a fresh string block.
+#[no_mangle]
+pub extern "C" fn mdx_rt_int_to_str(v: i64) -> i64 {
+    alloc_block(v.to_string().as_bytes())
+}
+
+/// "true" / "false" as a fresh string block.
+#[no_mangle]
+pub extern "C" fn mdx_rt_bool_to_str(b: i64) -> i64 {
+    alloc_block(if b != 0 { b"true" } else { b"false" })
+}
+
 /// Pointer to the shared empty string block.
 #[no_mangle]
 pub extern "C" fn mdx_rt_empty() -> i64 {
@@ -440,8 +464,20 @@ pub extern "C" fn mdx_rt_write_file(path: i64, contents: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn mdx_rt_http_get(url: i64) -> i64 {
     let u = block_to_string(url);
+    // `--` ends option parsing: a URL that starts with `-` must never reach
+    // curl as a flag.
     let out = std::process::Command::new("curl")
-        .args(["-fsSL", "--max-time", "30", &u])
+        .args([
+            "-fsSL",
+            "--proto",
+            "=http,https",
+            "--max-filesize",
+            "16777216",
+            "--max-time",
+            "30",
+            "--",
+            &u,
+        ])
         .output();
     match out {
         Ok(o) if o.status.success() => alloc_block(&o.stdout),

@@ -3,7 +3,7 @@
 use mdx_native::{compile, compile_object, ErrVal, Ret};
 
 fn prog(body: &str) -> mdx_core::ast::Program<'static> {
-    let src = format!("---\nmdx: \"0.1\"\nmodule: t\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
+    let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"*\"]\n  fs_write: [\"*\"]\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
     let leaked: &'static str = Box::leak(src.into_boxed_str());
     let (p, d) = mdx_core::analyze(leaked);
     assert!(d.is_empty(), "static errors: {d:?}");
@@ -669,4 +669,26 @@ fn result_err_payload_mismatch_rejected() {
     // compile natively; it used to be a silent type confusion
     let p = prog("```fn\nfunction lerr(a: number): result {\n  return Err([a]);\n}\nfunction wants_str(r: result): number {\n  if let Err(e) = r {\n    return len(e);\n  }\n  return 0;\n}\nfunction bad(a: number): number {\n  return wants_str(lerr(a));\n}\n```\n");
     assert!(compile(&p).is_err());
+}
+
+#[test]
+fn str_of_int_and_string_ordering() {
+    let p = prog("```fn\nfunction label(n: number): string {\n  return \"item-\" + str(n);\n}\nfunction before(a: string, b: string): boolean {\n  return a < b;\n}\nfunction newest(a: string, b: string): string {\n  if (a > b) {\n    return a;\n  }\n  return b;\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(
+        j.call("label", &[Ret::Int(-42)]),
+        Ok(Ret::Str("item--42".to_string()))
+    );
+    assert_eq!(
+        j.call("before", &[Ret::Str("2026-11-01".into()), Ret::Str("2026-11-03".into())]),
+        Ok(Ret::Bool(true))
+    );
+    assert_eq!(
+        j.call("before", &[Ret::Str("2026-11-03".into()), Ret::Str("2026-11-01".into())]),
+        Ok(Ret::Bool(false))
+    );
+    assert_eq!(
+        j.call("newest", &[Ret::Str("2026-10-30".into()), Ret::Str("2026-11-12".into())]),
+        Ok(Ret::Str("2026-11-12".to_string()))
+    );
 }

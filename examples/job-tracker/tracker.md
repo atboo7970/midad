@@ -1,6 +1,8 @@
 ---
 mdx: "0.1"
 module: job_tracker
+permissions:
+  fs_read: ["applications.json"]
 ---
 # Job application tracker
 

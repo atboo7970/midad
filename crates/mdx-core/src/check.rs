@@ -75,11 +75,35 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
 
 fn capability(name: &str) -> Option<&'static str> {
     Some(match name {
-        "fs.read" => "fs_read",
-        "fs.write" => "fs_write",
+        "fs.read" | "read_file" => "fs_read",
+        "fs.write" | "write_file" => "fs_write",
         "env.get" => "env",
+        "http_get" => "net",
         _ => return None,
     })
+}
+
+/// `net` grants name a scheme and host (`https://example.com`) and cover every
+/// path under it; the full URL and `"*"` also match. File grants stay exact.
+pub fn net_ok(list: &[String], url: &str) -> bool {
+    if list.iter().any(|p| p == "*" || p == url) {
+        return true;
+    }
+    let base = match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            format!("{scheme}://{host}")
+        }
+        None => return false,
+    };
+    list.iter().any(|p| *p == base)
+}
+
+pub fn perm_ok(cap: &str, list: &[String], target: &str) -> bool {
+    if cap == "net" {
+        return net_ok(list, target);
+    }
+    has_perm(list, target)
 }
 
 fn compat(want: Type, got: Type) -> bool {
@@ -438,11 +462,12 @@ impl<'p, 'a> Ctx<'p, 'a> {
             let list = match cap {
                 "fs_read" => &perms.fs_read,
                 "fs_write" => &perms.fs_write,
+                "net" => &perms.net,
                 _ => &perms.env,
             };
             match args.first().map(|a| &a.kind) {
                 Some(ExprKind::Str(t)) => {
-                    if !has_perm(list, t) {
+                    if !perm_ok(cap, list, t) {
                         self.diags.push(
                             Diagnostic::new("E0300", format!("`{name}` on \"{t}\" is not permitted: missing `{cap}` permission"), e.span.start, e.span.len)
                                 .help(format!("add `{cap}: [\"{t}\"]` under `permissions:` in the frontmatter")),

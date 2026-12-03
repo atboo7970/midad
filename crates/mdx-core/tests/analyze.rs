@@ -144,3 +144,32 @@ fn question_mark_rejected_in_non_option_function() {
     let c = codes(&src);
     assert!(c.iter().any(|(code, _)| *code == "E0246"), "{c:?}");
 }
+
+#[test]
+fn file_and_net_builtins_need_permission() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```exec\nprint(unwrap_or(read_file(\"/etc/passwd\"), \"x\"));\nprint(str(write_file(\"/tmp/x\", \"y\")));\nprint(unwrap_or(http_get(\"https://example.com\"), \"x\"));\n```\n";
+    let c = codes(src);
+    let n = c.iter().filter(|(code, _)| *code == "E0300").count();
+    assert_eq!(n, 3, "{c:?}");
+}
+
+#[test]
+fn computed_file_target_needs_wildcard() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"ok.txt\"]\n---\n```fn\nfunction f(p: string): string? {\n  return read_file(p);\n}\n```\n```exec\nprint(\"x\");\n```\n";
+    let c = codes(src);
+    assert!(c.iter().any(|(code, _)| *code == "E0300"), "{c:?}");
+}
+
+#[test]
+fn net_grant_covers_paths_under_the_host() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  net: [\"https://example.com\"]\n---\n```exec\nprint(unwrap_or(http_get(\"https://example.com/a/b\"), \"x\"));\n```\n";
+    let c = codes(src);
+    assert!(c.is_empty(), "{c:?}");
+}
+
+#[test]
+fn net_grant_does_not_cover_another_host() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  net: [\"https://example.com\"]\n---\n```exec\nprint(unwrap_or(http_get(\"https://evil.test/a\"), \"x\"));\n```\n";
+    let c = codes(src);
+    assert!(c.iter().any(|(code, _)| *code == "E0300"), "{c:?}");
+}

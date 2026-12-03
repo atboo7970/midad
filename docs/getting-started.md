@@ -49,7 +49,25 @@ Compile `greet` to a native executable:
 
 ## Stdlib (files, http, json)
 
-Available in both the interpreter and native builds:
+Available in both the interpreter and native builds. Every one of them needs its
+capability granted in the frontmatter; without it `mdx check` rejects the call
+with `E0300`:
+
+    ---
+    mdx: "0.1"
+    module: files
+    permissions:
+      fs_read: ["data.json", "out.txt"]
+      fs_write: ["out.txt"]
+      net: ["https://example.com"]
+    ---
+
+A grant names an exact path. A call with a computed target (a path from a
+function argument, say) needs the wildcard `"*"` granted explicitly, and the
+runtime checks the target again on every call. A `net` grant names a scheme and
+host (`https://example.com`) and covers every path under it; it does not cover
+another host. Redirects are followed, so a granted host that redirects elsewhere
+still reaches that other host (docs/REVIEW.md, H5).
 
     const ok = write_file("out.txt", "some text");   // boolean
     const text = read_file("out.txt");               // option (None on failure)
