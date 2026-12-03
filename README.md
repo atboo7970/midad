@@ -229,6 +229,9 @@ Next:
 | | |
 | --- | --- |
 | [docs/getting-started.md](docs/getting-started.md) | Write your first program |
+| [docs/tutorial.md](docs/tutorial.md) | One program, built in eleven steps, with real output at each step |
+| [docs/cookbook.md](docs/cookbook.md) | Recipes: sum, split, CSV, par, result, option, files, json, routes, ffi |
+| [docs/architecture.md](docs/architecture.md) | For changing midad: pipeline, crates, and how to add a feature |
 | [SPEC.md](SPEC.md) | Language specification, and what is not met yet |
 | [BENCHMARKS.md](BENCHMARKS.md) | Measured numbers, method and limits |
 | [docs/RESOURCES.md](docs/RESOURCES.md) | Cores, threads and memory today, the gaps, and the plan |

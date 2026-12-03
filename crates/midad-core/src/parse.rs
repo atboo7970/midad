@@ -58,12 +58,19 @@ fn strip_comment(l: &str) -> &str {
     l
 }
 
-/// Parse a type name. `Result<T, E>` is accepted syntactically and treated as
-/// `any` until the type system grows real support (documented in SPEC).
+/// Parse a type name. `Result<T, E>` and `Option<T>` keep their meaning as the
+/// flat `result` and `option` types; the payload types are accepted and not
+/// tracked, which is what "flat" means here. They used to become `any`, which
+/// silently turned off the `?` check inside a function that declared one.
 fn parse_ty(s: &str, o: usize, diags: &mut Vec<Diagnostic>) -> Option<Type> {
     let t = s.trim();
-    if (t.starts_with("Result<") || t.starts_with("Option<")) && t.ends_with('>') {
-        return Some(Type::Any);
+    if t.ends_with('>') {
+        if t.starts_with("Result<") {
+            return Some(Type::Res);
+        }
+        if t.starts_with("Option<") {
+            return Some(Type::Opt);
+        }
     }
     match Type::parse(t) {
         Some(ty) => Some(ty),

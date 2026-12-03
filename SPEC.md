@@ -55,7 +55,7 @@ interface = "interface" ident "{" NL , { ident ":" type ";" NL } , "}" NL ;
 
 param   = ident ":" type ;
 type    = "number" | "float" | "string" | "boolean" | "list" | "map" | "any" | "void"
-        | "Result<" type "," type ">"                    (* accepted, treated as `any` for now *)
+        | "Result<" type "," type ">"                    (* the flat `result`; payload types not tracked *)
         | "Option<" type ">" ;                           (* same *)
 scalar  = "number" | "float" | "string" | "boolean" ;
         (* `int` and `bool` remain accepted as aliases of `number` / `boolean` *)
@@ -184,7 +184,7 @@ E0240-E0243 names/calls, E0251-E0254 `html:` templates, E0300-E0304 permissions.
 | Static typing | Partial. Typed code is checked; `any` and `null` weaken it. |
 | Typed collections | Not met. Lists and maps hold `any`; `at` and `get` payloads need `int()`/`str()` casts before use. Measured cost in [docs/LLM-EVAL.md](docs/LLM-EVAL.md). |
 | No null | Not met. `null` exists. Plan: remove it, add option/result values. |
-| Explicit errors | Not met. Runtime errors abort. `Result<T,E>` parses but is `any`. |
+| Explicit errors | Partly. `Result<T,E>` and `Option<T>` keep their kind (so `?` is checked inside them) but the payload types are not tracked. |
 | Immutable by default | Partial. `const` enforced statically; locals default to `let` in existing code. |
 | Capability model | Met statically and at runtime (fs, env, ffi, ai, listen). |
 | Faster than Go / safer than Rust | Not met and not claimed. See BENCHMARKS.md. |

@@ -823,3 +823,18 @@ fn whole_program_refuses_routes_clearly() {
     let err = format!("{:?}", midad_native::build_program_executable(&p, "/tmp/mdx_should_not_build").expect_err("must refuse"));
     assert!(err.contains("route"), "{err}");
 }
+
+#[test]
+fn the_runtime_archive_is_found_without_a_relative_path() {
+    // A build run from any other directory used to fail with "cc: cannot find
+    // target/release/libmidad_rt.a", because the path was relative to the
+    // caller's working directory. The resolver must produce a path that exists
+    // and does not depend on where the build was started.
+    if !runtime_archive_ready() {
+        return;
+    }
+    let found = midad_native::runtime_archive_path().expect("archive path");
+    let p = std::path::Path::new(&found);
+    assert!(p.exists(), "{found} does not exist");
+    assert!(p.is_absolute(), "{found} is relative to the working directory");
+}

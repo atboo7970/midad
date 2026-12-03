@@ -2375,9 +2375,43 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
 }
 
 
+/// Where `libmidad_rt.a` is: `MDX_RT_A` when set, otherwise next to the
+/// running binary, otherwise the build tree this binary was compiled in.
+///
+/// The archive is linked into every Cranelift executable. Resolving it as
+/// `target/release/libmidad_rt.a` only worked when the build ran from the
+/// repository root: from anywhere else `cc` reported a missing archive, which
+/// is a build failure a user cannot fix without knowing this file's layout.
+pub fn runtime_archive_path() -> Result<String, NativeError> {
+    if let Ok(p) = std::env::var("MDX_RT_A") {
+        return Ok(p);
+    }
+    let mut candidates = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            candidates.push(dir.join("libmidad_rt.a"));
+        }
+    }
+    if let Some(dir) = option_env!("CARGO_MANIFEST_DIR") {
+        candidates.push(std::path::Path::new(dir).join("../../target/release/libmidad_rt.a"));
+    }
+    candidates.push(std::path::PathBuf::from("target/release/libmidad_rt.a"));
+    let mut tried = Vec::new();
+    for c in candidates {
+        if c.exists() {
+            return Ok(c.display().to_string());
+        }
+        tried.push(c.display().to_string());
+    }
+    Err(NativeError::Backend(format!(
+        "libmidad_rt.a not found (looked in: {}); set MDX_RT_A to point at it",
+        tried.join(", ")
+    )))
+}
+
 /// Compile `entry` to a standalone executable at `out`: object file via
 /// cranelift-object, generated C main, linked with cc against libmidad_rt.a
-/// (path from MDX_RT_A, default target/release/libmidad_rt.a).
+/// (see `runtime_archive_path` for where that is found).
 pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result<(), NativeError> {
     reject_wildcard_grants(program)?;
     let (obj, funcs) = compile_object(program, entry)?;
@@ -2389,7 +2423,7 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
     std::fs::write(&obj_path, &obj).map_err(|e| NativeError::Backend(format!("write {obj_path}: {e}")))?;
     std::fs::write(&c_path, c_main(&export_name(entry), &sig.params, sig.ret, sig.ret_err))
         .map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
-    let rt = std::env::var("MDX_RT_A").unwrap_or_else(|_| "target/release/libmidad_rt.a".to_string());
+    let rt = runtime_archive_path()?;
     let status = std::process::Command::new("cc")
         .args([&c_path, &obj_path, &rt, "-s", "-o", out])
         .status();
@@ -2457,7 +2491,7 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
         export_name(ENTRY)
     );
     std::fs::write(&c_path, c_src).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
-    let rt = std::env::var("MDX_RT_A").unwrap_or_else(|_| "target/release/libmidad_rt.a".to_string());
+    let rt = runtime_archive_path()?;
     let status = std::process::Command::new("cc").args([&c_path, &obj_path, &rt, "-s", "-o", out]).status();
     match status {
         Ok(s) if s.success() => {
