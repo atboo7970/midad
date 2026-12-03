@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct MxStr { long len, cap; char *p; } MxStr;
+typedef struct MxStr { long len, cap; char *p; int heap; } MxStr;
 typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP } MxTag;
 typedef struct MxVal MxVal;
 typedef struct MxList { long len, cap; MxVal *items; } MxList;
@@ -33,9 +33,22 @@ static MxStr *mx_str_new(const char *src, long len) {
   MxStr *s = mx_alloc(sizeof(MxStr));
   s->len = len;
   s->cap = len;
+  s->heap = 1;
   s->p = mx_alloc((size_t)len + 1);
   if (len > 0) memcpy(s->p, src, (size_t)len);
   s->p[len] = 0;
+  return s;
+}
+
+/* A string that points into another string's buffer instead of owning one.
+   Nothing here ever frees a string, so a view stays valid for the life of the
+   program; it can never be appended to in place (heap is 0). */
+static MxStr *mx_str_view(char *p, long len) {
+  MxStr *s = mx_alloc(sizeof(MxStr));
+  s->len = len;
+  s->cap = len;
+  s->heap = 0;
+  s->p = p;
   return s;
 }
 
@@ -43,12 +56,37 @@ static MxStr *mx_concat(MxStr *a, MxStr *b) {
   long n = a->len + b->len;
   MxStr *s = mx_alloc(sizeof(MxStr));
   s->len = n;
-  s->cap = n;
-  s->p = mx_alloc((size_t)n + 1);
+  s->heap = 1;
+  /* spare capacity, so a loop that appends to this string can grow in place */
+  s->cap = n + n / 2 + 16;
+  s->p = mx_alloc((size_t)s->cap + 1);
   if (a->len > 0) memcpy(s->p, a->p, (size_t)a->len);
   if (b->len > 0) memcpy(s->p + a->len, b->p, (size_t)b->len);
   s->p[n] = 0;
   return s;
+}
+
+/* Append in place. Only ever called for a string the compiler has proved is
+   the sole holder of its buffer (see `sole` in c_backend.rs): another variable
+   holding the same pointer would see the change, so the backend falls back to
+   mx_concat whenever a second reference exists. */
+static MxStr *mx_concat_own(MxStr *a, MxStr *b) {
+  /* a literal (or any string we did not allocate) cannot be reallocated, so
+     fall back to a fresh string; that is also the first iteration of a loop
+     whose variable started as a literal */
+  if (!a->heap) return mx_concat(a, b);
+  long need = a->len + b->len;
+  if (a->cap < need) {
+    long cap = a->cap * 2;
+    if (cap < need) cap = need;
+    if (cap < 32) cap = 32;
+    a->p = mx_realloc(a->p, (size_t)cap + 1);
+    a->cap = cap;
+  }
+  if (b->len > 0) memcpy(a->p + a->len, b->p, (size_t)b->len);
+  a->len = need;
+  a->p[need] = 0;
+  return a;
 }
 
 static MxStr *mx_of_long(long v) {
@@ -225,18 +263,19 @@ static MxList *mx_split(MxStr *s, MxStr *sep) {
     for (long i = 0; i < s->len; i++) mx_push(l, mx_str(mx_str_new(s->p + i, 1)));
     return l;
   }
-  const char *start = s->p;
-  const char *end = s->p + s->len;
+  char *start = s->p;
+  char *end = s->p + s->len;
   while (1) {
-    const char *hit = NULL;
-    for (const char *p = start; p + sep->len <= end; p++) {
+    char *hit = NULL;
+    for (char *p = start; p + sep->len <= end; p++) {
       if (memcmp(p, sep->p, (size_t)sep->len) == 0) { hit = p; break; }
     }
     if (!hit) {
-      mx_push(l, mx_str(mx_str_new(start, (long)(end - start))));
+      /* a view into the source, not a copy: splitting is O(n) scanning only */
+      mx_push(l, mx_str(mx_str_view(start, (long)(end - start))));
       break;
     }
-    mx_push(l, mx_str(mx_str_new(start, (long)(hit - start))));
+    mx_push(l, mx_str(mx_str_view(start, (long)(hit - start))));
     start = hit + sep->len;
   }
   return l;
@@ -263,6 +302,7 @@ static MxStr *mx_join(MxList *l, MxStr *sep) {
   MxStr *out = mx_alloc(sizeof(MxStr));
   out->len = total;
   out->cap = total;
+  out->heap = 1;
   out->p = buf;
   return out;
 }

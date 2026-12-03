@@ -64,6 +64,28 @@ if (s == "ababab") {
     assert_eq!(out, "6\na-b-c\n3\nequal\n");
 }
 
+/// In-place append must never change what another variable sees. `s` is
+/// appended to after `t` copies it, so the backend has to fall back to
+/// allocating a fresh buffer.
+#[test]
+fn aliased_string_keeps_its_value() {
+    let body = r#"```exec
+let s = "";
+let i = 0;
+while (i < 3) {
+  s = s + "ab";
+  i = i + 1;
+}
+let t = s;
+s = s + "cd";
+print(t);
+print(s);
+print(str(len(t)));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "ababab\nabababcd\n6\n");
+}
+
 #[test]
 fn lists_push_at_len() {
     let body = r#"```exec

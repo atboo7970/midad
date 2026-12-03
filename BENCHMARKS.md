@@ -103,13 +103,13 @@ allocation. Same workloads, same machine, three runs, median, whole process:
 
 | workload | Cranelift | C backend | Go | Node |
 | --- | --- | --- | --- | --- |
-| heavy (2e9 iterations) | 2293 ms | **772 ms** | 1576 ms | 2383 ms |
+| heavy (2e9 iterations) | 2299 ms | **772 ms** | 1580 ms | 2379 ms |
 | json (5,000 object lookups) | 8.0 ms | **1.0 ms** | 29.9 ms | 27.1 ms |
+| strcat (5,000 appends) | 1.2 ms | 0.6 ms | 6.4 ms | 21.9 ms |
 | lists (20k push + read back) | 1.1 ms | 0.9 ms | 1.2 ms | 26.3 ms |
 | fib(27) | 1.4 ms | 0.8 ms | 2.0 ms | 28.7 ms |
+| splitjoin (200 splits + joins) | 2.7 ms | 3.2 ms | 2.0 ms | 22.6 ms |
 | maps (20k puts) | 6.0 ms | 6.0 ms | 3.5 ms | 31.8 ms |
-| splitjoin (200 splits + joins) | 2.7 ms | 3.8 ms | 2.0 ms | 22.6 ms |
-| strcat (5,000 appends) | 1.2 ms | 9.7 ms | 6.4 ms | 21.9 ms |
 | loops (20M adds) | 6.2 ms | 0.4 ms (folded at compile time) | 6.4 ms | 37.2 ms |
 
 Every row prints the same line as the interpreter and as Go; `bench/suite.py`
@@ -117,13 +117,14 @@ fails loudly on a mismatch, and `crates/mdx-native/tests/c_backend.rs` rebuilds
 the whole suite through the C backend in CI and checks the values.
 
 On `heavy`, the one workload with seconds of real work and no startup
-component, the C path runs in 772 ms against Go's 1576 ms: **2.0x faster than
-Go**, and 3.0x faster than our own Cranelift path. `json` is 30x faster than
-Go's `encoding/json` because `json_get` scans for one key instead of parsing the
-document. `lists` and `fib` are level with Go. Three rows are slower than Go and
-the reasons are known: `strcat` allocates a fresh string per append (9.7 vs
-6.4 ms), `maps` uses open addressing with a string hash (6.0 vs 3.5 ms), and
-`splitjoin` allocates a string per piece (3.8 vs 2.0 ms).
+component, the C path runs in 772 ms (runs ranged 723-814) against Go's 1580 ms:
+**2.0x faster than Go**, and 3.0x faster than our own Cranelift path. `json` is
+30x faster than Go's `encoding/json` because `json_get` scans for one key
+instead of parsing the document, and `strcat` is about 10x faster because the
+backend proves the appending variable is the only holder of its buffer and
+grows it in place. Two rows are still slower than Go: `splitjoin` (3.2 vs
+2.0 ms) and `maps` (6.0 vs 3.5 ms). Both allocate more per element than Go does
+and neither has been tuned yet.
 
 The `loops` row is not a runtime comparison: GCC proves the loop has no
 observable effect and folds it to a constant, so 0.4 ms is compile-time work,
@@ -136,14 +137,20 @@ assignment, calls between functions, and the builtins `len`, `str`, `int`,
 name and never silently miscompiled: options, results, `?`, `if let`, `state`
 blocks, `ai` blocks, routes, commands, and FFI.
 
+The in-place append is decided by a small dataflow pass over each function
+(`analyze_block` in `c_backend.rs`): a variable is a proved sole owner when it
+came from a concatenation and has not been read since, with loops analysed to a
+fixpoint. Any read clears the proof, so `let t = s; s = s + "x";` still leaves
+`t` holding the old value, and there is a test for exactly that. A string we did
+not allocate (a literal, or a view into one) is never grown in place.
+
 Two limits worth stating:
 
 1. It needs a C compiler at build time (`cc` on PATH). That is a real
    deployment dependency.
-2. Strings allocate on every concatenation, and there is no collector, so
-   allocation-heavy programs pay both time and peak memory (`strcat` peaks at
-   25.6 MB against Go's 8.5 MB). In-place growth for the `s = s + x` pattern is
-   the obvious next fix.
+2. There is no collector. Peak memory is fine where the backend can reuse
+   buffers (`strcat` is 1.3 MB against Go's 8.3 MB) and higher where it cannot
+   (`maps` 8.1 MB against 3.8 MB, `splitjoin` 6.0 MB against 3.0 MB).
 
 ## HTTP server
 
@@ -216,19 +223,18 @@ own footprint. Median of three runs.
 
 | workload | mdx interpreter | mdx native (Cranelift) | mdx native (C) | Go | Node |
 | --- | --- | --- | --- | --- | --- |
-| loops (20M adds) | 3366 ms / 12.7 MB | 6 ms / 2.2 MB | 0 ms / 1.3 MB | 6 ms / 1.8 MB | 36 ms / 50.8 MB |
-| strcat (200k appends) | 6 ms / 12.6 MB | 1 ms / 2.2 MB | 9 ms / 25.6 MB | 6 ms / 8.5 MB | 20 ms / 43.5 MB |
-| splitjoin | 8 ms / 12.6 MB | 2 ms / 3.6 MB | 3 ms / 6.6 MB | 2 ms / 3.0 MB | 21 ms / 44.2 MB |
-| lists (20k push) | 18 ms / 12.6 MB | 1 ms / 2.5 MB | 1 ms / 2.5 MB | 1 ms / 2.5 MB | 24 ms / 50.7 MB |
-| maps (20k puts) | 18 ms / 12.6 MB | 5 ms / 3.4 MB | 6 ms / 7.4 MB | 3 ms / 3.8 MB | 28 ms / 52.9 MB |
-| json (2k records) | 13 ms / 12.7 MB | 8 ms / 2.2 MB | 1 ms / 1.8 MB | 29 ms / 7.1 MB | 29 ms / 44.5 MB |
-| fib(27) | 166 ms / 12.6 MB | 1 ms / 2.2 MB | 1 ms / 1.3 MB | 2 ms / 1.8 MB | 26 ms / 49.1 MB |
+| loops (20M adds) | 3374 ms / 12.7 MB | 7 ms / 2.2 MB | 0 ms / 1.3 MB | 6 ms / 1.8 MB | 32 ms / 50.0 MB |
+| strcat (200k appends) | 6 ms / 12.7 MB | 1 ms / 2.1 MB | 0 ms / 1.3 MB | 6 ms / 8.3 MB | 17 ms / 43.6 MB |
+| splitjoin | 7 ms / 12.7 MB | 2 ms / 3.7 MB | 3 ms / 6.0 MB | 2 ms / 3.0 MB | 19 ms / 44.3 MB |
+| lists (20k push) | 18 ms / 12.7 MB | 1 ms / 2.5 MB | 1 ms / 2.5 MB | 1 ms / 2.5 MB | 23 ms / 50.8 MB |
+| maps (20k puts) | 17 ms / 12.6 MB | 5 ms / 3.4 MB | 6 ms / 8.1 MB | 3 ms / 3.8 MB | 26 ms / 53.0 MB |
+| json (2k records) | 13 ms / 12.6 MB | 8 ms / 2.2 MB | 1 ms / 1.8 MB | 29 ms / 7.1 MB | 23 ms / 44.5 MB |
+| fib(27) | 167 ms / 12.6 MB | 1 ms / 2.2 MB | 1 ms / 1.3 MB | 2 ms / 1.8 MB | 20 ms / 49.1 MB |
 
-The C column is 1.3-2.5 MB on the numeric and list rows, because the binary
-links only libc: no Rust runtime, no runtime crate. It is higher on the
-allocation-heavy rows (strcat 25.6 MB, maps 7.4 MB) because there is no
-collector to reclaim what a loop allocates; that is the trade for not having a
-GC at all.
+The C column is 1.3-2.5 MB on the numeric, list and string rows, because the
+binary links only libc: no Rust runtime, no runtime crate. It is higher where a
+loop builds many short-lived values that nothing reclaims (maps 8.1 MB,
+splitjoin 6.0 MB); that is the trade for not having a GC at all.
 
 
 | runtime | startup (hello) | artifact | artifact size |

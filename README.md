@@ -159,15 +159,15 @@ rebuilds the suite through it and checks the values.
 | --- | --- | --- | --- |
 | 20,000,000 additions | 0.4 ms | 6.4 ms | folded at compile time, not a runtime win |
 | 5,000 object lookups | 1.0 ms | 29.9 ms | single-key scan, no full parse |
+| 5,000 string appends | 0.6 ms | 6.4 ms | grown in place when the backend proves no aliasing |
 | `fib(27)` | 0.8 ms | 2.0 ms | |
 | 20,000 pushes into a list | 0.9 ms | 1.2 ms | |
+| 200 splits and joins | 3.2 ms | 2.0 ms | slower: more allocation per piece |
 | 20,000 puts into a map | 6.0 ms | 3.5 ms | slower: open addressing, string hash |
-| 200 splits and joins | 3.8 ms | 2.0 ms | slower: a string allocated per piece |
-| 5,000 string appends | 9.7 ms | 6.4 ms | slower: a string allocated per append |
 
 What those numbers do **not** say: the C backend needs a C compiler at build
-time, strings allocate on every concatenation and there is no collector (so
-allocation-heavy programs pay in time and peak memory), and options, results,
+time, there is no collector (so programs that build many short-lived values pay
+in peak memory), and options, results,
 `?`, `if let`, `state` blocks, `ai` blocks, routes, commands and FFI are still
 refused by name rather than compiled. Those, plus the Cranelift path for the
 rest, are the honest boundary of "2.0x faster than Go on a sustained numeric

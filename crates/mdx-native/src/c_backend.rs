@@ -17,7 +17,7 @@
 //! straight-line code the C compiler optimizes.
 
 use mdx_core::ast::{BinOp, Expr, ExprKind, Program, Stmt, UnOp};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::NativeError;
@@ -65,6 +65,11 @@ struct Emitter<'a> {
     out: String,
     funcs: HashMap<&'a str, (Vec<Cty>, Option<Cty>)>,
     vars: HashMap<&'a str, Cty>,
+    /// `Set` statements (keyed by their address) that may append in place:
+    /// `s = s + x` where a whole-function analysis proves `s` is the only
+    /// holder of its buffer at that point. Any other read of `s` clears the
+    /// proof, so `let t = s; s = s + "x";` keeps `t`'s value intact.
+    grow: HashSet<usize>,
 }
 
 fn refuse(what: &str) -> NativeError {
@@ -153,7 +158,9 @@ impl<'a> Emitter<'a> {
             ExprKind::Int(i) => format!("{i}L"),
             ExprKind::Float(f) => format!("{f:?}"),
             ExprKind::Bool(b) => (if *b { "1L" } else { "0L" }).to_string(),
-            ExprKind::Str(s) => format!("(&(MxStr){{{}, {}, (char *)\"{}\"}})", s.len(), s.len(), c_escape(s)),
+            ExprKind::Str(s) => {
+                format!("(&(MxStr){{{}, {}, (char *)\"{}\", 0}})", s.len(), s.len(), c_escape(s))
+            }
             ExprKind::Ident(n) => n.to_string(),
             ExprKind::OptNone => "mx_none()".to_string(),
             ExprKind::Unary(UnOp::Neg, inner) => format!("(-{})", self.expr(inner)?),
@@ -381,6 +388,25 @@ impl<'a> Emitter<'a> {
                 if self.vars.get(name) != Some(&t) {
                     return Err(refuse(&format!("assigning a different type to `{name}`")));
                 }
+                // `s = s + x` appends in place when the analysis proved `s` is
+                // the only holder of its buffer, which turns a quadratic append
+                // loop into a linear one without changing what any other
+                // reference sees.
+                if t == Cty::Str {
+                    if let ExprKind::Binary(BinOp::Add, l, r) = &expr.kind {
+                        if matches!(&l.kind, ExprKind::Ident(base) if base == name) {
+                            let rv = self.expr(r)?;
+                            let site = s as *const Stmt as usize;
+                            let call = if self.grow.contains(&site) {
+                                format!("mx_concat_own({name}, {rv})")
+                            } else {
+                                format!("mx_concat({name}, {rv})")
+                            };
+                            let _ = writeln!(self.out, "{pad}{name} = {call};");
+                            return Ok(());
+                        }
+                    }
+                }
                 let v = self.expr(expr)?;
                 let _ = writeln!(self.out, "{pad}{name} = {v};");
             }
@@ -421,6 +447,110 @@ impl<'a> Emitter<'a> {
     }
 }
 
+fn is_concat(e: &Expr<'_>) -> bool {
+    matches!(e.kind, ExprKind::Binary(BinOp::Add, _, _))
+}
+
+/// Any read of a name means another value may hold the same buffer, so the
+/// name stops being a proved sole owner.
+fn note_reads<'a>(e: &Expr<'a>, state: &mut HashMap<&'a str, bool>) {
+    match &e.kind {
+        ExprKind::Ident(n) => {
+            state.insert(n, false);
+        }
+        ExprKind::Unary(_, inner) => note_reads(inner, state),
+        ExprKind::Binary(_, l, r) => {
+            note_reads(l, state);
+            note_reads(r, state);
+        }
+        ExprKind::List(items) => {
+            for i in items {
+                note_reads(i, state);
+            }
+        }
+        ExprKind::Map(entries) => {
+            for (k, v) in entries {
+                note_reads(k, state);
+                note_reads(v, state);
+            }
+        }
+        ExprKind::Call(_, args) => {
+            for a in args {
+                note_reads(a, state);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Walk a block recording which `s = s + x` sites may grow in place.
+///
+/// `state[name]` is true when the variable is known to be the only holder of
+/// its buffer: it was produced by a concatenation and has not been read since.
+/// Loops are analysed to a fixpoint, because the state at the end of the body
+/// is the state at the start of the next iteration.
+fn analyze_block<'a>(stmts: &[Stmt<'a>], state: &mut HashMap<&'a str, bool>, grow: &mut HashSet<usize>) {
+    for s in stmts {
+        match s {
+            Stmt::Let { name, expr, .. } => {
+                note_reads(expr, state);
+                state.insert(name, is_concat(expr));
+            }
+            Stmt::Set { name, expr, .. } => {
+                let self_append = match &expr.kind {
+                    ExprKind::Binary(BinOp::Add, l, r) => match &l.kind {
+                        ExprKind::Ident(base) if base == name => Some(r),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match self_append {
+                    Some(r) => {
+                        if state.get(name).copied().unwrap_or(false) {
+                            grow.insert(s as *const Stmt as usize);
+                        }
+                        note_reads(r, state);
+                        state.insert(name, true);
+                    }
+                    None => {
+                        note_reads(expr, state);
+                        state.insert(name, false);
+                    }
+                }
+            }
+            Stmt::While { cond, body, .. } => {
+                for _ in 0..8 {
+                    let before = state.clone();
+                    note_reads(cond, state);
+                    analyze_block(body, state, grow);
+                    if *state == before {
+                        break;
+                    }
+                }
+            }
+            Stmt::If { cond, then, els, .. } => {
+                note_reads(cond, state);
+                let mut a = state.clone();
+                analyze_block(then, &mut a, grow);
+                let mut b = state.clone();
+                analyze_block(els, &mut b, grow);
+                let mut merged: HashMap<&str, bool> = HashMap::new();
+                for (k, v) in &a {
+                    merged.insert(k, *v && b.get(k).copied().unwrap_or(false));
+                }
+                for k in b.keys() {
+                    merged.entry(k).or_insert(false);
+                }
+                *state = merged;
+            }
+            Stmt::Call { expr, .. } => note_reads(expr, state),
+            Stmt::Return { expr: Some(e), .. } => note_reads(e, state),
+            Stmt::Return { expr: None, .. } => {}
+            Stmt::IfLet { .. } => {}
+        }
+    }
+}
+
 fn c_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for ch in s.chars() {
@@ -455,7 +585,14 @@ pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
         };
         funcs.insert(f.name, (params, ret));
     }
-    let mut em = Emitter { out: String::new(), funcs: funcs.clone(), vars: HashMap::new() };
+    let mut grow = HashSet::new();
+    for f in &program.functions {
+        let mut state: HashMap<&str, bool> = HashMap::new();
+        analyze_block(&f.body, &mut state, &mut grow);
+    }
+    let mut state: HashMap<&str, bool> = HashMap::new();
+    analyze_block(&program.exec, &mut state, &mut grow);
+    let mut em = Emitter { out: String::new(), funcs: funcs.clone(), vars: HashMap::new(), grow };
     em.out.push_str("/* generated by mdx: C backend */\n");
     em.out.push_str(RUNTIME);
     em.out.push('\n');
@@ -521,7 +658,9 @@ pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
         .status();
     match status {
         Ok(s) if s.success() => {
-            let _ = std::fs::remove_file(&c_path);
+            if std::env::var_os("MDX_KEEP_C").is_none() {
+                let _ = std::fs::remove_file(&c_path);
+            }
             Ok(())
         }
         Ok(s) => Err(NativeError::Backend(format!("cc failed with {s}; kept {c_path}"))),

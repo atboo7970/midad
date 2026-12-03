@@ -194,9 +194,9 @@ startup:
 | | `heavy` |
 | --- | --- |
 | mdx, C backend (`--backend c`) | **772 ms** |
-| Go 1.26.6 | 1576 ms |
-| mdx, Cranelift | 2293 ms |
-| Node 22 | 2383 ms |
+| Go 1.26.6 | 1580 ms |
+| mdx, Cranelift | 2299 ms |
+| Node 22 | 2379 ms |
 
 The C backend is **2.0x faster than Go** here and 3.0x faster than our Cranelift
 path, because an optimizing C compiler strength-reduces the constant `% 7` and
@@ -204,9 +204,10 @@ path, because an optimizing C compiler strength-reduces the constant `% 7` and
 against Go's 2.3 MB.
 
 It compiles all eight benchmark workloads now: 30x faster than Go on a
-single-key JSON lookup, level on lists and `fib`, and slower on strcat, maps and
-splitjoin, where each allocation is ours to place and we place it worse than Go
-does. What it still refuses, by name: options, results, `?`, `if let`, `state`
+single-key JSON lookup, about 10x faster on string appends (the backend proves
+the variable owns its buffer and grows it in place), level on lists and `fib`,
+and slower on maps and splitjoin, where each allocation is ours to place and we
+place it worse than Go does. What it still refuses, by name: options, results, `?`, `if let`, `state`
 blocks, `ai` blocks, routes, commands and FFI. It also needs a C compiler at
 build time, and with no collector, allocation-heavy programs pay in memory.
 
