@@ -175,6 +175,10 @@ pub struct Response {
     /// True only when no route matched the path, so a server can fall through to
     /// static files before answering 404.
     pub not_found: bool,
+    /// The body already rendered as JSON text, when a compiled handler's answer
+    /// was written straight from its own memory; `body` is then `Null`. The text
+    /// is exactly what `body.to_json_string()` would give for the same value.
+    pub body_json: Option<String>,
 }
 
 /// A second way to answer a route that names a handler: a host that holds a
@@ -214,6 +218,8 @@ pub struct RouteReply {
     pub body: Value,
     pub headers: Vec<(String, String)>,
     pub content_type: Option<String>,
+    /// See `Response::body_json`.
+    pub body_json: Option<String>,
 }
 
 pub struct Runtime<'a> {
@@ -449,7 +455,7 @@ impl<'a> Runtime<'a> {
             Some(Value::Str(s)) => Some(s.clone()),
             _ => None,
         };
-        self.reply(RouteReply { status, body: m.get("body").cloned().unwrap_or(Value::Null), headers, content_type })
+        self.reply(RouteReply { status, body: m.get("body").cloned().unwrap_or(Value::Null), headers, content_type, body_json: None })
     }
 
     /// The response rules, for a reply however it was produced: persisted state
@@ -464,7 +470,7 @@ impl<'a> Runtime<'a> {
             .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
             .map(|(_, v)| v.clone())
             .or(r.content_type);
-        Response { status: r.status, body: r.body, content_type, headers: r.headers, not_found: false }
+        Response { status: r.status, body: r.body, content_type, headers: r.headers, not_found: false, body_json: r.body_json }
     }
 
     pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<String, Value>, headers: BTreeMap<String, Value>, body: Value) -> Response {
@@ -2064,6 +2070,7 @@ fn err_response(status: i64, msg: &str) -> Response {
     Response {
         headers: Vec::new(),
         not_found: false,
+        body_json: None,
         status,
         body: Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))]))),
         content_type: None,
