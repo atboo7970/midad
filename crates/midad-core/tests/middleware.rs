@@ -74,6 +74,82 @@ return respond(200, {"who": who, "seen": seen});
 
 /// Once per request, not once per process: a counter the middleware bumps has
 /// to move on every call.
+/// A route answered by a handler only receives the request, so middleware state
+/// has to reach it through `req["ctx"]`: that is what a handler can read without
+/// the route's scope.
+#[test]
+fn middleware_state_reaches_a_handler_through_the_requests_ctx() {
+    let mut rt = program(
+        r#"```before
+let user = "alice";
+let count = 2;
+```
+
+```fn
+function who(req: map): map {
+  let c = get(req, "ctx");
+  return respond(200, {"user": get(c, "user"), "count": get(c, "count")});
+}
+```
+
+```route:GET /who who
+```
+"#,
+    );
+    let (status, body) = get(&mut rt, "/who", BTreeMap::new());
+    assert_eq!(status, 200);
+    assert_eq!(body, "{\"count\":2,\"user\":\"alice\"}");
+}
+
+/// `ctx` is there before any `before` block runs, empty, so a route or a handler
+/// can read it unconditionally instead of guarding every access.
+#[test]
+fn the_requests_ctx_is_an_empty_map_without_middleware() {
+    let mut rt = program(
+        r#"```fn
+function shape(req: map): map {
+  return respond(200, {"kind": type_of(get(req, "ctx")), "size": len(get(req, "ctx"))});
+}
+```
+
+```route:GET /shape shape
+```
+"#,
+    );
+    let (status, body) = get(&mut rt, "/shape", BTreeMap::new());
+    assert_eq!(status, 200);
+    assert_eq!(body, "{\"kind\":\"map\",\"size\":0}");
+}
+
+/// A later `before` block sees what an earlier one declared, through the request
+/// as well as through the variable: both are the same state.
+#[test]
+fn a_later_before_block_sees_the_earlier_ones_state_in_ctx() {
+    let mut rt = program(
+        r#"```before
+let user = "alice";
+```
+
+```before
+let seen = get(get(req, "ctx"), "user");
+```
+
+```fn
+function who(req: map): map {
+  let c = get(req, "ctx");
+  return respond(200, {"user": get(c, "user"), "seen": get(c, "seen")});
+}
+```
+
+```route:GET /who who
+```
+"#,
+    );
+    let (status, body) = get(&mut rt, "/who", BTreeMap::new());
+    assert_eq!(status, 200);
+    assert_eq!(body, "{\"seen\":\"alice\",\"user\":\"alice\"}");
+}
+
 #[test]
 fn a_before_block_runs_on_every_request() {
     let mut rt = program(
