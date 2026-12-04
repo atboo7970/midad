@@ -248,3 +248,65 @@ fn statements_written_across_lines_agree() {
         "let n = 2;\nif (n > 2) { print(\"big\"); } else if (n == 2) { print(\"two\"); } else { print(\"small\"); }",
     );
 }
+
+/// C leaves the order of binary operands and of call arguments to the compiler,
+/// and gcc evaluates them right to left. The interpreter goes left to right, so
+/// a call that writes `state` between two reads of it computed a different value
+/// on the C path, and two calls printed their lines in the other order. The C
+/// backend pins such an operand into a statement expression now, which is the
+/// one place in C where the written order is the order that runs.
+#[test]
+fn operands_and_arguments_evaluate_left_to_right() {
+    let src = r#"---
+midad: "0.1"
+module: t
+---
+```state
+cur: string = "start";
+```
+```fn
+function swap_state(): string {
+  let old = cur;
+  cur = cur + "+";
+  return old;
+}
+
+function reads_and_writes(): string {
+  return cur + swap_state() + cur;
+}
+
+function one(): string {
+  print("one");
+  return "1";
+}
+
+function two(): string {
+  print("two");
+  return "2";
+}
+```
+```exec
+print(reads_and_writes());
+print(one() + two());
+print(cur);
+```
+"#;
+    // Cranelift may refuse a `state` block by name; the C path must agree.
+    agree_source("left-to-right", src.to_string(), true);
+}
+
+/// `push(xs, x)` answers a new list, so a bare statement throws the answer away
+/// and the interpreter leaves `xs` alone. The C runtime grows the list in place,
+/// so the C backend refuses that statement instead of disagreeing. `put` is the
+/// same shape. A refusal is allowed here; a different answer is not.
+#[test]
+fn a_push_or_put_as_a_statement_refuses_rather_than_mutating() {
+    agree_where_supported(
+        "push-statement",
+        "let xs = [1];\npush(xs, 2);\nprint(str(len(xs)));",
+    );
+    agree_where_supported(
+        "put-statement",
+        "let m = {\"a\": \"1\"};\nput(m, \"b\", \"2\");\nprint(str(len(keys(m))));",
+    );
+}
