@@ -1326,9 +1326,9 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     // A native build produces one executable that runs `exec` and its
     // functions. It cannot serve HTTP, so a file with routes or commands is
     // refused rather than compiled into a binary that silently ignores them.
-    if !program.routes.is_empty() || !program.commands.is_empty() {
+    if !program.routes.is_empty() {
         return Err(refuse(
-            "routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with `midad run`)",
+            "routes: a native build runs `exec`, its functions and its commands, and cannot serve HTTP (run it interpreted with `midad run`)",
         ));
     }
     // `persist:` writes the `state` block back after every run. Nothing in the
@@ -1358,6 +1358,10 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     }
     let mut state: HashMap<&str, bool> = HashMap::new();
     analyze_block(&program.exec, &mut state, &mut grow);
+    for c in &program.commands {
+        let mut state: HashMap<&str, bool> = HashMap::new();
+        analyze_block(&c.body, &mut state, &mut grow);
+    }
     // A name C cannot spell is refused here, once, rather than failing later as
     // a `cc` error the user has to read.
     let mut names: HashSet<&str> = HashSet::new();
@@ -1369,6 +1373,9 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         check_c_names(&f.body, &mut names);
     }
     check_c_names(&program.exec, &mut names);
+    for c in &program.commands {
+        check_c_names(&c.body, &mut names);
+    }
     let mut bad: Vec<&&str> = names.iter().filter(|n| C_KEYWORDS.contains(*n)).collect();
     bad.sort();
     if let Some(name) = bad.first() {
@@ -1389,6 +1396,9 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         collect_lits_block(&f.body, &mut lits);
     }
     collect_lits_block(&program.exec, &mut lits);
+    for c in &program.commands {
+        collect_lits_block(&c.body, &mut lits);
+    }
     // State initialisers and intent fallbacks are emitted too (a state cell is
     // initialised in `main`, an intent lowers to its fallback).
     for st in &program.states {
@@ -1522,7 +1532,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
 
     // the exec block becomes main
     em.vars.clear();
-    em.out.push_str("int main(void) {\n");
+    em.out.push_str("int main(int argc, char **argv) {\n");
     // state initialisers run once, before the `exec` block, like the interpreter
     for st in &program.states {
         let t = states
@@ -1532,6 +1542,22 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         let v = em.expr(&st.init)?;
         let _ = writeln!(em.out, "  st_{} = {v};", st.name);
         let _ = t;
+    }
+    // A named command runs on its own, with `args` as the words after it, and
+    // `exec` does not run: the same dispatch the interpreter does.
+    if !program.commands.is_empty() {
+        em.out.push_str("  if (argc > 1) {\n");
+        for c in &program.commands {
+            let _ = writeln!(em.out, "    if (strcmp(argv[1], \"{}\") == 0) {{", c.name);
+            em.out.push_str("      MxList *args = mx_args_from(argc, argv, 2);\n");
+            em.vars.clear();
+            em.vars.insert("args", Cty::List);
+            em.block(&c.body, 3)?;
+            em.out.push_str("      return 0;\n    }\n");
+        }
+        em.out.push_str("    fprintf(stderr, \"unknown command `%s`\\n\", argv[1]);\n");
+        em.out.push_str("    return 2;\n  }\n");
+        em.vars.clear();
     }
     em.block(&program.exec, 1)?;
     // The interpreter runs `exec` and then the entry function (`entry:` or
