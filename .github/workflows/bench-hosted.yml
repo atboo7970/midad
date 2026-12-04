@@ -1,0 +1,46 @@
+name: bench-hosted
+
+# A one-off benchmark, started by hand from the Actions tab. It never runs on a
+# push or a schedule. It measures midad (interpreted, 1 worker and one worker
+# per core), Go and Node on the same hosted VM, interleaved, for a tiny route
+# and a 500-map route. The numbers are evidence about that VM on that day, not
+# a production claim.
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: interleaved rounds
+        default: "5"
+      seconds:
+        description: seconds per measurement
+        default: "8"
+      connections:
+        description: concurrent keep-alive connections
+        default: "32"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: build midad
+        run: cargo build --release -p midad
+      - name: benchmark
+        run: OUT=$RUNNER_TEMP/hosted bash bench/hosted/run.sh target/release/midad "${{ inputs.rounds }}" "${{ inputs.seconds }}" "${{ inputs.connections }}"
+      - name: summary
+        run: |
+          {
+            echo "### Hosted-VM benchmark (not a production claim)"
+            echo '```'
+            cat $RUNNER_TEMP/hosted/header.txt
+            echo '```'
+            cat $RUNNER_TEMP/hosted/summary.md
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hosted-bench
+          path: ${{ runner.temp }}/hosted/results.tsv
