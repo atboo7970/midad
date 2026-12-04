@@ -661,3 +661,62 @@ fn function_references_compile_through_c() {
     assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout), "12\n81\nhi!!\n30\n20\n14\n42\n");
 }
+
+/// A command runs on its own, with `args` as the words after its name, and
+/// `exec` does not run for it: the same dispatch the interpreter does. An
+/// unknown name is refused the same way too, with exit code 2.
+#[test]
+fn commands_dispatch_like_the_interpreter() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let body = r#"
+```command:greet
+print("greet " + str(len(args)));
+let k = 0;
+while k < len(args) {
+  print("arg " + str(k) + ": " + at(args, k));
+  k = k + 1;
+}
+```
+```command:plain
+print("plain");
+```
+```exec
+print("exec");
+```
+"#;
+    let program = analyze(src_of(body));
+    let dir = unique_dir("c-cmd");
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+
+    let run = |args: &[&str]| {
+        let r = Command::new(&out).args(args).output().expect("run built program");
+        (
+            r.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&r.stdout).to_string(),
+            String::from_utf8_lossy(&r.stderr).to_string(),
+        )
+    };
+
+    let (code, out_text, _) = run(&["greet", "a", "b"]);
+    assert_eq!(code, 0);
+    assert_eq!(out_text, "greet 2\narg 0: a\narg 1: b\n");
+
+    let (code, out_text, _) = run(&["plain"]);
+    assert_eq!(code, 0);
+    assert_eq!(out_text, "plain\n");
+
+    // No command named: `exec` runs, as interpreted.
+    let (code, out_text, _) = run(&[]);
+    assert_eq!(code, 0);
+    assert_eq!(out_text, "exec\n");
+
+    let (code, out_text, err) = run(&["nope"]);
+    assert_eq!(code, 2);
+    assert_eq!(out_text, "");
+    assert!(err.contains("unknown command `nope`"), "stderr was {err:?}");
+}
