@@ -34,3 +34,10 @@ jobs:
         run: |
           cargo build --release
           python3 bench/examples_parity.py --check
+      - name: the published page is the export of site.md
+        # index.html is committed because Pages serves files, not programs. It
+        # has to be what `midad run site.md export` writes, or the deployed page
+        # and the page the language serves drift apart without anyone noticing.
+        run: |
+          (cd site && ../target/release/midad run site.md export)
+          git diff --exit-code -- site/index.html
