@@ -89,7 +89,12 @@ jobs:
       - name: create the release, or fill the one that is already there
         env:
           GH_TOKEN: ${{ github.token }}
+          # This job has no checkout, so there is no repository in the working
+          # directory for `gh` to infer. Without this, every `gh` command here
+          # fails with "not a git repository" and the step exits 1.
+          GH_REPO: ${{ github.repository }}
         run: |
+          set -x
           # A tag pushed with git has no release yet, so create it. A tag that
           # came from publishing a release in the browser already has one, and
           # `gh release create` would fail on it; in that case the release is
