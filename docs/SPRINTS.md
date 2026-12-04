@@ -410,3 +410,14 @@ profiled further.
 Ten-header request: native 15.2-15.7, interpreted 15.7-16.1, Go 20.2-20.4, Node
 31-40 us/req. midad stays ahead of both. Table in BENCHMARKS.md. Open: lazy or
 borrowed header map in the server (about 0.5 us at ten headers, not built).
+
+## Sprint: large responses (Dec 4)
+
+Measured first: 500-map, 45 KB response, interpreted 813 us/req, native 915,
+Go 170, Node 140-217. Found: the response was serialised through a cloned
+serde_json tree. Fix: write JSON text directly from the value (byte-identical,
+unit-tested against the old path). After: interpreted 487, native 550.
+Still losing to Go and Node by 2.3-3x; the cost is interpreter map building
+(about 424 of 487 us) and, for native, copying maps back. Key interning or a
+cheaper map representation is the next lever and is a larger change to `Value`;
+not started.
