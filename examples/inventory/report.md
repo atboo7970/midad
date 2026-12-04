@@ -99,7 +99,7 @@ print("widgets: " + str(count_of(pairs, "widgets")));
 print("bolts: " + str(count_of(pairs, "bolts")));
 
 if let Ok(r) = tax_rate {
-  print("tax: " + str(total * r / 100));
+  print("tax: " + str(idiv(total * r, 100)));
 } else {
   print("tax: unknown");
 }

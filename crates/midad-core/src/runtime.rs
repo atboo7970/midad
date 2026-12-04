@@ -657,7 +657,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                             Instr::Add => x.checked_add(*y).map(Value::Int),
                             Instr::Sub => x.checked_sub(*y).map(Value::Int),
                             Instr::Mul => x.checked_mul(*y).map(Value::Int),
-                            Instr::Div => x.checked_div(*y).map(Value::Int),
+                            // A zero denominator is still an error, so it goes
+                            // to binop rather than producing an infinity.
+                            Instr::Div if *y != 0 => Some(Value::Float(*x as f64 / *y as f64)),
+                            Instr::Div => None,
                             Instr::Rem => x.checked_rem(*y).map(Value::Int),
                             Instr::Lt => Some(Value::Bool(x < y)),
                             Instr::Le => Some(Value::Bool(x <= y)),
@@ -1146,6 +1149,26 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
         };
         let bad = |what: &str| -> R<Value> { rt(span, format!("`{name}`: {what}")) };
         match name {
+            "idiv" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Int(_), Value::Int(0)) => rt(span, "division by zero"),
+                    (Value::Int(x), Value::Int(y)) => {
+                        let Some(q) = x.checked_div(*y) else { return rt(span, "integer overflow") };
+                        let Some(r) = x.checked_rem(*y) else { return rt(span, "integer overflow") };
+                        // Floor, not truncate: -7 / 2 is -3.5, so -4.
+                        if r != 0 && ((r < 0) != (*y < 0)) {
+                            match q.checked_sub(1) {
+                                Some(f) => Ok(Value::Int(f)),
+                                None => rt(span, "integer overflow"),
+                            }
+                        } else {
+                            Ok(Value::Int(q))
+                        }
+                    }
+                    _ => bad("expected two numbers"),
+                }
+            }
             "len" => {
                 need(1)?;
                 match &a[0] {
@@ -1893,7 +1916,10 @@ fn binop(op: &BinOp, a: Value, b: Value, span: Span) -> R<Value> {
         (Sub, Int(x), Int(y)) => Int(x.checked_sub(y).ok_or(()).or_else(|_| ovf())?),
         (Mul, Int(x), Int(y)) => Int(x.checked_mul(y).ok_or(()).or_else(|_| ovf())?),
         (Div, Int(_), Int(0)) | (Rem, Int(_), Int(0)) => return rt(span, "division by zero"),
-        (Div, Int(x), Int(y)) => Int(x.checked_div(y).ok_or(()).or_else(|_| ovf())?),
+        // `/` is real division on every pair of numbers.
+        (Div, Int(x), Int(y)) => Float(x as f64 / y as f64),
+        (Div, Int(x), Float(y)) => Float(x as f64 / y),
+        (Div, Float(x), Int(y)) => Float(x / y as f64),
         (Rem, Int(x), Int(y)) => Int(x.checked_rem(y).ok_or(()).or_else(|_| ovf())?),
         (Add, Float(x), Float(y)) => Float(x + y),
         (Sub, Float(x), Float(y)) => Float(x - y),

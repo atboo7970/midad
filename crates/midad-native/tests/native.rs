@@ -23,7 +23,7 @@ fn prog(body: &str) -> midad_core::ast::Program<'static> {
     let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"/tmp/mdx_stdlib_test.txt\"]\n  fs_write: [\"/tmp/mdx_stdlib_test.txt\"]\n---\n{body}\n```exec\nprint(\"x\");\n```\n");
     let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
     let (p, d) = midad_core::analyze(leaked);
-    assert!(d.is_empty(), "static errors: {d:?}");
+    assert!(d.iter().all(|x| x.is_warning()), "static errors: {d:?}");
     p.expect("program")
 }
 
@@ -171,9 +171,11 @@ fn stdlib_json_nested_path() {
 
 #[test]
 fn int_division_works_and_zero_guard_compiles() {
-    let p = prog("```fn\nfunction div(a: number, b: number): number {\n  return a / b;\n}\nfunction rem(a: number, b: number): number {\n  return a % b;\n}\n```\n");
+    let p = prog("```fn\nfunction div(a: number, b: number): number {\n  return idiv(a, b);\n}\nfunction rem(a: number, b: number): number {\n  return a % b;\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(j.call("div", &[Ret::Int(20), Ret::Int(3)]), Ok(Ret::Int(6)));
+    // idiv floors, so a negative numerator goes down, not toward zero.
+    assert_eq!(j.call("div", &[Ret::Int(-20), Ret::Int(3)]), Ok(Ret::Int(-7)));
     assert_eq!(j.call("rem", &[Ret::Int(20), Ret::Int(3)]), Ok(Ret::Int(2)));
 }
 
@@ -288,7 +290,7 @@ fn try_operator_on_string_option() {
 
 #[test]
 fn result_construct_check_and_unwrap() {
-    let p = prog("```fn\nfunction div_checked(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"div by zero\");\n  }\n  return Ok(a / b);\n}\nfunction entry(a: number, b: number): number {\n  return unwrap_or(div_checked(a, b), -1);\n}\n```\n");
+    let p = prog("```fn\nfunction div_checked(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"div by zero\");\n  }\n  return Ok(idiv(a, b));\n}\nfunction entry(a: number, b: number): number {\n  return unwrap_or(div_checked(a, b), -1);\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(j.call("div_checked", &[Ret::Int(10), Ret::Int(2)]), Ok(Ret::ResInt(Ok(5))));
     assert_eq!(
@@ -863,6 +865,26 @@ fn whole_program_runs_a_for_loop() {
     midad_native::build_program_executable(&p, &out_s).expect("whole-program build");
     let got = std::process::Command::new(&out_s).output().expect("run built program");
     assert_eq!(String::from_utf8_lossy(&got.stdout).to_string(), "60\n");
+}
+
+/// `idiv` floors on the compiled path too, including the negative cases where
+/// truncation and floor disagree.
+#[test]
+fn whole_program_runs_idiv() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nprint(idiv(7, 2));\nprint(idiv(-7, 2));\nprint(idiv(7, -2));\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    if !runtime_archive_ready() {
+        eprintln!("skipping: build the runtime archive with cargo build --release first");
+        return;
+    }
+    let out = std::env::temp_dir().join("mdx_whole_program_idiv");
+    let out_s = out.to_string_lossy().to_string();
+    midad_native::build_program_executable(&p, &out_s).expect("whole-program build");
+    let got = std::process::Command::new(&out_s).output().expect("run built program");
+    assert_eq!(String::from_utf8_lossy(&got.stdout).to_string(), "3\n-4\n-4\n");
 }
 
 #[test]

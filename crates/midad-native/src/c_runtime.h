@@ -57,6 +57,21 @@ static long mx_chk_mul(long a, long b) {
   if (__builtin_mul_overflow(a, b, &r)) mx_trap("integer overflow in multiplication");
   return r;
 }
+/* `/` is real division on every pair of numbers, so an integer pair divides as
+   doubles; only a zero denominator is an error, as it was before. */
+static double mx_div(long a, long b) {
+  if (b == 0) mx_trap("division by zero");
+  return (double)a / (double)b;
+}
+/* `idiv(a, b)` floors: -7 / 2 is -4, not -3. */
+static long mx_idiv(long a, long b) {
+  if (b == 0) mx_trap("division by zero");
+  if (a == (-9223372036854775807L - 1) && b == -1) mx_trap("integer overflow in division");
+  long q = a / b;
+  long r = a % b;
+  if (r != 0 && ((r < 0) != (b < 0))) q -= 1;
+  return q;
+}
 static long mx_chk_div(long a, long b) {
   if (b == 0) mx_trap("division by zero");
   if (a == (-9223372036854775807L - 1) && b == -1) mx_trap("integer overflow in division");

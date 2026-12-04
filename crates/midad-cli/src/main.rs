@@ -394,10 +394,12 @@ fn main() -> ExitCode {
 
 fn build(sources: &Sources, path: &str, flags: &[String]) -> ExitCode {
     let (prog, diags) = project::analyze(sources);
-    if !diags.is_empty() {
-        for d in &diags {
-            report_diag(sources, d);
-        }
+    for d in &diags {
+        report_diag(sources, d);
+    }
+    // Warnings do not stop a build; they are advice, and a program that runs
+    // with a lint in it still runs.
+    if diags.iter().any(|d| !d.is_warning()) {
         return ExitCode::FAILURE;
     }
     let out = flags.iter().position(|f| f == "-o").and_then(|i| flags.get(i + 1)).cloned().unwrap_or_else(|| path.trim_end_matches(".md").to_string());
@@ -512,10 +514,11 @@ fn run(sources: &'static Sources, flags: &[String]) -> ExitCode {
     for d in &diags {
         report_diag(sources, d);
     }
-    let prog = match (prog, diags.is_empty()) {
-        (Some(p), true) => Box::leak(Box::new(p)),
+    let errors = diags.iter().filter(|d| !d.is_warning()).count();
+    let prog = match (prog, errors) {
+        (Some(p), 0) => Box::leak(Box::new(p)),
         _ => {
-            eprintln!("{} error(s); not running", diags.len());
+            eprintln!("{errors} error(s); not running");
             return ExitCode::FAILURE;
         }
     };

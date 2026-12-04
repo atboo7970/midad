@@ -143,7 +143,7 @@ impl<'a> Emitter<'a> {
             ExprKind::Unary(UnOp::Neg, inner) => self.ty(inner),
             ExprKind::Binary(op, l, _) => match op {
                 BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge | BinOp::And | BinOp::Or => Ok(Cty::Bool),
-                BinOp::Div if self.ty(l)? == Cty::Float => Ok(Cty::Float),
+                BinOp::Div => Ok(Cty::Float),
                 _ => Ok(self.ty(l)?),
             },
             ExprKind::List(_) => Ok(Cty::List),
@@ -207,6 +207,7 @@ impl<'a> Emitter<'a> {
             ("int.parse", 1) | ("float.parse", 1) => Cty::Val,
             ("read_file", 1) => Cty::Val,
             ("int_or", 2) => Cty::Int,
+            ("idiv", 2) => Cty::Int,
             ("float_or", 2) => Cty::Float,
             ("float", 1) => Cty::Float,
             ("html", 1) => Cty::Str,
@@ -313,7 +314,7 @@ impl<'a> Emitter<'a> {
                     BinOp::Add if self.checks && lt != Cty::Float => format!("mx_chk_add({a}, {b})"),
                     BinOp::Sub if self.checks && lt != Cty::Float => format!("mx_chk_sub({a}, {b})"),
                     BinOp::Mul if self.checks && lt != Cty::Float => format!("mx_chk_mul({a}, {b})"),
-                    BinOp::Div if self.checks && lt != Cty::Float => format!("mx_chk_div({a}, {b})"),
+                    BinOp::Div if lt != Cty::Float => format!("mx_div({a}, {b})"),
                     BinOp::Rem if self.checks && lt != Cty::Float => format!("mx_chk_rem({a}, {b})"),
                     BinOp::Add => format!("({a} + {b})"),
                     BinOp::Sub => format!("({a} - {b})"),
@@ -524,6 +525,11 @@ impl<'a> Emitter<'a> {
                 self.require(args, 0, Cty::Str, "split")?;
                 self.require(args, 1, Cty::Str, "split")?;
                 format!("mx_split({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "idiv" => {
+                self.require(args, 0, Cty::Int, "idiv")?;
+                self.require(args, 1, Cty::Int, "idiv")?;
+                format!("mx_idiv({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
             }
             "read_file" => {
                 self.require(args, 0, Cty::Str, "read_file")?;

@@ -107,7 +107,7 @@ const BUILTINS: &[&str] = &[
     "contains", "starts_with", "ends_with",
     "at", "get", "keys", "has",
     "json.stringify", "json.parse", "json.get",
-    "abs", "min", "max",
+    "abs", "min", "max", "idiv",
 ];
 
 struct Compiler<'a> {

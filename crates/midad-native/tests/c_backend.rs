@@ -13,7 +13,7 @@ fn cc_available() -> bool {
 
 fn analyze(src: &'static str) -> midad_core::ast::Program<'static> {
     let (p, d) = midad_core::analyze(src);
-    assert!(d.is_empty(), "static errors: {d:?}");
+    assert!(d.iter().all(|x| x.is_warning()), "static errors: {d:?}");
     p.expect("program")
 }
 

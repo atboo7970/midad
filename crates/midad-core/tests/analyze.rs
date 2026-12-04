@@ -138,13 +138,18 @@ fn typescript_constructs_name_themselves_and_say_what_to_write() {
 fn compound_assignment_is_sugar_for_the_plain_form() {
     // `x += e` is `x = x + e`, resolved in the parser, so the tree walker, the
     // VM and both native backends see the same statement and cannot disagree.
-    for (op, sign) in [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/")] {
+    for (op, sign) in [("+=", "+"), ("-=", "-"), ("*=", "*")] {
         let src = with(&format!("```exec\nlet x = 8;\nx {op} 2;\nprint(str(x));\n```\n"));
         let (prog, d) = analyze(&src);
         assert!(d.is_empty(), "{op}: {d:?}");
         assert!(prog.is_some(), "{op} did not parse");
         let _ = sign;
     }
+    // `x /= 2` is `x = x / 2`, and `/` is real division, so on a `number`
+    // variable it is a type error rather than a silent integer divide.
+    let src = with("```exec\nlet x = 8;\nx /= 2;\nprint(str(x));\n```\n");
+    let (_, d) = analyze(&src);
+    assert!(d.iter().any(|d| !d.is_warning()), "`/=` on a number must be refused: {d:?}");
     // The postfix form is a statement, not an expression: `y = i++` stays an
     // error, which is deliberate rather than an oversight.
     for op in ["++", "--"] {

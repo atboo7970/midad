@@ -24,7 +24,7 @@ function short_code(n: number): string {
   while (v > 0) {
     let d = (v - 1) % 32;
     out = substr(alphabet, d, 1) + out;
-    v = (v - 1 - d) / 32;
+    v = idiv(v - 1 - d, 32);
   }
   return out;
 }

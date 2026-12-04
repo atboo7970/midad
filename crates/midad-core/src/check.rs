@@ -42,6 +42,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "print" => (vec![ALL], Void),
         "push" => (vec![&[List], ALL], List),
         "at" => (vec![&[List], &[Int]], Any),
+        "idiv" => (vec![&[Int], &[Int]], Int),
         "set_at" => (vec![&[List], &[Int], ALL], List),
         "remove_at" => (vec![&[List], &[Int]], List),
         "get" => (vec![&[Map], &[Str]], Any),
@@ -622,6 +623,21 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 let num = |t: Type| matches!(t, Int | Float);
                 match op {
                     Add if lt == Str && rt == Str => Some(Str),
+                    // `/` is real division, whatever the operand types, so
+                    // `7 / 2` is 3.5 and not 3. Integer division is `idiv`.
+                    Div if lt == Int && rt == Int => {
+                        self.diags.push(
+                            Diagnostic::warn(
+                                "W008",
+                                "`/` now yields a float, so this is not integer division",
+                                e.span.start,
+                                e.span.len,
+                            )
+                            .help("write `idiv(a, b)` for integer division; it floors, so `idiv(-7, 2)` is -4"),
+                        );
+                        Some(Float)
+                    }
+                    Div if lt == Float || rt == Float => Some(Float),
                     Add | Sub | Mul | Div | Rem if lt == rt && num(lt) => Some(lt),
                     Add | Sub | Mul | Div | Rem if any && (num(lt) || num(rt) || lt == Str || rt == Str || (lt == Any && rt == Any)) => Some(Any),
                     Eq | Ne if (lt == rt && !matches!(lt, List | Map | Void)) || any => Some(Bool),

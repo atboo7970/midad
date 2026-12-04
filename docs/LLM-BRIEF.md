@@ -148,7 +148,8 @@ serially and prints the same number.
 ## Operators
 
 `+ - * / %` for arithmetic, `+` also concatenates strings, `== != < <= > >=` for
-comparison, `&& || !` for booleans. Integer division truncates toward zero.
+comparison, `&& || !` for booleans. `/` always yields a float, so `7 / 2` is 3.5;
+integer division is `idiv(a, b)`, which floors, so `idiv(-7, 2)` is -4.
 Parentheses group as usual.
 
 ## Builtins

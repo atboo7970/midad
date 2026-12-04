@@ -14,7 +14,7 @@ use midad_core::runtime::Runtime;
 /// Run one program twice: compiled blocks first, then the tree walker.
 fn run_both(src: &str) -> (Result<String, String>, Result<String, String>) {
     let (prog, diags) = analyze(src);
-    assert!(diags.is_empty(), "static errors in test program: {diags:?}");
+    assert!(diags.iter().all(|d| d.is_warning()), "static errors in test program: {diags:?}");
     let prog = prog.expect("a program");
     let mut out = Vec::new();
     for disabled in [false, true] {

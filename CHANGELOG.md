@@ -6,6 +6,28 @@ what changed and what to do about it.
 
 ## Unreleased
 
+### Breaking: `/` is real division, and `idiv(a, b)` is integer division
+
+`7 / 2` used to print 3. It prints 3.5 now, on every path. Integer division is
+`idiv(a, b)`, which floors rather than truncating: `idiv(-7, 2)` is -4 and
+`idiv(7, -2)` is -4, the same answers Python gives. A zero denominator is still
+`division by zero`, and the one pair that cannot be divided, `idiv` of the
+smallest number by -1, is `integer overflow`.
+
+What to do: a `/` that meant an integer quotient becomes `idiv(a, b)`. A `/`
+that wanted a real quotient keeps `/`, and its result is a `float`. `midad check`
+warns `W008` at every `/` with two number operands, because that is exactly
+where the old meaning was. `x /= 2` means `x = x / 2`, so on a `number` variable
+it is now a type error rather than a silent integer divide.
+
+Two examples changed with it: `examples/links-app/lib/store.md` (base32 decode,
+which wanted integers) and `examples/inventory/report.md` (tax in whole units).
+
+This also fixes a command bug found on the way: `midad run` and `midad build`
+refused to run whenever any diagnostic existed, warnings included, so the
+snake_case lints could stop a program from running. Warnings are advice now, and
+only errors stop a run or a build.
+
 ### Added: `for x in xs`
 
 A list is now walked without an index:

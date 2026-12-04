@@ -270,6 +270,11 @@ the interpreter's.
 - Tree-walking interpreter. Aggregates are shared copy-on-write values: a
   mutating builtin with a bare variable (`xs = push(xs, 1);`) updates it in
   place, and a value copied earlier keeps its old contents.
+- `/` is real division: `7 / 2` is 3.5, `7.0 / 2` is 3.5, and an integer pair is
+  divided as floats. Integer division is the `idiv(a, b)` builtin, which floors
+  (`idiv(-7, 2)` is -4, `idiv(7, -2)` is -4), refuses a zero denominator like `/`
+  does, and reports `integer overflow` for the one pair that cannot be divided.
+  `%` keeps its meaning, and it truncates with the quotient.
 - Integer overflow, division by zero, bad index, wrong dynamic type: runtime
   error with a span, never a panic. Each statement/call spends step budget; HTTP
   requests get 50M steps.

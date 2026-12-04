@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 fn run(body: &str, head_extra: &str) -> Result<String, String> {
     let src = format!("---\nmdx: \"0.1\"\nmodule: t\n{head_extra}---\n{body}");
     let (prog, d) = analyze(&src);
-    assert!(d.is_empty(), "static errors: {d:?}");
+    assert!(d.iter().all(|d| d.is_warning()), "static errors: {d:?}");
     let prog = prog.ok_or("no program")?;
     let mut rt = Runtime::new(&prog).map_err(|e| e.message)?;
     rt.capture = Some(String::new());
@@ -44,6 +44,18 @@ fn for_without_a_list_is_a_static_error() {
     let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nfor x in 3 {\n  print(str(x));\n}\n```\n";
     let (_, d) = analyze(src);
     assert!(!d.is_empty(), "a non-list should be refused");
+}
+
+#[test]
+fn division_is_real_and_idiv_floors() {
+    let out = run("```exec\nprint(str(7 / 2));\nprint(str(idiv(7, 2)));\nprint(str(idiv(-7, 2)));\nprint(str(idiv(7, -2)));\nprint(str(idiv(-7, -2)));\n```\n", "");
+    assert_eq!(out, Ok("3.5\n3\n-4\n-4\n3\n".to_string()));
+}
+
+#[test]
+fn idiv_by_zero_is_an_error() {
+    let out = run("```exec\nprint(str(idiv(7, 0)));\n```\n", "");
+    assert!(matches!(out, Err(ref e) if e.contains("division by zero")), "{out:?}");
 }
 
 #[test]
@@ -204,14 +216,14 @@ fn result_constructs_and_unwraps() {
 
 #[test]
 fn if_let_ok_and_err_destructure_results() {
-    let src = "```fn\nfunction div(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"divide by zero\");\n  }\n  return Ok(a / b);\n}\n```\n```exec\nif let Ok(v) = div(10, 2) {\n  print(\"got \" + str(v));\n} else {\n  print(\"no\");\n}\nif let Err(e) = div(10, 0) {\n  print(\"failed: \" + e);\n} else {\n  print(\"no\");\n}\n```\n";
+    let src = "```fn\nfunction div(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"divide by zero\");\n  }\n  return Ok(idiv(a, b));\n}\n```\n```exec\nif let Ok(v) = div(10, 2) {\n  print(\"got \" + str(v));\n} else {\n  print(\"no\");\n}\nif let Err(e) = div(10, 0) {\n  print(\"failed: \" + e);\n} else {\n  print(\"no\");\n}\n```\n";
     let out = run(src, "");
     assert_eq!(out, Ok("got 5\nfailed: divide by zero\n".to_string()));
 }
 
 #[test]
 fn question_mark_propagates_result_errors() {
-    let src = "```fn\nfunction div(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"divide by zero\");\n  }\n  return Ok(a / b);\n}\nfunction twice(a: number, b: number): result {\n  let v = div(a, b)?;\n  return Ok(v * 2);\n}\n```\n```exec\nprint(unwrap_or(twice(10, 2), 0));\nif let Err(e) = twice(10, 0) {\n  print(\"propagated: \" + e);\n}\n```\n";
+    let src = "```fn\nfunction div(a: number, b: number): result {\n  if (b == 0) {\n    return Err(\"divide by zero\");\n  }\n  return Ok(idiv(a, b));\n}\nfunction twice(a: number, b: number): result {\n  let v = div(a, b)?;\n  return Ok(v * 2);\n}\n```\n```exec\nprint(unwrap_or(twice(10, 2), 0));\nif let Err(e) = twice(10, 0) {\n  print(\"propagated: \" + e);\n}\n```\n";
     let out = run(src, "");
     assert_eq!(out, Ok("10\npropagated: divide by zero\n".to_string()));
 }

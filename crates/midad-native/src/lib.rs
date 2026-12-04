@@ -185,6 +185,9 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
             if *name == "join" && args.len() == 2 {
                 return Some(Ty::Str);
             }
+            if *name == "idiv" && args.len() == 2 {
+                return Some(Ty::Int);
+            }
             match rets.get(name) {
                 Some(Some(t)) if !t.is_ptr() => Some(*t),
                 Some(Some(Ty::Str)) => Some(Ty::Str),
@@ -196,7 +199,12 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
         ExprKind::Binary(op, l, r) => {
             use BinOp::*;
             match op {
-                Add | Sub | Mul | Div | Rem => {
+                // `/` is real division, so an integer pair is a float here too.
+                Div => match (scalar_ty(l, env, rets)?, scalar_ty(r, env, rets)?) {
+                    (Ty::Int | Ty::Float, Ty::Int | Ty::Float) => Some(Ty::Float),
+                    _ => None,
+                },
+                Add | Sub | Mul | Rem => {
                     let lt = scalar_ty(l, env, rets)?;
                     let rt_ = scalar_ty(r, env, rets)?;
                     match (lt, rt_) {
@@ -3669,6 +3677,28 @@ fn build_expr<'s, M: Module>(
             }
             cur
         }
+        ExprKind::Call("idiv", args) if args.len() == 2 => {
+            let a = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let b = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if a.ty != Ty::Int || b.ty != Ty::Int {
+                return Err(NativeError::Unsupported("idiv takes two numbers".into()));
+            }
+            guard_nonzero(cx, b.val, helpers, module)?;
+            let bb = &mut *cx.builder;
+            let q = bb.ins().sdiv(a.val, b.val);
+            let r = bb.ins().srem(a.val, b.val);
+            let zero = bb.ins().iconst(types::I64, 0);
+            let one = bb.ins().iconst(types::I64, 1);
+            // Floor, not truncate: -7 / 2 is -3.5, so -4.
+            let rnz = bb.ins().icmp(IntCC::NotEqual, r, zero);
+            let rneg = bb.ins().icmp(IntCC::SignedLessThan, r, zero);
+            let bneg = bb.ins().icmp(IntCC::SignedLessThan, b.val, zero);
+            let diff = bb.ins().bxor(rneg, bneg);
+            let adj = bb.ins().band(rnz, diff);
+            let q1 = bb.ins().isub(q, one);
+            let res = bb.ins().select(adj, q1, q);
+            V::plain(res, Ty::Int)
+        }
         ExprKind::Call("at", args) if args.len() == 2 => {
             let l = build_expr(cx, &args[0], funcs, helpers, module)?;
             let i = build_expr(cx, &args[1], funcs, helpers, module)?;
@@ -4384,14 +4414,13 @@ fn build_expr<'s, M: Module>(
 
 /// Integer div/rem with a zero-divisor check: routes to midad_rt_div_zero
 /// (clean exit 1) instead of trapping the process.
-fn guard_div<M: Module>(
+/// Trap the way a division by zero always has, unless `den` is non-zero.
+fn guard_nonzero<M: Module>(
     cx: &mut BodyCx<'_, '_, '_>,
-    num: cranelift_codegen::ir::Value,
     den: cranelift_codegen::ir::Value,
     helpers: &Helpers,
     module: &mut M,
-    rem: bool,
-) -> Result<cranelift_codegen::ir::Value, NativeError> {
+) -> Result<(), NativeError> {
     let zero = cx.builder.ins().iconst(types::I64, 0);
     let is_zero = cx.builder.ins().icmp(IntCC::Equal, den, zero);
     let trap_b = cx.builder.create_block();
@@ -4405,12 +4434,24 @@ fn guard_div<M: Module>(
     cx.builder.seal_block(trap_b);
 
     cx.builder.switch_to_block(ok_b);
+    cx.builder.seal_block(ok_b);
+    Ok(())
+}
+
+fn guard_div<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    num: cranelift_codegen::ir::Value,
+    den: cranelift_codegen::ir::Value,
+    helpers: &Helpers,
+    module: &mut M,
+    rem: bool,
+) -> Result<cranelift_codegen::ir::Value, NativeError> {
+    guard_nonzero(cx, den, helpers, module)?;
     let v = if rem {
         cx.builder.ins().srem(num, den)
     } else {
         cx.builder.ins().sdiv(num, den)
     };
-    cx.builder.seal_block(ok_b);
     Ok(v)
 }
 
@@ -4497,6 +4538,14 @@ fn build_binary<'s, M: Module>(
                 "operator on strings not in native subset".into(),
             )),
         };
+    }
+    if op == BinOp::Div && lv.ty == Ty::Int {
+        // `/` is real division: guard the zero, then divide as doubles.
+        guard_nonzero(cx, rv.val, helpers, module)?;
+        let b = &mut *cx.builder;
+        let lf = b.ins().fcvt_from_sint(types::F64, lv.val);
+        let rf = b.ins().fcvt_from_sint(types::F64, rv.val);
+        return Ok(V::plain(b.ins().fdiv(lf, rf), Ty::Float));
     }
     let b = &mut *cx.builder;
     let v = match (&op, lv.ty) {
