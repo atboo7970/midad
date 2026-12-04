@@ -55,6 +55,8 @@ pub enum Instr {
     Call(u32, u8),
     /// One unit of fuel, carrying the span used for errors.
     Tick(u32),
+    /// Leave the block with the value on top of the stack.
+    Return,
     /// `slots[i] <op> consts[k]`, and jump to `to` when it is false: the loop
     /// condition `i < 20000000`, which is otherwise a Load, a PushK, a compare
     /// and a jump on every iteration.
@@ -193,8 +195,28 @@ impl<'a> Compiler<'a> {
                     self.expr(expr)?;
                     self.code.push(Instr::Pop);
                 }
-                // `return`, `par`, `if let` and anything newer: leave it to the
-                // tree walker rather than teach this executor every feature.
+                Stmt::Return { expr, span } => {
+                    // A compiled block writes its slots back into the enclosing
+                    // scope when it finishes, and a `return` skips that. Refuse
+                    // the block when it declares any slot, so the only compiled
+                    // returns are in blocks with nothing to write back and the
+                    // two paths cannot disagree.
+                    if !self.slots.is_empty() {
+                        return Err(No);
+                    }
+                    let at = self.span(*span);
+                    self.code.push(Instr::Tick(at));
+                    match expr {
+                        Some(e) => self.expr(e)?,
+                        None => {
+                            let k = self.k(Value::Null);
+                            self.code.push(Instr::PushK(k));
+                        }
+                    }
+                    self.code.push(Instr::Return);
+                }
+                // `par`, `if let` and anything newer: leave it to the tree
+                // walker rather than teach this executor every feature.
                 _ => return Err(No),
             }
         }

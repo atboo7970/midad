@@ -135,6 +135,15 @@ pub struct Runtime<'a> {
     /// Compiled blocks for the fast path, keyed by the statement list's address
     /// and length. `None` means the block is outside the subset.
     frame_pool: Vec<Scope<'a>>,
+    /// Function name to index in `prog.functions`, built once. A recursive call
+    /// otherwise scans every function name and compares strings, which for
+    /// `fib` is a string compare per call.
+    fn_index: HashMap<&'a str, usize, std::hash::BuildHasherDefault<FastHash>>,
+    /// Each function body compiled once, indexed like `prog.functions`, so a
+    /// call does not go through the block cache's hash lookup to find the code
+    /// it is about to run. `None` means the body is outside the subset and the
+    /// tree walker runs it.
+    fn_prog: Vec<Option<std::sync::Arc<crate::vm::Program<'a>>>>,
     vm_cache: HashMap<(usize, usize), Option<std::sync::Arc<crate::vm::Program<'a>>>, std::hash::BuildHasherDefault<FastHash>>,
     depth: u32,
     /// Wall-clock deadline; `None` means no limit.
@@ -233,6 +242,8 @@ impl<'a> Runtime<'a> {
             pending: None,
             max_depth: 10_000,
             frame_pool: Vec::new(),
+            fn_index: prog.functions.iter().enumerate().map(|(i, f)| (f.name, i)).collect(),
+            fn_prog: prog.functions.iter().map(|f| crate::vm::compile(&f.body).map(std::sync::Arc::new)).collect(),
             vm_cache: HashMap::default(),
             depth: 0,
             deadline: None,
@@ -468,6 +479,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 Instr::Tick(si) => {
                     span = p.spans[si as usize];
                     self.tick(span)?;
+                }
+                Instr::Return => {
+                    let v = Self::pop_value(&mut stack, span)?;
+                    return Ok(Flow::Return(v));
                 }
                 Instr::PushK(k) => stack.push(p.consts[k as usize].clone()),
                 Instr::Load(i) => stack.push(slots[i as usize].clone()),
@@ -972,7 +987,8 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
 
     fn call_user_inner(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Value> {
         let prog = self.prog;
-        let Some(f) = prog.functions.iter().find(|f| f.name == name) else { return self.call_other(name, args, span) };
+        let idx = self.fn_index.get(name).copied();
+        let Some(f) = idx.and_then(|i| prog.functions.get(i)) else { return self.call_other(name, args, span) };
         if f.params.len() != args.len() {
             return rt(span, format!("`{name}` expects {} argument(s)", f.params.len()));
         }
@@ -988,7 +1004,11 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             frame.insert(pn, v);
         }
         let mut scopes = vec![frame];
-        let block_out = match self.block(&f.body, &mut scopes) {
+        let body_out = match idx.and_then(|i| self.fn_prog.get(i)).and_then(|p| p.clone()) {
+            Some(p) => self.run_compiled(&p, &mut scopes),
+            None => self.block(&f.body, &mut scopes),
+        };
+        let block_out = match body_out {
             Ok(f) => f,
             Err(err) if err.message == PROPAGATE_NONE => {
                 let v = self.pending.take().unwrap_or(Value::Option(None));
