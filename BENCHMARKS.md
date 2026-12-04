@@ -147,6 +147,28 @@ it sit in a reused buffer's way, and `concat` can append in place when it is the
 only holder of the buffer. The rows that do not allocate per iteration do not
 move, which is what a reference count on a local should cost.
 
+## A route handler through the C ABI
+
+200,000 requests, each one building the request map a server builds
+(`method`, `path`, `params`, `query`, `headers`, `body`, `ctx`), calling the
+handler and reading the length of the body it answers with. Same box, three
+runs, medians; 2026-12-04.
+
+| path | time | per request |
+| --- | --- | --- |
+| interpreted handler (`midad run`) | 304 ms | 1.52 us |
+| compiled handler, called as `MxMap *mx_route_show(MxMap *req)` | 164 ms | 0.82 us |
+| Go, same work on `map[string]any` | 80 ms | 0.40 us |
+| Node, same work on object literals | 23 ms | 0.11 us |
+
+The compiled handler is 1.9x the interpreter's speed on the same work. It is
+slower than Go and much slower than Node here, and the row is dominated by what
+the request costs rather than by the handler's arithmetic: every request builds
+three maps and a handful of strings, and the C runtime counts references on each
+one, while V8's object literals are the cheapest allocation in the table. The
+next increment that would move this number is a request map built once and
+mutated per request, or a smaller request shape, not faster handler code.
+
 ## What the `html` block cost
 
 The `html:NAME` template block is additive, so it was measured the same way: the
