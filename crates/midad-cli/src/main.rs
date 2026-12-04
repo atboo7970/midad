@@ -1,3 +1,4 @@
+mod new;
 mod serve;
 mod vendor;
 
@@ -141,7 +142,8 @@ const USAGE: &str = "usage:
   midad fmt   <file.md> [--check|--stdout]
   midad ast   <file.md>                 dump the AST
   midad vendor <dir> [--into DIR]       copy a library's .md files into a project
-                                        and record what was copied (default lib/<name>)";
+                                        and record what was copied (default lib/<name>)
+  midad new   <dir>                     write a project that runs, into a new directory";
 
 /// Returns the embedded program if this executable carries one.
 ///
@@ -234,6 +236,24 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // `new` takes a directory that does not exist yet, so it runs before the
+    // entry file is resolved: there is no program to resolve.
+    if cmd == "new" {
+        let Some(dir) = rest.first().map(String::as_str) else {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
+        };
+        return match new::create(dir) {
+            Ok(msg) => {
+                println!("{msg}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     // `vendor` takes a library directory, not a program, so it runs before the
     // entry file is resolved: there is no entry file to resolve.
     if cmd == "vendor" {
