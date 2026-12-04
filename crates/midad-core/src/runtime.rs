@@ -825,9 +825,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 }
                 Instr::MakeMap(i) => {
                     let keys = &p.keysets[i as usize];
-                    let vals = stack.split_off(stack.len().saturating_sub(keys.len()));
+                    // drain the values straight into the map: no vector for them
+                    let base = stack.len().saturating_sub(keys.len());
                     let mut m = BTreeMap::new();
-                    for (k, v) in keys.iter().zip(vals) {
+                    for (k, v) in keys.iter().zip(stack.drain(base..)) {
                         m.insert(k.clone(), v);
                     }
                     stack.push(Value::Map(Arc::new(m)));
