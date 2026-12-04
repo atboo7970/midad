@@ -421,3 +421,12 @@ Still losing to Go and Node by 2.3-3x; the cost is interpreter map building
 (about 424 of 487 us) and, for native, copying maps back. Key interning or a
 cheaper map representation is the next lever and is a larger change to `Value`;
 not started.
+
+### Native JSON write-out (Dec 4)
+
+Compiled handler answers are written as JSON from the library's memory, no
+interpreter values built. Big route: native 480 vs interpreted 619, Go 250,
+Node 217-293 (slower session). Parity test has a `/rich` route. Per-construct
+costs measured and in BENCHMARKS.md. Interning keys: estimated at about 12% of
+an item, not built. Next: extend the bytecode VM to list/map literals, with the
+tree walker as fallback and the parity tests as the guard.
