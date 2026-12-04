@@ -1,9 +1,10 @@
 {
-  "examples": 9,
+  "examples": 10,
   "buildable": 4,
   "covered": 4,
   "servers_interpreter_only": [
     "http_routes.md",
+    "links-app/main.md",
     "notes-app/main.md",
     "static_files.md",
     "todo_api.md"
@@ -102,6 +103,25 @@
         "stderr": ""
       },
       "match": true,
+      "agree": true
+    },
+    {
+      "example": "links-app/main.md",
+      "kind": "server",
+      "interpreter": {
+        "exit": null,
+        "stdout": "",
+        "stderr": "timed out"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
+      },
+      "c": {
+        "built": false,
+        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
+      },
+      "match": false,
       "agree": true
     },
     {

@@ -1,5 +1,5 @@
 ---
-mdx: "0.1"
+midad: "0.1"
 module: bench
 permissions:
   listen: ["127.0.0.1:9101"]
