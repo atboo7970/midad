@@ -33,7 +33,10 @@ function check_int(req: map, name: string): string {
     return "`" + name + "` is required";
   }
   if let Some(x) = v {
-    if (type_of(x) == "number") {
+    // type_of names the two kinds of number apart ("int" and "float"), and
+    // there is no "number" value. A JSON 3 is an int; 3.5 and 3.0 are floats
+    // and are not whole numbers for this check.
+    if (type_of(x) == "int") {
       return "";
     }
     if (type_of(x) == "string" && is_some(int.parse(str(x)))) {
