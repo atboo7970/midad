@@ -833,3 +833,96 @@ print(upper("hello"));
         "refusal did not carry the native message: {text}"
     );
 }
+
+/// A route handler is an ordinary `function h(req: map): map`, so the ABI at a
+/// server boundary is the shape it already has: one map in, one map out. A
+/// native build exports `MxMap *mx_route_h(MxMap *req)` for it now, instead of
+/// refusing every program with a `route:`. This builds the generated C with a
+/// driver that fills a request map the way the server does, calls the exported
+/// function, and compares the response with the interpreter running the same
+/// handler on the same request.
+#[test]
+fn a_route_handler_is_callable_through_the_c_abi() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let src: &'static str = r#"---
+midad: "0.1"
+module: t
+permissions:
+  listen: ["127.0.0.1:8799"]
+---
+```fn
+function show(req: map): map {
+  let id = str(get(get(req, "params"), "id"));
+  let q = str(get(get(req, "query"), "q"));
+  let n = str(len(str(get(req, "body"))));
+  return respond(200, id + "|" + q + "|" + n);
+}
+```
+```route:GET /links/:id show
+```
+```exec
+let req = {"method": "GET", "path": "/links/42", "params": {"id": "42"}, "query": {"q": "x"}, "headers": {}, "body": "hello", "ctx": {}};
+let r = show(req);
+print(str(get(r, "status")));
+print(str(get(r, "body")));
+```
+"#;
+    let (program, diags) = midad_core::analyze(src);
+    assert!(diags.iter().all(|x| x.is_warning()), "{diags:?}");
+    let program = program.expect("program");
+    let mut rt = midad_core::runtime::Runtime::new(&program).expect("runtime");
+    rt.capture = Some(String::new());
+    rt.vm_disabled = false;
+    rt.run_main().expect("interpreted run");
+    let want = rt.capture.clone().unwrap_or_default();
+
+    let source = midad_native::c_backend::emit_program_c(&program, true).expect("emit C");
+    let dir = unique_dir("c-route");
+    std::fs::write(dir.join("prog.c"), &source).expect("write prog.c");
+    std::fs::write(
+        dir.join("driver.c"),
+        r#"#define main midad_program_main
+#include "prog.c"
+#undef main
+int main(void) {
+  MxMap *req = mx_map_new();
+  mx_put(req, mx_str_new("method", 6), mx_str(mx_str_new("GET", 3)));
+  mx_put(req, mx_str_new("path", 4), mx_str(mx_str_new("/links/42", 9)));
+  MxMap *params = mx_map_new();
+  mx_put(params, mx_str_new("id", 2), mx_str(mx_str_new("42", 2)));
+  mx_put(req, mx_str_new("params", 6), mx_map_val(params));
+  MxMap *query = mx_map_new();
+  mx_put(query, mx_str_new("q", 1), mx_str(mx_str_new("x", 1)));
+  mx_put(req, mx_str_new("query", 5), mx_map_val(query));
+  mx_put(req, mx_str_new("headers", 7), mx_map_val(mx_map_new()));
+  mx_put(req, mx_str_new("body", 4), mx_str(mx_str_new("hello", 5)));
+  mx_put(req, mx_str_new("ctx", 3), mx_map_val(mx_map_new()));
+  MxMap *resp = mx_route_show(req);
+  mx_print_str(mx_to_str(mx_get(resp, mx_str_new("status", 6))));
+  putchar('\n');
+  mx_print_str(mx_to_str(mx_get(resp, mx_str_new("body", 4))));
+  putchar('\n');
+  return 0;
+}
+"#,
+    )
+    .expect("write driver.c");
+    let bin = dir.join("driver");
+    let out = Command::new("cc")
+        .args(["-O1", "-fno-math-errno", "-pthread", "-I"])
+        .arg(&dir)
+        .arg(dir.join("driver.c"))
+        .arg("-o")
+        .arg(&bin)
+        .output()
+        .expect("run cc");
+    assert!(out.status.success(), "cc: {}", String::from_utf8_lossy(&out.stderr));
+    let run = Command::new(&bin).output().expect("run driver");
+    assert!(run.status.success(), "driver exited {:?}", run.status);
+    let got = String::from_utf8_lossy(&run.stdout).to_string();
+    assert_eq!(got, want, "the compiled handler and the interpreter disagree");
+    assert_eq!(got, "200\n42|x|5\n");
+}
