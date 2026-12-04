@@ -103,6 +103,9 @@ struct Emitter<'a> {
     par_next: usize,
     /// Worker bodies collected while emitting, defined after `main`.
     par_work: Vec<(usize, &'a str, &'a str, Cty, &'a [Stmt<'a>])>,
+    /// Counter for the temporaries an `html` call emits: its buffer, and one
+    /// list and one index per template loop.
+    temps: usize,
 }
 
 fn refuse(what: &str) -> NativeError {
@@ -212,7 +215,7 @@ impl<'a> Emitter<'a> {
             ("idiv", 2) => Cty::Int,
             ("float_or", 2) => Cty::Float,
             ("float", 1) => Cty::Float,
-            ("html", 1) => Cty::Str,
+            ("html", 1) | ("html", 2) => Cty::Str,
             ("split", 2) => Cty::List,
             ("join", 2) => Cty::Str,
             ("push", 2) => Cty::List,
@@ -485,6 +488,35 @@ impl<'a> Emitter<'a> {
                     Some(t) => t,
                     None => return Err(refuse(&format!("`html:{tname}` (no such template block)"))),
                 };
+                // A native build reads a template's holes from variables of
+                // the same name, so the map form is accepted only when every
+                // key maps the variable of that name. Anything else would read
+                // a different variable, or none, and silently render the wrong
+                // thing: refused by name instead.
+                if let Some(m) = args.get(1) {
+                    let ExprKind::Map(pairs) = &m.kind else {
+                        return Err(refuse(
+                            "`html` with a map held in a variable: a native build binds a template's holes by name, so write the map out at the call as {\"name\": name}",
+                        ));
+                    };
+                    for (k, v) in pairs {
+                        let ExprKind::Str(key) = &k.kind else {
+                            return Err(refuse("`html` with a computed hole name"));
+                        };
+                        if !matches!(&v.kind, ExprKind::Ident(n) if *n == key.as_str()) {
+                            return Err(refuse(&format!(
+                                "`html` mapping `{key}` to something other than the variable `{key}`: a native build reads a template's holes by name"
+                            )));
+                        }
+                    }
+                }
+                if midad_core::html::plan(&tpl.nodes).is_err() {
+                    // A template that branches or loops has no flat plan, so it
+                    // is emitted as its instruction list: statements, real
+                    // `if`s and a `for` over the list's items.
+                    let (ops, sites) = midad_core::html::program(&tpl.nodes);
+                    return self.html_ops(&tname, &ops, &sites);
+                }
                 let plan = midad_core::html::plan(&tpl.nodes)
                     .map_err(|m| refuse(&format!("`html:{tname}`: {m}")))?;
                 let sites = midad_core::html::holes(&tpl.nodes);
@@ -674,6 +706,119 @@ impl<'a> Emitter<'a> {
             return Err(refuse(&format!("argument {} of `{what}` has the wrong type", idx + 1)));
         }
         Ok(())
+    }
+
+    /// Emit a template's instruction list as C statements.
+    ///
+    /// One buffer holds the output and is appended in place (`mx_concat_own`
+    /// checks the refcount, and only this local holds it), a branch is a real
+    /// `if`, and a loop is a `for` over the list's items with the loop variable
+    /// declared in a block of its own, so two loops may bind the same name.
+    /// Jump targets are C labels, which keeps the emission a flat walk over the
+    /// ops instead of a recursive tree walk that could drift from the list.
+    fn html_ops(
+        &mut self,
+        tname: &str,
+        ops: &[midad_core::html::Op<'a>],
+        sites: &[midad_core::html::Site<'a, 'a>],
+    ) -> Result<String, NativeError> {
+        self.temps += 1;
+        // Labels are function-scoped in C, so the id is part of every one of
+        // them: two calls to the same template in one function would otherwise
+        // emit the same labels twice.
+        let id = self.temps;
+        let buf = format!("mx_h{id}");
+        let _ = writeln!(self.out, "  MxStr *{buf} = mx_str_new(\"\", 0);");
+        // One frame per open loop: its C list, its C index, and the type the
+        // name had before the loop bound it, so shadowing can be undone.
+        let mut open: Vec<(&'a str, String, String, Option<Cty>)> = Vec::new();
+        // A loop binds its variable where the body starts, not where the list is
+        // checked: the back edge jumps to the body's first label, so the
+        // assignment is written just after that label.
+        let mut pending: Option<String> = None;
+        for (i, op) in ops.iter().enumerate() {
+            let _ = writeln!(self.out, "  mx_l{id}_{i}:;");
+            if let Some(assign) = pending.take() {
+                let _ = writeln!(self.out, "  {assign}");
+            }
+            match op {
+                midad_core::html::Op::Lit(text) => {
+                    let idx = self.lits.get(text.as_str()).ok_or_else(|| {
+                        NativeError::Backend(format!("`html:{tname}`: a literal missing from the table"))
+                    })?;
+                    let _ = writeln!(self.out, "  {buf} = mx_concat_own({buf}, (&mx_lit_{idx}));");
+                }
+                midad_core::html::Op::Hole { site } => {
+                    let s = sites.get(*site).ok_or_else(|| {
+                        NativeError::Backend(format!("`html:{tname}`: a hole site out of range"))
+                    })?;
+                    let piece = self.hole_text(s.expr, s.raw)?;
+                    let _ = writeln!(self.out, "  {buf} = mx_concat_own({buf}, {piece});");
+                }
+                midad_core::html::Op::JumpIfFalse { site, target } => {
+                    let s = sites.get(*site).ok_or_else(|| {
+                        NativeError::Backend(format!("`html:{tname}`: a condition site out of range"))
+                    })?;
+                    let c = self.expr(s.expr)?;
+                    let _ = writeln!(self.out, "  if (!({c})) goto mx_l{id}_{target};");
+                }
+                midad_core::html::Op::Jump(target) => {
+                    let _ = writeln!(self.out, "  goto mx_l{id}_{target};");
+                }
+                midad_core::html::Op::Iter { site, var, end } => {
+                    let s = sites.get(*site).ok_or_else(|| {
+                        NativeError::Backend(format!("`html:{tname}`: a loop site out of range"))
+                    })?;
+                    let t = self.ty(s.expr)?;
+                    let v = self.expr(s.expr)?;
+                    let list = if t == Cty::List { v } else { format!("mx_as_list({})", to_val(t, &v)) };
+                    self.temps += 1;
+                    let k = self.temps;
+                    let (it, ix) = (format!("mx_it{k}"), format!("mx_ix{k}"));
+                    let _ = writeln!(self.out, "  {{ MxList *{it} = {list}; long {ix} = 0; MxVal {var};");
+                    let _ = writeln!(self.out, "  if ({it}->len == 0) goto mx_l{id}_{end};");
+                    let prev = self.vars.insert(var, Cty::Val);
+                    pending = Some(format!("{var} = {it}->items[{ix}];"));
+                    open.push((var, it, ix, prev));
+                }
+                midad_core::html::Op::Next { var, start } => {
+                    let (_, it, ix, prev) = match open.pop() {
+                        Some(f) if f.0 == *var => f,
+                        _ => {
+                            return Err(NativeError::Backend(format!(
+                                "`html:{tname}`: a `for` ended without starting"
+                            )))
+                        }
+                    };
+                    let _ = writeln!(self.out, "  {ix} += 1; if ({ix} < {it}->len) goto mx_l{id}_{start}; }}");
+                    match prev {
+                        Some(t) => {
+                            self.vars.insert(var, t);
+                        }
+                        None => {
+                            self.vars.remove(var);
+                        }
+                    }
+                }
+            }
+        }
+        let _ = writeln!(self.out, "  mx_l{id}_{}:;", ops.len());
+        if !open.is_empty() {
+            return Err(NativeError::Backend(format!("`html:{tname}`: a `for` never ended")));
+        }
+        Ok(buf)
+    }
+
+    /// A hole's text as a C expression: the value as a string, escaped unless
+    /// the hole is raw.
+    fn hole_text(&mut self, expr: &'a Expr<'a>, raw: bool) -> Result<String, NativeError> {
+        let t = self.ty(expr)?;
+        let v = self.expr(expr)?;
+        let s = match t {
+            Cty::Str => v,
+            other => format!("mx_to_str({})", to_val(other, &v)),
+        };
+        Ok(if raw { s } else { format!("mx_html_escape({s})") })
     }
 
     fn block(&mut self, stmts: &'a [Stmt<'a>], indent: usize) -> Result<(), NativeError> {
@@ -1285,12 +1430,11 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     // `Lit` segments are the escaped text the interpreter would write, and the
     // concat chain needs each one as an `mx_lit_N`.
     for t in &program.html {
-        if let Ok(plan) = midad_core::html::plan(&t.nodes) {
-            for seg in plan {
-                if let midad_core::html::Seg::Lit(text) = seg {
-                    let next = lits.len();
-                    lits.entry(text).or_insert(next);
-                }
+        let (ops, _) = midad_core::html::program(&t.nodes);
+        for op in ops {
+            if let midad_core::html::Op::Lit(text) = op {
+                let next = lits.len();
+                lits.entry(text).or_insert(next);
             }
         }
     }
@@ -1309,6 +1453,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         par_ids: HashMap::new(),
         par_next: 0,
         par_work: Vec::new(),
+        temps: 0,
     };
     for f in &program.functions {
         register_pars(&mut em, &f.body)?;
