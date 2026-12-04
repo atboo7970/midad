@@ -65,6 +65,13 @@ pub struct Attr<'a> {
 pub enum Node<'a> {
     Doctype,
     Text(Vec<Piece<'a>>),
+    /// `if <cond>` with its children indented under it, and an optional
+    /// sibling `else` at the same indentation.
+    If {
+        cond: Expr<'a>,
+        then: Vec<Node<'a>>,
+        els: Vec<Node<'a>>,
+    },
     Element {
         tag: &'a str,
         id: Option<&'a str>,
@@ -118,6 +125,25 @@ fn block<'a>(lines: &[Line<'a>], i: &mut usize, min_indent: usize) -> Result<Vec
         }
         if let Some(rest) = line.strip_prefix("| ") {
             out.push(Node::Text(pieces(rest, off)?));
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("if ") {
+            let cond_text = rest.trim();
+            if cond_text.is_empty() {
+                return Err("`if` in a template needs a condition: `if cond`".to_string());
+            }
+            let skip = 3 + (rest.len() - rest.trim_start().len());
+            let cond = parse_expr(cond_text, off + skip)
+                .map_err(|d| format!("in `if {cond_text}`: {}", d.message))?;
+            let then = block(lines, i, indent + 1)?;
+            let mut els = Vec::new();
+            if let Some((t2, ind2, _)) = lines.get(*i) {
+                if *ind2 == indent && t2.trim() == "else" {
+                    *i += 1;
+                    els = block(lines, i, indent + 1)?;
+                }
+            }
+            out.push(Node::If { cond, then, els });
             continue;
         }
         let el = parse_element(line, off)?;
@@ -340,11 +366,41 @@ where
 /// these in the scope where `html("...")` is called; the backends render them.
 pub fn holes<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<(&'b Expr<'a>, bool)> {
     let mut found = Vec::new();
-    let _ = render_with(nodes, &mut |e, raw| {
-        found.push((e, raw));
-        Ok(Value::Null)
-    });
+    walk(nodes, &mut found);
     found
+}
+
+/// Visit every expression in a template, both sides of every `if`. A structural
+/// walk rather than a render: rendering takes one branch, and the checker has to
+/// see the holes in the branch that was not taken.
+fn walk<'a, 'b>(nodes: &'b [Node<'a>], out: &mut Vec<(&'b Expr<'a>, bool)>) {
+    for n in nodes {
+        match n {
+            Node::Doctype => {}
+            Node::Text(ps) => walk_pieces(ps, out),
+            Node::Element { attrs, children, .. } => {
+                for a in attrs {
+                    if let Some(v) = &a.value {
+                        walk_pieces(v, out);
+                    }
+                }
+                walk(children, out);
+            }
+            Node::If { cond, then, els } => {
+                out.push((cond, false));
+                walk(then, out);
+                walk(els, out);
+            }
+        }
+    }
+}
+
+fn walk_pieces<'a, 'b>(ps: &'b [Piece<'a>], out: &mut Vec<(&'b Expr<'a>, bool)>) {
+    for p in ps {
+        if let Piece::Hole { expr, raw } = p {
+            out.push((expr, *raw));
+        }
+    }
 }
 
 /// Compile a template to a flat plan of literal text and hole positions.
@@ -355,6 +411,11 @@ pub fn holes<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<(&'b Expr<'a>, bool)> {
 /// that character is rejected rather than mis-split.
 pub fn plan<'a, 'b>(nodes: &'b [Node<'a>]) -> Result<Vec<Seg>, String> {
     const MARK: char = '\u{1}';
+    if has_control_flow(nodes) {
+        return Err(
+            "a template with `if` is rendered by the interpreter only for now: the native backends \n         cannot emit the branch yet".to_string(),
+        );
+    }
     let mut raw_flags = Vec::new();
     let text = render_with(nodes, &mut |_e, raw| {
         raw_flags.push(raw);
@@ -384,6 +445,18 @@ pub fn plan<'a, 'b>(nodes: &'b [Node<'a>]) -> Result<Vec<Seg>, String> {
     Ok(out)
 }
 
+/// Does this template branch or loop? The plan is a flat sequence of text and
+/// hole positions, so it cannot express either until it becomes an instruction
+/// list; refusing here keeps the native backends honest instead of rendering
+/// something the interpreter would not.
+fn has_control_flow(nodes: &[Node<'_>]) -> bool {
+    nodes.iter().any(|n| match n {
+        Node::If { .. } => true,
+        Node::Element { children, .. } => has_control_flow(children),
+        _ => false,
+    })
+}
+
 fn render_node<'a, 'b, F>(n: &'b Node<'a>, eval: &mut F, out: &mut String) -> Result<(), String>
 where
     F: FnMut(&'b Expr<'a>, bool) -> Result<Value, String>,
@@ -391,6 +464,17 @@ where
 
     match n {
         Node::Doctype => out.push_str("<!doctype html>"),
+        Node::If { cond, then, els } => {
+            let v = eval(cond, false)?;
+            let Value::Bool(b) = v else {
+                return Err(
+                    "a template `if` condition must be a boolean: `if x > 1`, not `if x`".to_string(),
+                );
+            };
+            for c in if b { then } else { els } {
+                render_node(c, eval, out)?;
+            }
+        }
         Node::Text(ps) => render_pieces(ps, eval, out)?,
         Node::Element { tag, id, classes, attrs, children } => {
             out.push('<');

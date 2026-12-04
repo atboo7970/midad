@@ -166,6 +166,11 @@ impl<'a> Spec<'a> {
                     }
                     self.nodes(children, env);
                 }
+                crate::html::Node::If { cond, then, els } => {
+                    self.expr(cond, env);
+                    self.nodes(then, env);
+                    self.nodes(els, env);
+                }
             }
         }
     }

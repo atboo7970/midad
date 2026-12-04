@@ -649,6 +649,11 @@ impl<'x, 'a> Renamer<'x, 'a> {
                     }
                     self.nodes(children);
                 }
+                crate::html::Node::If { cond, then, els } => {
+                    self.expr(cond);
+                    self.nodes(then);
+                    self.nodes(els);
+                }
                 crate::html::Node::Doctype => {}
             }
         }
