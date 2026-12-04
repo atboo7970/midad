@@ -371,6 +371,171 @@ pub enum Seg {
     Hole { raw: bool },
 }
 
+/// One expression a template evaluates, with the names an enclosing template
+/// `for` binds for it, outermost first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Site<'a, 'b> {
+    pub expr: &'b Expr<'a>,
+    pub raw: bool,
+    pub binds: Vec<&'a str>,
+}
+
+/// One instruction of a template's plan.
+///
+/// A flat list, not a tree: a backend walks it once, and a jump target is an
+/// index into the same list. `render` interprets these, so the interpreter and
+/// the native backends read the same instructions.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Op<'a> {
+    /// Text that is already escaped.
+    Lit(String),
+    /// Append the value of `sites()[site]`, escaped or raw as that site says.
+    Hole { site: usize },
+    /// Evaluate `sites()[site]` as a condition: fall through when it is true,
+    /// jump to `target` when it is false.
+    JumpIfFalse { site: usize, target: usize },
+    Jump(usize),
+    /// Start a loop over the list at `sites()[site]`, binding `var`. Jumps to
+    /// `end` when the list is empty.
+    Iter { site: usize, var: &'a str, end: usize },
+    /// Advance the innermost loop named `var`: jump back to `start` while items
+    /// remain, otherwise fall through and drop the loop's binding.
+    Next { var: &'a str, start: usize },
+}
+
+/// Compile a template to instructions and the expressions they evaluate.
+///
+/// This is the one traversal. `render` runs the instructions, the checker reads
+/// `sites`, and the native backends emit them, so the three cannot drift apart
+/// in hole order, escaping or nesting.
+pub fn program<'a, 'b>(nodes: &'b [Node<'a>]) -> (Vec<Op<'a>>, Vec<Site<'a, 'b>>) {
+    let mut em = Emitter { ops: Vec::new(), sites: Vec::new(), binds: Vec::new() };
+    em.nodes(nodes);
+    (em.ops, em.sites)
+}
+
+/// Every expression a template evaluates, in the order `render` reaches them,
+/// with whether it inserts its value unescaped and which `for` names are bound
+/// for it. The checker type-checks these in the scope where `html("...")` is
+/// called; the backends render them.
+pub fn sites<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<Site<'a, 'b>> {
+    program(nodes).1
+}
+
+/// The same list without the bindings: what the native backends need, since a
+/// template with a `for` is refused there until the plan can loop.
+pub fn holes<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<(&'b Expr<'a>, bool)> {
+    sites(nodes).into_iter().map(|s| (s.expr, s.raw)).collect()
+}
+
+struct Emitter<'a, 'b> {
+    ops: Vec<Op<'a>>,
+    sites: Vec<Site<'a, 'b>>,
+    binds: Vec<&'a str>,
+}
+
+impl<'a, 'b> Emitter<'a, 'b> {
+    fn site(&mut self, expr: &'b Expr<'a>, raw: bool) -> usize {
+        self.sites.push(Site { expr, raw, binds: self.binds.clone() });
+        self.sites.len() - 1
+    }
+
+    /// One instruction per literal chunk, never merged with the one before it:
+    /// a jump target is an op index, and merging would move the boundary the
+    /// target was patched against (a closing tag swallowed into the `then`
+    /// branch is exactly how that showed up).
+    fn lit(&mut self, text: String) {
+        if text.is_empty() {
+            return;
+        }
+        self.ops.push(Op::Lit(text));
+    }
+
+    fn nodes(&mut self, nodes: &'b [Node<'a>]) {
+        for n in nodes {
+            self.node(n);
+        }
+    }
+
+    fn node(&mut self, n: &'b Node<'a>) {
+        match n {
+            Node::Doctype => self.lit("<!doctype html>".to_string()),
+            Node::Text(ps) => self.pieces(ps),
+            Node::If { cond, then, els } => {
+                let site = self.site(cond, false);
+                let at = self.ops.len();
+                self.ops.push(Op::JumpIfFalse { site, target: 0 });
+                self.nodes(then);
+                if els.is_empty() {
+                    let here = self.ops.len();
+                    self.ops[at] = Op::JumpIfFalse { site, target: here };
+                } else {
+                    let skip = self.ops.len();
+                    self.ops.push(Op::Jump(0));
+                    let els_at = self.ops.len();
+                    self.nodes(els);
+                    let end = self.ops.len();
+                    self.ops[at] = Op::JumpIfFalse { site, target: els_at };
+                    self.ops[skip] = Op::Jump(end);
+                }
+            }
+            Node::For { var, iter, body } => {
+                let site = self.site(iter, false);
+                let at = self.ops.len();
+                self.ops.push(Op::Iter { site, var, end: 0 });
+                self.binds.push(var);
+                let start = self.ops.len();
+                self.nodes(body);
+                self.ops.push(Op::Next { var, start });
+                self.binds.pop();
+                let end = self.ops.len();
+                self.ops[at] = Op::Iter { site, var, end };
+            }
+            Node::Element { tag, id, classes, attrs, children } => {
+                self.lit(format!("<{tag}"));
+                if let Some(id) = id {
+                    self.lit(format!(" id=\"{}\"", escape(id)));
+                }
+                if !classes.is_empty() {
+                    self.lit(" class=\"".to_string());
+                    for (k, c) in classes.iter().enumerate() {
+                        if k > 0 {
+                            self.lit(" ".to_string());
+                        }
+                        self.lit(escape(c));
+                    }
+                    self.lit("\"".to_string());
+                }
+                for a in attrs {
+                    self.lit(format!(" {}", a.name));
+                    if let Some(v) = &a.value {
+                        self.lit("=\"".to_string());
+                        self.pieces(v);
+                        self.lit("\"".to_string());
+                    }
+                }
+                self.lit(">".to_string());
+                if !VOID.contains(tag) {
+                    self.nodes(children);
+                    self.lit(format!("</{tag}>"));
+                }
+            }
+        }
+    }
+
+    fn pieces(&mut self, ps: &'b [Piece<'a>]) {
+        for p in ps {
+            match p {
+                Piece::Lit(s) => self.lit(escape(s)),
+                Piece::Hole { expr, raw } => {
+                    let site = self.site(expr, *raw);
+                    self.ops.push(Op::Hole { site });
+                }
+            }
+        }
+    }
+}
+
 /// Render a template with a closure that supplies hole values.
 ///
 /// The closure returns the value itself, not its text: a condition needs a value
@@ -382,237 +547,115 @@ pub fn render<'a, 'b, F>(nodes: &'b [Node<'a>], eval: &mut F) -> Result<String, 
 where
     F: FnMut(&'b Expr<'a>, bool, &[(&'a str, Value)]) -> Result<Value, String>,
 {
+    let (ops, sites) = program(nodes);
+    run(&ops, &sites, eval)
+}
+
+/// One running loop: the name it binds, the list, and how far it has got.
+struct Loop<'a> {
+    var: &'a str,
+    items: std::sync::Arc<Vec<Value>>,
+    at: usize,
+}
+
+/// Run a compiled template. This is the definition of what a template renders:
+/// the native backends emit these same instructions.
+pub fn run<'a, 'b, F>(ops: &[Op<'a>], sites: &[Site<'a, 'b>], eval: &mut F) -> Result<String, String>
+where
+    F: FnMut(&'b Expr<'a>, bool, &[(&'a str, Value)]) -> Result<Value, String>,
+{
     let mut out = String::new();
-    for n in nodes {
-        render_node(n, eval, &[], &mut out)?;
-    }
-    Ok(out)
-}
-
-/// One expression a template evaluates, with the names an enclosing template
-/// `for` binds for it, outermost first.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Site<'a, 'b> {
-    pub expr: &'b Expr<'a>,
-    pub raw: bool,
-    pub binds: Vec<&'a str>,
-}
-
-/// Every expression a template evaluates, in the order `render` reaches them,
-/// with whether it inserts its value unescaped and which `for` names are bound
-/// for it. The checker type-checks these in the scope where `html("...")` is
-/// called; the backends render them.
-pub fn sites<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<Site<'a, 'b>> {
-    let mut found = Vec::new();
-    walk(nodes, &mut Vec::new(), &mut found);
-    found
-}
-
-/// The same list without the bindings: what the native backends need, since a
-/// template with a `for` is refused there until the plan can loop.
-pub fn holes<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<(&'b Expr<'a>, bool)> {
-    sites(nodes).into_iter().map(|s| (s.expr, s.raw)).collect()
-}
-
-/// Visit every expression in a template, both sides of every `if` and the body
-/// of every `for`. A structural walk rather than a render: rendering takes one
-/// branch, and the checker has to see the holes in the branch that was not
-/// taken.
-fn walk<'a, 'b>(nodes: &'b [Node<'a>], binds: &mut Vec<&'a str>, out: &mut Vec<Site<'a, 'b>>) {
-    for n in nodes {
-        match n {
-            Node::Doctype => {}
-            Node::Text(ps) => walk_pieces(ps, binds, out),
-            Node::Element { attrs, children, .. } => {
-                for a in attrs {
-                    if let Some(v) = &a.value {
-                        walk_pieces(v, binds, out);
-                    }
-                }
-                walk(children, binds, out);
+    let mut loops: Vec<Loop<'a>> = Vec::new();
+    let mut pc = 0usize;
+    while pc < ops.len() {
+        match &ops[pc] {
+            Op::Lit(text) => {
+                out.push_str(text);
+                pc += 1;
             }
-            Node::If { cond, then, els } => {
-                out.push(Site { expr: cond, raw: false, binds: binds.clone() });
-                walk(then, binds, out);
-                walk(els, binds, out);
-            }
-            Node::For { var, iter, body } => {
-                out.push(Site { expr: iter, raw: false, binds: binds.clone() });
-                binds.push(var);
-                walk(body, binds, out);
-                binds.pop();
-            }
-        }
-    }
-}
-
-fn walk_pieces<'a, 'b>(ps: &'b [Piece<'a>], binds: &[&'a str], out: &mut Vec<Site<'a, 'b>>) {
-    for p in ps {
-        if let Piece::Hole { expr, raw } = p {
-            out.push(Site { expr, raw: *raw, binds: binds.to_vec() });
-        }
-    }
-}
-
-/// Compile a template to a flat plan of literal text and hole positions.
-///
-/// The literal text comes out of `render` itself, so it carries exactly
-/// the escaping the interpreter applies. Holes are marked with a control
-/// character that `escape` never produces; a template whose own text contains
-/// that character is rejected rather than mis-split.
-pub fn plan<'a, 'b>(nodes: &'b [Node<'a>]) -> Result<Vec<Seg>, String> {
-    const MARK: char = '\u{1}';
-    if has_control_flow(nodes) {
-        return Err(
-            "a template with `if` or `for` is rendered by the interpreter only for now: the native \n         backends cannot emit the branch or the loop yet".to_string(),
-        );
-    }
-    let mut raw_flags = Vec::new();
-    let text = render(nodes, &mut |_e, raw, _binds| {
-        raw_flags.push(raw);
-        Ok(Value::Str(format!("{MARK}{}{MARK}", raw_flags.len() - 1)))
-    })?;
-    let mut out = Vec::new();
-    let mut rest = text.as_str();
-    while let Some(i) = rest.find(MARK) {
-        let (lit, after) = rest.split_at(i);
-        if !lit.is_empty() {
-            out.push(Seg::Lit(lit.to_string()));
-        }
-        let after = &after[MARK.len_utf8()..];
-        let Some(j) = after.find(MARK) else {
-            return Err("template contains the reserved control character".into());
-        };
-        let idx: usize = after[..j]
-            .parse()
-            .map_err(|_| "template contains the reserved control character".to_string())?;
-        let raw = *raw_flags.get(idx).ok_or("template plan: hole index out of range")?;
-        out.push(Seg::Hole { raw });
-        rest = &after[j + MARK.len_utf8()..];
-    }
-    if !rest.is_empty() {
-        out.push(Seg::Lit(rest.to_string()));
-    }
-    Ok(out)
-}
-
-/// Does this template branch or loop? The plan is a flat sequence of text and
-/// hole positions, so it cannot express either until it becomes an instruction
-/// list; refusing here keeps the native backends honest instead of rendering
-/// something the interpreter would not.
-fn has_control_flow(nodes: &[Node<'_>]) -> bool {
-    nodes.iter().any(|n| match n {
-        Node::If { .. } | Node::For { .. } => true,
-        Node::Element { children, .. } => has_control_flow(children),
-        _ => false,
-    })
-}
-
-fn render_node<'a, 'b, F>(
-    n: &'b Node<'a>,
-    eval: &mut F,
-    binds: &[(&'a str, Value)],
-    out: &mut String,
-) -> Result<(), String>
-where
-    F: FnMut(&'b Expr<'a>, bool, &[(&'a str, Value)]) -> Result<Value, String>,
-{
-    match n {
-        Node::Doctype => out.push_str("<!doctype html>"),
-        Node::If { cond, then, els } => {
-            let v = eval(cond, false, binds)?;
-            let Value::Bool(b) = v else {
-                return Err(
-                    "a template `if` condition must be a boolean: `if x > 1`, not `if x`".to_string(),
-                );
-            };
-            for c in if b { then } else { els } {
-                render_node(c, eval, binds, out)?;
-            }
-        }
-        Node::For { var, iter, body } => {
-            let v = eval(iter, false, binds)?;
-            let Value::List(items) = v else {
-                return Err(format!(
-                    "a template `for` needs a list: `for {var} in items`, got {}",
-                    v.type_name()
-                ));
-            };
-            // One binding per iteration, in a scope of its own: the body cannot
-            // write the loop variable, and a nested `for` shadows cleanly.
-            let mut inner: Vec<(&'a str, Value)> = Vec::with_capacity(binds.len() + 1);
-            for it in items.iter() {
-                inner.clear();
-                inner.extend_from_slice(binds);
-                inner.push((var, it.clone()));
-                for c in body {
-                    render_node(c, eval, &inner, out)?;
-                }
-            }
-        }
-        Node::Text(ps) => render_pieces(ps, eval, binds, out)?,
-        Node::Element { tag, id, classes, attrs, children } => {
-            out.push('<');
-            out.push_str(tag);
-            if let Some(id) = id {
-                out.push_str(" id=\"");
-                out.push_str(&escape(id));
-                out.push('"');
-            }
-            if !classes.is_empty() {
-                out.push_str(" class=\"");
-                for (k, c) in classes.iter().enumerate() {
-                    if k > 0 {
-                        out.push(' ');
-                    }
-                    out.push_str(&escape(c));
-                }
-                out.push('"');
-            }
-            for a in attrs {
-                out.push(' ');
-                out.push_str(a.name);
-                if let Some(v) = &a.value {
-                    out.push_str("=\"");
-                    render_pieces(v, eval, binds, out)?;
-                    out.push('"');
-                }
-            }
-            out.push('>');
-            if !VOID.contains(tag) {
-                for c in children {
-                    render_node(c, eval, binds, out)?;
-                }
-                out.push_str("</");
-                out.push_str(tag);
-                out.push('>');
-            }
-        }
-    }
-    Ok(())
-}
-
-fn render_pieces<'a, 'b, F>(
-    ps: &'b [Piece<'a>],
-    eval: &mut F,
-    binds: &[(&'a str, Value)],
-    out: &mut String,
-) -> Result<(), String>
-where
-    F: FnMut(&'b Expr<'a>, bool, &[(&'a str, Value)]) -> Result<Value, String>,
-{
-    for p in ps {
-        match p {
-            Piece::Lit(s) => out.push_str(&escape(s)),
-            Piece::Hole { expr, raw } => {
-                let v = eval(expr, *raw, binds)?.display();
-                if *raw {
-                    out.push_str(&v);
+            Op::Hole { site } => {
+                let s = sites.get(*site).ok_or("template plan: hole site out of range")?;
+                let v = eval(s.expr, s.raw, &bound(&loops))?;
+                let text = v.display();
+                if s.raw {
+                    out.push_str(&text);
                 } else {
-                    out.push_str(&escape(&v));
+                    out.push_str(&escape(&text));
+                }
+                pc += 1;
+            }
+            Op::JumpIfFalse { site, target } => {
+                let s = sites.get(*site).ok_or("template plan: condition site out of range")?;
+                let v = eval(s.expr, false, &bound(&loops))?;
+                let Value::Bool(b) = v else {
+                    return Err(
+                        "a template `if` condition must be a boolean: `if x > 1`, not `if x`".to_string(),
+                    );
+                };
+                pc = if b { pc + 1 } else { *target };
+            }
+            Op::Jump(target) => pc = *target,
+            Op::Iter { site, var, end } => {
+                let s = sites.get(*site).ok_or("template plan: loop site out of range")?;
+                let v = eval(s.expr, false, &bound(&loops))?;
+                let Value::List(items) = v else {
+                    return Err(format!(
+                        "a template `for` needs a list: `for {var} in items`, got {}",
+                        v.type_name()
+                    ));
+                };
+                if items.is_empty() {
+                    pc = *end;
+                } else {
+                    loops.push(Loop { var, items, at: 0 });
+                    pc += 1;
+                }
+            }
+            Op::Next { var, start } => {
+                let done = {
+                    let Some(l) = loops.iter_mut().rev().find(|l| l.var == *var) else {
+                        return Err("template plan: `for` ended without starting".to_string());
+                    };
+                    l.at += 1;
+                    l.at >= l.items.len()
+                };
+                if done {
+                    loops.pop();
+                    pc += 1;
+                } else {
+                    pc = *start;
                 }
             }
         }
     }
-    Ok(())
+    Ok(out)
+}
+
+/// The names the running loops bind, outermost first, one value per name.
+fn bound<'a>(loops: &[Loop<'a>]) -> Vec<(&'a str, Value)> {
+    loops.iter().map(|l| (l.var, l.items[l.at].clone())).collect()
+}
+
+/// A template as a flat sequence of literal text and hole positions, for the
+/// native backends. It is the op list without its control flow: a template that
+/// branches or loops has no flat form, so it is refused by name rather than
+/// rendered differently.
+pub fn plan<'a, 'b>(nodes: &'b [Node<'a>]) -> Result<Vec<Seg>, String> {
+    let (ops, sites) = program(nodes);
+    let mut out = Vec::with_capacity(ops.len());
+    for op in &ops {
+        match op {
+            Op::Lit(text) => out.push(Seg::Lit(text.clone())),
+            Op::Hole { site } => {
+                let s = sites.get(*site).ok_or("template plan: hole site out of range")?;
+                out.push(Seg::Hole { raw: s.raw });
+            }
+            Op::JumpIfFalse { .. } | Op::Jump(_) | Op::Iter { .. } | Op::Next { .. } => {
+                return Err(
+                    "a template with `if` or `for` is rendered by the interpreter only for now: the native \n         backends cannot emit the branch or the loop yet".to_string(),
+                )
+            }
+        }
+    }
+    Ok(out)
 }
