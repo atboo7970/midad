@@ -1,11 +1,18 @@
 name: release
 
-# A tag builds a binary and keeps it as a workflow artifact. Nothing is
-# published anywhere: this only proves the release build works from a clean
-# checkout, and leaves the binary where the maintainer can fetch it.
+# Nothing here runs until a `v*` tag is pushed. This repository has no tag and
+# no release, and this file does not create one: it turns a release into a
+# button instead of a project, so the day there is a decision to ship, the
+# binaries, checksums and notes come out of one command.
+#
+# The four targets are the ones a stranger is likely to be on: glibc Linux on
+# x86_64 and arm64, and macOS on Apple silicon and Intel.
 on:
   push:
     tags: ["v*"]
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -13,30 +20,62 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The two Macs a user is likely to have, plus Linux for CI parity.
-          - os: macos-14
-            name: midad-macos-aarch64
-          - os: macos-13
-            name: midad-macos-x86_64
           - os: ubuntu-latest
-            name: midad-linux-x86_64
+            target: x86_64-unknown-linux-gnu
+            asset: midad-x86_64-unknown-linux-gnu
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            asset: midad-aarch64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            asset: midad-aarch64-apple-darwin
+          - os: macos-13
+            target: x86_64-apple-darwin
+            asset: midad-x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked
-      - name: the binary runs and reports its version
-        run: ./target/release/midad --version
-      - name: it executes a program
-        run: ./target/release/midad run examples/greeter.md
+        with:
+          targets: ${{ matrix.target }}
+      - name: build
+        run: cargo build --release --target ${{ matrix.target }} -p midad
       - name: package
         run: |
-          mkdir -p dist
-          cp target/release/midad dist/midad
-          shasum -a 256 dist/midad > dist/midad.sha256 || sha256sum dist/midad > dist/midad.sha256
-          tar -czf ${{ matrix.name }}.tar.gz -C dist midad midad.sha256
+          cd "target/${{ matrix.target }}/release"
+          tar czf "${{ matrix.asset }}.tar.gz" midad
+          if command -v sha256sum >/dev/null; then
+            sha256sum "${{ matrix.asset }}.tar.gz" > "${{ matrix.asset }}.tar.gz.sha256"
+          else
+            shasum -a 256 "${{ matrix.asset }}.tar.gz" > "${{ matrix.asset }}.tar.gz.sha256"
+          fi
+      - name: prove the binary runs before it is published
+        run: |
+          ./"target/${{ matrix.target }}/release/midad" --version
+          cd "$(mktemp -d)" && "$GITHUB_WORKSPACE/target/${{ matrix.target }}/release/midad" new demo
+          "$GITHUB_WORKSPACE/target/${{ matrix.target }}/release/midad" check demo/main.md
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ matrix.name }}
-          path: ${{ matrix.name }}.tar.gz
+          name: ${{ matrix.asset }}
+          path: |
+            target/${{ matrix.target }}/release/${{ matrix.asset }}.tar.gz
+            target/${{ matrix.target }}/release/${{ matrix.asset }}.tar.gz.sha256
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: list what will be attached
+        run: ls -l dist
+      - name: create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            --verify-tag
