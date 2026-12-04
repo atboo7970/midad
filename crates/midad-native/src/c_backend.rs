@@ -510,61 +510,11 @@ impl<'a> Emitter<'a> {
                         }
                     }
                 }
-                if midad_core::html::plan(&tpl.nodes).is_err() {
-                    // A template that branches or loops has no flat plan, so it
-                    // is emitted as its instruction list: statements, real
-                    // `if`s and a `for` over the list's items.
-                    let (ops, sites) = midad_core::html::program(&tpl.nodes);
-                    return self.html_ops(&tname, &ops, &sites);
-                }
-                let plan = midad_core::html::plan(&tpl.nodes)
-                    .map_err(|m| refuse(&format!("`html:{tname}`: {m}")))?;
-                let sites = midad_core::html::holes(&tpl.nodes);
-                let mut sites = sites.into_iter();
-                let mut acc: Option<String> = None;
-                for seg in &plan {
-                    let piece = match seg {
-                        midad_core::html::Seg::Lit(text) => match self.lits.get(text.as_str()) {
-                            Some(i) => format!("(&mx_lit_{i})"),
-                            None => {
-                                return Err(NativeError::Backend(
-                                    "template literal missing from the table".into(),
-                                ))
-                            }
-                        },
-                        midad_core::html::Seg::Hole { raw } => {
-                            let (expr, site_raw) = match sites.next() {
-                                Some(site) => site,
-                                None => {
-                                    return Err(NativeError::Backend(
-                                        "template plan and holes disagree".into(),
-                                    ))
-                                }
-                            };
-                            if site_raw != *raw {
-                                return Err(NativeError::Backend(
-                                    "template plan and holes disagree".into(),
-                                ));
-                            }
-                            let t = self.ty(expr)?;
-                            let v = self.expr(expr)?;
-                            let s = match t {
-                                Cty::Str => v,
-                                other => format!("mx_to_str({})", to_val(other, &v)),
-                            };
-                            if *raw {
-                                s
-                            } else {
-                                format!("mx_html_escape({s})")
-                            }
-                        }
-                    };
-                    acc = Some(match acc {
-                        None => piece,
-                        Some(a) => format!("mx_concat({a}, {piece})"),
-                    });
-                }
-                acc.ok_or_else(|| NativeError::Backend("an empty template plan".into()))?
+                // Every template goes out as its instruction list, flat or
+                // not: one growable buffer takes the literals and the holes,
+                // so a render allocates one string and nothing per piece.
+                let (ops, sites) = midad_core::html::program(&tpl.nodes);
+                return self.html_ops(&tname, &ops, &sites);
             }
             "split" => {
                 self.require(args, 0, Cty::Str, "split")?;
@@ -728,7 +678,17 @@ impl<'a> Emitter<'a> {
         // emit the same labels twice.
         let id = self.temps;
         let buf = format!("mx_h{id}");
-        let _ = writeln!(self.out, "  MxStr *{buf} = mx_str_new(\"\", 0);");
+        // Pre-sized from the template's static text: a render of a page this
+        // shape then never grows the buffer, and every literal and hole is
+        // copied straight into it instead of allocating a string per piece.
+        let hint: usize = ops
+            .iter()
+            .map(|op| match op {
+                midad_core::html::Op::Lit(t) => t.len(),
+                _ => 8,
+            })
+            .sum();
+        let _ = writeln!(self.out, "  MxBuf {buf}; mx_buf_init(&{buf}, {hint});");
         // One frame per open loop: its C list, its C index, and the type the
         // name had before the loop bound it, so shadowing can be undone.
         let mut open: Vec<(&'a str, String, String, Option<Cty>)> = Vec::new();
@@ -746,14 +706,17 @@ impl<'a> Emitter<'a> {
                     let idx = self.lits.get(text.as_str()).ok_or_else(|| {
                         NativeError::Backend(format!("`html:{tname}`: a literal missing from the table"))
                     })?;
-                    let _ = writeln!(self.out, "  {buf} = mx_concat_own({buf}, (&mx_lit_{idx}));");
+                    let _ = writeln!(
+                        self.out,
+                        "  mx_buf_put(&{buf}, mx_lit_{idx}.p, mx_lit_{idx}.len);"
+                    );
                 }
                 midad_core::html::Op::Hole { site } => {
                     let s = sites.get(*site).ok_or_else(|| {
                         NativeError::Backend(format!("`html:{tname}`: a hole site out of range"))
                     })?;
-                    let piece = self.hole_text(s.expr, s.raw)?;
-                    let _ = writeln!(self.out, "  {buf} = mx_concat_own({buf}, {piece});");
+                    let put = self.hole_put(&buf, s.expr, s.raw)?;
+                    let _ = writeln!(self.out, "  {put}");
                 }
                 midad_core::html::Op::JumpIfFalse { site, target } => {
                     let s = sites.get(*site).ok_or_else(|| {
@@ -806,19 +769,21 @@ impl<'a> Emitter<'a> {
         if !open.is_empty() {
             return Err(NativeError::Backend(format!("`html:{tname}`: a `for` never ended")));
         }
-        Ok(buf)
+        let _ = writeln!(self.out, "  MxStr *mx_out{id} = mx_buf_finish(&{buf});");
+        Ok(format!("mx_out{id}"))
     }
 
-    /// A hole's text as a C expression: the value as a string, escaped unless
-    /// the hole is raw.
-    fn hole_text(&mut self, expr: &'a Expr<'a>, raw: bool) -> Result<String, NativeError> {
+    /// The statement that appends a hole to the render buffer: the value goes
+    /// in place, escaped unless the hole is raw, with no string in between.
+    fn hole_put(&mut self, buf: &str, expr: &'a Expr<'a>, raw: bool) -> Result<String, NativeError> {
         let t = self.ty(expr)?;
         let v = self.expr(expr)?;
-        let s = match t {
-            Cty::Str => v,
-            other => format!("mx_to_str({})", to_val(other, &v)),
-        };
-        Ok(if raw { s } else { format!("mx_html_escape({s})") })
+        Ok(match (t, raw) {
+            (Cty::Str, true) => format!("mx_buf_put_str(&{buf}, {v});"),
+            (Cty::Str, false) => format!("mx_buf_put_escaped(&{buf}, {v});"),
+            (other, true) => format!("mx_buf_put_val(&{buf}, {});", to_val(other, &v)),
+            (other, false) => format!("mx_buf_put_val_escaped(&{buf}, {});", to_val(other, &v)),
+        })
     }
 
     fn block(&mut self, stmts: &'a [Stmt<'a>], indent: usize) -> Result<(), NativeError> {
