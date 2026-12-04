@@ -19,7 +19,7 @@
 
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::{types, AbiParam, Function, InstBuilder, MemFlags, Signature};
+use cranelift_codegen::ir::{types, AbiParam, BlockArg, Function, InstBuilder, MemFlags, Signature};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::isa::CallConv;
 use cranelift_codegen::settings::{self, Configurable};
@@ -2596,6 +2596,335 @@ fn emit_to_str<M: Module>(
     }
 }
 
+/// A template loop the emitter is inside: its list, its index, the current item
+/// binding, and the block index its `end` names.
+struct HtmlLoop {
+    list: cranelift_frontend::Variable,
+    idx: cranelift_frontend::Variable,
+    item: cranelift_frontend::Variable,
+    elem: Ty,
+    end: usize,
+    /// The binding the loop's name had before the loop, put back when it ends.
+    prev: Option<(cranelift_frontend::Variable, Ty)>,
+}
+
+/// The block for one instruction index, created on first use.
+///
+/// Every label carries the output buffer as its only parameter: that is the phi
+/// a jump target needs, and it keeps the buffer out of a local that different
+/// paths would have to agree on.
+fn html_label(
+    cx: &mut BodyCx<'_, '_, '_>,
+    labels: &mut HashMap<usize, cranelift_codegen::ir::Block>,
+    seal: &mut Vec<cranelift_codegen::ir::Block>,
+    at: usize,
+) -> cranelift_codegen::ir::Block {
+    if let Some(b) = labels.get(&at) {
+        return *b;
+    }
+    let b = cx.builder.create_block();
+    cx.builder.append_block_param(b, types::I64);
+    labels.insert(at, b);
+    seal.push(b);
+    b
+}
+
+/// `concat(a, b)` with both operands released, as the plan renderer does.
+fn html_concat<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    a: V,
+    b: V,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<V, NativeError> {
+    let callee = module.declare_func_in_func(helpers.concat, cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[a.val, b.val]);
+    drop_temp(cx, a, helpers, module);
+    drop_temp(cx, b, helpers, module);
+    match cx.builder.inst_results(call).first().copied() {
+        Some(r) => Ok(V { val: r, ty: Ty::Str, owned: true }),
+        None => Err(NativeError::Backend("concat produced no value".into())),
+    }
+}
+
+/// One list item, typed. A string element stays borrowed: the list keeps its
+/// reference for as long as it lives, which is the whole loop.
+fn html_list_at<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    list: cranelift_codegen::ir::Value,
+    idx: cranelift_codegen::ir::Value,
+    elem: Ty,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<V, NativeError> {
+    let callee = module.declare_func_in_func(helpers.list_at, cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[list, idx]);
+    let r = match cx.builder.inst_results(call).first().copied() {
+        Some(r) => r,
+        None => return Err(NativeError::Backend("list_at produced no value".into())),
+    };
+    Ok(match elem {
+        Ty::Float => V::plain(cx.builder.ins().bitcast(types::F64, MemFlags::new(), r), Ty::Float),
+        Ty::Str => V::plain(r, Ty::Str),
+        _ => V::plain(r, Ty::Int),
+    })
+}
+
+/// Render a template from its instruction list (`html::program`).
+///
+/// This is the Cranelift half of what the C backend does by emitting the list
+/// as statements: a block per jump target, the output buffer passed along as
+/// that block's parameter, and a loop that keeps its list, its index and the
+/// current item in locals, the way the language's own `while` does.
+fn emit_html_ops<'s, M: Module>(
+    cx: &mut BodyCx<'s, '_, '_>,
+    ops: &[midad_core::html::Op<'s>],
+    sites: &[midad_core::html::Site<'s, '_>],
+    funcs: &HashMap<String, FuncSig>,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<V, NativeError> {
+    let mut labels: HashMap<usize, cranelift_codegen::ir::Block> = HashMap::new();
+    let mut seal: Vec<cranelift_codegen::ir::Block> = Vec::new();
+    // Owned locals to release where a loop exits: the list, when the loop owns
+    // the only reference to it.
+    let mut drops: HashMap<usize, Vec<(cranelift_frontend::Variable, Ty)>> = HashMap::new();
+    let mut loops: Vec<HtmlLoop> = Vec::new();
+    let mut acc = V { val: emit_empty(cx, helpers, module)?, ty: Ty::Str, owned: true };
+    let mut reachable = true;
+
+    for (i, op) in ops.iter().enumerate() {
+        if labels.contains_key(&i) {
+            let blk = match labels.get(&i) {
+                Some(b) => *b,
+                None => return Err(NativeError::Backend("template label vanished".into())),
+            };
+            if reachable {
+                cx.builder.ins().jump(blk, &[BlockArg::Value(acc.val)]);
+            }
+            cx.builder.switch_to_block(blk);
+            let p = match cx.builder.block_params(blk).first() {
+                Some(p) => *p,
+                None => return Err(NativeError::Backend("template label has no buffer".into())),
+            };
+            acc = V { val: p, ty: Ty::Str, owned: true };
+            reachable = true;
+            if let Some(ds) = drops.remove(&i) {
+                for (var, ty) in ds {
+                    let v = cx.builder.use_var(var);
+                    emit_decref_ty(cx, v, ty, helpers, module);
+                }
+            }
+        }
+        if !reachable {
+            // Nothing here runs: every path left through a jump.
+            continue;
+        }
+        match op {
+            midad_core::html::Op::Lit(text) => {
+                let piece = V::plain(emit_static_str(cx, module, text)?, Ty::Str);
+                acc = html_concat(cx, acc, piece, helpers, module)?;
+            }
+            midad_core::html::Op::Hole { site } => {
+                let site = match sites.get(*site) {
+                    Some(s) => s,
+                    None => {
+                        return Err(NativeError::Backend("template op and sites disagree".into()))
+                    }
+                };
+                let v = build_expr(cx, site.expr, funcs, helpers, module)?;
+                let mut s = emit_to_str(cx, v, helpers, module)?;
+                if !site.raw {
+                    let callee = module.declare_func_in_func(helpers.html_escape, cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[s.val]);
+                    drop_temp(cx, s, helpers, module);
+                    s = match cx.builder.inst_results(call).first().copied() {
+                        Some(r) => V { val: r, ty: Ty::Str, owned: true },
+                        None => {
+                            return Err(NativeError::Backend(
+                                "html_escape produced no value".into(),
+                            ))
+                        }
+                    };
+                }
+                acc = html_concat(cx, acc, s, helpers, module)?;
+            }
+            midad_core::html::Op::JumpIfFalse { site, target } => {
+                let site = match sites.get(*site) {
+                    Some(s) => s,
+                    None => {
+                        return Err(NativeError::Backend("template op and sites disagree".into()))
+                    }
+                };
+                let c = build_expr(cx, site.expr, funcs, helpers, module)?;
+                if c.ty != Ty::Bool {
+                    return Err(NativeError::Unsupported(format!(
+                        "a template `if` needs a boolean in the native subset, got {:?}",
+                        c.ty
+                    )));
+                }
+                let tgt = html_label(cx, &mut labels, &mut seal, *target);
+                let cont = cx.builder.create_block();
+                cx.builder.append_block_param(cont, types::I64);
+                seal.push(cont);
+                cx.builder.ins().brif(
+                    c.val,
+                    cont,
+                    &[BlockArg::Value(acc.val)],
+                    tgt,
+                    &[BlockArg::Value(acc.val)],
+                );
+                cx.builder.switch_to_block(cont);
+                let p = match cx.builder.block_params(cont).first() {
+                    Some(p) => *p,
+                    None => return Err(NativeError::Backend("branch has no buffer".into())),
+                };
+                acc = V { val: p, ty: Ty::Str, owned: true };
+            }
+            midad_core::html::Op::Jump(target) => {
+                let tgt = html_label(cx, &mut labels, &mut seal, *target);
+                cx.builder.ins().jump(tgt, &[BlockArg::Value(acc.val)]);
+                reachable = false;
+            }
+            midad_core::html::Op::Iter { site, var, end } => {
+                let site = match sites.get(*site) {
+                    Some(s) => s,
+                    None => {
+                        return Err(NativeError::Backend("template op and sites disagree".into()))
+                    }
+                };
+                let l = build_expr(cx, site.expr, funcs, helpers, module)?;
+                let elem = match l.ty {
+                    Ty::ListS => Ty::Str,
+                    Ty::ListI => Ty::Int,
+                    Ty::ListF => Ty::Float,
+                    other => {
+                        return Err(NativeError::Unsupported(format!(
+                            "a template `for` loop over a {other:?} list: the native subset has no dynamic values, so a loop binds strings, numbers or floats"
+                        )))
+                    }
+                };
+                let list_var = cx.builder.declare_var(types::I64);
+                cx.builder.def_var(list_var, l.val);
+                let idx_var = cx.builder.declare_var(types::I64);
+                let zero = cx.builder.ins().iconst(types::I64, 0);
+                cx.builder.def_var(idx_var, zero);
+                let item_var = cx.builder.declare_var(elem.cl());
+                let start = html_label(cx, &mut labels, &mut seal, i + 1);
+                let end_blk = html_label(cx, &mut labels, &mut seal, *end);
+                let callee = module.declare_func_in_func(helpers.list_len, cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[l.val]);
+                let len = match cx.builder.inst_results(call).first().copied() {
+                    Some(v) => v,
+                    None => return Err(NativeError::Backend("list_len produced no value".into())),
+                };
+                let empty = cx.builder.ins().icmp(IntCC::Equal, len, zero);
+                let head = cx.builder.create_block();
+                seal.push(head);
+                cx.builder.ins().brif(
+                    empty,
+                    end_blk,
+                    &[BlockArg::Value(acc.val)],
+                    head,
+                    &[],
+                );
+                cx.builder.switch_to_block(head);
+                let first = html_list_at(cx, l.val, zero, elem, helpers, module)?;
+                cx.builder.def_var(item_var, first.val);
+                if l.owned {
+                    drops.entry(*end).or_default().push((list_var, l.ty));
+                }
+                let prev = cx.vars.insert(var, (item_var, elem));
+                loops.push(HtmlLoop {
+                    list: list_var,
+                    idx: idx_var,
+                    item: item_var,
+                    elem,
+                    end: *end,
+                    prev,
+                });
+                cx.builder.ins().jump(start, &[BlockArg::Value(acc.val)]);
+                reachable = false;
+            }
+            midad_core::html::Op::Next { var, start } => {
+                let slot = match loops.pop() {
+                    Some(s) => s,
+                    None => {
+                        return Err(NativeError::Backend("template `Next` without a loop".into()))
+                    }
+                };
+                let idx = cx.builder.use_var(slot.idx);
+                let one = cx.builder.ins().iconst(types::I64, 1);
+                let next = cx.builder.ins().iadd(idx, one);
+                cx.builder.def_var(slot.idx, next);
+                let list = cx.builder.use_var(slot.list);
+                let callee = module.declare_func_in_func(helpers.list_len, cx.builder.func);
+                let call = cx.builder.ins().call(callee, &[list]);
+                let len = match cx.builder.inst_results(call).first().copied() {
+                    Some(v) => v,
+                    None => return Err(NativeError::Backend("list_len produced no value".into())),
+                };
+                let more = cx.builder.ins().icmp(IntCC::SignedLessThan, next, len);
+                let start_blk = html_label(cx, &mut labels, &mut seal, *start);
+                let end_blk = html_label(cx, &mut labels, &mut seal, slot.end);
+                let body = cx.builder.create_block();
+                seal.push(body);
+                cx.builder.ins().brif(
+                    more,
+                    body,
+                    &[],
+                    end_blk,
+                    &[BlockArg::Value(acc.val)],
+                );
+                cx.builder.switch_to_block(body);
+                let item = html_list_at(cx, list, next, slot.elem, helpers, module)?;
+                cx.builder.def_var(slot.item, item.val);
+                cx.builder.ins().jump(start_blk, &[BlockArg::Value(acc.val)]);
+                reachable = false;
+                // The loop's name goes out of scope with its `Next`.
+                match slot.prev {
+                    Some((v, t)) => {
+                        cx.vars.insert(var, (v, t));
+                    }
+                    None => {
+                        cx.vars.remove(var);
+                    }
+                }
+            }
+        }
+    }
+
+    // The exit: a template can end on a loop's `end`, or on the tail of an
+    // `else`, so the last block is whichever one the list names for the end.
+    if labels.contains_key(&ops.len()) {
+        let exit = html_label(cx, &mut labels, &mut seal, ops.len());
+        if reachable {
+            cx.builder.ins().jump(exit, &[BlockArg::Value(acc.val)]);
+        }
+        cx.builder.switch_to_block(exit);
+        let p = match cx.builder.block_params(exit).first() {
+            Some(p) => *p,
+            None => return Err(NativeError::Backend("template exit has no buffer".into())),
+        };
+        acc = V { val: p, ty: Ty::Str, owned: true };
+        if let Some(ds) = drops.remove(&ops.len()) {
+            for (var, ty) in ds {
+                let v = cx.builder.use_var(var);
+                emit_decref_ty(cx, v, ty, helpers, module);
+            }
+        }
+    } else if !reachable {
+        // Nothing after this point runs; keep the function's shape valid.
+        let dead = cx.builder.create_block();
+        cx.builder.switch_to_block(dead);
+        acc = V { val: emit_empty(cx, helpers, module)?, ty: Ty::Str, owned: true };
+    }
+    for b in seal {
+        cx.builder.seal_block(b);
+    }
+    Ok(acc)
+}
+
 /// Load a state cell as a typed value. The slot always holds an i64: a block
 /// pointer for a string/list/map/result, the bits for a float, 0/1 for a bool.
 fn emit_state_load<M: Module>(
@@ -4182,13 +4511,36 @@ fn build_expr<'s, M: Module>(
             if *name == "html" && !cx.html.is_empty() && !funcs.contains_key("html") =>
         {
             let tname = match (args.len(), args.first().map(|a| &a.kind)) {
-                (1, Some(ExprKind::Str(t))) => t.as_str(),
+                (1 | 2, Some(ExprKind::Str(t))) => t.as_str(),
                 _ => {
                     return Err(NativeError::Unsupported(
                         "native `html` takes one template name literal, e.g. html(\"page\")".into(),
                     ))
                 }
             };
+            // A native build reads a template's holes from variables of the
+            // same name, so the map form is accepted only when every key maps
+            // the variable of that name: anything else would read a different
+            // variable and silently render the wrong thing.
+            if let Some(m) = args.get(1) {
+                let ExprKind::Map(pairs) = &m.kind else {
+                    return Err(NativeError::Unsupported(
+                        "`html` with a map held in a variable: a native build binds a template's holes by name, so write the map out at the call as {\"name\": name}".into(),
+                    ));
+                };
+                for (k, v) in pairs {
+                    let ExprKind::Str(key) = &k.kind else {
+                        return Err(NativeError::Unsupported(
+                            "`html` with a computed hole name".into(),
+                        ));
+                    };
+                    if !matches!(&v.kind, ExprKind::Ident(n) if *n == key.as_str()) {
+                        return Err(NativeError::Unsupported(format!(
+                            "`html` mapping `{key}` to something other than the variable `{key}`: a native build reads a template's holes by name"
+                        )));
+                    }
+                }
+            }
             let templates = cx.html;
             let tpl = match templates.iter().find(|t| t.name == tname) {
                 Some(t) => t,
@@ -4198,6 +4550,12 @@ fn build_expr<'s, M: Module>(
                     )))
                 }
             };
+            // A template that branches or loops has no flat plan, so it is
+            // rendered from its instruction list instead.
+            if midad_core::html::plan(&tpl.nodes).is_err() {
+                let (ops, sites) = midad_core::html::program(&tpl.nodes);
+                return emit_html_ops(cx, &ops, &sites, funcs, helpers, module);
+            }
             let plan = midad_core::html::plan(&tpl.nodes).map_err(NativeError::Unsupported)?;
             let sites = midad_core::html::holes(&tpl.nodes);
             let mut sites = sites.into_iter();

@@ -1430,12 +1430,19 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     // `Lit` segments are the escaped text the interpreter would write, and the
     // concat chain needs each one as an `mx_lit_N`.
     for t in &program.html {
-        let (ops, _) = midad_core::html::program(&t.nodes);
+        let (ops, sites) = midad_core::html::program(&t.nodes);
         for op in ops {
             if let midad_core::html::Op::Lit(text) = op {
                 let next = lits.len();
                 lits.entry(text).or_insert(next);
             }
+        }
+        // A template's holes and conditions are expressions rendered at the
+        // call site, so a string literal written in one needs a slot too: a
+        // hole like `{{ "hi" }}` used to fail the build with "string literal
+        // missing from the table".
+        for s in sites {
+            collect_lits(s.expr, &mut lits);
         }
     }
     let mut em = Emitter {
