@@ -1721,7 +1721,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_parse_int", midad_rt::midad_rt_parse_int as *const u8);
     jb.symbol("midad_rt_float_to_int", midad_rt::midad_rt_float_to_int as *const u8);
     let mut module = JITModule::new(jb);
-    let funcs = compile_into(program, &mut module, None)?;
+    let funcs = compile_into(program, &mut module, None, &[], &HashMap::new())?;
     module
         .finalize_definitions()
         .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1733,6 +1733,19 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
 pub fn compile_object(
     program: &Program<'_>,
     entry: &str,
+) -> Result<(Vec<u8>, HashMap<String, FuncSig>), NativeError> {
+    compile_object_with(program, entry, &[], &HashMap::new())
+}
+
+/// [`compile_object`] with the resolved type of named function parameters
+/// supplied rather than inferred. A command body's `args` is a list of strings,
+/// and a bare `list` annotation resolves to a list of numbers, so the caller
+/// says which it means.
+pub fn compile_object_with(
+    program: &Program<'_>,
+    entry: &str,
+    extra_exports: &[&str],
+    overrides: &ParamMap<'_>,
 ) -> Result<(Vec<u8>, HashMap<String, FuncSig>), NativeError> {
     let (entry_rets, entry_params, entry_errs, _entry_param_errs) = resolve_all(program);
     if !program.functions.iter().any(|f| f.name == entry && native_with(&entry_rets, &entry_params, &entry_errs, f)) {
@@ -1748,7 +1761,7 @@ pub fn compile_object(
     )
     .map_err(|e| NativeError::Backend(e.to_string()))?;
     let mut module = ObjectModule::new(builder);
-    let funcs = compile_into(program, &mut module, Some(entry))?;
+    let funcs = compile_into(program, &mut module, Some(entry), extra_exports, overrides)?;
     let product = module.finish();
     let bytes = product
         .emit()
@@ -1769,6 +1782,8 @@ fn compile_into<M: Module>(
     program: &Program<'_>,
     module: &mut M,
     export: Option<&str>,
+    extra_exports: &[&str],
+    overrides: &ParamMap<'_>,
 ) -> Result<HashMap<String, FuncSig>, NativeError> {
     let helpers = {
         let mut cat_sig = Signature::new(CallConv::SystemV);
@@ -1987,7 +2002,10 @@ fn compile_into<M: Module>(
         Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
-    let (rets, param_map, err_map, param_err_map) = resolve_all(program);
+    let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
+    for (name, tys) in overrides {
+        param_map.insert(name, tys.clone());
+    }
 
     // Pass 1: declare every scalar-subset function.
     let mut funcs: HashMap<String, FuncSig> = HashMap::new();
@@ -2010,7 +2028,7 @@ fn compile_into<M: Module>(
         if let Some(t) = ret {
             sig.returns.push(AbiParam::new(t.cl()));
         }
-        let is_entry = export == Some(f.name);
+        let is_entry = export == Some(f.name) || extra_exports.contains(&f.name);
         let sym = if is_entry {
             export_name(f.name)
         } else {
@@ -2490,14 +2508,6 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
             "a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)".to_string(),
         ));
     }
-    // Commands are compiled by the C backend; this one has no `args` binding
-    // for a command body yet, so it refuses rather than building a binary that
-    // silently ignores them.
-    if !program.commands.is_empty() {
-        return Err(NativeError::Unsupported(
-            "commands: the C backend builds them (`midad build --native-all --backend c`), this backend does not yet, and a binary that ignored them would look like it worked".to_string(),
-        ));
-    }
     // `persist:` is the interpreter's: nothing in the native runtime writes the
     // `state` block back, so a native binary would run and silently lose it.
     if program.front.persist.is_some() {
@@ -2532,7 +2542,27 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
         span: program.front_span,
         with: Vec::new(),
     });
-    let (obj, funcs) = compile_object(&prog, ENTRY)?;
+    // Each command becomes a function of one parameter, `args`, and the
+    // generated C main dispatches on argv[1] to it. `args` is a list of
+    // strings, which a bare `list` annotation does not say, so its type is
+    // supplied rather than inferred.
+    let mut overrides: ParamMap<'_> = HashMap::new();
+    let mut cmd_names: Vec<(String, String)> = Vec::new();
+    for c in &program.commands {
+        let fname: &'static str = Box::leak(format!("midad_cmd_{}", c.name).into_boxed_str());
+        prog.functions.push(FunctionBlock {
+            name: fname,
+            params: vec![("args", midad_core::ast::Type::List)],
+            ret: midad_core::ast::Type::Void,
+            body: c.body.clone(),
+            span: c.span,
+            with: Vec::new(),
+        });
+        overrides.insert(fname, vec![Ty::ListS]);
+        cmd_names.push((c.name.to_string(), fname.to_string()));
+    }
+    let cmd_fnames: Vec<&str> = cmd_names.iter().map(|(_, f)| f.as_str()).collect();
+    let (obj, funcs) = compile_object_with(&prog, ENTRY, &cmd_fnames, &overrides)?;
     if !funcs.contains_key(ENTRY) {
         return Err(NativeError::Unsupported(
             "the `exec` block is not in the native subset: it uses a call or type the backend does not compile yet".to_string(),
@@ -2541,9 +2571,22 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
     let obj_path = format!("{out}.o");
     let c_path = format!("{out}.main.c");
     std::fs::write(&obj_path, &obj).map_err(|e| NativeError::Backend(format!("write {obj_path}: {e}")))?;
+    let decls: String = cmd_names
+        .iter()
+        .map(|(_, f)| format!("void {}(long);\n", export_name(f)))
+        .collect();
+    let mut dispatch = String::new();
+    for (name, fname) in &cmd_names {
+        dispatch.push_str(&format!(
+            "    if (strcmp(argv[1], \"{name}\") == 0) {{ {}(midad_rt_args_from(argc, argv, 2)); return 0; }}\n",
+            export_name(fname)
+        ));
+    }
     let c_src = format!(
-        "/* generated by mdx: whole-program native entry */\n#include <stdio.h>\nvoid {}(void);\nint main(void) {{\n  {}( );\n  return 0;\n}}\n",
+        "/* generated by mdx: whole-program native entry */\n#include <stdio.h>\n#include <string.h>\nlong midad_rt_args_from(long, char **, long);\nvoid {}(void);\n{}int main(int argc, char **argv) {{\n  if (argc > 1) {{\n{}    fprintf(stderr, \"unknown command `%s`\\n\", argv[1]);\n    return 2;\n  }}\n  {}( );\n  return 0;\n}}\n",
         export_name(ENTRY),
+        decls,
+        dispatch,
         export_name(ENTRY)
     );
     std::fs::write(&c_path, c_src).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
