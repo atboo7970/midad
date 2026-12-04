@@ -312,6 +312,12 @@ the interpreter's.
 - HTTP: `before` blocks run on every matched request, in source order, in the
   scope the route body then runs in; a `return respond(...)` in one answers the
   request. A path no route matches never runs them.
+- HTTP: the request map holds `method`, `path`, `params`, `query`, `headers`,
+  `body` and `ctx`. `ctx` starts as an empty map and is filled after every
+  `before` block with the names that block declared, so a route answered by a
+  handler, which receives only the request, reads middleware state through
+  `get(get(req, "ctx"), "name")`. A body is parsed as JSON, or as a map when its
+  content-type is `application/x-www-form-urlencoded` (an HTML form).
 - `ai:intent` runs only `fallback:` (no LLM provider exists in this build).
 - `midad build` bundles the interpreter with the source; it is not a compiler.
 
