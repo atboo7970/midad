@@ -16,7 +16,7 @@
 //! runs it. Both paths produce the same values, which is what the tests check.
 
 use crate::ast::{BinOp, Expr, ExprKind, Span, Stmt, UnOp};
-use crate::runtime::Value;
+use crate::runtime::{Key, Value};
 
 /// The comparison a fused loop test performs.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -112,7 +112,7 @@ pub struct Program<'a> {
     pub spans: Vec<Span>,
     pub slots: Vec<&'a str>,
     /// Key lists of the map literals, in the order their values are pushed.
-    pub keysets: Vec<Vec<String>>,
+    pub keysets: Vec<Vec<Key>>,
 }
 
 /// Builtins the fast path may call: pure, answered by the builtin dispatcher,
@@ -143,7 +143,7 @@ struct Compiler<'a> {
     calls: Vec<&'a str>,
     spans: Vec<Span>,
     slots: Vec<&'a str>,
-    keysets: Vec<Vec<String>>,
+    keysets: Vec<Vec<Key>>,
     /// A function body: its frame is dropped when it returns, so a `return` needs
     /// no write-back of the block's slots into an enclosing scope.
     fn_body: bool,
@@ -518,7 +518,7 @@ impl<'a> Compiler<'a> {
                     // only literal keys: a computed key could be a non-string, and
                     // its error belongs to the tree walker
                     let ExprKind::Str(ks) = &k.kind else { return Err(No) };
-                    keys.push(ks.clone());
+                    keys.push(Key::from(ks.as_str()));
                     self.expr(v)?;
                 }
                 self.keysets.push(keys);

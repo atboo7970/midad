@@ -6,6 +6,48 @@ use crate::ast::*;
 use crate::check::{has_perm, perm_ok};
 use std::collections::{BTreeMap, HashMap};
 
+/// A map key: a shared string, so a key written once in a program is one
+/// allocation however many maps use it.
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Key(Arc<str>);
+
+impl std::ops::Deref for Key {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.0
+    }
+}
+impl std::borrow::Borrow<str> for Key {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+impl std::fmt::Debug for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(&*self.0, f)
+    }
+}
+impl std::fmt::Display for Key {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl From<String> for Key {
+    fn from(s: String) -> Key {
+        Key(Arc::from(s))
+    }
+}
+impl From<&str> for Key {
+    fn from(s: &str) -> Key {
+        Key(Arc::from(s))
+    }
+}
+impl Key {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,
@@ -16,7 +58,7 @@ pub enum Value {
     Str(String),
     Bool(bool),
     List(Arc<Vec<Value>>),
-    Map(Arc<BTreeMap<String, Value>>),
+    Map(Arc<BTreeMap<Key, Value>>),
 }
 
 impl Value {
@@ -79,7 +121,7 @@ impl Value {
                     if i > 0 {
                         out.push(b',');
                     }
-                    let _ = serde_json::to_writer(&mut *out, k);
+                    let _ = serde_json::to_writer(&mut *out, k.as_str());
                     out.push(b':');
                     v.write_json(out);
                 }
@@ -103,7 +145,7 @@ impl Value {
             Value::Str(s) => J::String(s.clone()),
             Value::Bool(b) => J::Bool(*b),
             Value::List(l) => J::Array(l.iter().map(Value::to_json).collect()),
-            Value::Map(m) => J::Object(m.iter().map(|(k, v)| (k.clone(), v.to_json())).collect()),
+            Value::Map(m) => J::Object(m.iter().map(|(k, v)| (k.to_string(), v.to_json())).collect()),
         }
     }
     pub fn from_json(j: &serde_json::Value) -> Value {
@@ -115,7 +157,7 @@ impl Value {
             J::Number(n) => n.as_i64().map(Value::Int).unwrap_or_else(|| Value::Float(n.as_f64().unwrap_or(0.0))),
             J::String(s) => Value::Str(s.clone()),
             J::Array(a) => Value::List(Arc::new(a.iter().map(Value::from_json).collect())),
-            J::Object(o) => Value::Map(Arc::new(o.iter().map(|(k, v)| (k.clone(), Value::from_json(v))).collect())),
+            J::Object(o) => Value::Map(Arc::new(o.iter().map(|(k, v)| (Key::from(k.as_str()), Value::from_json(v))).collect())),
         }
     }
     pub fn display(&self) -> String {
@@ -205,8 +247,8 @@ pub struct RouteRequest<'r> {
     pub method: &'r str,
     pub path: &'r str,
     pub params: &'r [(&'r str, &'r str)],
-    pub query: &'r BTreeMap<String, Value>,
-    pub headers: &'r BTreeMap<String, Value>,
+    pub query: &'r BTreeMap<Key, Value>,
+    pub headers: &'r BTreeMap<Key, Value>,
     pub body: &'r Value,
 }
 
@@ -341,12 +383,12 @@ impl<'a> Scope<'a> {
 ///
 /// Every scope is read, innermost last, and `req` itself is skipped: the point
 /// is the middleware's own state, not the request it already has.
-fn middleware_state(scopes: &Scopes<'_>) -> BTreeMap<String, Value> {
+fn middleware_state(scopes: &Scopes<'_>) -> BTreeMap<Key, Value> {
     let mut out = BTreeMap::new();
     for s in scopes {
         for (k, v) in s.vars.iter() {
             if k.as_ref() != "req" {
-                out.insert(k.to_string(), v.clone());
+                out.insert(Key::from(k.to_string()), v.clone());
             }
         }
     }
@@ -445,7 +487,7 @@ impl<'a> Runtime<'a> {
     /// Turn the map a route (or a `before` block) returned into a response,
     /// flushing persisted state first: a handler that wrote state and then
     /// answered must not lose the write.
-    fn response(&mut self, m: Arc<BTreeMap<String, Value>>) -> Response {
+    fn response(&mut self, m: Arc<BTreeMap<Key, Value>>) -> Response {
         let status = match m.get("status") {
             Some(Value::Int(s)) => *s,
             _ => 200,
@@ -454,7 +496,7 @@ impl<'a> Runtime<'a> {
         if let Some(Value::Map(hs)) = m.get("headers") {
             for (k, v) in hs.iter() {
                 if let Value::Str(v) = v {
-                    headers.push((k.clone(), v.clone()));
+                    headers.push((k.to_string(), v.clone()));
                 }
             }
         }
@@ -480,7 +522,7 @@ impl<'a> Runtime<'a> {
         Response { status: r.status, body: r.body, content_type, headers: r.headers, not_found: false, body_json: r.body_json }
     }
 
-    pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<String, Value>, headers: BTreeMap<String, Value>, body: Value) -> Response {
+    pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<Key, Value>, headers: BTreeMap<Key, Value>, body: Value) -> Response {
         let prog = self.prog;
         let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         let mut path_matched = false;
@@ -526,19 +568,19 @@ impl<'a> Runtime<'a> {
                     }
                 }
             }
-            let params: BTreeMap<String, Value> = params.into_iter().map(|(k, v)| (k.to_string(), Value::Str(v.to_string()))).collect();
+            let params: BTreeMap<Key, Value> = params.into_iter().map(|(k, v)| (Key::from(k), Value::Str(v.to_string()))).collect();
             // `ctx` is the request's middleware state: empty to start, filled
             // with the names each `before` block declares. A route body sees
             // those names directly, but a route answered by a handler only gets
             // the request, so `ctx` is how middleware state reaches it.
             let req = Value::Map(Arc::new(BTreeMap::from([
-                ("method".to_string(), Value::Str(method.to_string())),
-                ("path".to_string(), Value::Str(path.to_string())),
-                ("params".to_string(), Value::Map(Arc::new(params))),
-                ("query".to_string(), Value::Map(Arc::new(query))),
-                ("headers".to_string(), Value::Map(Arc::new(headers))),
-                ("body".to_string(), body),
-                ("ctx".to_string(), Value::Map(Arc::new(BTreeMap::new()))),
+                ("method".into(), Value::Str(method.to_string())),
+                ("path".into(), Value::Str(path.to_string())),
+                ("params".into(), Value::Map(Arc::new(params))),
+                ("query".into(), Value::Map(Arc::new(query))),
+                ("headers".into(), Value::Map(Arc::new(headers))),
+                ("body".into(), body),
+                ("ctx".into(), Value::Map(Arc::new(BTreeMap::new()))),
             ])));
             // `before` blocks run on every matched request, in source order, in
             // the same scope the route body then runs in: what they declare is
@@ -559,7 +601,7 @@ impl<'a> Runtime<'a> {
                 if let Some(slot) = scopes.first_mut().and_then(|s| s.get_mut("req")) {
                     if let Value::Map(m) = &*slot {
                         let mut m = (**m).clone();
-                        m.insert("ctx".to_string(), Value::Map(Arc::new(ctx)));
+                        m.insert("ctx".into(), Value::Map(Arc::new(ctx)));
                         *slot = Value::Map(Arc::new(m));
                     }
                 }
@@ -1133,7 +1175,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 let mut m = BTreeMap::new();
                 for (k, v) in pairs {
                     let k = match self.eval(k, scopes)? {
-                        Value::Str(s) => s,
+                        Value::Str(s) => Key::from(s),
                         o => return rt(k.span, format!("map keys must be strings, found {}", o.type_name())),
                     };
                     m.insert(k, self.eval(v, scopes)?);
@@ -1248,7 +1290,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 Value::Map(m) => {
                     let mut scope = Scope::new();
                     for (k, v) in m.iter() {
-                        scope.insert_owned(k.clone(), v.clone());
+                        scope.insert_owned(k.to_string(), v.clone());
                     }
                     scopes.push(scope);
                     bound = true;
@@ -1688,14 +1730,14 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     // is not a value the language has any more, and `unwrap_or`
                     // is what a caller reaches for. The C backend's `mx_get`
                     // already answered this way, so this also ends a divergence.
-                    (Value::Map(m), Value::Str(k)) => Ok(m.get(k).cloned().unwrap_or(Value::Option(None))),
+                    (Value::Map(m), Value::Str(k)) => Ok(m.get(k.as_str()).cloned().unwrap_or(Value::Option(None))),
                     _ => bad("expected (map, string)"),
                 }
             }
             "has" => {
                 need(2)?;
                 match (&a[0], &a[1]) {
-                    (Value::Map(m), Value::Str(k)) => Ok(Value::Bool(m.contains_key(k))),
+                    (Value::Map(m), Value::Str(k)) => Ok(Value::Bool(m.contains_key(k.as_str()))),
                     _ => bad("expected (map, string)"),
                 }
             }
@@ -1705,7 +1747,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 let k = a.pop();
                 match (a.pop(), k) {
                     (Some(Value::Map(mut m)), Some(Value::Str(k))) => {
-                        Arc::make_mut(&mut m).insert(k, v);
+                        Arc::make_mut(&mut m).insert(Key::from(k), v);
                         Ok(Value::Map(m))
                     }
                     _ => bad("expected (map, string, any)"),
@@ -1716,7 +1758,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 let k = a.pop();
                 match (a.pop(), k) {
                     (Some(Value::Map(mut m)), Some(Value::Str(k))) => {
-                        Arc::make_mut(&mut m).remove(&k);
+                        Arc::make_mut(&mut m).remove(k.as_str());
                         Ok(Value::Map(m))
                     }
                     _ => bad("expected (map, string)"),
@@ -1725,7 +1767,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             "keys" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Map(m) => Ok(Value::List(Arc::new(m.keys().cloned().map(Value::Str).collect()))),
+                    Value::Map(m) => Ok(Value::List(Arc::new(m.keys().map(|k| Value::Str(k.to_string())).collect()))),
                     _ => bad("expected map"),
                 }
             }
@@ -1746,13 +1788,13 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 let body = a.pop().unwrap_or(Value::Null);
                 match a.pop() {
                     Some(Value::Int(s)) if (100..600).contains(&s) => Ok(Value::Map(Arc::new(BTreeMap::from([
-                        ("status".to_string(), Value::Int(s)),
-                        ("body".to_string(), Value::Str(match body {
+                        ("status".into(), Value::Int(s)),
+                        ("body".into(), Value::Str(match body {
                             Value::Str(t) => t,
                             other => other.display(),
                         })),
                         (
-                            "content_type".to_string(),
+                            "content_type".into(),
                             Value::Str("text/html; charset=utf-8".to_string()),
                         ),
                     ])))),
@@ -1785,9 +1827,9 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 let body = a.pop().unwrap_or(Value::Null);
                 match a.pop() {
                     Some(Value::Int(s)) if (100..600).contains(&s) => {
-                        let mut m = BTreeMap::from([("status".to_string(), Value::Int(s)), ("body".to_string(), body)]);
+                        let mut m = BTreeMap::from([("status".into(), Value::Int(s)), ("body".into(), body)]);
                         if let Some(hs) = extra {
-                            m.insert("headers".to_string(), hs);
+                            m.insert("headers".into(), hs);
                         }
                         Ok(Value::Map(Arc::new(m)))
                     }
@@ -1918,9 +1960,9 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         }
                         let r = crate::sandbox::run(src, 200_000, 800, 16 * 1024);
                         Ok(Value::Map(Arc::new(BTreeMap::from([
-                            ("ok".to_string(), Value::Bool(r.ok)),
-                            ("output".to_string(), Value::Str(r.output)),
-                            ("error".to_string(), Value::Str(r.error)),
+                            ("ok".into(), Value::Bool(r.ok)),
+                            ("output".into(), Value::Str(r.output)),
+                            ("error".into(), Value::Str(r.error)),
                         ]))))
                     }
                     _ => bad("expected a source string"),
@@ -2112,7 +2154,7 @@ fn err_response(status: i64, msg: &str) -> Response {
         not_found: false,
         body_json: None,
         status,
-        body: Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))]))),
+        body: Value::Map(Arc::new(BTreeMap::from([("error".into(), Value::Str(msg.to_string()))]))),
         content_type: None,
     }
 }
