@@ -455,3 +455,11 @@ not installed here), then literal-string sharing.
 Sampling profile of the 500-map route: 36% allocator, 14% BTreeMap, 16% the
 instruction loop, 4% call lookup. Lever 1 is settled (about 4%, not worth a
 change). Arc<str> keys estimated at 8-10%, not built. Table in BENCHMARKS.md.
+
+### Shared map keys, Arc<str> (Dec 4)
+
+Prototyped in a scratch copy, then shipped because it cleared the 10% bar:
+big route interpreted 549-561 -> 462-464 us/req (about 16%, 3 interleaved runs).
+Compiled handlers unchanged (423-441 vs 424-437). All parity tests green.
+Still behind Go (about 255) by roughly 1.8x interpreted, 1.65x compiled.
+Open: static shared keys for the request map and `from_json`.
