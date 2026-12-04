@@ -971,17 +971,39 @@ fn whole_program_runs_function_references() {
     assert_eq!(String::from_utf8_lossy(&got.stdout).to_string(), "12\n81\nhi!!\n30\n20\n14\n42\n");
 }
 
-/// The C backend builds a command and dispatches it on argv; this backend does
-/// not bind `args` for a command body yet, so it refuses by name rather than
-/// building a binary that ignores the command and runs `exec` instead.
+/// A command runs on its own, with `args` as the words after its name, on the
+/// Cranelift backend too: the generated C main dispatches on argv[1] and the
+/// command body is a function taking the argument list.
 #[test]
-fn cranelift_refuses_a_command_by_name() {
-    let p = prog("```command:greet\nprint(\"hi\");\n```\n```exec\nprint(\"exec\");\n```\n");
-    let out = std::env::temp_dir().join("mdx_cmd_refused");
-    match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
-        Err(midad_native::NativeError::Unsupported(m)) => {
-            assert!(m.contains("commands:"), "the refusal names commands: {m}")
-        }
-        other => panic!("Cranelift should refuse a command, got {other:?}"),
-    }
+fn commands_dispatch_like_the_interpreter_on_cranelift() {
+    let body = "```command:greet\nprint(\"greet \" + str(len(args)));\nlet k = 0;\nwhile k < len(args) {\n  print(\"arg \" + str(k) + \": \" + at(args, k));\n  k = k + 1;\n}\n```\n```command:plain\nprint(\"plain\");\n```\n```exec\nprint(\"exec\");\n```\n";
+    let p = prog(body);
+    let dir = std::env::temp_dir().join(format!("mdx_cmd_cl_{}", std::process::id()));
+    let _ = std::fs::create_dir_all(&dir);
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::build_program_executable(&p, &out_s).expect("whole-program build");
+    let run = |args: &[&str]| {
+        let r = std::process::Command::new(&out).args(args).output().expect("run built program");
+        (
+            r.status.code().unwrap_or(-1),
+            String::from_utf8_lossy(&r.stdout).to_string(),
+            String::from_utf8_lossy(&r.stderr).to_string(),
+        )
+    };
+    let (code, out_text, _) = run(&["greet", "a", "b"]);
+    assert_eq!(code, 0);
+    assert_eq!(out_text, "greet 2\narg 0: a\narg 1: b\n");
+    let (code, out_text, _) = run(&["plain"]);
+    assert_eq!(code, 0);
+    assert_eq!(out_text, "plain\n");
+    // The `prog` helper appends its own `exec` block that prints `x`, so with no
+    // command named both `exec` blocks run, in file order.
+    let (code, out_text, _) = run(&[]);
+    assert_eq!(code, 0);
+    assert_eq!(out_text, "exec\nx\n");
+    let (code, out_text, err) = run(&["nope"]);
+    assert_eq!(code, 2);
+    assert_eq!(out_text, "");
+    assert!(err.contains("unknown command `nope`"), "stderr was {err:?}");
 }
