@@ -4,12 +4,29 @@ Every number here was measured on the sandbox this project is built in. Nothing
 is estimated and nothing is extrapolated from a different machine.
 
 > **Note on Cranelift rows (added with the overflow-check fix).** Every Cranelift
-> native number in this file was measured before that backend refused integer
-> overflow (see CHANGELOG, Unreleased). On a tight add, multiply and remainder
-> loop the checks cost about 50% (217 ms to 327 ms, median of 7 interleaved runs,
-> 300 million iterations, one 1-vCPU box). The Cranelift rows have not been
-> re-measured; read them as upper bounds on its speed. C backend and interpreter
-> rows are unaffected.
+> native number in the tables below was measured before that backend refused
+> integer overflow (see CHANGELOG, Unreleased). The cost of the checks was then
+> measured directly: the same Cranelift program built by the compiler before and
+> after the checks, runs interleaved, median of 7, whole process, one 1-vCPU box,
+> 2026-12-04. Compare only the two columns of this table with each other.
+>
+> | workload | before checks | after checks |
+> | --- | --- | --- |
+> | loops (20M adds) | 5.8 ms | 11.0 ms |
+> | heavy (2e9) | 1879 ms | 1955 ms (+4%) |
+> | fib(27) | 1.4 ms | 1.4 ms |
+> | strcat | 1.3 ms | 1.1 ms |
+> | splitjoin | 1.6 ms | 1.6 ms |
+> | lists | 0.8 ms | 0.7 ms |
+> | maps | 5.2 ms | 5.1 ms |
+> | json | 5.8 ms | 5.8 ms |
+>
+> `loops` is the only row with a large relative cost (it is a bare add loop, and
+> the whole run is a few milliseconds); a separate 300-million-iteration
+> add, multiply and remainder loop went from 217 ms to 327 ms (about 50%).
+> The rest are within run-to-run noise. The tables below are not rewritten:
+> they were taken in other sessions, so their Cranelift cells are upper bounds
+> on its speed. C backend and interpreter rows are unaffected.
 
 ## Method
 

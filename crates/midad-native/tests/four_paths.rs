@@ -69,6 +69,17 @@ fn run_bin(path: &std::path::Path) -> Result<String, String> {
 }
 
 fn agree(label: &str, body: &str) {
+    agree_inner(label, body, false);
+}
+
+/// Like `agree`, but a backend may say at build time that it does not support
+/// the program (`Unsupported`). That is a refusal, not a wrong answer. A build that
+/// fails any other way (for example the C compiler rejecting generated code) is a bug.
+fn agree_where_supported(label: &str, body: &str) {
+    agree_inner(label, body, true);
+}
+
+fn agree_inner(label: &str, body: &str, allow_unsupported: bool) {
     let text = format!("---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\n{body}\n```\n");
     let src: &'static str = Box::leak(text.into_boxed_str());
     let want = interp(src);
@@ -77,13 +88,19 @@ fn agree(label: &str, body: &str) {
     let p = p.expect("program");
     if cc_ready() {
         let out = tmp("c").join("prog");
-        midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8")).expect("c build");
-        assert_eq!(run_bin(&out), want, "{label}: C backend disagrees with the interpreter");
+        match midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => assert_eq!(run_bin(&out), want, "{label}: C backend disagrees with the interpreter"),
+            Err(midad_native::NativeError::Unsupported(_)) if allow_unsupported => {}
+            Err(e) => panic!("{label}: c build: {e:?}"),
+        }
     }
     if archive_ready() {
         let out = tmp("cl").join("prog");
-        midad_native::build_program_executable(&p, out.to_str().expect("utf-8")).expect("cranelift build");
-        assert_eq!(run_bin(&out), want, "{label}: Cranelift backend disagrees with the interpreter");
+        match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => assert_eq!(run_bin(&out), want, "{label}: Cranelift backend disagrees with the interpreter"),
+            Err(midad_native::NativeError::Unsupported(_)) if allow_unsupported => {}
+            Err(e) => panic!("{label}: cranelift build: {e:?}"),
+        }
     }
 }
 
@@ -136,4 +153,27 @@ fn division_by_zero_is_refused_everywhere() {
 fn runtime_refusals_use_one_scheme_and_the_same_message() {
     agree("int-text", "print(str(int(\"abc\")));");
     agree("int-range", "print(str(int(9007199254740993.0 * 100000.0)));");
+}
+
+#[test]
+fn lists_agree() {
+    agree_where_supported("push-len", "let xs = [];\nxs = push(xs, 3);\nxs = push(xs, 1);\nxs = push(xs, 2);\nprint(str(len(xs)));\nprint(str(int(at(xs, 0)) + int(at(xs, 2))));");
+    agree_where_supported("for-sum", "let xs = [10, 20, 30];\nlet t = 0;\nfor n in xs {\n  t = t + int(n);\n}\nprint(str(t));");
+    agree_where_supported("split-join", "let parts = split(\"a,b,,c\", \",\");\nprint(str(len(parts)));\nprint(join(parts, \"-\"));");
+    agree_where_supported("chars", "let cs = chars(\"héy\");\nprint(str(len(cs)));\nprint(join(cs, \"|\"));");
+    agree_where_supported("empty", "let xs = [];\nprint(str(len(xs)));\nprint(join(xs, \",\"));");
+    agree_where_supported("string-list", "let w = [\"b\", \"a\"];\nprint(str(at(w, 1)) + str(at(w, 0)));");
+}
+
+#[test]
+fn maps_agree() {
+    agree_where_supported("put-get", "let m = {};\nm = put(m, \"a\", 1);\nm = put(m, \"b\", 2);\nm = put(m, \"a\", 5);\nprint(str(len(m)));\nprint(str(int(unwrap_or(get(m, \"a\"), 0))));\nprint(str(int(unwrap_or(get(m, \"z\"), 7))));");
+    agree_where_supported("has-keys", "let m = {\"x\": 1, \"y\": 2};\nprint(str(has(m, \"x\")));\nprint(str(has(m, \"q\")));\nprint(join(keys(m), \",\"));");
+}
+
+#[test]
+fn options_and_results_agree() {
+    agree_where_supported("opt", "let o = Some(4);\nlet n = None;\nprint(str(is_some(o)));\nprint(str(is_none(n)));\nprint(str(int(unwrap_or(o, 0))));\nprint(str(int(unwrap_or(n, 9))));");
+    agree_where_supported("res", "let r = Ok(5);\nlet e = Err(\"bad\");\nprint(str(is_ok(r)));\nprint(str(is_err(e)));\nprint(str(int(unwrap_or(r, 0))));\nprint(str(int(unwrap_or(e, 8))));");
+    agree_where_supported("res-str", "let e = Err(\"bad\");\nprint(unwrap_or(e, \"fallback\"));\nlet r = Ok(\"fine\");\nprint(unwrap_or(r, \"fallback\"));");
 }

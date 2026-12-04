@@ -586,6 +586,20 @@ static MxList *mx_keys(MxMap *m) {
   return l;
 }
 
+/* One string per Unicode character, like the interpreter's `chars`. The text is
+   UTF-8, so a character is a lead byte plus its continuation bytes. */
+static MxList *mx_chars(MxStr *s) {
+  MxList *l = mx_list_new();
+  long i = 0;
+  while (i < s->len) {
+    long n = 1;
+    while (i + n < s->len && ((unsigned char)s->p[i + n] & 0xC0) == 0x80) n++;
+    mx_push(l, mx_str(mx_str_new(s->p + i, n)));
+    i += n;
+  }
+  return l;
+}
+
 static MxList *mx_split(MxStr *s, MxStr *sep) {
   if (sep->len == 0) {
     MxList *l = mx_list_new();
@@ -665,17 +679,17 @@ static MxStr *mx_join(MxList *l, MxStr *sep) {
 }
 
 static MxStr *mx_unwrap_str(MxVal v, MxStr *fallback) {
-  if (v.tag == MX_NONE) return fallback;
+  if (v.tag == MX_NONE || v.tag == MX_ERR) return fallback;
   return mx_to_str(v.tag == MX_SOME ? mx_some_payload(v) : v);
 }
 
 static long mx_unwrap_long(MxVal v, long fallback) {
-  if (v.tag == MX_NONE) return fallback;
+  if (v.tag == MX_NONE || v.tag == MX_ERR) return fallback;
   return mx_as_long(v.tag == MX_SOME ? mx_some_payload(v) : v);
 }
 
 static double mx_unwrap_double(MxVal v, double fallback) {
-  if (v.tag == MX_NONE) return fallback;
+  if (v.tag == MX_NONE || v.tag == MX_ERR) return fallback;
   return mx_as_double(v.tag == MX_SOME ? mx_some_payload(v) : v);
 }
 

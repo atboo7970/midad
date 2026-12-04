@@ -30,6 +30,10 @@ remainder loop by about 50% (217 ms to 327 ms, median of 7 interleaved runs of
 300 million iterations, one box). Cranelift numbers in BENCHMARKS.md were taken
 before the checks and are not re-measured.
 
+### Fixed in the C backend (found by the list, map, option and result diff cases)
+
+`chars(s)` generated a call to a function that did not exist, so any program using it failed at link time; it now splits by Unicode character like the interpreter. `unwrap_or(Err(..), d)` returned `0` or an empty value instead of `d` on a string, number or float default; it now returns `d`. Both are covered by `four_paths.rs`. Backends may still decline a program at build time as unsupported (for example Cranelift for map `len`); the new tests allow that refusal but fail on a build that errors any other way.
+
 ### One runtime-error scheme on every path
 
 A refused operation now looks the same on the interpreter, the C backend and Cranelift: the message core is identical (`integer overflow`, `division by zero`, `` `int`: not an integer ``, `` `int`: out of range ``, ...), native binaries print one line `midad runtime error: <message>` and exit with status 1 (the C backend used `mdx: ...` and 70; Cranelift aborted with a signal on some traps). The interpreter keeps its source-located diagnostic (R0001) and exit 1. `int()` of an out-of-range float crashed Cranelift binaries with SIGILL; it now refuses. `four_paths.rs` asserts the status, the line shape and the message on all three.
