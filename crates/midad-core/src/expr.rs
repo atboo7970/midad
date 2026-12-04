@@ -87,6 +87,48 @@ fn lex<'a>(text: &'a str, base: usize) -> Result<Vec<Lexed<'a>>, Diagnostic> {
             out.push(Lexed { tok: Tok::Str(v), start: base + s, len: i - s });
         } else {
             let two = text.get(i..i + 2).unwrap_or("");
+            // Constructs a TypeScript developer writes without thinking. Naming
+            // the thing they wrote, and what to write here instead, is the
+            // difference between a dead end and an instruction: every one of
+            // these used to report "unexpected character".
+            if c == b'`' {
+                return Err(bad_help(
+                    base + i,
+                    1,
+                    "midad has no template literals",
+                    "write `\"a\" + str(x)`",
+                ));
+            }
+            match two {
+                "==" if text.get(i..i + 3) == Some("===") => {
+                    return Err(bad_help(base + i, 3, "midad has no `===`", "write `==`"))
+                }
+                "+=" | "-=" | "*=" | "/=" => {
+                    return Err(bad_help(
+                        base + i,
+                        2,
+                        "midad has no compound assignment",
+                        "write `x = x + 1`",
+                    ))
+                }
+                "=>" => {
+                    return Err(bad_help(
+                        base + i,
+                        2,
+                        "midad has no arrow functions",
+                        "declare one with `function f(x: number): number { ... }`",
+                    ))
+                }
+                "?." => {
+                    return Err(bad_help(
+                        base + i,
+                        2,
+                        "midad has no `?.`",
+                        "use `get(m, \"k\")` with `unwrap_or`",
+                    ))
+                }
+                _ => {}
+            }
             if ["==", "!=", "<=", ">=", "&&", "||"].contains(&two) {
                 out.push(Lexed { tok: Tok::Op(&text[i..i + 2]), start: base + i, len: 2 });
                 i += 2;
@@ -104,6 +146,12 @@ fn lex<'a>(text: &'a str, base: usize) -> Result<Vec<Lexed<'a>>, Diagnostic> {
 
 fn bad(start: usize, len: usize, msg: &str) -> Diagnostic {
     Diagnostic::new("E0100", msg, start, len)
+}
+
+/// The same, with a help line: what to write instead. A message that names the
+/// construct but not the way forward still leaves the reader to guess.
+fn bad_help(start: usize, len: usize, msg: &str, help: &str) -> Diagnostic {
+    Diagnostic { help: Some(help.to_string()), ..Diagnostic::new("E0100", msg, start, len) }
 }
 
 struct P<'a> {

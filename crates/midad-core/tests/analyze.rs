@@ -114,6 +114,28 @@ fn unterminated_blocks_and_strings() {
 }
 
 #[test]
+fn typescript_constructs_name_themselves_and_say_what_to_write() {
+    // Each of these reported "unexpected character" and left the reader to work
+    // out what the language wanted instead. The message names the construct and
+    // the help line says what to write here.
+    let check = |body: &str, msg: &str, help: &str| {
+        let src = with(body);
+        let (_, d) = analyze(&src);
+        let e = d.first().unwrap_or_else(|| panic!("no diagnostic for {body}"));
+        assert_eq!(e.code, "E0100", "{body}");
+        assert!(e.message.contains(msg), "message was {:?}", e.message);
+        let h = e.help.as_deref().unwrap_or("");
+        assert!(h.contains(help), "help was {h:?} for {body}");
+        assert!(e.len > 0, "no span for {body}");
+    };
+    check("```exec\nlet x = 1;\nx += 1;\n```\n", "compound assignment", "x = x + 1");
+    check("```exec\nlet s = \"a\";\nprint(str(s === \"a\"));\n```\n", "no `===`", "write `==`");
+    check("```exec\nlet n = 3;\nprint(`n is 3`);\n```\n", "template literals", "str(x)");
+    check("```exec\nlet m = {\"a\": 1};\nprint(str(m?.a));\n```\n", "no `?.`", "unwrap_or");
+    check("```exec\nlet f = (x) => x + 1;\n```\n", "arrow functions", "function f(");
+}
+
+#[test]
 fn entry_point_rules() {
     let src = "---\nmdx: \"0.1\"\nmodule: t\nentry: nope\n---\n```fn\nfunction a() {\n  print(\"x\");\n}\n```\n";
     assert_eq!(codes(src).first().map(|c| c.0), Some("E0220"));
