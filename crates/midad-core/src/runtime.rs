@@ -476,6 +476,24 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     slots[i as usize] = v;
                 }
                 Instr::CmpJump { cmp, slot, k, to } => {
+                    // Integer comparison first: it is the loop condition in
+                    // every counter loop, and the generic path below pays a
+                    // match over every (operator, type) pair to reach it.
+                    if let (Value::Int(x), Value::Int(y)) = (&slots[slot as usize], &p.consts[k as usize]) {
+                        let hit = match cmp {
+                            crate::vm::Cmp::Lt => x < y,
+                            crate::vm::Cmp::Le => x <= y,
+                            crate::vm::Cmp::Gt => x > y,
+                            crate::vm::Cmp::Ge => x >= y,
+                            crate::vm::Cmp::Eq => x == y,
+                            crate::vm::Cmp::Ne => x != y,
+                        };
+                        if hit {
+                            continue;
+                        }
+                        ip = to as usize;
+                        continue;
+                    }
                     let bin = match cmp {
                         crate::vm::Cmp::Lt => BinOp::Lt,
                         crate::vm::Cmp::Le => BinOp::Le,
@@ -492,6 +510,14 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     }
                 }
                 Instr::AddConst(i, k) => {
+                    // `n = n + 1` on integers, without the generic dispatch.
+                    // Overflow falls through to binop, which reports it.
+                    if let (Value::Int(x), Value::Int(y)) = (&slots[i as usize], &p.consts[k as usize]) {
+                        if let Some(v) = x.checked_add(*y) {
+                            slots[i as usize] = Value::Int(v);
+                            continue;
+                        }
+                    }
                     let cur = slots[i as usize].clone();
                     slots[i as usize] = binop(&BinOp::Add, cur, p.consts[k as usize].clone(), span)?;
                 }
@@ -536,6 +562,29 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 op => {
                     let b = Self::pop_value(&mut stack, span)?;
                     let a = Self::pop_value(&mut stack, span)?;
+                    // Integer arithmetic and comparison on the spot. Anything
+                    // else, including an overflow or a division by zero, goes
+                    // to binop so the error and the value stay identical.
+                    if let (Value::Int(x), Value::Int(y)) = (&a, &b) {
+                        let fast = match op {
+                            Instr::Add => x.checked_add(*y).map(Value::Int),
+                            Instr::Sub => x.checked_sub(*y).map(Value::Int),
+                            Instr::Mul => x.checked_mul(*y).map(Value::Int),
+                            Instr::Div => x.checked_div(*y).map(Value::Int),
+                            Instr::Rem => x.checked_rem(*y).map(Value::Int),
+                            Instr::Lt => Some(Value::Bool(x < y)),
+                            Instr::Le => Some(Value::Bool(x <= y)),
+                            Instr::Gt => Some(Value::Bool(x > y)),
+                            Instr::Ge => Some(Value::Bool(x >= y)),
+                            Instr::Eq => Some(Value::Bool(x == y)),
+                            Instr::Ne => Some(Value::Bool(x != y)),
+                            _ => None,
+                        };
+                        if let Some(v) = fast {
+                            stack.push(v);
+                            continue;
+                        }
+                    }
                     let bin = match op {
                         Instr::Add => BinOp::Add,
                         Instr::Sub => BinOp::Sub,
