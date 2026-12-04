@@ -4,6 +4,11 @@ midad is pre-0.1 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## Unreleased
+
+- `midad-web` `validate.check_int` accepted no JSON integer: it compared `type_of(x)` with `"number"`, a name `type_of` never returns (it says `"int"` or `"float"`). It now checks `"int"`, so a JSON `3` passes and `3.5` is rejected as not a whole number. `type_of` keeps naming the two kinds apart; `number` stays the annotation word for the integer type. Fixed in the library and in both example apps' copies.
+- The `ffi_calls_libm` test named Linux shared objects only; it now picks `libSystem.B.dylib` on macOS, so the foreign-call path is tested there too. Not run on a Mac from here.
+
 ## 0.1.1 - 2026-12-04
 
 ### Breaking changes (read before upgrading from 0.1.0)
