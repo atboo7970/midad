@@ -1054,7 +1054,7 @@ fn analyze_block<'a>(stmts: &[Stmt<'a>], state: &mut HashMap<&'a str, bool>, gro
     }
 }
 
-/// Names the C compiler will not accept as identifiers. mdx names are emitted
+/// Names the C compiler will not accept as identifiers. midad names are emitted
 /// verbatim, so a program that calls a variable `short` or `int` compiles in
 /// the interpreter and cannot compile here; it is refused by name instead.
 const C_KEYWORDS: &[&str] = &[
@@ -1385,7 +1385,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         .status();
     match status {
         Ok(s) if s.success() => {
-            if std::env::var_os("MDX_KEEP_C").is_none() {
+            if std::env::var_os("MIDAD_KEEP_C").is_none() {
                 let _ = std::fs::remove_file(&c_path);
             }
             Ok(())

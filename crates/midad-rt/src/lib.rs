@@ -1,5 +1,5 @@
-//! Runtime support for mdx native code, shared by the JIT (linked into the
-//! mdx binaries) and AOT executables (linked as libmidad_rt.a).
+//! Runtime support for midad native code, shared by the JIT (linked into the
+//! midad binaries) and AOT executables (linked as libmidad_rt.a).
 //!
 //! Strings are reference-counted heap blocks `[refcount: i64][len: i64][bytes...]`.
 //! - Blocks with refcount -1 are static (string literals in the data section,

@@ -237,7 +237,7 @@ overwrite (last wins), and there is no length limit on keys or values.
   `persist` does it right (write to `.tmp`, then rename).
 - **L7. `midad build` writes `<out>.o` and `<out>.main.c` next to the output** and
   only removes them on success, and it needs `cc` and
-  `target/release/libmidad_rt.a` (overridable with `MDX_RT_A`).
+  `target/release/libmidad_rt.a` (overridable with `MIDAD_RT_A`).
 
 ## Architecture notes
 

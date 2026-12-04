@@ -1,4 +1,4 @@
-//! Measure the native (Cranelift JIT) path on an mdx program.
+//! Measure the native (Cranelift JIT) path on an midad program.
 //! Usage: native_bench <file.md> <fn> <args...> [--check-interpreter]
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 

@@ -245,6 +245,11 @@ is the only grant.
     lib/greeting.md     your own modules
     README.md           what the project is
 
+Files are `.md`. A program is any Markdown file whose frontmatter says
+`midad: "0.1"`; the editor extension also associates `.midad.md`, so a program
+and a plain Markdown note can sit in the same folder and the editor knows which
+is which. Both suffixes run.
+
 The folders are a convention, not a rule, and four names belong to it: `routes/`
 for handlers, `lib/` for your own code, `vendor/` for other people's libraries
 that `midad vendor` copied in, `tests/` for programs that check the project

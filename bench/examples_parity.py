@@ -76,7 +76,7 @@ def main():
     if not os.path.exists(BIN):
         print("no target/release/midad; build it first", file=sys.stderr)
         return 2
-    tmp = tempfile.mkdtemp(prefix="mdx-parity-")
+    tmp = tempfile.mkdtemp(prefix="midad-parity-")
     rows, bad = [], []
     for name, path in programs():
         src = open(os.path.join(ROOT, path), encoding="utf-8").read()

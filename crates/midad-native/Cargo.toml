@@ -3,6 +3,12 @@ name = "midad-native"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Native backends for midad: Cranelift JIT and a C backend"
 
 [dependencies]
 midad-core = { path = "../midad-core" }

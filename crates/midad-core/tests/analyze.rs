@@ -42,7 +42,7 @@ fn plain_markdown_is_never_executable() {
     let (prog, d) = analyze(src);
     assert!(prog.is_none());
     assert_eq!(d.first().map(|d| d.code), Some("E0001"));
-    // also: frontmatter present but without the `mdx` key
+    // also: frontmatter present but without the `midad` key
     let src2 = "---\ntitle: blog\n---\n```exec\nprint(\"x\");\n```\n";
     assert_eq!(codes(src2).first().map(|c| c.0), Some("E0001"));
 }

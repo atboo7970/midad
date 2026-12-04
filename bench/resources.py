@@ -26,8 +26,8 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "bench", "workloads")
-MDX = os.path.join(ROOT, "target", "release", "midad")
-BIN = tempfile.mkdtemp(prefix="mdxres-")
+MIDAD = os.path.join(ROOT, "target", "release", "midad")
+BIN = tempfile.mkdtemp(prefix="midadres-")
 
 ALL = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib"]
 # every workload is in the native subset today; the build still reports a
@@ -192,7 +192,7 @@ def main():
     nat_bins = {}
     for n in NATIVE:
         out = os.path.join(BIN, "nat-" + n)
-        r = subprocess.run([MDX, "build", "--native-all", "--backend", "cranelift", os.path.join(WORK, n + ".md"),
+        r = subprocess.run([MIDAD, "build", "--native-all", "--backend", "cranelift", os.path.join(WORK, n + ".md"),
                             "-o", out], capture_output=True, text=True)
         if r.returncode == 0:
             nat_bins[n] = out
@@ -201,7 +201,7 @@ def main():
     c_bins = {}
     for n in NATIVE:
         out = os.path.join(BIN, "c-" + n)
-        r = subprocess.run([MDX, "build", "--native-all", "--backend", "c",
+        r = subprocess.run([MIDAD, "build", "--native-all", "--backend", "c",
                             os.path.join(WORK, n + ".md"), "-o", out],
                            capture_output=True, text=True)
         if r.returncode == 0:
@@ -214,7 +214,7 @@ def main():
     print("| --- | --- | --- | --- | --- | --- |")
     rows = []
     for n in ALL:
-        interp = run_measured([MDX, "run", os.path.join(WORK, n + ".md")])
+        interp = run_measured([MIDAD, "run", os.path.join(WORK, n + ".md")])
         native = run_measured([nat_bins[n]]) if n in nat_bins else (None, None)
         cb = run_measured([c_bins[n]]) if n in c_bins else (None, None)
         go = run_measured([go_bins[n]])
@@ -227,15 +227,15 @@ def main():
     print("\n## Startup and artifact size\n")
     subprocess.run(["go", "build", "-o", os.path.join(BIN, "go-hello"),
                     os.path.join(ROOT, "bench", "hello.go")], check=True)
-    hello_mdx = run_measured([MDX, "run", os.path.join(ROOT, "bench", "hello.md")], reps=11)
+    hello_midad = run_measured([MIDAD, "run", os.path.join(ROOT, "bench", "hello.md")], reps=11)
     hello_go = run_measured([os.path.join(BIN, "go-hello")], reps=11)
     hello_node = run_measured(["node", os.path.join(ROOT, "bench", "hello.js")], reps=11)
     print("| runtime | startup | artifact | artifact size |")
     print("| --- | --- | --- | --- |")
     print("| midad (interpreter) | %.1f ms | target/release/midad | %.1f MB |"
-          % (hello_mdx[0], os.path.getsize(MDX) / 1048576.0))
+          % (hello_midad[0], os.path.getsize(MIDAD) / 1048576.0))
     nat_hello = os.path.join(BIN, "nat-hello")
-    r = subprocess.run([MDX, "build", "--native-all", "--backend", "cranelift", os.path.join(ROOT, "bench", "hello.md"),
+    r = subprocess.run([MIDAD, "build", "--native-all", "--backend", "cranelift", os.path.join(ROOT, "bench", "hello.md"),
                         "-o", nat_hello], capture_output=True, text=True)
     if r.returncode == 0:
         hello_nat = run_measured([nat_hello], reps=11)
@@ -244,7 +244,7 @@ def main():
     else:
         print("| midad (native) | n/a | build refused hello: %s | |" % (r.stderr or r.stdout).strip()[:80])
     c_hello = os.path.join(BIN, "c-hello")
-    r = subprocess.run([MDX, "build", "--native-all", "--backend", "c",
+    r = subprocess.run([MIDAD, "build", "--native-all", "--backend", "c",
                         os.path.join(ROOT, "bench", "hello.md"), "-o", c_hello],
                        capture_output=True, text=True)
     if r.returncode == 0:
@@ -265,7 +265,7 @@ def main():
     subprocess.run(["go", "build", "-o", os.path.join(BIN, "gosrv"),
                     os.path.join(ROOT, "bench", "gosrv", "main.go")], check=True)
     servers = [
-        ("midad", [MDX, "run", os.path.join(ROOT, "bench", "health.md")], 9101),
+        ("midad", [MIDAD, "run", os.path.join(ROOT, "bench", "health.md")], 9101),
         ("Node", ["node", os.path.join(ROOT, "bench", "server.js")], 9102),
         ("Go", [os.path.join(BIN, "gosrv")], 9103),
     ]

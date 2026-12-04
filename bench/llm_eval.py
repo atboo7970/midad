@@ -28,7 +28,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MDX = os.path.join(ROOT, "target", "release", "midad")
+MIDAD = os.path.join(ROOT, "target", "release", "midad")
 TASKS = os.path.join(ROOT, "bench", "llm", "tasks.json")
 GO = "/usr/local/go/bin/go"
 GOFMT = "/usr/local/go/bin/gofmt"
@@ -42,17 +42,17 @@ def run(cmd, cwd=None, timeout=60):
         return 127, "", str(e)
 
 
-def score_mdx(path, expected):
+def score_midad(path, expected):
     """(parsed, checked, ran) for one midad file."""
     if not os.path.exists(path):
         return False, False, False
-    parsed = run([MDX, "ast", path])[0] == 0
+    parsed = run([MIDAD, "ast", path])[0] == 0
     if not parsed:
         return False, False, False
-    checked = run([MDX, "check", path])[0] == 0
+    checked = run([MIDAD, "check", path])[0] == 0
     if not checked:
         return True, False, False
-    code, out, _ = run([MDX, "run", path])
+    code, out, _ = run([MIDAD, "run", path])
     return True, True, code == 0 and out == expected
 
 
@@ -93,7 +93,7 @@ def main():
             ext = ".md" if language == "midad" else ".go"
             path = os.path.join(directory, t["id"] + ext)
             if language == "midad":
-                parsed, checked, ran = score_mdx(path, t["expected_stdout"])
+                parsed, checked, ran = score_midad(path, t["expected_stdout"])
             else:
                 parsed, checked, ran = score_go(path, t["expected_stdout"], workdir)
             rows.append({"id": t["id"], "parsed": parsed, "checked": checked, "ran": ran})

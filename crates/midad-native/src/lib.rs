@@ -62,7 +62,7 @@ impl std::fmt::Display for NativeError {
 
 impl std::error::Error for NativeError {}
 
-/// Value carried through compilation: a Cranelift value plus its mdx type.
+/// Value carried through compilation: a Cranelift value plus its midad type.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Ty {
     Int,
@@ -1722,7 +1722,7 @@ pub fn compile_object(
     let isa = native_isa(true)?;
     let builder = ObjectBuilder::new(
         isa,
-        "mdx",
+        "midad",
         cranelift_module::default_libcall_names(),
     )
     .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1735,10 +1735,10 @@ pub fn compile_object(
     Ok((bytes, funcs))
 }
 
-/// Symbol name an mdx function is exported under in AOT objects. Mangled to
+/// Symbol name an midad function is exported under in AOT objects. Mangled to
 /// avoid collisions with C library symbols (e.g. `div`).
 pub fn export_name(name: &str) -> String {
-    format!("mdx_fn_{name}")
+    format!("midad_fn_{name}")
 }
 
 /// Shared compilation pipeline: declares helpers, then every scalar-subset
@@ -2015,7 +2015,7 @@ fn compile_into<M: Module>(
     for st in &program.states {
         let ty = state_ty(st)?;
         let id = module
-            .declare_data(&format!("mdx_state_{}", st.name), Linkage::Local, true, false)
+            .declare_data(&format!("midad_state_{}", st.name), Linkage::Local, true, false)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let mut desc = cranelift_module::DataDescription::new();
         desc.define(vec![0u8; 8].into_boxed_slice());
@@ -2375,7 +2375,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
 }
 
 
-/// Where `libmidad_rt.a` is: `MDX_RT_A` when set, otherwise next to the
+/// Where `libmidad_rt.a` is: `MIDAD_RT_A` when set, otherwise next to the
 /// running binary, otherwise the build tree this binary was compiled in.
 ///
 /// The archive is linked into every Cranelift executable. Resolving it as
@@ -2383,7 +2383,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
 /// repository root: from anywhere else `cc` reported a missing archive, which
 /// is a build failure a user cannot fix without knowing this file's layout.
 pub fn runtime_archive_path() -> Result<String, NativeError> {
-    if let Ok(p) = std::env::var("MDX_RT_A") {
+    if let Ok(p) = std::env::var("MIDAD_RT_A") {
         return Ok(p);
     }
     let mut candidates = Vec::new();
@@ -2404,7 +2404,7 @@ pub fn runtime_archive_path() -> Result<String, NativeError> {
         tried.push(c.display().to_string());
     }
     Err(NativeError::Backend(format!(
-        "libmidad_rt.a not found (looked in: {}); set MDX_RT_A to point at it",
+        "libmidad_rt.a not found (looked in: {}); set MIDAD_RT_A to point at it",
         tried.join(", ")
     )))
 }

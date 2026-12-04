@@ -98,7 +98,7 @@ fn mutated_examples_never_panic() {
     let corpus = corpus();
     assert!(!corpus.is_empty(), "no example programs found; run from the repo root");
     let mut rng = Rng(0x5eed_1234_abcd_0001);
-    let cases = std::env::var("MDX_FUZZ_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(2_000);
+    let cases = std::env::var("MIDAD_FUZZ_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(2_000);
     for i in 0..cases {
         let (name, src) = &corpus[rng.below(corpus.len())];
         let mutated = mutate(&mut rng, src);

@@ -8,8 +8,8 @@ import os, statistics, subprocess, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "bench", "workloads")
-MDX = os.path.join(ROOT, "target", "release", "midad")
-BIN = tempfile.mkdtemp(prefix="mdxbench-")
+MIDAD = os.path.join(ROOT, "target", "release", "midad")
+BIN = tempfile.mkdtemp(prefix="midadbench-")
 NAMES = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib", "heavy"]
 # workloads the interpreter is too slow to run in a suite (seconds of real
 # work are minutes when every operation is a tree walk); the native column
@@ -39,7 +39,7 @@ def main():
     nat_bins = {}
     for n in NAMES:
         out = os.path.join(BIN, "nat-" + n)
-        r = subprocess.run([MDX, "build", "--native-all", "--backend", "cranelift", os.path.join(WORK, n + ".md"), "-o", out],
+        r = subprocess.run([MIDAD, "build", "--native-all", "--backend", "cranelift", os.path.join(WORK, n + ".md"), "-o", out],
                            capture_output=True, text=True)
         if r.returncode == 0:
             nat_bins[n] = out
@@ -50,7 +50,7 @@ def main():
     c_bins = {}
     for n in NAMES:
         out = os.path.join(BIN, "c-" + n)
-        r = subprocess.run([MDX, "build", "--native-all", "--backend", "c",
+        r = subprocess.run([MIDAD, "build", "--native-all", "--backend", "c",
                             os.path.join(WORK, n + ".md"), "-o", out],
                            capture_output=True, text=True)
         if r.returncode == 0:
@@ -69,7 +69,7 @@ def main():
         if n in c_bins:
             cmds["c"] = [c_bins[n]]
         if n not in NO_INTERP:
-            cmds["midad"] = [MDX, "run", os.path.join(WORK, n + ".md")]
+            cmds["midad"] = [MIDAD, "run", os.path.join(WORK, n + ".md")]
         outs, times = {}, {}
         for lang, cmd in cmds.items():
             ts = []

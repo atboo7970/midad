@@ -3,6 +3,12 @@ name = "midad"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "The midad command line: check, run, build, fmt, vendor"
 
 [dependencies]
 midad-core = { path = "../midad-core" }

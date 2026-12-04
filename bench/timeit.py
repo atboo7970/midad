@@ -1,5 +1,5 @@
 import subprocess, sys, time, statistics, os, signal, json
-MDX = sys.argv[1]
+MIDAD = sys.argv[1]
 def t_once(cmd):
     s = time.perf_counter(); subprocess.run(cmd, stdout=subprocess.DEVNULL, check=True); return (time.perf_counter()-s)*1000
 def timeit(name, cmd, n):
@@ -7,11 +7,11 @@ def timeit(name, cmd, n):
     xs = [t_once(cmd) for _ in range(n)]
     return {"name": name, "n": n, "median_ms": round(statistics.median(xs), 2), "min_ms": round(min(xs), 2), "p95_ms": round(sorted(xs)[int(n*0.95)-1], 2)}
 res = {"startup": [], "fib27": [], "http": []}
-for name, cmd in [("midad", [MDX, "run", "bench/hello.md"]), ("go", ["/tmp/mdxbench/hellogo"]), ("node", ["node", "bench/hello.js"]), ("python3", ["python3", "bench/hello.py"])]:
+for name, cmd in [("midad", [MIDAD, "run", "bench/hello.md"]), ("go", ["/tmp/midadbench/hellogo"]), ("node", ["node", "bench/hello.js"]), ("python3", ["python3", "bench/hello.py"])]:
     res["startup"].append(timeit(name, cmd, 200))
-for name, cmd in [("midad", [MDX, "run", "bench/fib.md"]), ("go", ["/tmp/mdxbench/fibgo"]), ("node", ["node", "bench/fib.js"]), ("python3", ["python3", "bench/fib.py"])]:
+for name, cmd in [("midad", [MIDAD, "run", "bench/fib.md"]), ("go", ["/tmp/midadbench/fibgo"]), ("node", ["node", "bench/fib.js"]), ("python3", ["python3", "bench/fib.py"])]:
     res["fib27"].append(timeit(name, cmd, 5))
-servers = [("midad", [MDX, "run", "bench/health.md"], 9101), ("node", ["node", "bench/server.js"], 9102), ("go", ["/tmp/mdxbench/gosrv"], 9103), ("python3 http.server", ["python3", "bench/server.py"], 9104)]
+servers = [("midad", [MIDAD, "run", "bench/health.md"], 9101), ("node", ["node", "bench/server.js"], 9102), ("go", ["/tmp/midadbench/gosrv"], 9103), ("python3 http.server", ["python3", "bench/server.py"], 9104)]
 for name, cmd, port in servers:
     p = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1.0)

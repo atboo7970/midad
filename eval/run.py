@@ -9,7 +9,7 @@ Nothing is retried: one sample per (task, language) counts as first-try.
 """
 import argparse, json, os, re, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
-MDX = os.environ.get("MDX", os.path.join(HERE, "..", "target", "release", "midad"))
+MIDAD = os.environ.get("MIDAD", os.path.join(HERE, "..", "target", "release", "midad"))
 tasks = json.load(open(os.path.join(HERE, "tasks.json")))
 
 def strip_fences(code, lang):
@@ -24,8 +24,8 @@ def jval(v):
 def program(lang, code, args):
     a = ", ".join(jval(x) for x in args)
     if lang == "midad":
-        mdxargs = ", ".join(jval(x) for x in args)
-        return ('---\nmdx: "0.1"\nmodule: t\n---\n' + code + '\n```exec\nprint(json.stringify(solve(' + mdxargs + ')));\n```\n'), ".md"
+        midadargs = ", ".join(jval(x) for x in args)
+        return ('---\nmdx: "0.1"\nmodule: t\n---\n' + code + '\n```exec\nprint(json.stringify(solve(' + midadargs + ')));\n```\n'), ".md"
     if lang == "python":
         return code + f"\nimport json\nprint(json.dumps(solve({a}), separators=(',', ':')))\n", ".py"
     if lang == "js":
@@ -36,7 +36,7 @@ def run_test(lang, code, test):
     src, ext = program(lang, code, test["args"])
     with tempfile.NamedTemporaryFile("w", suffix=ext, delete=False) as f:
         f.write(src); path = f.name
-    cmd = {"midad": [MDX, "run", path], "python": ["python3", path], "js": ["node", path]}[lang]
+    cmd = {"midad": [MIDAD, "run", path], "python": ["python3", path], "js": ["node", path]}[lang]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
     finally:

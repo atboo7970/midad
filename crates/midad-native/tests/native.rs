@@ -5,9 +5,9 @@ use midad_native::{compile, compile_object, ErrVal, Ret};
 /// The runtime archive the whole-program builds link against. `cargo test` runs
 /// with the crate directory as the working directory, so the default relative
 /// path in the library would miss it: find it from the manifest directory and
-/// point `MDX_RT_A` at it, which the library reads.
+/// point `MIDAD_RT_A` at it, which the library reads.
 fn runtime_archive_ready() -> bool {
-    if std::env::var("MDX_RT_A").is_ok() {
+    if std::env::var("MIDAD_RT_A").is_ok() {
         return true;
     }
     let archive = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -15,7 +15,7 @@ fn runtime_archive_ready() -> bool {
     if !archive.exists() {
         return false;
     }
-    std::env::set_var("MDX_RT_A", &archive);
+    std::env::set_var("MIDAD_RT_A", &archive);
     true
 }
 

@@ -3,6 +3,12 @@ name = "midad-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Parser, checker and interpreter for midad, a Markdown file that runs"
 
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false }

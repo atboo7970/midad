@@ -105,11 +105,26 @@ table to consult.
 That is the case worth caring about: running a small program you got from
 somewhere else without handing it your whole machine.
 
-## Quick start
+## Install
 
-Prebuilt binaries are not published yet, so this builds from source: Rust
-(stable) and `cc`, about a minute. Go and Node are only needed for the benchmark
-suite.
+Prebuilt binaries are attached to
+[v0.1.0](https://github.com/mdexec/midad/releases/latest), each with a `.sha256`
+next to it:
+
+| archive | what it needs |
+| --- | --- |
+| `midad-x86_64-unknown-linux-gnu.tar.gz` | glibc 2.34 or newer (Ubuntu 22.04+, Debian 12+) |
+| `midad-aarch64-unknown-linux-gnu.tar.gz` | glibc 2.39 or newer (Ubuntu 24.04+) |
+| `midad-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon |
+| `midad-x86_64-apple-darwin.tar.gz` | macOS on Intel |
+
+The two floors differ because the jobs build on different runner images; the
+numbers above are read off the binaries with `readelf --version-info`, not
+assumed. There is no Homebrew tap yet: `packaging/homebrew/midad.rb` is a
+template whose checksums only a release can fill.
+
+Or build from source: Rust (stable) and `cc`, about a minute. Go and Node are
+only needed for the benchmark suite.
 
 ```console
 $ cargo build --release
@@ -133,6 +148,11 @@ $ midad build hello.md -o hello                       # bundle interpreter + sou
 $ midad build hello.md --native-all -o hello-native   # C backend when cc is available
 $ cargo test
 ```
+
+Any `.md` file whose frontmatter starts with `midad: "0.1"` is a program. The
+editor extension associates `.midad.md`, which lets a program sit next to plain
+Markdown in the same folder without the editor treating them the same; both
+suffixes run.
 
 ## The language
 
