@@ -777,6 +777,32 @@ fn whole_program_lists_of_strings_and_floats() {
 }
 
 
+/// A program with `persist:` must not build natively: nothing in the native
+/// runtime writes the `state` block back, so a binary built from it would run
+/// and silently lose the state. It was accepted by both backends before this.
+#[test]
+fn a_program_with_persist_is_refused_on_every_native_backend() {
+    let body = "```state\ncount: number = 0;\n```\n```exec\ncount = count + 1;\nprint(str(count));\n```\n";
+    let src = format!("---\nmidad: \"0.1\"\nmodule: t\npersist: \"/tmp/mdx_persist_refused.json\"\npermissions:\n  fs_read: [\"/tmp/mdx_persist_refused.json\"]\n  fs_write: [\"/tmp/mdx_persist_refused.json\"]\n---\n{body}");
+    let leaked: &'static str = Box::leak(src.into_boxed_str());
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.iter().all(|x| x.is_warning()), "static errors: {d:?}");
+    let p = p.expect("program");
+    let out = std::env::temp_dir().join("mdx_persist_refused_bin");
+    match midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8")) {
+        Err(midad_native::NativeError::Unsupported(m)) => {
+            assert!(m.contains("`persist:` is interpreter-only"), "the C refusal says why: {m}")
+        }
+        other => panic!("the C backend should refuse `persist:`, got {other:?}"),
+    }
+    match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+        Err(midad_native::NativeError::Unsupported(m)) => {
+            assert!(m.contains("`persist:` is interpreter-only"), "the Cranelift refusal says why: {m}")
+        }
+        other => panic!("Cranelift should refuse `persist:`, got {other:?}"),
+    }
+}
+
 /// A native build reads a template's holes from variables of the hole's name, so
 /// `html("card", {"name": other})` would read `name`, not `other`. That is a
 /// silent wrong answer, so it is refused by name instead.
