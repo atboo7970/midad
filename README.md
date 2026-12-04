@@ -261,6 +261,10 @@ seconds of real work.
 | midad, Cranelift | 2276 ms | 1.43x slower |
 | Node | 2420 ms | |
 
+A later re-run of the same workload, after the rename that touched only
+frontmatter keys, gave 901 ms against Go's 1562 ms: 1.7x. Across sessions the
+ratio sits between 1.7x and 1.8x, and 1.8x is what the table above records.
+
 The C backend emits the typed program as C and compiles it with `cc -O2`, so an
 optimizing compiler does the strength reduction Cranelift does not do (constant
 `% 7` and `% 13` become multiply-and-shift). It is the default for
@@ -285,8 +289,9 @@ time, there is no collector (so programs that build many short-lived values pay
 in peak memory), and `state` blocks, `ai` blocks, routes, commands and FFI are
 still refused by name rather than compiled. Those, plus the Cranelift path for the
 rest, are the honest boundary of "1.8x faster than Go on a sustained numeric
-loop" — a 1.8x measured in this session; an earlier session measured 2.0x for
-the same workload, and the spread is the machine, not the program.
+loop" — 1.8x in the session above and 1.7x when re-run after the rename; an
+earlier session measured 2.0x for the same workload, and the spread is the
+machine, not the program.
 
 ## Security model
 

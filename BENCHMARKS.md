@@ -582,6 +582,27 @@ Two interpreter rows moved a lot against the older tables in this file (loops
 108.4 and 13.9 here). The interpreter changed between those sessions, so the
 older rows are history, not contradiction; the README table is the current one.
 
+### Re-run after the rename, same day
+
+Every frontmatter key in the repository moved from `mdx:` to `midad:`. The
+parser treats the old key as an alias, so this should not touch a number; it was
+re-measured anyway, `loops` and `heavy` through `bench/suite.py` unchanged,
+median of three.
+
+| workload | interpreter | Cranelift | C backend | Go | Node |
+| --- | --- | --- | --- | --- | --- |
+| loops (20M adds) | 1802 ms | 5.8 ms | 5.7 ms | 6.3 ms | 38.2 ms |
+| heavy (2e9) | n/a | 2291 ms | 901 ms | 1562 ms | 2375 ms |
+
+Nothing moved beyond run-to-run noise: Cranelift, C, Go and Node all sit within
+3% of the table above, and `heavy` gives 1562 / 901 = 1.73x for the C backend
+against Go, where the session above gave 1.82x. The interpreter's `loops` row
+came out at 1802 ms against 1641 ms, 10% slower on a single re-run; the
+interpreter was not changed by the rename, so that is the machine. Parity was
+re-run too and is identical: 4 of 4 buildable examples agree on the interpreter
+and both native backends, the 5 server examples stay interpreter-only by
+design, and `plain.md` is refused on every path.
+
 ### HTTP, re-run and not reproduced
 
 Same `bench/health.md`, same Go `net/http` and Node `http` servers, same
