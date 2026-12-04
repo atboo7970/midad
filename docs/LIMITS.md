@@ -91,17 +91,15 @@ instead of only where its data happens to be in scope. What they do not have:
   because its literal keys are bound for the hole check. Pass a map held in a
   variable and the holes go unchecked entirely.
 
-- **Cranelift refuses a template that branches or loops.** The interpreter and
-  the C backend render `if`/`else` and `for name in list` from the template's
-  instruction list; the C backend emits that list as C, one buffer appended to,
-  with a real `if` for a jump and a `for` over the list's items for a loop.
-  Cranelift does not yet, so a build with `--backend cranelift` refuses such a
-  template by name rather than rendering something different, and
-  `four_paths.rs` checks that the interpreter and the C backend agree byte for
-  byte on one. Until Cranelift catches up, a loop that has to run on Cranelift
-  belongs in the program around the template: render a small template per item
-  and insert the joined result with `{{! rows }}`, as `examples/html_page.md`
-  does.
+- **Every backend renders a template that branches or loops.** The interpreter
+  runs the template's instruction list, the C backend emits that list as C (one
+  buffer, a real `if`, a `for` over the list's items), and the Cranelift backend
+  emits it as blocks with the output buffer as each block's parameter.
+  `four_paths.rs` checks that the three render the same bytes for a template
+  with a loop, nested loops, a nested `if`/`else`, a raw hole in a loop and a
+  loop over an empty list. One native limit: a loop variable is a string,
+  number or float, because the native subset has no dynamic values, so a loop
+  over a list of lists is refused by name on a native build.
 - **A native build binds a template's holes by name.** The interpreter reads a
   hole's value from the map you pass, so `html("t", {"name": other})` renders
   `other`. A native build reads it from the variable named after the hole, so on
