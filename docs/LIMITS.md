@@ -195,8 +195,9 @@ artifact that starts, does nothing, and exits 0 is worse than an error. Use
 dispatches on `argv[1]` the way `midad run file.md <command>` does, binds `args`
 to the words after the command name as a list of strings, runs only that command
 (`exec` does not run), and exits 2 with ``unknown command `name` `` on stderr
-for a name it does not have. The Cranelift backend still refuses a program with
-commands by name, because it has no `args` binding for a command body yet.
+for a name it does not have. The Cranelift backend does the same: each command
+body is compiled to a function of one parameter, `args`, and the generated C
+main dispatches to it.
 
 ## A native C binary grows with the work it does
 
