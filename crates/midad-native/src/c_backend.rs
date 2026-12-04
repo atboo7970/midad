@@ -23,6 +23,8 @@ use std::fmt::Write as _;
 use crate::NativeError;
 
 const RUNTIME: &str = include_str!("c_runtime.h");
+/// Shortest-round-trip double formatting, shared with the `--native FN` entry.
+pub(crate) const FMT_F64: &str = include_str!("c_fmt.h");
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Cty {
@@ -251,7 +253,14 @@ impl<'a> Emitter<'a> {
                 }
             }
             ExprKind::OptNone => "mx_none()".to_string(),
-            ExprKind::Unary(UnOp::Neg, inner) => format!("(-{})", self.expr(inner)?),
+            ExprKind::Unary(UnOp::Neg, inner) => {
+                let v = self.expr(inner)?;
+                if self.checks && self.ty(inner)? == Cty::Int {
+                    format!("mx_chk_sub(0, {v})")
+                } else {
+                    format!("(-{v})")
+                }
+            }
             ExprKind::Unary(UnOp::Not, inner) => format!("(!{})", self.expr(inner)?),
             ExprKind::List(items) => {
                 if items.is_empty() {
@@ -311,6 +320,10 @@ impl<'a> Emitter<'a> {
                     BinOp::Add if lt == Cty::Str => format!("mx_concat({a}, {b})"),
                     BinOp::Eq if lt == Cty::Str => format!("(mx_streq({a}, {b}))"),
                     BinOp::Ne if lt == Cty::Str => format!("(!mx_streq({a}, {b}))"),
+                    BinOp::Lt if lt == Cty::Str => format!("(mx_strcmp({a}, {b}) < 0)"),
+                    BinOp::Le if lt == Cty::Str => format!("(mx_strcmp({a}, {b}) <= 0)"),
+                    BinOp::Gt if lt == Cty::Str => format!("(mx_strcmp({a}, {b}) > 0)"),
+                    BinOp::Ge if lt == Cty::Str => format!("(mx_strcmp({a}, {b}) >= 0)"),
                     BinOp::Add if self.checks && lt != Cty::Float => format!("mx_chk_add({a}, {b})"),
                     BinOp::Sub if self.checks && lt != Cty::Float => format!("mx_chk_sub({a}, {b})"),
                     BinOp::Mul if self.checks && lt != Cty::Float => format!("mx_chk_mul({a}, {b})"),
@@ -341,7 +354,7 @@ impl<'a> Emitter<'a> {
                     return Ok(match t {
                         Cty::Int => format!("printf(\"%ld\\n\", {v})"),
                         Cty::Bool => format!("printf(\"%s\\n\", {v} ? \"true\" : \"false\")"),
-                        Cty::Float => format!("printf(\"%.17g\\n\", {v})"),
+                        Cty::Float => format!("printf(\"%s\\n\", mx_fmt_f64({v}))"),
                         Cty::Str => format!("(mx_print_str({v}), putchar('\\n'))"),
                         _ => format!("(mx_print_val({v}), putchar('\\n'))"),
                     });
@@ -1305,6 +1318,8 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     if checks {
         em.out.push_str("#define MX_CHECKS 1\n");
     }
+    em.out.push_str("#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
+    em.out.push_str(FMT_F64);
     em.out.push_str(RUNTIME);
     em.out.push('\n');
     let mut ordered: Vec<(&String, &usize)> = lits.iter().collect();

@@ -6,6 +6,39 @@ what changed and what to do about it.
 
 ## Unreleased
 
+### Fixed: the four execution paths disagreed
+
+A differential pass over arithmetic and printing found these; each now has a
+test that runs the same program on the interpreter, Cranelift and C and
+requires the same answer, or a refusal on all three.
+
+- Cranelift wrapped on integer overflow (`9223372036854775807 + 1` printed
+  `-9223372036854775808`) where the interpreter and C refused. It now refuses on
+  `+`, `-`, `*`, unary `-`, and the smallest number divided by -1.
+- The C backend compared strings wrongly (`"a" < "b"` was false). It now
+  compares in byte order, like the interpreter.
+- The C backend printed floats with 17 digits (`1 / 3` as
+  `0.33333333333333331`). It now prints the shortest text that reads back as the
+  same number, like the interpreter. The same applies to `midad build --native FN`.
+- The C backend returned 0 for the smallest number `%` -1; it refuses with
+  `integer overflow`, like the interpreter.
+- The bytecode VM could not negate a float: `-3.9` stopped with "operator cannot
+  combine int and float" while both native backends printed it.
+
+Cost, measured: the Cranelift overflow checks slow a tight add, multiply and
+remainder loop by about 50% (217 ms to 327 ms, median of 7 interleaved runs of
+300 million iterations, one box). Cranelift numbers in BENCHMARKS.md were taken
+before the checks and are not re-measured.
+
+### Better diagnostics for constructs midad does not have
+
+`c ? a : b` now says midad has no `?:` and shows the `if` form. `for x of xs`,
+`for (x in xs)`, `for i in 0..3` and `for x in 3` each name what to write. One
+bad line no longer produces a second, unrelated error: a failed `let` does not
+turn every later use into "unknown variable", a value that fails to type-check
+still binds its name, and a bad statement in `exec` no longer also reports "no
+entry point".
+
 ### Functions as arguments
 
 A parameter typed `fn` takes the name of a function: `twice(double, 3)`. There

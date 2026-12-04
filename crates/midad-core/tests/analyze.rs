@@ -110,7 +110,7 @@ fn unterminated_blocks_and_strings() {
     let src = with("```exec\nif (true) {\nprint(\"a\");\n```\n");
     assert_eq!(codes(&src), vec![("E0162", 8)]);
     let s2 = with("```exec\nprint(\"abc)\n```\n");
-    assert_eq!(codes(&s2), vec![("E0100", 8), ("E0222", 1)]);
+    assert_eq!(codes(&s2), vec![("E0100", 8)]); // no second "no entry point": the exec block exists
 }
 
 #[test]
@@ -478,4 +478,54 @@ fn a_variable_named_like_a_function_is_not_silently_taken_for_it() {
 fn a_template_can_pass_a_function_name_too() {
     let src = with("```fn\nfunction double(n: number): number {\n  return n * 2;\n}\n\nfunction twice(f: fn, x: number): number {\n  return f(f(x));\n}\n```\n\n```html:page\np {{ str(twice(double, 2)) }}\n```\n\n```exec\nprint(html(\"page\"));\n```\n");
     assert!(codes(&src).is_empty(), "{:?}", codes(&src));
+}
+
+// ---- diagnostics for constructs midad does not have ----
+
+fn exec(body: &str) -> String {
+    with(&format!("```exec\n{body}\n```\n"))
+}
+
+fn first_help(src: &str, code: &str) -> String {
+    let (_, d) = analyze(src);
+    d.iter().find(|d| d.code == code).and_then(|d| d.help.clone()).unwrap_or_default()
+}
+
+#[test]
+fn a_ternary_is_named_not_reported_as_a_stray_token() {
+    let src = exec("let x = 5;\nlet y = x > 0 ? 1 : 2;\nprint(str(y));");
+    let (_, d) = analyze(&src);
+    assert!(d.iter().any(|d| d.message.contains("no `?:`")), "{d:?}");
+}
+
+#[test]
+fn a_failed_let_does_not_report_every_later_use_as_unknown() {
+    let src = exec("let x = 5;\nlet y = x > 0 ? 1 : 2;\nprint(str(y));\nprint(str(y));");
+    let (_, d) = analyze(&src);
+    assert_eq!(d.len(), 1, "one root cause, one error: {d:?}");
+}
+
+#[test]
+fn a_bad_statement_in_exec_does_not_also_claim_there_is_no_entry_point() {
+    let src = exec("for (let i = 0; i < 3; i = i + 1) {\n  print(str(i));\n}");
+    let (_, d) = analyze(&src);
+    assert!(!d.iter().any(|d| d.code == "E0222"), "{d:?}");
+    assert!(d.iter().any(|d| d.code == "E0166"), "{d:?}");
+}
+
+#[test]
+fn a_let_whose_value_is_wrong_still_binds_its_name() {
+    let src = exec("let y = len(3);\nprint(str(y));");
+    let (_, d) = analyze(&src);
+    assert!(!d.iter().any(|d| d.code == "E0241"), "{d:?}");
+}
+
+#[test]
+fn for_diagnostics_say_what_to_write() {
+    assert!(first_help(&exec("let xs = [1];\nfor x of xs {\n  print(str(x));\n}"), "E0166").contains("`in`"));
+    assert!(first_help(&exec("for i in 0..3 {\n  print(str(i));\n}"), "E0166").contains("while"));
+    assert!(first_help(&exec("let xs = [1];\nfor (x in xs) {\n  print(str(x));\n}"), "E0166").contains("parentheses"));
+    let (_, d) = analyze(&exec("for x in 3 {\n  print(str(x));\n}"));
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(d[0].message.contains("`for` loops over a list"), "{d:?}");
 }

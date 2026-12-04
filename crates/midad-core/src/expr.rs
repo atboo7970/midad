@@ -161,6 +161,17 @@ pub fn parse_expr<'a>(text: &'a str, base: usize) -> Result<Expr<'a>, Diagnostic
     }
     let e = p.expr(0)?;
     if let Some(t) = p.toks.get(p.pos) {
+        // `c ? a : b` parses as `c?` (the unwrap operator) followed by `a`.
+        let prev_is_q = p.pos > 0 && p.toks.get(p.pos - 1).is_some_and(|x| matches!(x.tok, Tok::Op("?")));
+        let has_colon = p.toks.iter().any(|x| matches!(x.tok, Tok::Op(":")));
+        if prev_is_q && has_colon {
+            return Err(bad_help(
+                t.start.saturating_sub(1),
+                1,
+                "midad has no `?:` conditional expression",
+                "use a variable and an `if`: `let y = b; if (c) { y = a; }`",
+            ));
+        }
         return Err(bad(t.start, t.len, "unexpected token after expression"));
     }
     Ok(e)

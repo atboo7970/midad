@@ -1078,6 +1078,7 @@ struct Helpers {
     http_get: FuncId,
     json_get: FuncId,
     div_zero: FuncId,
+    overflow: FuncId,
     opt_none: FuncId,
     opt_is_some: FuncId,
     opt_unwrap_or: FuncId,
@@ -1659,6 +1660,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_http_get", midad_rt::midad_rt_http_get as *const u8);
     jb.symbol("midad_rt_json_get", midad_rt::midad_rt_json_get as *const u8);
     jb.symbol("midad_rt_div_zero", midad_rt::midad_rt_div_zero as *const u8);
+    jb.symbol("midad_rt_overflow", midad_rt::midad_rt_overflow as *const u8);
     jb.symbol("midad_rt_opt_none", midad_rt::midad_rt_opt_none as *const u8);
     jb.symbol("midad_rt_opt_is_some", midad_rt::midad_rt_opt_is_some as *const u8);
     jb.symbol("midad_rt_opt_unwrap_or", midad_rt::midad_rt_opt_unwrap_or as *const u8);
@@ -1837,6 +1839,9 @@ fn compile_into<M: Module>(
         let div_zero = module
             .declare_function("midad_rt_div_zero", Linkage::Import, &noarg_void)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let overflow = module
+            .declare_function("midad_rt_overflow", Linkage::Import, &noarg_void)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let opt_none = module
             .declare_function("midad_rt_opt_none", Linkage::Import, &noarg)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1953,7 +1958,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, html_escape, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, html_escape, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -2101,7 +2106,8 @@ fn ctype(t: Ty) -> &'static str {
 
 pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) -> String {
     let mut c = String::new();
-    c.push_str("#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
+    c.push_str("#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
+    c.push_str(crate::c_backend::FMT_F64);
     c.push_str("extern long midad_rt_str_new(const unsigned char*, long);\n");
     c.push_str("extern long midad_rt_strlen(long);\n");
     c.push_str("extern const unsigned char* midad_rt_str_data(long);\n");
@@ -2158,7 +2164,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
         match ret_err {
             Some(Ty::Float) => {
                 e.push_str("        union { long l; double d; } ue; ue.l = pl;\n");
-                e.push_str("        printf(\"Err(%.17g)\\n\", ue.d);\n");
+                e.push_str("        printf(\"Err(%s)\\n\", mx_fmt_f64(ue.d));\n");
             }
             Some(Ty::Bool) => {
                 e.push_str("        printf(\"Err(%s)\\n\", pl ? \"true\" : \"false\");\n");
@@ -2203,7 +2209,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             }
             Some(Ty::OptF) => {
                 e.push_str("          union { long l; double d; } uo; uo.l = midad_rt_box_value(pl);\n");
-                e.push_str("          printf(\"Err(Some(%.17g))\\n\", uo.d);\n");
+                e.push_str("          printf(\"Err(Some(%s))\\n\", mx_fmt_f64(uo.d));\n");
             }
             Some(Ty::OptB) => {
                 e.push_str("          printf(\"Err(Some(%s))\\n\", midad_rt_box_value(pl) ? \"true\" : \"false\");\n");
@@ -2217,7 +2223,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
     match ret {
         None => c.push_str(&format!("  {call};\n")),
         Some(Ty::Int) => c.push_str(&format!("  printf(\"%ld\\n\", {call});\n")),
-        Some(Ty::Float) => c.push_str(&format!("  printf(\"%.17g\\n\", {call});\n")),
+        Some(Ty::Float) => c.push_str(&format!("  printf(\"%s\\n\", mx_fmt_f64({call}));\n")),
         Some(Ty::Bool) => c.push_str(&format!("  printf(\"%s\\n\", {call} ? \"true\" : \"false\");\n")),
         Some(Ty::Str) => {
             c.push_str(&format!("  long r = {call};\n"));
@@ -2245,7 +2251,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str(&format!("  long r = {call};\n"));
             c.push_str("  if (midad_rt_opt_is_some(r)) {\n");
             c.push_str("    union { long l; double d; } u; u.l = midad_rt_box_value(r);\n");
-            c.push_str("    printf(\"%.17g\\n\", u.d);\n");
+            c.push_str("    printf(\"%s\\n\", mx_fmt_f64(u.d));\n");
             c.push_str("  } else {\n");
             c.push_str("    puts(\"None\");\n");
             c.push_str("  }\n");
@@ -2286,7 +2292,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("  for (long i = 0; i < midad_rt_list_len(r); i++) {\n");
             c.push_str("    if (i) putchar(',');\n");
             c.push_str("    union { long l; double d; } ue; ue.l = midad_rt_list_at(r, i);\n");
-            c.push_str("    printf(\"%.17g\", ue.d);\n");
+            c.push_str("    printf(\"%s\", mx_fmt_f64(ue.d));\n");
             c.push_str("  }\n");
             c.push_str("  puts(\"]\");\n");
         }
@@ -2341,7 +2347,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("    }\n");
             c.push_str("  } else {\n");
             c.push_str("    union { long l; double d; } u; u.l = midad_rt_res_payload(r);\n");
-            c.push_str("    printf(\"Ok(%.17g)\\n\", u.d);\n");
+            c.push_str("    printf(\"Ok(%s)\\n\", mx_fmt_f64(u.d));\n");
             c.push_str("  }\n");
         }
         Some(Ty::ResB) => {
@@ -3428,7 +3434,16 @@ fn build_expr<'s, M: Module>(
         ExprKind::Unary(UnOp::Neg, inner) => {
             let v = build_expr(cx, inner, funcs, helpers, module)?;
             match v.ty {
-                Ty::Int => V::plain(cx.builder.ins().ineg(v.val), Ty::Int),
+                Ty::Int => {
+                    // -x overflows only for the smallest number
+                    let ov = {
+                        let ins = &mut *cx.builder;
+                        let min = ins.ins().iconst(types::I64, i64::MIN);
+                        ins.ins().icmp(IntCC::Equal, v.val, min)
+                    };
+                    guard_overflow_if(cx, ov, helpers, module);
+                    V::plain(cx.builder.ins().ineg(v.val), Ty::Int)
+                }
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
                 Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
                     return Err(NativeError::Unsupported(
@@ -3685,6 +3700,7 @@ fn build_expr<'s, M: Module>(
                 return Err(NativeError::Unsupported("idiv takes two numbers".into()));
             }
             guard_nonzero(cx, b.val, helpers, module)?;
+            guard_min_over_neg1(cx, a.val, b.val, helpers, module);
             let bb = &mut *cx.builder;
             let q = bb.ins().sdiv(a.val, b.val);
             let r = bb.ins().srem(a.val, b.val);
@@ -4439,6 +4455,67 @@ fn guard_nonzero<M: Module>(
     Ok(())
 }
 
+/// Leave through `midad_rt_overflow` when `cond` (an i8/bool value) is true.
+fn guard_overflow_if<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    cond: cranelift_codegen::ir::Value,
+    helpers: &Helpers,
+    module: &mut M,
+) {
+    let trap_b = cx.builder.create_block();
+    let ok_b = cx.builder.create_block();
+    cx.builder.set_cold_block(trap_b);
+    cx.builder.ins().brif(cond, trap_b, &[], ok_b, &[]);
+    cx.builder.switch_to_block(trap_b);
+    let callee = module.declare_func_in_func(helpers.overflow, cx.builder.func);
+    cx.builder.ins().call(callee, &[]);
+    cx.builder.ins().trap(cranelift_codegen::ir::TrapCode::user(1).unwrap_or(cranelift_codegen::ir::TrapCode::STACK_OVERFLOW));
+    cx.builder.seal_block(trap_b);
+    cx.builder.switch_to_block(ok_b);
+    cx.builder.seal_block(ok_b);
+}
+
+/// `+`, `-` and `*` on numbers refuse to wrap, like the interpreter and the C
+/// backend, using Cranelift's overflow-reporting instructions.
+fn checked_int_op<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    op: &BinOp,
+    a: cranelift_codegen::ir::Value,
+    b: cranelift_codegen::ir::Value,
+    helpers: &Helpers,
+    module: &mut M,
+) -> cranelift_codegen::ir::Value {
+    let (r, ov) = {
+        let ins = &mut *cx.builder;
+        match op {
+            BinOp::Add => ins.ins().sadd_overflow(a, b),
+            BinOp::Sub => ins.ins().ssub_overflow(a, b),
+            _ => ins.ins().smul_overflow(a, b),
+        }
+    };
+    guard_overflow_if(cx, ov, helpers, module);
+    r
+}
+
+/// The one quotient that does not fit: the smallest number divided by -1.
+fn guard_min_over_neg1<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    num: cranelift_codegen::ir::Value,
+    den: cranelift_codegen::ir::Value,
+    helpers: &Helpers,
+    module: &mut M,
+) {
+    let ov = {
+        let ins = &mut *cx.builder;
+        let min = ins.ins().iconst(types::I64, i64::MIN);
+        let m1 = ins.ins().iconst(types::I64, -1);
+        let a = ins.ins().icmp(IntCC::Equal, num, min);
+        let b = ins.ins().icmp(IntCC::Equal, den, m1);
+        ins.ins().band(a, b)
+    };
+    guard_overflow_if(cx, ov, helpers, module);
+}
+
 fn guard_div<M: Module>(
     cx: &mut BodyCx<'_, '_, '_>,
     num: cranelift_codegen::ir::Value,
@@ -4448,6 +4525,7 @@ fn guard_div<M: Module>(
     rem: bool,
 ) -> Result<cranelift_codegen::ir::Value, NativeError> {
     guard_nonzero(cx, den, helpers, module)?;
+    guard_min_over_neg1(cx, num, den, helpers, module);
     let v = if rem {
         cx.builder.ins().srem(num, den)
     } else {
@@ -4548,11 +4626,12 @@ fn build_binary<'s, M: Module>(
         let rf = b.ins().fcvt_from_sint(types::F64, rv.val);
         return Ok(V::plain(b.ins().fdiv(lf, rf), Ty::Float));
     }
+    if matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) && lv.ty == Ty::Int {
+        let r = checked_int_op(cx, &op, lv.val, rv.val, helpers, module);
+        return Ok(V::plain(r, Ty::Int));
+    }
     let b = &mut *cx.builder;
     let v = match (&op, lv.ty) {
-        (BinOp::Add, Ty::Int) => V::plain(b.ins().iadd(lv.val, rv.val), Ty::Int),
-        (BinOp::Sub, Ty::Int) => V::plain(b.ins().isub(lv.val, rv.val), Ty::Int),
-        (BinOp::Mul, Ty::Int) => V::plain(b.ins().imul(lv.val, rv.val), Ty::Int),
         (BinOp::Div, Ty::Int) => V::plain(guard_div(cx, lv.val, rv.val, helpers, module, false)?, Ty::Int),
         (BinOp::Rem, Ty::Int) => V::plain(guard_div(cx, lv.val, rv.val, helpers, module, true)?, Ty::Int),
         (BinOp::Add, Ty::Float) => V::plain(b.ins().fadd(lv.val, rv.val), Ty::Float),

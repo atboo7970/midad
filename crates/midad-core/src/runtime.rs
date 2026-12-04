@@ -631,7 +631,14 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 }
                 Instr::Neg => {
                     let v = Self::pop_value(&mut stack, span)?;
-                    stack.push(binop(&BinOp::Sub, Value::Int(0), v, span)?);
+                    match v {
+                        Value::Int(i) => match i.checked_neg() {
+                            Some(n) => stack.push(Value::Int(n)),
+                            None => return rt(span, "integer overflow"),
+                        },
+                        Value::Float(f) => stack.push(Value::Float(-f)),
+                        other => return rt(span, format!("operator cannot be applied to {}", other.type_name())),
+                    }
                 }
                 Instr::Not => {
                     let v = Self::pop_value(&mut stack, span)?;

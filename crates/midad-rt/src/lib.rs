@@ -645,6 +645,14 @@ pub extern "C" fn midad_rt_div_zero() -> ! {
     std::process::exit(1);
 }
 
+/// Integer arithmetic left the range of a 64-bit number. The interpreter and the
+/// C backend refuse the same way; wrapping would print a wrong answer.
+#[no_mangle]
+pub extern "C" fn midad_rt_overflow() -> ! {
+    eprintln!("midad runtime error: integer overflow");
+    std::process::exit(1);
+}
+
 // ---- Results (native v1: Ok payload scalar or string, Err string) ----
 //
 // Layout: an ordinary block whose 16-byte body is [tag: i64][payload: i64].

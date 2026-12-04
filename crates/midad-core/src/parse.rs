@@ -149,6 +149,8 @@ pub fn parse_at(src: &str, start: usize, end: usize) -> Result<(Program<'_>, Vec
         natives: vec![],
         intents: vec![],
         exec: vec![],
+        failed: vec![],
+        exec_seen: false,
         before: vec![],
         routes: vec![],
         commands: vec![],
@@ -189,6 +191,12 @@ fn yaml_err(e: &serde_yaml::Error, src: &str, fm_start: usize) -> Diagnostic {
 }
 
 fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &mut Program<'a>, diags: &mut Vec<Diagnostic>) {
+    let mut failed = Vec::new();
+    handle_block_inner(src, info, start, end, prog, diags, &mut failed);
+    prog.failed.extend(failed);
+}
+
+fn handle_block_inner<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &mut Program<'a>, diags: &mut Vec<Diagnostic>, failed: &mut Vec<&'a str>) {
     let _ = info;
     let fence_line = src[start..end].lines().next().unwrap_or("");
     let kind: &'a str = fence_line.trim_start().trim_start_matches(['`', '~']).split_whitespace().next().unwrap_or("");
@@ -227,16 +235,17 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
             }
         }
     } else if kind == "types" {
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
         bp.type_decls(prog);
     } else if kind == "fn" {
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
         bp.functions(prog);
     } else if kind == "exec" {
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
+        prog.exec_seen = true;
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
         prog.exec.extend(bp.stmts());
     } else if kind == "before" {
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
         let body = bp.stmts();
         prog.before.push(BeforeBlock { body, span });
     } else if let Some(method) = kind.strip_prefix("route:") {
@@ -267,7 +276,7 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
                 return;
             }
         };
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
         let body = bp.stmts();
         prog.routes.push(RouteBlock { method, path, handler, body, span });
     } else if let Some(name) = kind.strip_prefix("command:") {
@@ -275,7 +284,7 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
             diags.push(err("E0110", format!("invalid command name `{name}`"), start, first_nl));
             return;
         }
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
         let body = bp.stmts();
         prog.commands.push(CommandBlock { name, body, span });
     } else if let Some(name) = kind.strip_prefix("html:") {
@@ -352,6 +361,7 @@ struct BP<'x, 'a> {
     diags: &'x mut Vec<Diagnostic>,
     /// Counts `for` loops so each one gets its own hidden index variable.
     for_seq: usize,
+    failed: &'x mut Vec<&'a str>,
 }
 
 impl<'x, 'a> BP<'x, 'a> {
@@ -490,16 +500,22 @@ impl<'x, 'a> BP<'x, 'a> {
         };
         let header = header.trim();
         let Some((var, after)) = header.split_once(" in ") else {
-            self.diags.push(
-                err("E0166", "`for` takes a name, `in`, and the list: `for x in xs {`", o, t.len())
-                    .help("to loop over a range, use `par i in A..B with total {` or a `while` loop"),
-            );
+            let help = if header.contains(" of ") {
+                "midad spells it `for x in xs {`, with `in`"
+            } else {
+                "to loop over a range, use `par i in A..B with total {` or a `while` loop"
+            };
+            self.diags.push(err("E0166", "`for` takes a name, `in`, and the list: `for x in xs {`", o, t.len()).help(help));
             self.skip_block(o);
             return Vec::new();
         };
         let var = var.trim();
         if !is_ident(var) {
-            self.diags.push(err("E0166", format!("invalid loop variable `{var}` in `for`"), o, t.len()));
+            let mut d = err("E0166", format!("invalid loop variable `{var}` in `for`"), o, t.len());
+            if var.starts_with('(') {
+                d = d.help("write `for x in xs {` without parentheses");
+            }
+            self.diags.push(d);
             self.skip_block(o);
             return Vec::new();
         }
@@ -513,6 +529,12 @@ impl<'x, 'a> BP<'x, 'a> {
         let list = match parse_expr(iter, iter_off) {
             Ok(e) => e,
             Err(d) => {
+                let d = if iter.contains("..") {
+                    err("E0166", "`for` loops over a list, and `..` is not an expression", iter_off, iter.len())
+                        .help("a range only exists in `par i in A..B with total {`; to count, use a `while` loop")
+                } else {
+                    d
+                };
                 self.diags.push(d);
                 self.skip_block(o);
                 return Vec::new();
@@ -961,6 +983,9 @@ impl<'x, 'a> BP<'x, 'a> {
             Ok(expr) => Some(if declares { Stmt::Let { name, expr, mutable, span } } else { Stmt::Set { name, expr, span } }),
             Err(d) => {
                 self.diags.push(d);
+                if declares {
+                    self.failed.push(name);
+                }
                 None
             }
         }

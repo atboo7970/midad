@@ -276,4 +276,11 @@ pub struct Program<'a> {
     pub routes: Vec<RouteBlock<'a>>,
     pub commands: Vec<CommandBlock<'a>>,
     pub html: Vec<HtmlTemplate<'a>>,
+    /// Names of `let`/`const` declarations that did not parse. The checker
+    /// does not report their later uses as unknown variables: the parse error
+    /// already said what is wrong, and a second error per use is noise.
+    pub failed: Vec<&'a str>,
+    /// An `exec` block was present, even if every statement in it failed to
+    /// parse, so a bad line does not also report "no entry point".
+    pub exec_seen: bool,
 }

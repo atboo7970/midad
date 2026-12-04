@@ -3,6 +3,14 @@
 Every number here was measured on the sandbox this project is built in. Nothing
 is estimated and nothing is extrapolated from a different machine.
 
+> **Note on Cranelift rows (added with the overflow-check fix).** Every Cranelift
+> native number in this file was measured before that backend refused integer
+> overflow (see CHANGELOG, Unreleased). On a tight add, multiply and remainder
+> loop the checks cost about 50% (217 ms to 327 ms, median of 7 interleaved runs,
+> 300 million iterations, one 1-vCPU box). The Cranelift rows have not been
+> re-measured; read them as upper bounds on its speed. C backend and interpreter
+> rows are unaffected.
+
 ## Method
 
 - One vCPU, Linux, `rustc` release build of `midad` (`cargo build --release`).

@@ -319,7 +319,7 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
             _ => {}
         },
         None => {
-            if prog.exec.is_empty() && prog.routes.is_empty() && prog.commands.is_empty() && !prog.functions.iter().any(|f| f.name == "main") {
+            if prog.exec.is_empty() && !prog.exec_seen && prog.routes.is_empty() && prog.commands.is_empty() && !prog.functions.iter().any(|f| f.name == "main") {
                 cx.diags.push(Diagnostic::new("E0222", "no entry point: set `entry:` in the frontmatter, define fn:main, a route, a command, or an exec block", 0, 3));
             }
         }
@@ -365,7 +365,17 @@ impl<'p, 'a> Ctx<'p, 'a> {
         if want == Float && got == Int {
             d = d.help("write the literal with a decimal point, e.g. `1.0`");
         }
-        self.diags.push(d);
+        // The hidden list a `for` loop binds is named by the parser; say what
+        // the programmer wrote, not the spelled-out form.
+        if matches!(&e.kind, ExprKind::Ident(n) if n.starts_with("__for_l")) {
+            d = Diagnostic::new("E0230", format!("`for` loops over a list, but this is {} {}", if got == Any { "an" } else { "a" }, got.name()), e.span.start, e.span.len)
+                .help("write `for x in xs {` where `xs` is a list, or use `while` to count");
+        }
+        // Not pushed twice when a loop's hidden list is checked by both
+        // `len` and `at`.
+        if !self.diags.contains(&d) {
+            self.diags.push(d);
+        }
     }
     fn lookup(&self, scope: &Scope<'a>, n: &str) -> Option<Type> {
         scope.iter().rev().find_map(|m| m.get(n).map(|v| v.0)).or_else(|| self.globals.get(n).copied())
@@ -386,6 +396,10 @@ impl<'p, 'a> Ctx<'p, 'a> {
                         if let Some(m) = scope.last_mut() {
                             m.insert(name, (t, *mutable));
                         }
+                    } else if let Some(m) = scope.last_mut() {
+                        // The initializer was already reported. Bind the name
+                        // anyway so each later use is not another error.
+                        m.insert(name, (Any, *mutable));
                     }
                 }
                 Stmt::Set { name, expr, span } => {
@@ -588,6 +602,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
             }
             ExprKind::Ident(n) => match self.lookup(scope, n) {
                 Some(t) => Some(t),
+                None if self.prog.failed.contains(n) => None,
                 None => {
                     let mut d = Diagnostic::new("E0241", format!("unknown variable `{n}`"), e.span.start, e.span.len);
                     if let Some(module) = self.prog.states.iter().find_map(|s| module_of(s.name, n)) {

@@ -1,0 +1,127 @@
+#![allow(clippy::expect_used)]
+//! The interpreter defines the language. Every program here runs on it, then as
+//! a Cranelift binary and as a C binary, and all three must print the same
+//! text, or all three must refuse (non-zero exit, nothing on stdout).
+//!
+//! A diff harness over arithmetic found, in one pass: Cranelift wrapped on
+//! integer overflow where the others refused, the C backend compared strings
+//! the wrong way round and printed floats with 17 digits, and the bytecode VM
+//! could not negate a float. Each of those had a test on one path only.
+
+use midad_core::runtime::Runtime;
+use std::path::PathBuf;
+use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+static SEQ: AtomicUsize = AtomicUsize::new(0);
+
+fn archive_ready() -> bool {
+    if std::env::var("MIDAD_RT_A").is_ok() {
+        return true;
+    }
+    let a = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/libmidad_rt.a");
+    if !a.exists() {
+        return false;
+    }
+    std::env::set_var("MIDAD_RT_A", &a);
+    true
+}
+
+fn cc_ready() -> bool {
+    Command::new("cc").arg("--version").output().map(|o| o.status.success()).unwrap_or(false)
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let n = SEQ.fetch_add(1, Ordering::SeqCst);
+    let d = std::env::temp_dir().join(format!("midad-fp-{}-{}-{}", std::process::id(), tag, n));
+    std::fs::create_dir_all(&d).expect("temp dir");
+    d
+}
+
+/// `Ok(stdout)` when the program ran, `Err(())` when it refused.
+fn interp(src: &'static str) -> Result<String, ()> {
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    let mut rt = Runtime::new(&p).expect("runtime");
+    rt.capture = Some(String::new());
+    rt.vm_disabled = false;
+    match rt.run_main() {
+        Ok(()) => Ok(rt.capture.clone().unwrap_or_default()),
+        Err(_) => Err(()),
+    }
+}
+
+fn run_bin(path: &std::path::Path) -> Result<String, ()> {
+    let o = Command::new(path).output().expect("run built program");
+    if o.status.success() {
+        Ok(String::from_utf8_lossy(&o.stdout).to_string())
+    } else {
+        assert!(o.stdout.is_empty(), "a refusal must not print a partial answer first: {:?}", String::from_utf8_lossy(&o.stdout));
+        Err(())
+    }
+}
+
+fn agree(label: &str, body: &str) {
+    let text = format!("---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\n{body}\n```\n");
+    let src: &'static str = Box::leak(text.into_boxed_str());
+    let want = interp(src);
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{label}: {d:?}");
+    let p = p.expect("program");
+    if cc_ready() {
+        let out = tmp("c").join("prog");
+        midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8")).expect("c build");
+        assert_eq!(run_bin(&out), want, "{label}: C backend disagrees with the interpreter");
+    }
+    if archive_ready() {
+        let out = tmp("cl").join("prog");
+        midad_native::build_program_executable(&p, out.to_str().expect("utf-8")).expect("cranelift build");
+        assert_eq!(run_bin(&out), want, "{label}: Cranelift backend disagrees with the interpreter");
+    }
+}
+
+const MIN: &str = "let x = 0 - 9223372036854775807 - 1;";
+
+#[test]
+fn real_division_and_float_text() {
+    agree("div", "print(str(1 / 3));\nprint(str(7 / 2));\nprint(str(0.1 + 0.2));\nprint(str(100.0));\nprint(str(0.000015));\nprint(str(123456789.125));\nprint(str(-3.9));");
+}
+
+#[test]
+fn floor_division_and_remainder_signs() {
+    agree("idiv", "print(str(idiv(7, 2)));\nprint(str(idiv(-7, 2)));\nprint(str(idiv(7, -2)));\nprint(str(idiv(-7, -2)));\nprint(str(-7 % 3));\nprint(str(7 % -3));");
+}
+
+#[test]
+fn negating_a_float() {
+    agree("neg", "let x = 3.9;\nprint(str(-x));\nprint(str(2.0 * -1.5));\nprint(str(-3));");
+}
+
+#[test]
+fn strings_compare_in_byte_order() {
+    agree("strcmp", "let a = \"a\";\nlet b = \"b\";\nprint(str(a < b));\nprint(str(b < a));\nprint(str(a <= a));\nprint(str(\"abc\" < \"abd\"));\nprint(str(\"b\" > \"a\"));\nprint(str(\"ab\" < \"abc\"));\nprint(str(\"abc\" >= \"abc\"));");
+}
+
+#[test]
+fn integer_overflow_is_refused_everywhere() {
+    agree("add", "let x = 9223372036854775807;\nlet y = x + 1;\nprint(str(y));");
+    agree("mul", "let x = 4611686018427387904;\nprint(str(x * 2));");
+    agree("sub", &format!("{MIN}\nprint(str(x - 1));"));
+    agree("neg", &format!("{MIN}\nprint(str(0 - x));"));
+    agree("unary", &format!("{MIN}\nprint(str(-x));"));
+    agree("idiv", &format!("{MIN}\nprint(str(idiv(x, -1)));"));
+    agree("rem", &format!("{MIN}\nprint(str(x % -1));"));
+}
+
+#[test]
+fn the_edges_that_do_not_overflow_still_compute() {
+    agree("edges", &format!("{MIN}\nprint(str(x));\nprint(str(x + 1));\nprint(str(9223372036854775807 - 1));\nprint(str(3037000499 * 3037000499));\nprint(str(x * 1));\nprint(str(x * 0));"));
+}
+
+#[test]
+fn division_by_zero_is_refused_everywhere() {
+    agree("div0", "print(str(1 / 0));");
+    agree("idiv0", "print(str(idiv(1, 0)));");
+    agree("rem0", "print(str(1 % 0));");
+}
