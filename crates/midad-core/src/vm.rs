@@ -17,6 +17,8 @@
 
 use crate::ast::{BinOp, Expr, ExprKind, Span, Stmt, UnOp};
 use crate::runtime::{Key, Value};
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// The comparison a fused loop test performs.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -506,6 +508,14 @@ impl<'a> Compiler<'a> {
                 let idx = (self.calls.len() - 1) as u32;
                 self.code.push(Instr::Call(idx, args.len() as u8));
             }
+            ExprKind::List(_) | ExprKind::Map(_) if const_value(e).is_some() => {
+                // A literal made only of literals is built once, when the block
+                // is compiled; each evaluation clones the `Arc` (a collection is
+                // copied on write, so sharing it is the same as copying it).
+                let v = const_value(e).ok_or(No)?;
+                let k = self.k(v);
+                self.code.push(Instr::PushK(k));
+            }
             ExprKind::List(items) => {
                 for i in items {
                     self.expr(i)?;
@@ -528,6 +538,32 @@ impl<'a> Compiler<'a> {
             _ => return Err(No),
         }
         Ok(())
+    }
+}
+
+/// The value of a literal that contains only literals, or `None`.
+fn const_value(e: &Expr<'_>) -> Option<Value> {
+    match &e.kind {
+        ExprKind::Int(i) => Some(Value::Int(*i)),
+        ExprKind::Float(f) => Some(Value::Float(*f)),
+        ExprKind::Bool(b) => Some(Value::Bool(*b)),
+        ExprKind::Str(s) => Some(Value::Str(s.clone())),
+        ExprKind::List(items) => {
+            let mut out = Vec::with_capacity(items.len());
+            for i in items {
+                out.push(const_value(i)?);
+            }
+            Some(Value::List(Arc::new(out)))
+        }
+        ExprKind::Map(pairs) => {
+            let mut m = BTreeMap::new();
+            for (k, v) in pairs {
+                let ExprKind::Str(ks) = &k.kind else { return None };
+                m.insert(Key::from(ks.as_str()), const_value(v)?);
+            }
+            Some(Value::Map(Arc::new(m)))
+        }
+        _ => None,
     }
 }
 
