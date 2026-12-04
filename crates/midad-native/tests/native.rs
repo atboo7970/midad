@@ -124,10 +124,17 @@ fn string_literal_only_function() {
 fn aot_object_compiles_and_exports_entry() {
     let p = prog("```fn\nfunction double_it(n: number): number {\n  return n * 2;\n}\n```\n");
     let (obj, funcs) = compile_object(&p, "double_it").expect("compile_object");
-    assert!(!obj.is_empty());
+    assert!(obj.len() >= 4);
     assert!(funcs.contains_key("double_it"));
-    // object files start with the ELF magic
-    assert_eq!(&obj[0..4], b"\x7fELF");
+    // The Cranelift object backend emits the host's object format, so the
+    // header is Mach-O on macOS and ELF elsewhere. Checked per target: asserting
+    // ELF everywhere failed on a Mac, where it is Mach-O.
+    let magic = &obj[0..4];
+    if cfg!(target_os = "macos") {
+        assert_eq!(magic, b"\xcf\xfa\xed\xfe", "a macOS object file starts with MH_MAGIC_64");
+    } else {
+        assert_eq!(magic, b"\x7fELF", "an object file on this target starts with the ELF magic");
+    }
 }
 
 #[test]
