@@ -52,7 +52,7 @@ fn pct_decode(s: &str) -> String {
 }
 
 fn json_response(status: u16, body: &Value) -> Reply {
-    let mut r = Response::new(Full::new(Bytes::from(body.to_json().to_string())));
+    let mut r = Response::new(Full::new(Bytes::from(body.to_json_string())));
     *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     r.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/json"));
     r
@@ -198,7 +198,7 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     if let Some(ct) = resp.content_type.clone() {
         let text = match &resp.body {
             Value::Str(s) => s.clone(),
-            other => other.to_json().to_string(),
+            other => other.to_json_string(),
         };
         let mut r = Response::new(Full::new(Bytes::from(text)));
         *r.status_mut() = StatusCode::from_u16(u16::try_from(resp.status).unwrap_or(500))
