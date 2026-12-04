@@ -33,6 +33,60 @@ impl Value {
             Value::Map(_) => "map",
         }
     }
+    /// The JSON text of this value, written straight into one buffer. It is
+    /// byte for byte what `self.to_json().to_string()` returns, without building
+    /// the intermediate `serde_json::Value` tree (a clone of every string and
+    /// key, and one heap node per element), which was most of the cost of
+    /// answering with a large body.
+    pub fn to_json_string(&self) -> String {
+        let mut out = Vec::with_capacity(64);
+        self.write_json(&mut out);
+        // every byte written is valid UTF-8: literals, digits, and serde_json's escaped strings
+        String::from_utf8(out).unwrap_or_default()
+    }
+    fn write_json(&self, out: &mut Vec<u8>) {
+        match self {
+            Value::Null => out.extend_from_slice(b"null"),
+            Value::Option(o) => match o {
+                Some(v) => v.write_json(out),
+                None => out.extend_from_slice(b"null"),
+            },
+            Value::Res(r) => match r {
+                Ok(v) | Err(v) => v.write_json(out),
+            },
+            Value::Int(i) => out.extend_from_slice(i.to_string().as_bytes()),
+            // serde_json writes a non-finite float as null and a finite one the same way `to_json` does
+            Value::Float(f) => {
+                let _ = serde_json::to_writer(&mut *out, f);
+            }
+            Value::Str(s) => {
+                let _ = serde_json::to_writer(&mut *out, s);
+            }
+            Value::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
+            Value::List(l) => {
+                out.push(b'[');
+                for (i, v) in l.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    v.write_json(out);
+                }
+                out.push(b']');
+            }
+            Value::Map(m) => {
+                out.push(b'{');
+                for (i, (k, v)) in m.iter().enumerate() {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    let _ = serde_json::to_writer(&mut *out, k);
+                    out.push(b':');
+                    v.write_json(out);
+                }
+                out.push(b'}');
+            }
+        }
+    }
     pub fn to_json(&self) -> serde_json::Value {
         use serde_json::Value as J;
         match self {
@@ -79,7 +133,7 @@ impl Value {
             Value::Int(i) => i.to_string(),
             Value::Float(f) => format!("{f}"),
             Value::Bool(b) => b.to_string(),
-            other => other.to_json().to_string(),
+            other => other.to_json_string(),
         }
     }
 }
@@ -1638,7 +1692,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             }
             "json.stringify" => {
                 need(1)?;
-                Ok(Value::Str(a[0].to_json().to_string()))
+                Ok(Value::Str(a[0].to_json_string()))
             }
             // like respond, but the body is sent as HTML rather than JSON
             "respond_html" => {
