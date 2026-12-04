@@ -301,6 +301,20 @@ print("visit " + str(visits));
 In the interpreter a `state` value lives for the run; in a server it lives for the
 process. It is not per-request storage.
 
+## Vendor a library into a project
+
+    $ midad vendor ~/src/midad-web --into lib/web
+    4 files vendored into lib/web from ~/src/midad-web
+
+The copy carries a `.vendor` file: the path it came from and a fingerprint per
+file. `midad check` compares the two, so a vendored file edited in place is a
+warning rather than a silent difference:
+
+    W003: lib/web/view.md has changed since it was vendored from ~/src/midad-web
+
+Refresh with the same command, or delete `.vendor` if you meant to fork the
+copy. This is drift detection; there is no version resolution behind it.
+
 ## Middleware, and state that lives for one request
 
 A `before` block runs on every matched request, in the same scope the route body

@@ -45,8 +45,9 @@ shape of the error, the wording of the check, the reading of the body.
 - **No path builder.** Route paths are strings; a helper that builds a link has
   to be written by hand and kept in step with the route table.
 - **No package manager.** Using this from another directory means copying the
-  four files into your project (`midad check` warns `W002` about imports that
-  reach outside the project directory, and it is right to).
+  four files into your project: `midad vendor ../../lib/midad-web --into
+  lib/web` copies them and records a fingerprint, so `midad check` warns `W003`
+  when a vendored copy drifts from the library.
 - **Templates take a map, not typed parameters.** `html("view.page", {"title":
   t, "body": b})` binds names for the holes, so `page` is a one-line wrapper
   around a template. `items` stays a function because a template has no loops.

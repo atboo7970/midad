@@ -231,6 +231,27 @@ An import adds declarations only: a library's `exec`, routes, commands and
 dropped silently. Permissions do not flow either: the entry file's frontmatter
 is the only grant.
 
+## Using a library
+
+There is no package manager. A library is a directory of `.md` files that import
+each other, and using it means copying it into your project:
+
+    $ midad vendor ~/src/midad-web --into lib/web
+    4 files vendored into lib/web from ~/src/midad-web
+
+That copies the `.md` files and writes `lib/web/.vendor`, a fingerprint of each
+file and the path it came from. `midad check` reads it back:
+
+    $ midad check .
+    W003: lib/web/view.md has changed since it was vendored from ~/src/midad-web:
+    run `midad vendor ~/src/midad-web --into lib/web` to refresh it, or delete
+    lib/web/.vendor if you meant to fork it
+
+A fingerprint, not a signature: it notices accidental drift, which is the job,
+and it will not stop anyone who wants to forge it. Vendoring is flat (the
+library's own subdirectories are not copied) because a nested copy would change
+the relative paths its files import each other by.
+
 ## CLI
 
     midad check file.md                 # type-check, lint and audit permissions
@@ -241,6 +262,7 @@ is the only grant.
     midad build file.md --native-all -o app    # AOT-compile the whole program
     midad fmt file.md [--check|--stdout]
     midad ast file.md                   # dump the AST
+    midad vendor <dir> [--into DIR]     # copy a library's .md files into a project
 
 ## Where to go next
 

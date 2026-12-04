@@ -98,6 +98,9 @@ $ target/release/midad run examples/sales_report.md   # run from the repo root
 $ target/release/midad run examples/todo_api.md       # REST API on 127.0.0.1:8787
 $ target/release/midad run examples/html_page.md      # an HTML page from an `html:` template
 $ target/release/midad fmt examples/greeter.md        # format in place
+$ target/release/midad vendor lib/midad-web --into examples/notes-app/lib/web
+                                                      # copy a library in, and
+                                                      # record what was copied
 $ target/release/midad build hello.md -o hello        # bundle interpreter + source
 $ target/release/midad build hello.md --native-all -o hello-native   # C backend when cc is available
 $ cargo test

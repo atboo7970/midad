@@ -1,4 +1,5 @@
 mod serve;
+mod vendor;
 
 use midad_core::project::{self, Sources};
 use midad_core::runtime::Runtime;
@@ -138,7 +139,9 @@ const USAGE: &str = "usage:
                                       AOT-compile the whole program (exec + functions);
                                       auto uses C when available, else Cranelift
   midad fmt   <file.md> [--check|--stdout]
-  midad ast   <file.md>                 dump the AST";
+  midad ast   <file.md>                 dump the AST
+  midad vendor <dir> [--into DIR]       copy a library's .md files into a project
+                                        and record what was copied (default lib/<name>)";
 
 /// Returns the embedded program if this executable carries one.
 ///
@@ -231,6 +234,28 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // `vendor` takes a library directory, not a program, so it runs before the
+    // entry file is resolved: there is no entry file to resolve.
+    if cmd == "vendor" {
+        let src = match rest.first() {
+            Some(s) => s.as_str(),
+            None => {
+                eprintln!("{USAGE}");
+                return ExitCode::from(2);
+            }
+        };
+        let into = rest.iter().position(|a| a == "--into").and_then(|i| rest.get(i + 1)).map(String::as_str);
+        return match vendor::vendor(src, into) {
+            Ok(msg) => {
+                println!("{msg}");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let path_idx = rest.iter().enumerate().position(|(i, a)| !a.starts_with('-') && (i == 0 || (rest[i - 1] != "-o" && rest[i - 1] != "--listen" && rest[i - 1] != "--backend")));
     let Some(path) = path_idx.and_then(|i| rest.get(i)) else {
         eprintln!("{USAGE}");
@@ -263,9 +288,16 @@ fn main() -> ExitCode {
             let mut all = diags;
             all.extend(project::lint(&sources, root));
             let errors = all.iter().filter(|d| !d.is_warning()).count();
-            let warnings = all.len() - errors;
+            let mut warnings = all.len() - errors;
             for d in &all {
                 report_diag(&sources, d);
+            }
+            // A vendored copy that no longer matches what was vendored is the
+            // one thing a project with no package manager cannot see for
+            // itself, so `check` says it.
+            for msg in vendor::drift(root) {
+                eprintln!("W003: {msg}");
+                warnings += 1;
             }
             if errors > 0 {
                 eprintln!("{errors} error(s), {warnings} warning(s)");
