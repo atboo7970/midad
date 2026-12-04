@@ -112,7 +112,14 @@ def main():
         print("%s: %d/%d parse, %d/%d type-check, %d/%d run correctly on the first attempt"
               % (language, r["parsed"], r["tasks"], r["checked"], r["tasks"], r["ran"], r["tasks"]))
         for row in r["rows"]:
-            mark = "ok  " if row["ran"] else ("chk " if row["checked"] else ("prs " if row["parsed"] else "none"))
+            if row["ran"]:
+                mark = "ok  "
+            elif row["checked"]:
+                mark = "out "  # compiled and type-checked, wrong output
+            elif row["parsed"]:
+                mark = "chk "  # parsed, refused by the checker
+            else:
+                mark = "none"
             print("  %-16s %s" % (row["id"], mark))
     return 0
 
