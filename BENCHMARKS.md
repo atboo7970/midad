@@ -1012,3 +1012,27 @@ run. Compiled handlers are not faster here (550 vs 487) because the library's
 maps are copied back into the server's values; emitting JSON from the C side
 would avoid that but needs float formatting that matches Rust's byte for byte,
 and was not done. Go's and Node's numbers were taken in the same run as midad's.
+
+#### Large response, after native JSON write-out (Dec 4, later session)
+
+The box was slower this session (interpreted 619 us against 487 earlier), so
+only the rows below are comparable to each other.
+
+| server | run 1 | run 2 | run 3 |
+| --- | --- | --- | --- |
+| midad interpreted | 619 | 619 | 623 |
+| midad native | 480 | 488 | 482 |
+| Go | 252 | 250 | 255 |
+| Node | 293 | 278 | 217 |
+
+Compiled handlers now write the answer as JSON straight from the library's
+memory instead of copying it into interpreter values first: 22% faster than
+interpreted, where before they were slower. Still about 1.9x behind Go on this
+route. What is left, measured on the interpreted path (500 iterations, extra us
+per request over the empty loop, same session as the earlier table): a bare
+loop iteration with a `push` is about 240 ns; a one-key map about 190 ns more; a
+five-key map about 440 ns more; a two-element list about 230 ns more; a string
+concatenation with `str(i)` about 180 ns more. The cost is spread across
+evaluating and allocating, so key interning alone would save roughly 100 ns of
+about 850 per item (an estimate, not a measurement); it was not built. The bytecode
+VM does not cover list or map literals, which is the larger lever and is next.
