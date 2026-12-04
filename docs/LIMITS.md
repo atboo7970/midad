@@ -76,6 +76,15 @@ blocks and `ai` intents, which the C backend already covers.
   Go's 3.8 and 3.0). A long-running native program that allocates will grow.
 - **No region or arena yet**, so there is no bounded-memory mode.
 
+## Native builds and `persist:`
+
+A native build refuses a program with `persist:` by name. The interpreter loads
+the `state` block from that file at startup and writes it back after every run;
+nothing in the native runtime does, so a binary built from such a program used to
+run, print the right output and silently lose the state (two runs of the same
+binary both started from zero, and no file was written). Until the native runtime
+persists, the refusal is the honest answer.
+
 ## HTML templates
 
 `html:NAME` blocks are Pug-style: indentation is the nesting, `{{ expr }}`
