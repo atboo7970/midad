@@ -208,3 +208,34 @@ from inside `expr`, so it has no statement context to put a branch in; the
 template has to be lowered to statements appending to a local buffer, and
 Cranelift needs the same shape with blocks. That is one coherent change with
 `four_paths.rs` proving the paths agree, not a small addition.
+
+Decisions taken while reading for it, so the next change starts from them:
+
+- **The literal text has to keep coming from `html.rs`.** A backend that walks
+  `Node`s itself would have to rebuild open tags, attributes, escaping and void
+  elements in C, which is the drift the one-traversal rule exists to prevent. So
+  `render_node` becomes an emitter: it calls a sink with `Lit(text)` or
+  `Hole { raw, site }`, and `render` becomes the sink that concatenates. One
+  traversal, three consumers, exactly as now.
+- **Ops, with patched targets.** `Lit(String)`, `Hole { raw, site }`,
+  `JumpIfFalse(target)`, `Jump(target)`, and a loop pair: `Iter { site, var }`
+  pushes (list, index) and jumps past the body when empty, `Next { start, var }`
+  advances and jumps back. Targets are patched after the body is emitted, so the
+  op list is flat and a backend can walk it once.
+- **C emission shape.** One `MxStr *` buffer per template call, appends through
+  `mx_concat_own` (it checks the refcount, so a buffer only this local holds is
+  appended in place), `if (...) { ... }` for a branch, and
+  `{ MxList *l = ...; for (long i = 0; i < l->len; i++) { MxVal x = l->items[i]; ... } }`
+  for a loop, with the loop variable registered as `Cty::Val`. Statements are
+  emitted into `self.out` from inside `expr`, which is sound because every caller
+  writes its own statement after the call returns.
+- **One caveat to document, not hide.** A template rendered this way evaluates
+  its holes before the rest of the expression it appears in, so a hole with a
+  side effect could run in a different order than on the interpreter. The
+  interpreter's order is the definition; if `four_paths.rs` catches a case, the
+  answer is to refuse that shape in the C backend, not to change the
+  interpreter.
+- **Cranelift is the larger half.** Its strings are refcounted runtime values and
+  a loop needs real blocks and a phi for the buffer, so the C backend lands
+  first; until Cranelift follows, `agree_where_supported` is the honest contract
+  there, and it already allows a backend to refuse by name.
