@@ -964,3 +964,26 @@ Rejected experiment, same day: not building the header map at all moved the
 native tiny route from 7.0 to 6.9 us/req (runs 7.1, 6.9, 6.9). With a client
 that sends few headers the map is not the cost, so the server's request
 handling was left as it is. A browser-sized header set was not measured.
+
+### Browser-sized request (ten headers, Dec 4)
+
+Same route and method as above, but the client sends a Safari-style request:
+ten headers including a long user-agent, accept, accept-language,
+accept-encoding, a cookie and four sec-fetch/upgrade headers. 50,000 requests,
+three interleaved runs, us/req:
+
+| server | run 1 | run 2 | run 3 |
+| --- | --- | --- | --- |
+| midad native | 15.7 | 15.3 | 15.2 |
+| midad interpreted | 16.1 | 15.8 | 15.7 |
+| Go net/http | 20.2 | 20.4 | 20.4 |
+| Node http | 39.9 | 35.7 | 31.4 |
+
+Every server pays for the extra headers (midad about +8 us, Go about +11.5 us,
+Node more), so most of it is parsing and the client, not the header map: native
+midad is still about 25% faster than Go here. The native path gains little over
+the interpreter on this row (about 0.5 us) because the header map is built for
+both. Building it lazily would need the handler API to take borrowed
+headers; it was not done and is the one remaining server-side candidate. The
+response here is the same 8-byte body, so a larger response path was not
+exercised.
