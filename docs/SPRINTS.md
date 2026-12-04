@@ -158,3 +158,21 @@ So increment one is not "add `if` to the node enum". It is:
 Point 3 is what keeps the promise: an interpreter-only `if` is a feature the
 native paths refuse loudly, not a divergence. It is also the reason to do this in
 two pushes rather than one.
+
+Steps 1 and 3 are done (`if`/`else` renders on the interpreter, `plan` refuses a
+branching template). What loops add, found while reading for them:
+
+- The render callback takes an expression and nothing else, so a loop body
+  cannot see the loop variable: there is nowhere to put it. The callback has to
+  accept local bindings (`FnMut(&Expr, &[(&str, Value)])`), and the interpreter's
+  closure pushes a scope for them around the evaluation. `render_node` then
+  carries the bindings down, pushing one per item.
+- The checker has the same gap from the other side: `holes` returns expressions
+  only, so a hole that mentions the loop variable would be reported as an
+  unknown name. `holes` has to become `sites`, returning each expression with
+  the names bound where it appears, and `check.rs` pushes those before checking
+  it. That is the same change `if` needed for conditions, which is why it is one
+  piece of work rather than two.
+- The loop variable is one element of a list, so it is `any` inside the body,
+  exactly like `for x in xs` in the language: `int(x)`, `str(x)` casts still
+  apply. No new typing rule, and worth stating in the docs when it lands.
