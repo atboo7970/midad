@@ -1,0 +1,103 @@
+#![allow(clippy::expect_used)]
+//! A real server, a real form post.
+//!
+//! An HTML form submits `application/x-www-form-urlencoded`, not JSON. Every
+//! non-empty body used to be parsed as JSON, so a plain `<form method="post">`
+//! answered 400 "invalid JSON body" and a form could not work without
+//! JavaScript in front of it. This starts `midad run --listen`, posts a form the
+//! way a browser does, and reads the answer.
+use std::io::{Read, Write};
+use std::net::{TcpStream, SocketAddr};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+fn bin() -> &'static str {
+    env!("CARGO_BIN_EXE_midad")
+}
+
+fn tmp(tag: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("midad-form-{}-{}", std::process::id(), tag));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).expect("temp dir");
+    d
+}
+
+struct Guard(Child);
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn free_port() -> u16 {
+    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let p = l.local_addr().expect("addr").port();
+    drop(l);
+    p
+}
+
+fn wait_ready(addr: SocketAddr, within: Duration) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < within {
+        if TcpStream::connect_timeout(&addr, Duration::from_millis(200)).is_ok() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    false
+}
+
+/// One request over a fresh connection, `Connection: close`, and the whole
+/// response read back.
+fn request(addr: SocketAddr, method: &str, path: &str, content_type: &str, body: &str) -> String {
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(10))).expect("timeout");
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: {addr}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    s.write_all(req.as_bytes()).expect("write");
+    let mut out = String::new();
+    s.read_to_string(&mut out).expect("read");
+    out
+}
+
+#[test]
+fn a_form_post_reaches_the_route_and_a_json_post_still_works() {
+    let port = free_port();
+    let d = tmp("post");
+    let file = d.join("main.md");
+    let src = format!(
+        "---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  listen: [\"127.0.0.1:{port}\"]\n---\n\n```route:POST /greet\nlet b = get(req, \"body\");\nreturn respond(200, {{\"hello\": get(b, \"name\")}});\n```\n\n```route:POST /json\nlet b = get(req, \"body\");\nreturn respond(200, {{\"n\": get(b, \"n\")}});\n```\n"
+    );
+    std::fs::write(&file, src).expect("write");
+    let child = Command::new(bin())
+        .arg("run")
+        .arg(&file)
+        .arg("--listen")
+        .arg(format!("127.0.0.1:{port}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn");
+    let _guard = Guard(child);
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().expect("addr");
+    assert!(wait_ready(addr, Duration::from_secs(15)), "the server never accepted a connection");
+
+    // What a browser sends for `<form method="post"><input name="name">`.
+    let r = request(addr, "POST", "/greet", "application/x-www-form-urlencoded", "name=Ada+Lovelace");
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    assert!(r.contains("{\"hello\":\"Ada Lovelace\"}"), "{r}");
+
+    // A JSON body is unchanged.
+    let r = request(addr, "POST", "/json", "application/json", "{\"n\": 7}");
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    assert!(r.contains("{\"n\":7}"), "{r}");
+
+    // A body the server cannot read says what it does read.
+    let r = request(addr, "POST", "/json", "text/plain", "n=7");
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+    assert!(r.contains("application/x-www-form-urlencoded"), "{r}");
+}
