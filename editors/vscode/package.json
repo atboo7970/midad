@@ -1,0 +1,39 @@
+{
+  "name": "midad",
+  "displayName": "midad",
+  "description": "Syntax highlighting for midad, a Markdown file that runs.",
+  "version": "0.0.1",
+  "publisher": "mdexec",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mdexec/midad"
+  },
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "midad",
+        "aliases": [
+          "midad"
+        ],
+        "extensions": [
+          ".midad.md"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "midad",
+        "scopeName": "source.midad",
+        "path": "./syntaxes/midad.tmLanguage.json"
+      }
+    ]
+  }
+}

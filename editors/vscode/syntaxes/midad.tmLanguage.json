@@ -1,0 +1,143 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "midad",
+  "scopeName": "source.midad",
+  "fileTypes": [
+    "midad.md"
+  ],
+  "patterns": [
+    {
+      "include": "#frontmatter"
+    },
+    {
+      "include": "#block"
+    },
+    {
+      "include": "#prose"
+    }
+  ],
+  "repository": {
+    "frontmatter": {
+      "begin": "\\A---[ \\t]*$",
+      "end": "^---[ \\t]*$",
+      "name": "meta.frontmatter.midad",
+      "contentName": "source.yaml",
+      "patterns": [
+        {
+          "match": "^([A-Za-z_][\\w-]*)(:)",
+          "captures": {
+            "1": {
+              "name": "entity.name.tag.yaml"
+            },
+            "2": {
+              "name": "punctuation.separator.key-value.yaml"
+            }
+          }
+        },
+        {
+          "match": "\"[^\"]*\"",
+          "name": "string.quoted.double.yaml"
+        },
+        {
+          "match": "\\b(midad|mdx|module|entry|imports|persist|static_dir|permissions|fs_read|fs_write|net|env|ffi|listen|ai|eval|dependencies)\\b",
+          "name": "support.type.property-name.midad"
+        }
+      ]
+    },
+    "block": {
+      "begin": "^([ \\t]*)```(exec|fn|state|types|before|ai:[\\w.-]+|native:[\\w.-]+|route:[A-Z]+[ \\t]+[^\\s]+|command:[\\w.-]+|html:[\\w.-]+)[ \\t]*$",
+      "end": "^([ \\t]*)```[ \\t]*$",
+      "name": "meta.block.midad",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.midad"
+        },
+        "2": {
+          "name": "entity.name.function.midad"
+        }
+      },
+      "endCaptures": {
+        "1": {
+          "name": "punctuation.definition.block.midad"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#code"
+        }
+      ]
+    },
+    "code": {
+      "patterns": [
+        {
+          "match": "//.*$",
+          "name": "comment.line.double-slash.midad"
+        },
+        {
+          "match": "\\b(let|const|function|if|else|while|par|return)\\b",
+          "name": "keyword.control.midad"
+        },
+        {
+          "match": "\\b(number|float|boolean|string|list|map|option|result|void)\\b",
+          "name": "storage.type.midad"
+        },
+        {
+          "match": "\\b(true|false)\\b",
+          "name": "constant.language.boolean.midad"
+        },
+        {
+          "match": "\\b(Some|None|Ok|Err)\\b",
+          "name": "constant.language.midad"
+        },
+        {
+          "match": "\\b(print|str|len|at|push|put|get|split|join|json|time|fs|http|respond|html|int|float|unwrap_or|is_none|is_null|keys|del|set_at|remove_at|sort|env)\\b",
+          "name": "support.function.builtin.midad"
+        },
+        {
+          "match": "\\b\\d+\\.\\d+\\b",
+          "name": "constant.numeric.float.midad"
+        },
+        {
+          "match": "\\b\\d+\\b",
+          "name": "constant.numeric.integer.midad"
+        },
+        {
+          "match": "\"([^\"\\\\]|\\\\.)*\"",
+          "name": "string.quoted.double.midad"
+        },
+        {
+          "match": "[A-Za-z_][A-Za-z0-9_]*[ \\t]*\\(",
+          "name": "entity.name.function.call.midad"
+        },
+        {
+          "match": "[{}()\\[\\]]",
+          "name": "punctuation.bracket.midad"
+        },
+        {
+          "match": "==|!=|<=|>=|&&|\\|\\||[<>+\\-*/%!?=:]",
+          "name": "keyword.operator.midad"
+        }
+      ]
+    },
+    "prose": {
+      "patterns": [
+        {
+          "match": "^#{1,6}[ \\t].*$",
+          "name": "markup.heading.midad"
+        },
+        {
+          "match": "`[^`]+`",
+          "name": "markup.inline.raw.midad"
+        },
+        {
+          "match": "\\*\\*[^*]+\\*\\*",
+          "name": "markup.bold.midad"
+        },
+        {
+          "match": "\\[[^\\]]+\\]\\([^)]+\\)",
+          "name": "markup.underline.link.midad"
+        }
+      ]
+    }
+  }
+}
