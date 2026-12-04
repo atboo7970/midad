@@ -370,3 +370,25 @@ server's worker stack, which has no depth cap like the interpreter's; not run on
 a Mac; the per-request bridge copy is the next cost to cut (a handler that reads
 only two request fields still copies the whole request).
 
+
+## Sprint: native request path (Dec 4)
+
+Goal set by Mohamed: faster than Node and Go on the tiny-handler request path.
+
+Done: native handlers take borrowed request slices and reuse five per-thread
+maps and a bump arena, so there is no per-request `req` map build and no second
+copy. Interpreter fallback is unchanged. Parity test grew to twelve requests
+(prefix route, headers, `put` on `req`).
+
+Measured (one vCPU, 50k keep-alive requests, three interleaved runs, us/req):
+midad native 7.0 (was 8.4), midad interpreted 8.0, Go 8.6-8.9, Node 10.0-14.1,
+hyper floor 5.3, C blocking floor 4.4.
+
+Where we still lose: to the bare hyper and C floors, by about 1.7 us, which is
+the server's own work around the handler (method/path strings, query and header
+maps, body collect, response JSON, a mutex). Interpreted midad is not faster
+than Go by much (8.0 vs 8.6-8.9) on this row. Go's handler here reads an empty
+body as length 0 and midad's prints 4, a difference in the test handlers, not in
+the cost. Not measured: more than one core, larger requests, a Mac.
+
+Next: the server's own per-request allocations.
