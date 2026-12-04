@@ -551,3 +551,50 @@ from 1973.3 ms to 1589.6 ms, -19.4%, and Go on the same machine is 6.1 ms, so
 the interpreter is about 260x slower on a loop that Go turns into a handful of
 machine instructions. Two peepholes do not close that, and this note does not
 claim they do.
+
+## Re-measurement, 2026-12-04
+
+Every number in the README performance section re-measured in one session on
+the same single-vCPU sandbox, Go 1.26.6, Node v22.23.5, `bench/suite.py` and
+`crates/midad-bench` unchanged. Workloads were split into three batches
+(`strcat splitjoin lists`, `maps json fib`, `loops heavy`) to fit a per-run
+time limit; each cell is still a median of three runs of the same binaries.
+
+| workload | interpreter | Cranelift | C backend | Go | Node |
+| --- | --- | --- | --- | --- | --- |
+| loops (20M adds) | 1641 ms | 6.3 ms | 5.6 ms | 6.3 ms | 36.7 ms |
+| fib(27) | 108.4 ms | 1.2 ms | 1.1 ms | 1.7 ms | 23.7 ms |
+| strcat (200k) | 5.1 ms | 1.1 ms | 0.4 ms | 5.3 ms | 18.8 ms |
+| splitjoin (200k) | 6.9 ms | 2.0 ms | 1.8 ms | 1.7 ms | 22.0 ms |
+| lists (20k) | 13.9 ms | 0.8 ms | 0.7 ms | 0.9 ms | 23.1 ms |
+| maps (20k) | 13.5 ms | 5.5 ms | 3.3 ms | 3.2 ms | 26.8 ms |
+| json (2k records) | 11.7 ms | 6.9 ms | 1.0 ms | 28.5 ms | 25.4 ms |
+| heavy (2e9) | n/a | 2276 ms | 875 ms | 1589 ms | 2420 ms |
+
+`heavy` gives 1589 / 875 = 1.82x for the C backend against Go, and 2276 / 1589
+= 1.43x the other way for Cranelift. The README's earlier "2.0x" came from a
+session that measured 772 ms against 1576 ms; the same workload, binary family
+and machine gave 875 ms against 1589 ms here. Both are real runs; 1.8x is what
+reproduces, so the README states 1.8x and names the spread.
+
+Two interpreter rows moved a lot against the older tables in this file (loops
+3438 ms, fib 172.8 ms, lists 19.1 ms in the README's previous table; 1641,
+108.4 and 13.9 here). The interpreter changed between those sessions, so the
+older rows are history, not contradiction; the README table is the current one.
+
+### HTTP, re-run and not reproduced
+
+Same `bench/health.md`, same Go `net/http` and Node `http` servers, same
+`crates/midad-bench`, 4 seconds per run, three runs per cell, zero errors.
+
+| connections | midad | Go | Node |
+| --- | --- | --- | --- |
+| 1 | 73,548 req/s | 105,600 req/s | 86,157 req/s |
+| 8 | 93,681 req/s | 121,708 req/s | 98,677 req/s |
+
+The earlier table in this file (69,434 / 58,313 / 39,131 at one connection and
+78,118 / 69,961 / 45,426 at eight) put midad first. That does not reproduce:
+today midad is 1.30x behind Go at eight connections and 1.44x behind at one,
+and marginally behind Node at eight. The servers and the load generator are
+unchanged, so the difference is either the machine's state or a Go/Node runtime
+that got faster; either way the README now reports the numbers that reproduce.

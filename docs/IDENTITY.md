@@ -193,21 +193,22 @@ startup:
 
 | | `heavy` |
 | --- | --- |
-| midad, C backend (`--backend c`) | **772 ms** |
-| Go 1.26.6 | 1580 ms |
-| midad, Cranelift | 2299 ms |
-| Node 22 | 2379 ms |
+| midad, C backend (`--backend c`) | **875 ms** |
+| Go 1.26.6 | 1589 ms |
+| midad, Cranelift | 2276 ms |
+| Node 22 | 2420 ms |
 
-The C backend is **2.0x faster than Go** here and 3.0x faster than our Cranelift
+The C backend is **1.8x faster than Go** here (1.82x measured; an earlier
+session measured 2.04x for the same workload) and 2.6x faster than our Cranelift
 path, because an optimizing C compiler strength-reduces the constant `% 7` and
 `% 13` that Cranelift leaves as hardware `idiv`. Its hello binary is 20 KB
 against Go's 2.3 MB.
 
-It compiles all eight benchmark workloads now: 30x faster than Go on a
-single-key JSON lookup, about 10x faster on string appends (the backend proves
-the variable owns its buffer and grows it in place), level on lists and `fib`,
-and slower on maps and splitjoin, where each allocation is ours to place and we
-place it worse than Go does. What it still refuses, by name: options, results, `?`, `if let`, `state`
+It compiles all eight benchmark workloads now: about 28x faster than Go on the
+JSON-record row, which is mostly compile-time folding (the record is a literal
+in the generated C) and not a runtime win; about 13x on 200,000 string appends
+(the backend proves the variable owns its buffer and grows it in place); level
+on lists, `fib`, maps and splitjoin. What it still refuses, by name: options, results, `?`, `if let`, `state`
 blocks, `ai` blocks, routes, commands and FFI. It also needs a C compiler at
 build time, and with no collector, allocation-heavy programs pay in memory.
 
@@ -220,8 +221,8 @@ rows (see BENCHMARKS.md). If the checks ever start to show real safety gaps, the
 fallback is to emit Rust and let `rustc` own the same job; that alternative is
 not built yet, so nothing here claims it is slower or faster.
 
-So the standing phrasing is: "2.0x faster than Go on a sustained numeric loop
-and 30x on single-key JSON lookups, over the language constructs the backend
-covers; slower than Go where allocation dominates." Extending coverage to
+So the standing phrasing is: "1.8x faster than Go on a sustained numeric loop,
+over the language constructs the backend covers, with the spread between
+sessions (1.8x to 2.0x) stated rather than hidden." Extending coverage to
 options, results and the remaining builtins is what turns that into a
 whole-language claim, and that is the next milestone, not a finished result.
