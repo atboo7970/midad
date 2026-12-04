@@ -959,3 +959,8 @@ and Node handlers compute the body length as 0 and midad's as 4 (a test-handler
 difference); the work is otherwise the same. The Go number moves between
 sessions, so only numbers taken together here are comparable. Single core,
 loopback, keep-alive only. Not measured on a Mac.
+
+Rejected experiment, same day: not building the header map at all moved the
+native tiny route from 7.0 to 6.9 us/req (runs 7.1, 6.9, 6.9). With a client
+that sends few headers the map is not the cost, so the server's request
+handling was left as it is. A browser-sized header set was not measured.
