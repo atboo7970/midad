@@ -721,13 +721,44 @@ impl<'x, 'a> BP<'x, 'a> {
         }
         let rest = &t[i..];
         let after = rest.trim_start();
-        if !after.starts_with('=') || after.starts_with("==") {
+        // `x += e` and friends: sugar for `x = x + e`, resolved in the parser so
+        // the tree walker, the VM and both native backends never see it and
+        // cannot disagree about it.
+        let mut compound = None;
+        for (txt, op) in [("+=", BinOp::Add), ("-=", BinOp::Sub), ("*=", BinOp::Mul), ("/=", BinOp::Div)] {
+            if after.starts_with(txt) {
+                compound = Some((op, txt.len()));
+                break;
+            }
+        }
+        if compound.is_none() && (!after.starts_with('=') || after.starts_with("==")) {
             return None;
         }
         // keyword guard: `let`/`const`/`return` handled earlier
         let name = &t[..i];
         if matches!(name, "if" | "while" | "else" | "function") {
             return None;
+        }
+        if let Some((op, skip)) = compound {
+            let (body, had) = self.semi(t);
+            let after_body = body[i..].trim_start();
+            let rhs = &after_body[skip..];
+            let rhs_txt = rhs.trim();
+            let rhs_off = o + (body.len() - after_body.len()) + skip + (rhs.len() - rhs.trim_start().len());
+            let expr = match parse_expr(rhs_txt, rhs_off) {
+                Ok(r) => Expr {
+                    kind: ExprKind::Binary(op, Box::new(Expr { kind: ExprKind::Ident(name), span: Span { start: o, len: i } }), Box::new(r)),
+                    span,
+                },
+                Err(d) => {
+                    self.diags.push(d);
+                    return None;
+                }
+            };
+            if !had {
+                self.missing_semi(o, t);
+            }
+            return Some(Stmt::Set { name, expr, span });
         }
         let (body, had) = self.semi(t);
         let st = self.let_like(body, o, span, false, false);

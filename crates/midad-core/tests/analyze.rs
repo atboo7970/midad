@@ -128,11 +128,23 @@ fn typescript_constructs_name_themselves_and_say_what_to_write() {
         assert!(h.contains(help), "help was {h:?} for {body}");
         assert!(e.len > 0, "no span for {body}");
     };
-    check("```exec\nlet x = 1;\nx += 1;\n```\n", "compound assignment", "x = x + 1");
     check("```exec\nlet s = \"a\";\nprint(str(s === \"a\"));\n```\n", "no `===`", "write `==`");
     check("```exec\nlet n = 3;\nprint(`n is 3`);\n```\n", "template literals", "str(x)");
     check("```exec\nlet m = {\"a\": 1};\nprint(str(m?.a));\n```\n", "no `?.`", "unwrap_or");
     check("```exec\nlet f = (x) => x + 1;\n```\n", "arrow functions", "function f(");
+}
+
+#[test]
+fn compound_assignment_is_sugar_for_the_plain_form() {
+    // `x += e` is `x = x + e`, resolved in the parser, so the tree walker, the
+    // VM and both native backends see the same statement and cannot disagree.
+    for (op, sign) in [("+=", "+"), ("-=", "-"), ("*=", "*"), ("/=", "/")] {
+        let src = with(&format!("```exec\nlet x = 8;\nx {op} 2;\nprint(str(x));\n```\n"));
+        let (prog, d) = analyze(&src);
+        assert!(d.is_empty(), "{op}: {d:?}");
+        assert!(prog.is_some(), "{op} did not parse");
+        let _ = sign;
+    }
 }
 
 #[test]

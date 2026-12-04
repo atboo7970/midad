@@ -103,14 +103,6 @@ fn lex<'a>(text: &'a str, base: usize) -> Result<Vec<Lexed<'a>>, Diagnostic> {
                 "==" if text.get(i..i + 3) == Some("===") => {
                     return Err(bad_help(base + i, 3, "midad has no `===`", "write `==`"))
                 }
-                "+=" | "-=" | "*=" | "/=" => {
-                    return Err(bad_help(
-                        base + i,
-                        2,
-                        "midad has no compound assignment",
-                        "write `x = x + 1`",
-                    ))
-                }
                 "=>" => {
                     return Err(bad_help(
                         base + i,
