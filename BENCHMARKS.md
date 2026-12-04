@@ -47,6 +47,38 @@ cargo build --release
 PATH=$HOME/.cargo/bin:/usr/local/go/bin:$PATH python3 bench/suite.py
 ```
 
+## Template rendering
+
+A template that loops, rendered 200,000 times: a 50-row, three-column table with
+a nested loop over three numbers, written as `bench/workloads/template.md` and
+the same program in Go and Node, plus midad's two native backends. Whole
+process, three runs each, interleaved, median, one 1-vCPU box, 2026-12-04. All
+five print the same bytes, which `bench/suite.py` checks.
+
+| implementation | median |
+| --- | --- |
+| midad, interpreter | 543 ms |
+| midad, C backend | 302 ms |
+| midad, Cranelift backend | 406 ms |
+| Go 1.26.6 | 147 ms |
+| Node v22.23.5 | 171 ms |
+
+midad is about twice as slow as Go on this row (302 ms against 147 ms), and that
+is a loss, not a win: this is the first benchmark row where the language is not
+competitive with Go, and it is written down for that reason. The cause is in the
+generated code rather than in the template compiler: every render allocates one
+output buffer, and every literal and hole appends to it with a fresh allocation
+(`concat` copies both sides), so one render of this table is roughly 400
+allocations where Go appends into a single `strings.Builder`. Cranelift is
+another 34% behind the C backend on the same workload, consistent with the same
+allocation pattern plus its per-value refcount calls inside the loop. Node at
+171 ms is between them, because concatenation in a modern JS engine is ropes
+rather than copies.
+
+The arena work in Sprint 2 item 3 is what should move this number: one buffer
+per request or per loop body, freed at the end. This row exists so that work has
+a measured before-and-after instead of an impression.
+
 ## What the `html` block cost
 
 The `html:NAME` template block is additive, so it was measured the same way: the
