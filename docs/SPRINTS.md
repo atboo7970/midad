@@ -304,3 +304,37 @@ the same program on both paths and comparing what came out:
   runtime grows it in place. Refused by name, with the fix in the message. The
   churn test in `c_backend.rs` was itself written that way, which is the evidence
   that the shape is easy to write by accident.
+
+### Item 7, first increment: the handler ABI, shipped
+
+A route answered by a named handler now compiles to `MxMap *mx_route_<handler>(MxMap *req)`
+in the C backend, with the caller owning both maps and the runtime draining what
+the call made. Inline-body routes and handlers of another shape are refused by
+name. Two builtins had to grow for a handler to be writable at all: `get`, `has`
+and `keys` accept a map held in a dynamic value (`req["params"]`), and
+`respond(status, body)` builds the response map.
+
+`a_route_handler_is_callable_through_the_c_abi` compiles the generated C with a
+driver that fills the request map the way the server does and compares the
+answer with the interpreter's for the same request: `200` and `42|x|5`.
+
+Measured, 200,000 requests, each building the request map, calling the handler
+and reading the body length (medians of three runs, same box):
+
+| path | total | per request |
+| --- | --- | --- |
+| interpreted handler | 304 ms | 1.52 us |
+| compiled handler through the ABI | 164 ms | 0.82 us |
+| Go, same work | 80 ms | 0.40 us |
+| Node, same work | 23 ms | 0.11 us |
+
+The compiled handler is 1.9x the interpreter. It is behind Go and well behind
+Node on this row, and the row is dominated by building three maps per request
+plus the reference counts on each, not by the handler's arithmetic.
+
+That measurement decides the design question the way the sprint notes framed it:
+the handler is now callable, so the choice is where the HTTP lives, not whether
+the handler can be compiled. Both designs can use this ABI as it stands. What the
+number does not yet say is what a served request costs end to end, because
+nothing here listens.
+
