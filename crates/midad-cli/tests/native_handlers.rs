@@ -99,6 +99,13 @@ function echo(req: map): map {
 function headers(req: map): map {
   return respond(200, "hi", {"x-made-by": "native", "content-type": "text/plain"});
 }
+function rest(req: map): map {
+  return respond(200, {"rest": get(get(req, "params"), "*"), "ua": get(get(req, "headers"), "x-agent")});
+}
+function mutate(req: map): map {
+  let r2 = put(req, "path", "changed");
+  return respond(200, str(get(r2, "path")) + "|" + str(get(get(req, "query"), "q")));
+}
 ```
 ```route:GET /links/:id show
 ```
@@ -109,6 +116,10 @@ function headers(req: map): map {
 ```route:POST /echo echo
 ```
 ```route:GET /headers headers
+```
+```route:GET /files/* rest
+```
+```route:GET /mutate mutate
 ```
 "#;
 
@@ -128,6 +139,9 @@ fn compiled_handlers_answer_a_real_server_like_the_interpreter() {
         "POST /echo HTTP/1.1\r\nhost: t\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: 41\r\n\r\n{\"a\":[1,2.5,true,null,\"s\"],\"b\":{\"c\":\"d\"}}  ",
         "POST /echo HTTP/1.1\r\nhost: t\r\nconnection: close\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: 7\r\n\r\na=1&b=2",
         "GET /headers HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
+        "GET /files/a/b.txt HTTP/1.1\r\nhost: t\r\nx-agent: probe\r\nconnection: close\r\n\r\n",
+        "GET /mutate?q=1 HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
+        "GET /mutate?q=2 HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "GET /nope HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "DELETE /items HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
     ];
