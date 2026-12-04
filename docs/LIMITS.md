@@ -238,6 +238,15 @@ the function, not a wrong answer at run time. `trim`, `contains` and `replace` a
 supported and match the interpreter byte for byte, including `trim` over the
 Unicode space characters.
 
+## A statement that throws a container's result away
+
+A native C build refuses `push(xs, x)` and `put(m, k, v)` written as statements.
+Both answer a new container in the interpreter, so a bare statement discards the
+answer and leaves the container alone; the C runtime grows it in place, so the
+same statement would change what the interpreter does not. The refusal says so
+and says what to write instead: `xs = push(xs, x)`. Assigning the result works on
+every path and is what the standard library does.
+
 ## Functions are arguments, not values
 
 A parameter typed `fn` takes the name of a function (`twice(double, 3)`, see
