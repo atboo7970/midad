@@ -10,7 +10,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "bench", "workloads")
 MIDAD = os.path.join(ROOT, "target", "release", "midad")
 BIN = tempfile.mkdtemp(prefix="midadbench-")
-NAMES = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib", "heavy"]
+NAMES = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib", "heavy", "template"]
 # workloads the interpreter is too slow to run in a suite (seconds of real
 # work are minutes when every operation is a tree walk); the native column
 # and Go/Node still run, so the comparison stays honest and gets labelled
