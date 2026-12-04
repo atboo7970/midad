@@ -109,7 +109,7 @@ somewhere else without handing it your whole machine.
 ## Install
 
 Prebuilt binaries are attached to
-[v0.1.1](https://github.com/mdexec/midad/releases/latest), each with a `.sha256`
+[v0.1.2](https://github.com/mdexec/midad/releases/latest), each with a `.sha256`
 next to it:
 
 | archive | what it needs |
