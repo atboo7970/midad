@@ -83,26 +83,54 @@ and `midad check` says so with a diagnostic instead of running it.
   and a program it cannot compile is refused with a message naming the call,
   never silently reinterpreted.
 
+## Why this exists
+
+Two things follow from a program being a Markdown file. The prose and the code
+cannot drift apart, because they are the same file. And a program you did not
+write - a colleague's, a gist, a model's output - says what it may touch in its
+frontmatter, before you run it:
+
+```yaml
+permissions:
+  fs_read: ["data.csv"]
+  net: ["api.example.com"]
+```
+
+`midad check` refuses a program that reaches for anything it did not declare
+(`E0300`: `fs.read` on "x.txt" is not permitted: missing `fs_read` permission),
+and the runtime enforces the same list again while it runs. A native build
+refuses a wildcard grant outright, because a compiled binary has no permission
+table to consult.
+
+That is the case worth caring about: running a small program you got from
+somewhere else without handing it your whole machine.
+
 ## Quick start
 
-Requires Rust (stable) and `cc`. Go and Node are only needed for the benchmark
+Prebuilt binaries are not published yet, so this builds from source: Rust
+(stable) and `cc`, about a minute. Go and Node are only needed for the benchmark
 suite.
 
 ```console
 $ cargo build --release
-$ target/release/midad check examples/todo_api.md     # type-check, lint, audit permissions
+$ export PATH="$PWD/target/release:$PATH"
+
+$ midad new notes                                     # a project that runs
+$ cd notes && midad run .                             # prints a line, serves 127.0.0.1:8787
+
+$ midad check examples/todo_api.md                    # type-check, lint, audit permissions
 examples/todo_api.md: ok
 
-$ target/release/midad run examples/greeter.md        # prints: hello 55 neutral
-$ target/release/midad run examples/sales_report.md   # run from the repo root
-$ target/release/midad run examples/todo_api.md       # REST API on 127.0.0.1:8787
-$ target/release/midad run examples/html_page.md      # an HTML page from an `html:` template
-$ target/release/midad fmt examples/greeter.md        # format in place
-$ target/release/midad vendor lib/midad-web --into examples/notes-app/lib/web
+$ midad run examples/greeter.md                       # prints: hello 55 neutral
+$ midad run examples/sales_report.md                  # run from the repo root
+$ midad run examples/todo_api.md                      # REST API on 127.0.0.1:8787
+$ midad run examples/html_page.md                     # an HTML page from an `html:` template
+$ midad fmt examples/greeter.md                       # format in place
+$ midad vendor lib/midad-web --into examples/notes-app/lib/web
                                                       # copy a library in, and
                                                       # record what was copied
-$ target/release/midad build hello.md -o hello        # bundle interpreter + source
-$ target/release/midad build hello.md --native-all -o hello-native   # C backend when cc is available
+$ midad build hello.md -o hello                       # bundle interpreter + source
+$ midad build hello.md --native-all -o hello-native   # C backend when cc is available
 $ cargo test
 ```
 
