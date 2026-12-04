@@ -392,3 +392,15 @@ body as length 0 and midad's prints 4, a difference in the test handlers, not in
 the cost. Not measured: more than one core, larger requests, a Mac.
 
 Next: the server's own per-request allocations.
+
+### Measured and rejected: skipping the header map (Dec 4)
+
+Upper-bound experiment on the native tiny route: stop building the request
+header map altogether (not shippable, it breaks handlers that read headers).
+Three runs: 7.1, 6.9, 6.9 us/req against 7.0 with it. The map is not where the
+remaining 1.7 us over the bare hyper server goes, at least for a client that
+sends a few headers, so no change was made and the experiment was reverted.
+A client sending many headers (a browser sends about ten) was not measured and
+would cost more; that remains untested. The remaining gap is spread across the
+lock, the native call, the reply read and the JSON response, and was not
+profiled further.
