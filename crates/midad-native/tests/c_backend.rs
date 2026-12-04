@@ -644,3 +644,20 @@ fn html_block_renders_through_c() {
         "the C backend rendered the template differently from the interpreter"
     );
 }
+
+#[test]
+fn function_references_compile_through_c() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/function_refs.md")).expect("example");
+    let leaked: &'static str = Box::leak(text.into_boxed_str());
+    let program = analyze(leaked);
+    let out = unique_dir("c-fnref").join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+    let run = Command::new(&out).output().expect("run built program");
+    assert!(run.status.success());
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "12\n81\nhi!!\n30\n20\n14\n42\n");
+}

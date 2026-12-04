@@ -18,6 +18,8 @@ pub enum Type {
     Res,
     Any,
     Void,
+    /// Parameter-only: the name of a function (see `hof`). Gone before checking.
+    Func,
 }
 
 impl Type {
@@ -25,7 +27,7 @@ impl Type {
         // `T?` is sugar for the flat option type (payload tracked dynamically)
         if let Some(base) = s.strip_suffix('?') {
             return match Type::parse(base) {
-                Some(Type::Void) | None => None,
+                Some(Type::Void) | Some(Type::Func) | None => None,
                 Some(_) => Some(Type::Opt),
             };
         }
@@ -40,6 +42,7 @@ impl Type {
             "result" => Type::Res,
             "any" => Type::Any,
             "void" => Type::Void,
+            "fn" => Type::Func,
             _ => return None,
         })
     }
@@ -55,6 +58,7 @@ impl Type {
             Type::Res => "result",
             Type::Any => "any",
             Type::Void => "void",
+            Type::Func => "fn",
         }
     }
 }
@@ -177,6 +181,9 @@ pub struct FunctionBlock<'a> {
     pub ret: Type,
     pub body: Vec<Stmt<'a>>,
     pub span: Span,
+    /// For a copy made from a function with `fn` parameters: which function
+    /// each of them was given (`parameter`, `function`). Empty otherwise.
+    pub with: Vec<(&'a str, &'a str)>,
 }
 
 /// Declares a foreign function; requires the `ffi` permission for `lib`.

@@ -901,3 +901,23 @@ fn the_runtime_archive_is_found_without_a_relative_path() {
     assert!(p.exists(), "{found} does not exist");
     assert!(p.is_absolute(), "{found} is relative to the working directory");
 }
+
+/// Functions passed by name are specialized before any backend runs, so the
+/// Cranelift binary must print what the interpreter prints.
+#[test]
+fn whole_program_runs_function_references() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/function_refs.md")).expect("example");
+    let leaked: &'static str = Box::leak(text.into_boxed_str());
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    if !runtime_archive_ready() {
+        eprintln!("skipping: build the runtime archive with cargo build --release first");
+        return;
+    }
+    let out = std::env::temp_dir().join("mdx_whole_program_fnref");
+    let out_s = out.to_string_lossy().to_string();
+    midad_native::build_program_executable(&p, &out_s).expect("whole-program build");
+    let got = std::process::Command::new(&out_s).output().expect("run built program");
+    assert_eq!(String::from_utf8_lossy(&got.stdout).to_string(), "12\n81\nhi!!\n30\n20\n14\n42\n");
+}

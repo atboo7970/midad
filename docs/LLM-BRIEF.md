@@ -128,6 +128,14 @@ path, and it ends the function there, so a body may return from inside an `if`
 and again from its last line. A path that can reach the closing `}` without
 returning is the error, and the usual fix is one more `return` after the block.
 
+A parameter typed `fn` takes the name of a function: `function twice(f: fn,
+x: number): number { return f(f(x)); }` is called as `twice(double, 3)`. The
+name has no parentheses and must be written out; it cannot be stored in a list,
+returned, assigned with `let` or computed. There are no closures. Each distinct
+function you pass gets its own checked copy, so the types come from the call:
+`twice(shout, 3)` with a string function is a type error. See
+[../examples/function_refs.md](../examples/function_refs.md).
+
 ## A parallel loop
 
 `par` runs independent iterations on worker threads and adds up one accumulator:

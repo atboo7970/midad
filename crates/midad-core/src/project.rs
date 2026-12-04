@@ -318,6 +318,7 @@ pub fn analyze(sources: &Sources) -> (Option<Program<'_>>, Vec<Diagnostic>) {
         rename_program(&mut p, Some(&alias), &sources.aliases);
         merge_into(&mut prog, p, &mut diags);
     }
+    crate::hof::specialize(&mut prog, &mut diags);
     diags.extend(crate::check::check(&prog));
     (Some(prog), diags)
 }

@@ -14,8 +14,9 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
   dependency management.
 - **No types of your own.** No structs, records, enums or classes. A map with
   string keys is the only record.
-- **No generics, no closures, no function values.** You cannot pass a function
-  to another function. See "Functions as values" below for the open decision.
+- **No generics, no closures, no function values.** A function name can be an
+  argument for a `fn` parameter and nothing else. See "Functions are arguments,
+  not values" below.
 - **No tests framework and no debugger.** `midad check`, `midad fmt` and running the
   program are the tooling.
 
@@ -166,34 +167,28 @@ refused by both native backends rather than compiled into a binary that ignores
 its routes: an artifact that starts, does nothing, and exits 0 is worse than an
 error. Use `midad run` for anything that serves.
 
-## Functions as values: an open decision
+## Functions are arguments, not values
 
-Today a function name is not an expression. You cannot pass `fn` to `map`,
-store it in a list, or return one. Nothing here is built; this section is the
-question and what each answer costs, so the owner can choose.
+A parameter typed `fn` takes the name of a function (`twice(double, 3)`, see
+SPEC 6.2). It is done by writing one ordinary copy of the callee per function
+passed, before the checker runs. That keeps all four backends identical and
+keeps permissions static, and it has these limits, which are by design:
 
-Why it matters: `map`, `filter`, `sort_by` and callbacks for routes all want
-it. Without it, every loop is spelled out with `for`.
+- No closures: nothing captures a variable.
+- A function name cannot be stored in a list or map, returned, bound with `let`
+  or computed. There is no run-time function value, so there is no `map(xs, f)`
+  over a list of functions and no callback table chosen by data.
+- `fn` has no signature. Wrong argument types surface as ordinary type errors
+  inside the copy, with a note saying which function it was made for.
+- A function with a `fn` parameter is only checked once it is called; a
+  `W009` warning marks one that never is.
+- Every distinct function passed makes another copy, so a function called with
+  many different names grows the compiled program by that many copies.
+- There are no builtin `map`, `filter` or `sort_by`: lists are untyped, so a
+  general one would need the same untyped-list casts the language already
+  asks for. Write the loop, or write the small `fn` helper you need.
 
-**Option A: stay as is.** Cost: none. Programs stay longer. Every backend
-keeps one calling convention.
-
-**Option B: named function references only (no captures).** `map(xs, double)`
-where `double` is a top-level function. Checker needs a function type such as
-`fn(Int) -> Int`. Tree walker and VM carry a function id. The C backend needs a
-function pointer per signature. Cranelift needs an indirect call with a
-declared signature. Cost: moderate, a new type in the checker and four
-backends, but no memory model change. Permissions stay checkable because the
-callee is a known top-level function.
-
-**Option C: closures that capture variables.** `|x| x + n`. Cost: high. Needs
-captured-environment allocation in all four paths, a decision on capture by
-value or by reference, and a lifetime story in the C and Cranelift backends,
-which have no garbage collector. Permission checking gets harder: a closure
-can carry a call to `read_file` into a function that was granted nothing, so
-effects would need to be part of the function type.
-
-**Recommendation (inferred, not decided):** Option B first. It covers `map`,
-`filter` and sort keys, keeps permissions static, and does not block C later.
-Not started until the owner picks.
-
+Run-time function values (a function in a list, returned from a function) would
+need a function type in the checker and an indirect call in each backend, and
+closures would also need captured environments and effect tracking. Neither is
+planned.

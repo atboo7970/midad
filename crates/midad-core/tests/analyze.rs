@@ -376,3 +376,106 @@ fn an_any_parameter_accepts_every_type() {
     let (_, diags) = analyze(&src);
     assert!(diags.is_empty(), "an `any` parameter must accept a value of any type: {diags:?}");
 }
+
+// ---- functions as arguments (`fn` parameters) ----
+
+const HOF_FUNCS: &str = "```fn\nfunction double(n: number): number {\n  return n * 2;\n}\n\nfunction twice(f: fn, x: number): number {\n  return f(f(x));\n}\n```\n";
+
+fn hof(exec: &str) -> String {
+    with(&format!("{HOF_FUNCS}\n```exec\n{exec}\n```\n"))
+}
+
+#[test]
+fn a_function_name_can_be_passed_to_an_fn_parameter() {
+    let src = hof("print(str(twice(double, 3)));");
+    let (p, d) = analyze(&src);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    // the generic is gone and one specialized copy took its place
+    assert!(p.functions.iter().all(|f| f.params.iter().all(|x| x.1 != midad_core::ast::Type::Func)));
+    assert!(p.functions.iter().any(|f| f.name == "twice__double"));
+    assert!(!p.functions.iter().any(|f| f.name == "twice"));
+}
+
+#[test]
+fn each_distinct_function_gets_one_copy() {
+    let src = with(&format!(
+        "{HOF_FUNCS}\n```fn\nfunction inc(n: number): number {{\n  return n + 1;\n}}\n```\n\n```exec\nprint(str(twice(double, 1)));\nprint(str(twice(double, 2)));\nprint(str(twice(inc, 2)));\n```\n"
+    ));
+    let (p, d) = analyze(&src);
+    assert!(d.is_empty(), "{d:?}");
+    let names: Vec<&str> = p.expect("program").functions.iter().map(|f| f.name).filter(|n| n.starts_with("twice")).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+}
+
+#[test]
+fn a_computed_argument_for_an_fn_parameter_is_refused() {
+    let src = hof("print(str(twice(1 + 2, 3)));");
+    assert!(codes(&src).iter().any(|(c, _)| *c == "E0342"), "{:?}", codes(&src));
+}
+
+#[test]
+fn a_function_name_is_not_a_value() {
+    let src = hof("let g = double;\nprint(str(g));");
+    assert!(codes(&src).iter().any(|(c, _)| *c == "E0341"), "{:?}", codes(&src));
+}
+
+#[test]
+fn fn_is_only_a_parameter_type() {
+    let src = with("```fn\nfunction pick(n: number): fn {\n  return n;\n}\n```\n\n```exec\nprint(\"x\");\n```\n");
+    assert!(codes(&src).iter().any(|(c, _)| *c == "E0343"), "{:?}", codes(&src));
+}
+
+#[test]
+fn the_wrong_number_of_arguments_to_a_generic_is_named() {
+    let src = hof("print(str(twice(double)));");
+    assert!(codes(&src).iter().any(|(c, _)| *c == "E0344"), "{:?}", codes(&src));
+}
+
+#[test]
+fn a_generic_that_is_never_called_is_reported_not_silently_unchecked() {
+    let src = with(&format!("{HOF_FUNCS}\n```exec\nprint(\"x\");\n```\n"));
+    assert!(codes(&src).iter().any(|(c, _)| *c == "W009"), "{:?}", codes(&src));
+}
+
+#[test]
+fn a_type_error_in_the_copy_is_reported_where_the_body_is() {
+    // `shout` returns a string, so `f(f(x)) ` in a number context fails once
+    // `twice` is instantiated with it.
+    let src = with(&format!(
+        "{HOF_FUNCS}\n```fn\nfunction shout(s: string): string {{\n  return s + \"!\";\n}}\n```\n\n```exec\nprint(str(twice(shout, 3)));\n```\n"
+    ));
+    let (_, d) = analyze(&src);
+    let e = d.iter().find(|d| d.code == "E0230").expect("a type error");
+    let help = e.help.clone().unwrap_or_default();
+    assert!(help.contains("`f` = `shout`"), "{help}");
+}
+
+#[test]
+fn calling_a_function_passed_by_name_cannot_exceed_the_programs_permissions() {
+    // The permission grant is program-wide and the copy is ordinary code, so a
+    // `read_file` reached through an `fn` argument is checked like any other.
+    let src = with(
+        "```fn\nfunction slurp(p: string): string {\n  return read_file(p);\n}\n\nfunction apply(f: fn, p: string): string {\n  return f(p);\n}\n```\n\n```exec\nprint(apply(slurp, \"secret.txt\"));\n```\n",
+    );
+    let c = codes(&src);
+    assert!(c.iter().any(|(code, _)| *code == "E0300"), "{c:?}");
+}
+
+#[test]
+fn a_fn_parameter_cannot_be_shadowed_or_reassigned() {
+    let src = with("```fn\nfunction bad(f: fn, x: number): number {\n  let f = 3;\n  return x;\n}\n```\n\n```fn\nfunction one(n: number): number {\n  return n;\n}\n```\n\n```exec\nprint(str(bad(one, 1)));\n```\n");
+    assert!(codes(&src).iter().any(|(c, _)| *c == "E0345"), "{:?}", codes(&src));
+}
+
+#[test]
+fn a_variable_named_like_a_function_is_not_silently_taken_for_it() {
+    let src = hof("let double = 5;\nprint(str(twice(double, 3)));");
+    assert!(codes(&src).iter().any(|(c, _)| *c == "E0346"), "{:?}", codes(&src));
+}
+
+#[test]
+fn a_template_can_pass_a_function_name_too() {
+    let src = with("```fn\nfunction double(n: number): number {\n  return n * 2;\n}\n\nfunction twice(f: fn, x: number): number {\n  return f(f(x));\n}\n```\n\n```html:page\np {{ str(twice(double, 2)) }}\n```\n\n```exec\nprint(html(\"page\"));\n```\n");
+    assert!(codes(&src).is_empty(), "{:?}", codes(&src));
+}

@@ -6,6 +6,18 @@ what changed and what to do about it.
 
 ## Unreleased
 
+### Functions as arguments
+
+A parameter typed `fn` takes the name of a function: `twice(double, 3)`. There
+are no closures and no function values. Each distinct function passed gets one
+ordinary, separately type-checked copy of the callee before checking, so all
+four execution paths run plain code and agree. Permissions stay static. Not
+supported: storing, returning, `let`-binding or computing a function name, and
+captured variables. New codes E0341 to E0346 and warning W009 (a function with a
+`fn` parameter that is never called is not checked). Example:
+`examples/function_refs.md`. Nothing that ran before changes: `fn` was not a
+valid type name.
+
 ### Breaking: `/` is real division, and `idiv(a, b)` is integer division
 
 `7 / 2` used to print 3. It prints 3.5 now, on every path. Integer division is

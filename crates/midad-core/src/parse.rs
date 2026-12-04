@@ -1055,7 +1055,7 @@ impl<'x, 'a> BP<'x, 'a> {
             };
             let body = self.stmts();
             self.close("function", o);
-            prog.functions.push(FunctionBlock { name, params, ret, body, span });
+            prog.functions.push(FunctionBlock { name, params, ret, body, span, with: Vec::new() });
         }
     }
 

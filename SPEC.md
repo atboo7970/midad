@@ -62,6 +62,7 @@ interface = "interface" ident "{" NL , { ident ":" type ";" NL } , "}" NL ;
 
 param   = ident ":" type ;
 type    = "number" | "float" | "string" | "boolean" | "list" | "map" | "any" | "void"
+        | "fn"                                           (* parameter type only: see 6.2 *)
         | "Result<" type "," type ">"                    (* the flat `result`; payload types not tracked *)
         | "Option<" type ">" ;                           (* same *)
 scalar  = "number" | "float" | "string" | "boolean" ;
@@ -254,7 +255,35 @@ E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
 E0235 `break`/`continue` outside a loop,
 E0240-E0243 names/calls, E0251-E0257 `html:` templates, `before` blocks and route handlers,
-E0300-E0304 permissions, E0310-E0319 imports, modules and projects.
+E0300-E0304 permissions, E0310-E0319 imports, modules and projects,
+E0341-E0346 function names passed to `fn` parameters (6.2).
+
+## 6.2 Functions as arguments
+
+A parameter typed `fn` takes the **name** of a function, with no parentheses:
+`twice(double, 3)`. This is a compile-time feature, not a value. Before the
+checker runs, every call to a function with `fn` parameters is rewritten to a
+call of an ordinary copy made for the function names in those positions
+(`twice__double`), and the original is dropped. Each distinct combination gets
+one copy. The tree walker, the VM, the C backend and Cranelift never see `fn`,
+so they cannot disagree about it.
+
+- The argument must be the name of a function, a native, an `ai:intent` or a
+  builtin, or a `fn` parameter of the enclosing function, which forwards it.
+  Anything else is `E0342`.
+- A function name anywhere else in an expression is `E0341`; `fn` as a return
+  type, state type or native signature is `E0343`; the wrong argument count is
+  `E0344`; assigning to or shadowing a `fn` parameter is `E0345`; passing a
+  variable whose name is also a function's is `E0346`.
+- Each copy is type-checked as ordinary code, so there is no signature syntax.
+  A diagnostic inside a copy says which arguments the copy was made for.
+- Permissions are the program's, so a function passed by name can do nothing the
+  program could not already do by calling it directly.
+- A function with a `fn` parameter that is never called is not checked at all;
+  `W009` says so.
+- Not supported, by design: storing a function name in a list or map, returning
+  one, binding one with `let`, a function name computed at run time, and
+  captured variables (closures).
 
 ## 6.1 `break` and `continue`
 

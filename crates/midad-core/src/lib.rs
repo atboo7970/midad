@@ -6,6 +6,7 @@ pub mod ast;
 pub mod check;
 pub mod diag;
 pub mod expr;
+pub mod hof;
 pub mod html;
 pub mod parse;
 pub mod project;
@@ -21,7 +22,8 @@ pub use diag::Diagnostic;
 pub fn analyze(src: &str) -> (Option<ast::Program<'_>>, Vec<Diagnostic>) {
     match parse::parse(src) {
         Err(d) => (None, vec![d]),
-        Ok((prog, mut diags)) => {
+        Ok((mut prog, mut diags)) => {
+            hof::specialize(&mut prog, &mut diags);
             diags.extend(check::check(&prog));
             (Some(prog), diags)
         }

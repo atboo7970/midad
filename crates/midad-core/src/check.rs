@@ -167,7 +167,7 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
         // every other name in a midad program. An imported function is judged
         // on the name its author wrote, not on `module__name`.
         let shown = unmodule(f.name);
-        if first_upper(shown).is_some() {
+        if f.with.is_empty() && first_upper(shown).is_some() {
             cx.diags.push(
                 Diagnostic::warn("W005", format!("function `{shown}` is not snake_case"), f.span.start, f.span.len)
                     .help(format!("write `{}`", snake(shown))),
@@ -199,9 +199,22 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
     }
     for f in &prog.functions {
         let mut scope = vec![f.params.iter().map(|(n, t)| (*n, (*t, true))).collect::<HashMap<_, _>>()];
+        let before = cx.diags.len();
         cx.stmts(&f.body, &mut scope, f.ret);
         if f.ret != Void && !always_returns(&f.body) {
             cx.diags.push(Diagnostic::new("E0210", format!("function `{}` returns {} but not every path returns a value", f.name, f.ret.name()), f.span.start, f.span.len));
+        }
+        // A copy made for `fn` arguments is checked as ordinary code, so say
+        // which arguments this report is about.
+        if !f.with.is_empty() {
+            let who = f.with.iter().map(|(p, g)| format!("`{p}` = `{}`", unmodule(g))).collect::<Vec<_>>().join(", ");
+            for d in cx.diags.iter_mut().skip(before) {
+                let note = format!("this is the copy of the function made for {who}");
+                d.help = Some(match d.help.take() {
+                    Some(h) => format!("{h}\n{note}"),
+                    None => note,
+                });
+            }
         }
     }
     for i in &prog.intents {
@@ -579,6 +592,10 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     let mut d = Diagnostic::new("E0241", format!("unknown variable `{n}`"), e.span.start, e.span.len);
                     if let Some(module) = self.prog.states.iter().find_map(|s| module_of(s.name, n)) {
                         d = d.help(format!("state `{n}` is declared in module `{module}`: write `{module}.{n}`"));
+                    }
+                    if self.fns.contains_key(n) {
+                        d = Diagnostic::new("E0341", format!("`{n}` is a function, and a function name is not a value here"), e.span.start, e.span.len)
+                            .help(format!("a function name can only be an argument for a `fn` parameter; to call it, write `{n}(...)`"));
                     }
                     self.diags.push(d);
                     None

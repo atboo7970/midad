@@ -121,3 +121,12 @@ fn examples_agree_between_paths() {
     }
     assert!(compared >= 5, "only {compared} examples compared; the walker found too few");
 }
+
+#[test]
+fn function_references_run_the_same_both_ways() {
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/function_refs.md")).expect("example");
+    let src: &'static str = Box::leak(src.into_boxed_str());
+    let (compiled, walked) = run_both(src);
+    assert_eq!(compiled, walked);
+    assert_eq!(compiled.expect("runs"), "12\n81\nhi!!\n30\n20\n14\n42\n");
+}

@@ -2483,6 +2483,7 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
         ret: midad_core::ast::Type::Void,
         body,
         span: program.front_span,
+        with: Vec::new(),
     });
     let (obj, funcs) = compile_object(&prog, ENTRY)?;
     if !funcs.contains_key(ENTRY) {
