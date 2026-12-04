@@ -479,3 +479,7 @@ Left: the map node itself, `"item-" + str(i)` (three allocations), `Value::Str(S
 
 Big route interpreted 380-444 -> 307-325 us/req; Go 262-266, Node 325-336 in the same session (the box was about 1.6x slower than the previous session, so only same-session rows compare). Native handler 427-457 -> 436-447, unchanged and now slower than interpreted on this route. A leaner map node was already measured and rejected (sorted Vec, no gain), so it is not repeated.
 Next: why the native handler loses on map-heavy work (handle graph build plus write-back), and the hosted 4-vCPU benchmark for the interpreter pool.
+
+### Hosted 4-vCPU benchmark (Dec 5)
+
+One-off manual workflow `bench-hosted` (no schedule, no release, no credentials), run 47445461802. Interpreter pool, 4 workers vs 1: tiny 66k -> 89k req/s, 500-map 3.4k -> 6.1k. Against Go and Node on the same VM: tiny 89k vs Go 76k vs Node 25k; 500-map 6.07k vs Go 6.27k vs Node 4.71k. Zero errors in 40 measurements. Native handlers and stateful programs not measured (stateful scales only by design limit: one interpreter).
