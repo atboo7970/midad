@@ -23,8 +23,16 @@ fn lex<'a>(text: &'a str, base: usize) -> Result<Vec<Lexed<'a>>, Diagnostic> {
     let mut out = Vec::new();
     while i < b.len() {
         let c = b[i];
-        if c == b' ' || c == b'\t' || c == b'\r' {
+        if c == b' ' || c == b'\t' || c == b'\r' || c == b'\n' {
+            // A statement can be written across lines while a bracket is open,
+            // so the text handed to this lexer may contain newlines.
             i += 1;
+        } else if c == b'/' && i + 1 < b.len() && b[i + 1] == b'/' {
+            // `//` is a comment on the same line; a continued statement keeps
+            // the comments the line splitter already removed from one line.
+            while i < b.len() && b[i] != b'\n' {
+                i += 1;
+            }
         } else if c.is_ascii_digit() {
             let s = i;
             while i < b.len() && b[i].is_ascii_digit() {
@@ -313,6 +321,12 @@ impl<'a> P<'a> {
                         pairs.push((k, v));
                         if self.is_op(",") {
                             self.pos += 1;
+                            // a trailing comma is allowed, and it is the normal
+                            // shape of a map written across lines
+                            if self.is_op("}") {
+                                self.pos += 1;
+                                break;
+                            }
                         } else {
                             self.expect_op("}")?;
                             break;
@@ -336,6 +350,12 @@ impl<'a> P<'a> {
             v.push(self.expr(0)?);
             if self.is_op(",") {
                 self.pos += 1;
+                // a trailing comma is allowed: it is what a list or an argument
+                // list written across lines ends with
+                if self.is_op(close) {
+                    self.pos += 1;
+                    return Ok(v);
+                }
             } else {
                 self.expect_op(close)?;
                 return Ok(v);

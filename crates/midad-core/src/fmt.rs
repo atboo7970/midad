@@ -2,6 +2,8 @@
 //! blocks. Prose, frontmatter and non-midad code fences are left untouched
 //! except for trailing whitespace and runs of blank lines.
 
+use crate::parse::bracket_delta;
+
 const CODE_KINDS: [&str; 5] = ["exec", "fn", "route:", "command:", "before"];
 
 fn is_code_info(info: &str) -> bool {
@@ -22,6 +24,9 @@ pub fn format_source(src: &str) -> String {
     let mut front_done = false;
     let mut fence: Option<String> = None; // info of open block
     let mut depth: usize = 0;
+    // Open brackets carried across lines: how deep the current statement is in
+    // a list, map or argument list that was started on an earlier line.
+    let mut cont: usize = 0;
     let mut blank = false;
     for (i, raw) in src.lines().enumerate() {
         let line = raw.trim_end();
@@ -44,6 +49,7 @@ pub fn format_source(src: &str) -> String {
                 out.push("```".to_string());
                 fence = None;
                 depth = 0;
+                cont = 0;
                 blank = false;
                 continue;
             }
@@ -56,14 +62,31 @@ pub fn format_source(src: &str) -> String {
             }
             blank = false;
             if is_code_info(info) {
-                // braces drive indentation: a leading `}` dedents first, a
-                // trailing `{` indents the following lines (`} else {` nets 0)
+                // Braces drive block indentation: a leading `}` dedents first, a
+                // trailing `{` indents the following lines (`} else {` nets 0).
+                // Brackets drive continuation indentation, so a list, a map or a
+                // call written across lines keeps its shape instead of being
+                // pushed back to the left margin.
+                let delta = bracket_delta(t);
+                if cont > 0 {
+                    // One level deeper than the statement that opened the
+                    // bracket, and back at the statement's own level on the line
+                    // that closes it: how many brackets are open does not
+                    // multiply the indent, or a nested call would march right.
+                    let after = cont as i32 + delta;
+                    let extra = usize::from(after > 0);
+                    out.push(format!("{}{}", "  ".repeat(depth + extra), t));
+                    cont = after.max(0) as usize;
+                    continue;
+                }
                 if t.starts_with('}') {
                     depth = depth.saturating_sub(1);
                 }
                 out.push(format!("{}{}", "  ".repeat(depth), norm_stmt(t)));
                 if t.ends_with('{') {
                     depth += 1;
+                } else if delta > 0 {
+                    cont = delta as usize;
                 }
             } else if is_state(info) {
                 out.push(norm_state(t));
@@ -79,6 +102,7 @@ pub fn format_source(src: &str) -> String {
             out.push(if is_midad_block(&info) { format!("```{info}") } else { line.to_string() });
             fence = Some(info);
             depth = 0;
+            cont = 0;
             blank = false;
             continue;
         }

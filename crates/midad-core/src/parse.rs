@@ -58,6 +58,123 @@ fn strip_comment(l: &str) -> &str {
     l
 }
 
+/// Does this line open a statement block? `if (x) {`, `while (x) {`,
+/// `for x in xs {`, `else {`, `} else {`, `function f(...) ... {`. The brace at
+/// the end of one of these is structure, not a bracket: the block parser
+/// tracks it, so bracket counting has to ignore it or every `if` would look
+/// like an unclosed `{`.
+pub fn block_opener(t: &str) -> bool {
+    let t = t.trim_start();
+    if t.starts_with('}') {
+        return true;
+    }
+    ["if", "while", "for", "par", "else", "function"].iter().any(|kw| {
+        t.strip_prefix(kw)
+            .is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))
+    })
+}
+
+/// Net change in open brackets across one line of code. Brackets inside string
+/// literals and after `//` do not count, and neither does the brace that opens a
+/// statement block (see [`block_opener`]).
+pub fn bracket_delta(line: &str) -> i32 {
+    let mut t = strip_comment(line).trim();
+    if block_opener(t) {
+        if let Some(rest) = t.strip_suffix('{') {
+            t = rest.trim_end();
+        }
+    }
+    let b = t.as_bytes();
+    let mut d = 0;
+    let mut in_str = false;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' if !in_str => in_str = true,
+            b'"' => in_str = false,
+            b'\\' if in_str && i + 1 < b.len() => i += 1,
+            b'(' | b'[' | b'{' if !in_str => d += 1,
+            b')' | b']' | b'}' if !in_str => d -= 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    d
+}
+
+/// Does the line end inside a string literal? A line like `print("abc)` must not
+/// be joined with the line after it: the expression parser has to see the
+/// unterminated string and say so, rather than reading the rest of the file as
+/// string text.
+fn open_string(line: &str) -> bool {
+    let b = line.as_bytes();
+    let mut in_str = false;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' if !in_str => in_str = true,
+            b'"' => in_str = false,
+            b'\\' if in_str && i + 1 < b.len() => i += 1,
+            _ => {}
+        }
+        i += 1;
+    }
+    in_str
+}
+
+/// Byte index of the `}` that closes the `{` at `open`, skipping string
+/// literals. `None` when the line ends first, which is how a block written on
+/// one line is told apart from one written across lines.
+pub fn matching_brace(t: &str, open: usize) -> Option<usize> {
+    let b = t.as_bytes();
+    let mut d = 0i32;
+    let mut in_str = false;
+    let mut i = open;
+    while i < b.len() {
+        match b[i] {
+            b'"' if !in_str => in_str = true,
+            b'"' => in_str = false,
+            b'\\' if in_str && i + 1 < b.len() => i += 1,
+            b'{' if !in_str => d += 1,
+            b'}' if !in_str => {
+                d -= 1;
+                if d == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// The first bracket left open in `text`, with its byte index and the character
+/// that would close it. Used to say which bracket is unclosed instead of
+/// "unexpected end of expression".
+fn unclosed_bracket(text: &str) -> Option<(usize, char, char)> {
+    let b = text.as_bytes();
+    let mut stack: Vec<(usize, char, char)> = Vec::new();
+    let mut in_str = false;
+    let mut i = 0;
+    while i < b.len() {
+        match b[i] {
+            b'"' if !in_str => in_str = true,
+            b'"' => in_str = false,
+            b'\\' if in_str && i + 1 < b.len() => i += 1,
+            b'(' if !in_str => stack.push((i, '(', ')')),
+            b'[' if !in_str => stack.push((i, '[', ']')),
+            b'{' if !in_str => stack.push((i, '{', '}')),
+            b')' | b']' | b'}' if !in_str => {
+                stack.pop();
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    stack.first().copied()
+}
+
 /// Parse a type name. `Result<T, E>` and `Option<T>` keep their meaning as the
 /// flat `result` and `option` types; the payload types are accepted and not
 /// tracked, which is what "flat" means here. They used to become `any`, which
@@ -235,17 +352,17 @@ fn handle_block_inner<'a>(src: &'a str, info: &str, start: usize, end: usize, pr
             }
         }
     } else if kind == "types" {
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
+        let mut bp = BP { lines: &lines, src, cur: 0, diags, for_seq: 0, failed };
         bp.type_decls(prog);
     } else if kind == "fn" {
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
+        let mut bp = BP { lines: &lines, src, cur: 0, diags, for_seq: 0, failed };
         bp.functions(prog);
     } else if kind == "exec" {
         prog.exec_seen = true;
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
+        let mut bp = BP { lines: &lines, src, cur: 0, diags, for_seq: 0, failed };
         prog.exec.extend(bp.stmts());
     } else if kind == "before" {
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
+        let mut bp = BP { lines: &lines, src, cur: 0, diags, for_seq: 0, failed };
         let body = bp.stmts();
         prog.before.push(BeforeBlock { body, span });
     } else if let Some(method) = kind.strip_prefix("route:") {
@@ -276,7 +393,7 @@ fn handle_block_inner<'a>(src: &'a str, info: &str, start: usize, end: usize, pr
                 return;
             }
         };
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
+        let mut bp = BP { lines: &lines, src, cur: 0, diags, for_seq: 0, failed };
         let body = bp.stmts();
         prog.routes.push(RouteBlock { method, path, handler, body, span });
     } else if let Some(name) = kind.strip_prefix("command:") {
@@ -284,7 +401,7 @@ fn handle_block_inner<'a>(src: &'a str, info: &str, start: usize, end: usize, pr
             diags.push(err("E0110", format!("invalid command name `{name}`"), start, first_nl));
             return;
         }
-        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0, failed };
+        let mut bp = BP { lines: &lines, src, cur: 0, diags, for_seq: 0, failed };
         let body = bp.stmts();
         prog.commands.push(CommandBlock { name, body, span });
     } else if let Some(name) = kind.strip_prefix("html:") {
@@ -357,6 +474,9 @@ fn parse_state<'a>(l: &'a str, o: usize) -> Result<StateDeclaration<'a>, Diagnos
 /// closes it.
 struct BP<'x, 'a> {
     lines: &'x [Line<'a>],
+    /// The whole source, so a statement written across lines can be taken as one
+    /// slice of it: the physical lines are contiguous in the file.
+    src: &'a str,
     cur: usize,
     diags: &'x mut Vec<Diagnostic>,
     /// Counts `for` loops so each one gets its own hidden index variable.
@@ -369,20 +489,68 @@ impl<'x, 'a> BP<'x, 'a> {
         self.lines.get(self.cur).map(|(_, l)| strip_comment(l))
     }
 
+    /// The current statement, joined with the lines that continue it while a
+    /// bracket is still open: `let xs = [` on one line and `];` on another is
+    /// one statement, and the slice spans the newlines between them, so every
+    /// offset in a diagnostic still points into the real file.
+    ///
+    /// A line that closes a block is returned without being consumed, because
+    /// the caller decides what a leading `}` means.
+    fn logical(&mut self) -> Option<(usize, &'a str)> {
+        let (o, l) = *self.lines.get(self.cur)?;
+        let t = strip_comment(l);
+        if t.starts_with('}') {
+            return Some((o, t));
+        }
+        self.cur += 1;
+        if t.is_empty() || block_opener(t) || open_string(t) {
+            return Some((o, t));
+        }
+        let mut d = bracket_delta(t);
+        if d <= 0 {
+            return Some((o, t));
+        }
+        let mut end = o + l.len();
+        while d > 0 {
+            let Some(&(o2, l2)) = self.lines.get(self.cur) else {
+                break;
+            };
+            self.cur += 1;
+            end = o2 + l2.len();
+            d += bracket_delta(l2);
+            if open_string(l2) {
+                break;
+            }
+        }
+        let joined = &self.src[o..end];
+        if d > 0 {
+            match unclosed_bracket(joined) {
+                Some((idx, open, close)) => {
+                    self.diags.push(
+                        err("E0101", format!("`{open}` is never closed"), o + idx, 1)
+                            .help(format!("add `{close}` where this `{open}` ends")),
+                    );
+                }
+                None => self.diags.push(err("E0101", "a bracket is never closed", o, l.len())),
+            }
+            return None;
+        }
+        Some((o, joined))
+    }
+
     /// Parse statements until a line starting with `}` (not consumed) or EOF.
     fn stmts(&mut self) -> Vec<Stmt<'a>> {
         let mut out = Vec::new();
         while self.cur < self.lines.len() {
-            let (o, l) = self.lines[self.cur];
-            let t = strip_comment(l);
+            let Some((o, t)) = self.logical() else {
+                break;
+            };
             if t.is_empty() {
-                self.cur += 1;
                 continue;
             }
             if t.starts_with('}') {
                 return out;
             }
-            self.cur += 1;
             if t.starts_with("for ") {
                 // `for` is spelled out here into statements the rest of the
                 // compiler already understands, the way compound assignment is.
@@ -591,20 +759,20 @@ impl<'x, 'a> BP<'x, 'a> {
         self.diags.push(err("E0162", "`for` block is missing a closing `}`", o, 2));
     }
 
-    /// Split a block written on one line, `if (cond) { body }`.
-    /// Returns the condition text and its offset, then the body text and its
-    /// offset. `None` when the line is not of that shape, so the caller falls
-    /// through to the multi-line form.
-    fn inline_block(&self, t: &'a str, o: usize, kw: &str) -> Option<(&'a str, usize, &'a str, usize)> {
+    /// Split a block written on one line, `if (cond) { body }`. Returns the
+    /// condition, the body, and whatever follows the closing brace (`else { … }`
+    /// or `else if (…) { … }`), each with its offset. `None` when the line is not
+    /// of that shape, so the caller falls through to the multi-line form.
+    #[allow(clippy::type_complexity)]
+    fn inline_block(
+        &self,
+        t: &'a str,
+        o: usize,
+        kw: &str,
+    ) -> Option<(&'a str, usize, &'a str, usize, &'a str, usize)> {
         let t = t.trim_end();
-        if !t.ends_with('}') {
-            return None;
-        }
         let open = t.find('{')?;
-        let close = t.rfind('}')?;
-        if close < open {
-            return None;
-        }
+        let close = matching_brace(t, open)?;
         let head_raw = &t[kw.len()..open];
         let head = head_raw.trim();
         let head_off = o + kw.len() + (head_raw.len() - head_raw.trim_start().len());
@@ -622,7 +790,46 @@ impl<'x, 'a> BP<'x, 'a> {
             return None;
         }
         let body_off = o + open + 1 + (body_raw.len() - body_raw.trim_start().len());
-        Some((cond, cond_off, body, body_off))
+        let rest_raw = &t[close + 1..];
+        let rest = rest_raw.trim();
+        let rest_off = o + close + 1 + (rest_raw.len() - rest_raw.trim_start().len());
+        Some((cond, cond_off, body, body_off, rest, rest_off))
+    }
+
+    /// The `else` half of a one-line `if`: `else { … }` or `else if (…) { … }`.
+    /// Anything else after the closing brace is reported rather than dropped.
+    fn inline_else(&mut self, rest: &'a str, roff: usize, o: usize, whole: &'a str) -> Vec<Stmt<'a>> {
+        if rest.is_empty() {
+            return Vec::new();
+        }
+        let Some(after) = rest.strip_prefix("else") else {
+            self.diags.push(err("E0163", format!("unexpected text after `}}`: `{rest}`"), o, whole.len()));
+            return Vec::new();
+        };
+        let trimmed = after.trim_start();
+        let off = roff + "else".len() + (after.len() - trimmed.len());
+        if trimmed.starts_with('{') {
+            let Some(end) = matching_brace(trimmed, 0) else {
+                self.diags.push(err("E0162", "`else` block is missing a closing `}`", off, 1));
+                return Vec::new();
+            };
+            let body_raw = &trimmed[1..end];
+            let body = body_raw.trim();
+            let tail = trimmed[end + 1..].trim();
+            if !tail.is_empty() {
+                self.diags.push(err("E0163", format!("unexpected text after `}}`: `{tail}`"), o, whole.len()));
+            }
+            if body.is_empty() {
+                return Vec::new();
+            }
+            let body_off = off + 1 + (body_raw.len() - body_raw.trim_start().len());
+            return self.inline_body(body, body_off);
+        }
+        if trimmed.starts_with("if ") || trimmed.starts_with("if(") {
+            return self.stmt(off, trimmed).into_iter().collect();
+        }
+        self.diags.push(err("E0163", format!("expected `else {{` or `else if`, found `{trimmed}`"), off, trimmed.len().max(1)));
+        Vec::new()
     }
 
     /// Parse the statements of a one-line body, `i++; break;`.
@@ -710,7 +917,7 @@ impl<'x, 'a> BP<'x, 'a> {
             return Some(Stmt::IfLet { pat, name, expr, then, els, span });
         }
         if t.starts_with("if ") || t.starts_with("if(") || t == "if" {
-            if let Some((ct, coff, bt, boff)) = self.inline_block(t, o, "if") {
+            if let Some((ct, coff, bt, boff, rest, roff)) = self.inline_block(t, o, "if") {
                 let cond = match parse_expr(ct, coff) {
                     Ok(c) => c,
                     Err(d) => {
@@ -719,7 +926,8 @@ impl<'x, 'a> BP<'x, 'a> {
                     }
                 };
                 let then = self.inline_body(bt, boff);
-                return Some(Stmt::If { cond, then, els: Vec::new(), span });
+                let els = self.inline_else(rest, roff, o, t);
+                return Some(Stmt::If { cond, then, els, span });
             }
             let (ct, coff) = self.cond_of(t, o, "if")?;
             let cond = match parse_expr(ct, coff) {
@@ -751,7 +959,7 @@ impl<'x, 'a> BP<'x, 'a> {
             return Some(Stmt::If { cond, then, els, span });
         }
         if t.starts_with("while ") || t.starts_with("while(") || t == "while" {
-            if let Some((ct, coff, bt, boff)) = self.inline_block(t, o, "while") {
+            if let Some((ct, coff, bt, boff, rest, _)) = self.inline_block(t, o, "while") {
                 let cond = match parse_expr(ct, coff) {
                     Ok(c) => c,
                     Err(d) => {
@@ -760,6 +968,9 @@ impl<'x, 'a> BP<'x, 'a> {
                     }
                 };
                 let body = self.inline_body(bt, boff);
+                if !rest.is_empty() {
+                    self.diags.push(err("E0163", format!("unexpected text after `}}`: `{rest}`"), o, t.len()));
+                }
                 return Some(Stmt::While { cond, body, span });
             }
             let (ct, coff) = self.cond_of(t, o, "while")?;
