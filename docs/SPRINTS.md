@@ -430,3 +430,13 @@ Node 217-293 (slower session). Parity test has a `/rich` route. Per-construct
 costs measured and in BENCHMARKS.md. Interning keys: estimated at about 12% of
 an item, not built. Next: extend the bytecode VM to list/map literals, with the
 tree walker as fallback and the parity tests as the guard.
+
+## Sprint: bytecode path for collections (Dec 4)
+
+Extended the VM to list/map literals, in-place collection calls, `respond`,
+parameters and `return` in function bodies; tree walker stays the fallback and
+the reference (`vm_disabled` now disables compiled functions too). 12 function
+shapes run on both engines. Big route interpreted 619 -> 560 us/req (about 10%),
+Go 255. The rest is allocation and the call path. Next candidates, unmeasured:
+the name lookup in `call_user` per builtin call, and a shared representation for
+literal strings and keys (a `Value` change).
