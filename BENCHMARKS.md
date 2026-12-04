@@ -1052,3 +1052,12 @@ literal, key and `str(i)`, a map node per entry) and in the generic call path,
 not decoding instructions. Still about 2x behind Go on this route, and the
 compiled handler is still the faster midad path. The tiny-handler rows are
 unchanged by this work.
+
+Compiled handler, 500-map route, after borrowing map keys in the JSON write-out:
+426, 426, 427 us/req (490 before); interpreted 570, 558, 556; Go 254-260 in the
+same session. About 1.65x behind Go. Per-construct costs on the bytecode path
+(extra us per 500 items over a bare `push` loop of 67 us): string literal 20,
+`"item-" + str(i)` 72, two-element list 97, one-key map 81, five-key map 213.
+Roughly 85 ns per map key, mostly allocation. A lookup of the builtin by name
+per call and shared literal strings are the remaining candidates; neither has
+been measured in isolation, so no gain is claimed for them.
