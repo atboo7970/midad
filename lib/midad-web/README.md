@@ -37,10 +37,13 @@ shape of the error, the wording of the check, the reading of the body.
   hand over a table of routes either.
 - **Middleware is the app's, not the library's.** A `before` block runs on every
   matched request and what it declares is the request's state, which is how
-  `demo.md` logs a request line and `/whoami` reads it. But a `before` block in
-  an imported file is refused (`E0319`), so a library cannot install middleware
-  for you: it can offer a function (`guard.bearer(req, "secret")` returning a
-  response or nothing) and the app calls it from its own `before` block.
+  `demo.md` logs a request line and `/whoami` reads it. A `before` block in an
+  imported file is refused (`E0319`), so a library cannot install middleware for
+  you: it can offer a function (`guard.bearer(req, "secret")` returning a
+  response or nothing) and the app calls it from its own `before` block. What a
+  `before` block declares is also copied into `req["ctx"]` after it runs, so a
+  route answered by a library handler, which only receives the request, reads it
+  with `request.ctx(req, "user")` instead of needing the app's scope.
 - **No per-route middleware.** There is one `before` chain for the whole program,
   not one per route group, so a route that needs different treatment has to
   check for it itself.
@@ -52,7 +55,28 @@ shape of the error, the wording of the check, the reading of the body.
   when a vendored copy drifts from the library.
 - **Templates take a map, not typed parameters.** `html("view.page", {"title":
   t, "body": b})` binds names for the holes, so `page` is a one-line wrapper
-  around a template. `items` stays a function because a template has no loops.
+  around a template. `items` stays a function here because it predates template
+  loops and escapes by hand; a template can loop now (`for row in rows` with the
+  rows indented under it), so a new list view can be one template instead.
+
+## Reading a request
+
+`request` is the module that keeps route bodies from writing
+`get(get(req, "params"), "id")`:
+
+    request.param(req, "id")     a path segment, "" when absent
+    request.id(req, "id")        the same as a number, -1 when absent
+    request.query(req, "page")   a query-string value, "" when absent
+    request.text(req, "title")   a body field, trimmed, "" when absent
+    request.field(req, "tags")   a body field as an option
+    request.ctx(req, "user")     what a `before` block declared, as an option
+    request.ctx_text / ctx_id    the same, as a string or a number
+
+A body is JSON (`content-type: application/json`) or a form
+(`application/x-www-form-urlencoded`), so a plain `<form method="post">` reaches
+the same `request.text(req, "title")` a JSON client does, with no JavaScript
+involved. A body of any other type is refused with a message naming the two the
+server reads.
 
 ## Run it
 
