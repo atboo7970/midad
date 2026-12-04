@@ -21,7 +21,7 @@ Goal: clear the first feedback round, macOS first, without breaking any path.
 | 2 | `midad-web` `validate.check_int` rejected every JSON integer | his tester | shipped | `check_int` compared `type_of(x)` with `"number"`, which `type_of` never returns. It checks `"int"` now: `3` passes, `3.5` is refused, a numeric string still parses. Fixed in the library and in both example apps' copies, with the CI copies check green on the final commit. |
 | 1 | Multi-line list, map and call arguments; one-line `if`/`else` | his tester | shipped | A statement now spans lines while a `(` `[` or `{` is open, so a literal or an argument list can be written one item per line, and a trailing comma is allowed. An unclosed bracket says which bracket and what closes it (E0101). `if (c) { a(); } else { b(); }` runs the else branch, and `else if` chains work. Tested on the interpreter, the C backend and Cranelift. |
 | — | `midad fmt` pulled continuation lines back to the left margin | own | shipped | Found while reproducing item 1: the formatter indented a multi-line literal as if each line were a new statement. It now indents a continued list, map or call one level deeper than the statement and puts the closing bracket back at the statement's level. |
-| 4 | `for`/`if` inside html templates, `midad run --watch`, `midad fmt .` for a project | his tester | building | `midad fmt .` shipped: it formats every `.md` under the directory and leaves `.git`, `target` and `node_modules` alone, with `--check` and a summary line. `midad run --watch` shipped: the program runs as a child process and re-runs when a `.md` file next to it or `midad.toml` changes, and a broken program keeps the watcher alive. Still open: control flow inside html templates. `docs/LIMITS.md` records "no conditionals and no loops inside a template" as deliberate, so this is a change to the shared render plan (`html::plan`) that all three paths render from, not a parser fix: it needs a design first. |
+| 4 | `for`/`if` inside html templates, `midad run --watch`, `midad fmt .` for a project | his tester | building | `midad fmt .` shipped: it formats every `.md` under the directory and leaves `.git`, `target` and `node_modules` alone, with `--check` and a summary line. `midad run --watch` shipped: the program runs as a child process and re-runs when a `.md` file next to it or `midad.toml` changes, and a broken program keeps the watcher alive. Still open: control flow inside html templates, designed below and not built yet. |
 | 3 | Native parity for state, routes, commands, imports, `split`, `join`, `keys`, plus a memory strategy for the C backend | his tester | planned | Scoping and risks go to the owner before any of it is built. |
 
 Parked, not on `main`: the language-server project overlay (`load_with`) sits on
@@ -36,3 +36,47 @@ branch `lsp-wip`, because the LSP work is paused and `main` stays as it is.
 - Nothing is pushed without the full suite and `cargo clippy --workspace
   --all-targets -- -D warnings` passing on the same tree.
 - A release closes a sprint: v0.1.2 is the release for sprint 1.
+
+### Item 4, the open part: control flow in html templates
+
+What exists today. A template compiles to `Node`s (`html.rs`), and one traversal
+(`render_with`) feeds three consumers: `render` for the interpreter, `holes` for
+the checker, and `plan` for the C and Cranelift backends. `plan` is a flat
+sequence of escaped literal text and hole positions, which the two native
+backends emit as one `concat` chain. There are no conditionals and no loops, and
+`docs/LIMITS.md` says so on purpose.
+
+Why it is not a parser fix. A flat concat chain cannot express "these nodes only
+when the condition holds" or "these nodes once per item". Adding control flow
+means the plan stops being flat, and the two native backends have to emit real
+branches and loops, or the feature exists on the interpreter only and the three
+paths disagree. That is the decision to make first, not the syntax.
+
+Proposed shape:
+
+- Syntax follows the template's own rule, indentation is the nesting, so no
+  braces: `for item in items` on its own line, its children indented under it,
+  and `if cond` likewise, with an optional `else` at the same indentation.
+  `@for`/`@if` prefixes were considered and rejected: nothing else in a template
+  needs a marker, and `for` cannot be confused with an element name because
+  element names never contain a space.
+- `Node` gains `For { var, list, body }` and `If { cond, then, els }`. The loop
+  variable is a list element, so it is `any` inside the body, the same rule as
+  `for x in xs` in the language; `at`/`int`/`str` casts still apply.
+- The checker binds the loop variable for the holes inside the body instead of
+  treating it as an unknown name, and the condition is checked like any other
+  expression.
+- `plan` becomes a short instruction list (`Lit`, `Hole`, `JumpIfFalse`,
+  `Jump`, `LoopStart`, `LoopEnd`) and `render_with` interprets it, so the
+  interpreter and the plan stay one traversal. The C backend emits the obvious
+  `for`/`if` over the same instructions; Cranelift emits blocks and a
+  back-edge. Both already build loops for `while`, so this is the same machinery.
+- First increment: `if`/`else` only, with the instruction list in place and
+  identical bytes proven on the interpreter, C and Cranelift by
+  `bench/examples_parity.py` plus a four-path test. Loops follow in a second
+  increment, reusing the list.
+
+Risk: the plan change touches every template in the examples and the site, and
+a mistake shows up as different bytes on one backend, which is the failure mode
+this project cares about most. So it goes in as two increments, each with the
+parity check run before anything is pushed.
