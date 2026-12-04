@@ -177,3 +177,29 @@ fn options_and_results_agree() {
     agree_where_supported("res", "let r = Ok(5);\nlet e = Err(\"bad\");\nprint(str(is_ok(r)));\nprint(str(is_err(e)));\nprint(str(int(unwrap_or(r, 0))));\nprint(str(int(unwrap_or(e, 8))));");
     agree_where_supported("res-str", "let e = Err(\"bad\");\nprint(unwrap_or(e, \"fallback\"));\nlet r = Ok(\"fine\");\nprint(unwrap_or(r, \"fallback\"));");
 }
+
+/// The parser joins the lines of a statement while a bracket is open, and a
+/// one-line `if`/`else` is one statement. Neither is a backend feature, but a
+/// program written that way still has to run the same on all three paths.
+#[test]
+fn statements_written_across_lines_agree() {
+    agree(
+        "list-across-lines",
+        "let xs = [\n  1,\n  2,\n  3,\n];\nprint(str(len(xs)));\nprint(str(int(at(xs, 2))));",
+    );
+    // `len()` on a map is one of the shapes Cranelift does not build yet, so
+    // this row asks only that every path that builds it agrees.
+    agree_where_supported(
+        "map-across-lines",
+        "let m = {\n  \"a\": 1,\n  \"b\": 2,\n};\nprint(str(len(m)));\nprint(str(int(unwrap_or(get(m, \"b\"), 0))));",
+    );
+    agree(
+        "call-across-lines",
+        "let xs = [1, 2];\nprint(str(\n  int(at(xs, 0))\n  +\n  int(at(xs, 1)),\n));",
+    );
+    agree("if-else-one-line", "let n = 2;\nif (n > 1) { print(\"big\"); } else { print(\"small\"); }");
+    agree(
+        "else-if-one-line",
+        "let n = 2;\nif (n > 2) { print(\"big\"); } else if (n == 2) { print(\"two\"); } else { print(\"small\"); }",
+    );
+}
