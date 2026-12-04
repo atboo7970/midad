@@ -5,6 +5,7 @@ use axum::response::Response;
 use axum::Router;
 use midad_core::runtime::{Runtime, Value};
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,11 @@ const REQUEST_FUEL: u64 = 50_000_000;
 const REQUEST_BUDGET: Duration = Duration::from_secs(2);
 /// How long a request may wait for the runtime before it is refused.
 const QUEUE_WAIT: Duration = Duration::from_secs(5);
+/// A handler slower than this means the program does real work, so requests go
+/// back through the blocking pool: a slow route must not hold the only worker.
+const SLOW_HANDLER: Duration = Duration::from_millis(1);
+/// How many requests keep using the pool after a slow handler was seen.
+const SLOW_COOLDOWN: u32 = 1000;
 
 fn pct_decode(s: &str) -> String {
     let b = s.as_bytes();
@@ -79,7 +85,7 @@ async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response 
     // A request that no route claims and that names a file is answered from
     // disk without touching the interpreter, so static files do not queue
     // behind a route that is busy.
-    if matches!(method.as_str(), "GET" | "HEAD") && !state.routes.matches(&method, &path) {
+    if state.static_root.is_some() && matches!(method.as_str(), "GET" | "HEAD") && !state.routes.matches(&method, &path) {
         if let Some(root) = state.static_root.as_deref() {
             if let Some((bytes, ct)) = read_static(root, &path) {
                 let body = if method == "HEAD" { Body::empty() } else { Body::from(bytes) };
@@ -90,45 +96,42 @@ async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response 
             }
         }
     }
-    let resp = {
-        // A route body is synchronous and CPU-bound, so the lock wait and the
-        // call both happen on the blocking pool instead of on an async worker.
-        // Before this, one slow route stopped the whole server on a one-core
-        // box: a static file took 433 ms behind a 481 ms route, because the
-        // only worker thread was inside the interpreter. Handlers still run one
-        // at a time - the lock is what keeps the shared state coherent - but the
-        // server keeps accepting connections and serving static files while one
-        // is working.
-        let rt = rt.clone();
-        let job_path = path.clone();
-        let job_method = method.clone();
-        let job = tokio::task::spawn_blocking(move || {
-            let queued = Instant::now();
-            let mut guard = loop {
-                match rt.try_lock() {
-                    Ok(g) => break g,
-                    Err(_) if queued.elapsed() >= QUEUE_WAIT => return None,
-                    Err(_) => std::thread::sleep(Duration::from_millis(1)),
+    // A route body is synchronous and CPU-bound, and one shared interpreter
+    // means handlers run one at a time. There are two ways to get there:
+    //
+    //   inline  the interpreter is free, so the handler runs on this worker.
+    //           That saves the thread hop, which measured 4.2 us of CPU per
+    //           request here - 28% of the whole request.
+    //   pool    the interpreter is busy, or the program has already shown a
+    //           handler slower than SLOW_HANDLER. The wait and the call go to
+    //           the blocking pool, so the worker keeps accepting connections
+    //           and serving static files. Before that, one slow route stopped
+    //           the whole server on a one-core box: a static file took 433 ms
+    //           behind a 481 ms route, because the only worker thread was
+    //           inside the interpreter.
+    let resp = if state.slow.load(Ordering::Relaxed) == 0 {
+        match rt.try_lock() {
+            Ok(mut guard) => {
+                let started = Instant::now();
+                guard.fuel = REQUEST_FUEL;
+                guard.deadline = Some(started + REQUEST_BUDGET);
+                let r = guard.handle(&method, &path, query, headers, body);
+                drop(guard);
+                if started.elapsed() > SLOW_HANDLER {
+                    state.slow.store(SLOW_COOLDOWN, Ordering::Relaxed);
                 }
-            };
-            guard.fuel = REQUEST_FUEL;
-            guard.deadline = Some(Instant::now() + REQUEST_BUDGET);
-            Some(guard.handle(&job_method, &job_path, query, headers, body))
-        });
-        match job.await {
-            Ok(Some(r)) => r,
-            Ok(None) => {
-                return json_response(
-                    503,
-                    &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("server busy".to_string()))]))),
-                )
+                r
             }
-            Err(_) => {
-                return json_response(
-                    500,
-                    &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("route failed".to_string()))]))),
-                )
-            }
+            Err(_) => match in_pool(rt.clone(), method.clone(), path.clone(), query, headers, body, Arc::clone(&state.slow)).await {
+                Ok(r) => r,
+                Err(code) => return error_response(code),
+            },
+        }
+    } else {
+        state.slow.fetch_sub(1, Ordering::Relaxed);
+        match in_pool(rt.clone(), method.clone(), path.clone(), query, headers, body, Arc::clone(&state.slow)).await {
+            Ok(r) => r,
+            Err(code) => return error_response(code),
         }
     };
     // a route can ask for a non-JSON body (respond_html sets this);
@@ -177,6 +180,54 @@ async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response 
         }
     }
     r
+}
+
+/// Run one request through the blocking pool: wait for the interpreter there,
+/// then call it. Used when the interpreter is busy or when the program does
+/// slow work, so a long handler never holds an async worker.
+async fn in_pool(
+    rt: Shared,
+    method: String,
+    path: String,
+    query: BTreeMap<String, Value>,
+    headers: BTreeMap<String, Value>,
+    body: Value,
+    slow: Arc<AtomicU32>,
+) -> Result<midad_core::runtime::Response, u16> {
+    let job = tokio::task::spawn_blocking(move || {
+        let queued = Instant::now();
+        let mut guard = loop {
+            match rt.try_lock() {
+                Ok(g) => break g,
+                Err(_) if queued.elapsed() >= QUEUE_WAIT => return None,
+                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+            }
+        };
+        let started = Instant::now();
+        guard.fuel = REQUEST_FUEL;
+        guard.deadline = Some(started + REQUEST_BUDGET);
+        let r = guard.handle(&method, &path, query, headers, body);
+        // A program that is slow in the pool stays in the pool: re-arming here
+        // is what keeps a slow route from coming back inline every so often to
+        // stall the only worker again.
+        Some((r, started.elapsed() > SLOW_HANDLER))
+    });
+    match job.await {
+        Ok(Some((r, was_slow))) => {
+            if was_slow {
+                slow.store(SLOW_COOLDOWN, Ordering::Relaxed);
+            }
+            Ok(r)
+        }
+        Ok(None) => Err(503),
+        Err(_) => Err(500),
+    }
+}
+
+/// The JSON body for a request the server could not run.
+fn error_response(code: u16) -> Response {
+    let msg = if code == 503 { "server busy" } else { "route failed" };
+    json_response(code, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))]))))
 }
 
 /// Does a route in the program claim this method and path? Cheap enough to run
@@ -258,6 +309,8 @@ struct AppState {
     rt: Shared,
     static_root: Option<Arc<std::path::PathBuf>>,
     routes: Routes,
+    /// requests left to route through the blocking pool after a slow handler
+    slow: Arc<AtomicU32>,
 }
 
 pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Result<(), String> {
@@ -277,7 +330,12 @@ pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Resu
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;
         eprintln!("midad: listening on http://{addr}");
-        let app = Router::new().fallback(handler).with_state(AppState { rt: shared, static_root, routes });
+        let app = Router::new().fallback(handler).with_state(AppState {
+            rt: shared,
+            static_root,
+            routes,
+            slow: Arc::new(AtomicU32::new(0)),
+        });
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
 }
