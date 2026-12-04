@@ -65,6 +65,29 @@ pub enum Instr {
     /// which is a Load, a PushK, an Add and a Store as four instructions and
     /// one here.
     AddConst(u16, u32),
+    /// `slots[src] % consts[kmod] <cmp> consts[kcmp]`, jumping to `to` when it
+    /// is false: the branch `if (i % 7 == 0)`, which is a Load, a PushK, a Rem,
+    /// a PushK, a compare and a jump as six instructions and one here.
+    RemCmpJump { src: u16, kmod: u32, kcmp: u32, cmp: Cmp, to: u32 },
+    /// `slots[dst] = slots[dst] + slots[src] % consts[k]`: the body
+    /// `total = total + i % 13`, six instructions as one.
+    AddRem { dst: u16, src: u16, k: u32 },
+    /// `slots[dst] = slots[dst] + slots[src]`: the accumulator
+    /// `sum = sum + i`, a Load, a Load, an Add and a Store as one.
+    AddSlot { dst: u16, src: u16 },
+}
+
+/// The comparison operator a `Cmp` stands for, so the fused instructions and
+/// `CmpJump` build the same general fallback.
+pub fn cmp_binop(cmp: Cmp) -> BinOp {
+    match cmp {
+        Cmp::Lt => BinOp::Lt,
+        Cmp::Le => BinOp::Le,
+        Cmp::Gt => BinOp::Gt,
+        Cmp::Ge => BinOp::Ge,
+        Cmp::Eq => BinOp::Eq,
+        Cmp::Ne => BinOp::Ne,
+    }
 }
 
 /// A compiled block. `slots` names the variables the block declares, in order.
@@ -137,6 +160,14 @@ impl<'a> Compiler<'a> {
                         self.code.push(idx);
                         continue;
                     }
+                    if let Some(idx) = self.add_rem(name, expr) {
+                        self.code.push(idx);
+                        continue;
+                    }
+                    if let Some(idx) = self.add_slot(name, expr) {
+                        self.code.push(idx);
+                        continue;
+                    }
                     self.expr(expr)?;
                     let idx = self.slot(name).ok_or(No)?;
                     self.code.push(Instr::Store(idx));
@@ -144,14 +175,30 @@ impl<'a> Compiler<'a> {
                 Stmt::If { cond, then, els, span } => {
                     let at = self.span(*span);
                     self.code.push(Instr::Tick(at));
-                    self.expr(cond)?;
-                    let jf = self.code.len();
-                    self.code.push(Instr::JumpIfFalse(0));
+                    let fused = self.rem_cmp_jump(cond);
+                    let jf = match fused {
+                        Some(i) => {
+                            let jf = self.code.len();
+                            self.code.push(i);
+                            jf
+                        }
+                        None => {
+                            self.expr(cond)?;
+                            let jf = self.code.len();
+                            self.code.push(Instr::JumpIfFalse(0));
+                            jf
+                        }
+                    };
                     self.block(then, false)?;
                     let jend = self.code.len();
                     self.code.push(Instr::Jump(0));
                     let else_at = self.code.len() as u32;
-                    self.code[jf] = Instr::JumpIfFalse(else_at);
+                    self.code[jf] = match fused {
+                        Some(Instr::RemCmpJump { src, kmod, kcmp, cmp, .. }) => {
+                            Instr::RemCmpJump { src, kmod, kcmp, cmp, to: else_at }
+                        }
+                        _ => Instr::JumpIfFalse(else_at),
+                    };
                     self.block(els, false)?;
                     let end = self.code.len() as u32;
                     self.code[jend] = Instr::Jump(end);
@@ -244,6 +291,71 @@ impl<'a> Compiler<'a> {
         let idx = self.slot(name)?;
         let k = self.k(v);
         Some(Instr::AddConst(idx, k))
+    }
+
+    /// `name = name + x % k` where `name` and `x` are slots and `k` is an int
+    /// literal, as one instruction. Anything else returns `None`.
+    fn add_rem(&mut self, name: &str, e: &Expr<'a>) -> Option<Instr> {
+        let ExprKind::Binary(BinOp::Add, l, r) = &e.kind else { return None };
+        let is_self = |x: &Expr<'a>| matches!(&x.kind, ExprKind::Ident(n) if *n == name);
+        let other = if is_self(l) {
+            r
+        } else if is_self(r) {
+            l
+        } else {
+            return None;
+        };
+        let dst = self.slot(name)?;
+        let ExprKind::Binary(BinOp::Rem, m, d) = &other.kind else { return None };
+        let ExprKind::Ident(src) = &m.kind else { return None };
+        let ExprKind::Int(kv) = &d.kind else { return None };
+        let src = self.slot(src)?;
+        let k = self.k(Value::Int(*kv));
+        Some(Instr::AddRem { dst, src, k })
+    }
+
+    /// `name = name + x` where both are slots, as one instruction.
+    fn add_slot(&mut self, name: &str, e: &Expr<'a>) -> Option<Instr> {
+        let ExprKind::Binary(BinOp::Add, l, r) = &e.kind else { return None };
+        let is_self = |x: &Expr<'a>| matches!(&x.kind, ExprKind::Ident(n) if *n == name);
+        let other = if is_self(l) {
+            r
+        } else if is_self(r) {
+            l
+        } else {
+            return None;
+        };
+        let dst = self.slot(name)?;
+        let ExprKind::Ident(src) = &other.kind else { return None };
+        let src = self.slot(src)?;
+        if src == dst {
+            return None;
+        }
+        Some(Instr::AddSlot { dst, src })
+    }
+
+    /// `x % a <cmp> b` where `x` is a slot and `a`, `b` are int literals, as one
+    /// instruction. `to` is filled in by the caller. Anything else returns
+    /// `None` and the general path runs.
+    fn rem_cmp_jump(&mut self, cond: &Expr<'a>) -> Option<Instr> {
+        let ExprKind::Binary(op, l, r) = &cond.kind else { return None };
+        let cmp = match op {
+            BinOp::Lt => Cmp::Lt,
+            BinOp::Le => Cmp::Le,
+            BinOp::Gt => Cmp::Gt,
+            BinOp::Ge => Cmp::Ge,
+            BinOp::Eq => Cmp::Eq,
+            BinOp::Ne => Cmp::Ne,
+            _ => return None,
+        };
+        let ExprKind::Binary(BinOp::Rem, m, d) = &l.kind else { return None };
+        let ExprKind::Ident(n) = &m.kind else { return None };
+        let ExprKind::Int(dv) = &d.kind else { return None };
+        let ExprKind::Int(y) = &r.kind else { return None };
+        let src = self.slot(n)?;
+        let kmod = self.k(Value::Int(*dv));
+        let kcmp = self.k(Value::Int(*y));
+        Some(Instr::RemCmpJump { src, kmod, kcmp, cmp, to: 0 })
     }
 
     /// `ident <op> literal` as one fused instruction, when the ident is a slot

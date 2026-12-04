@@ -536,6 +536,74 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     let cur = slots[i as usize].clone();
                     slots[i as usize] = binop(&BinOp::Add, cur, p.consts[k as usize].clone(), span)?;
                 }
+                Instr::RemCmpJump { src, kmod, kcmp, cmp, to } => {
+                    // `if (i % 7 == 0)` on integers. A zero divisor, an
+                    // overflow or a non-integer operand falls through to
+                    // binop, so the value and the error stay identical to the
+                    // tree walker's.
+                    let ints = match (&slots[src as usize], &p.consts[kmod as usize], &p.consts[kcmp as usize]) {
+                        (Value::Int(x), Value::Int(m), Value::Int(y)) => Some((*x, *m, *y)),
+                        _ => None,
+                    };
+                    if let Some((x, m, y)) = ints {
+                        if let Some(r) = x.checked_rem(m) {
+                            let hit = match cmp {
+                                crate::vm::Cmp::Lt => r < y,
+                                crate::vm::Cmp::Le => r <= y,
+                                crate::vm::Cmp::Gt => r > y,
+                                crate::vm::Cmp::Ge => r >= y,
+                                crate::vm::Cmp::Eq => r == y,
+                                crate::vm::Cmp::Ne => r != y,
+                            };
+                            if hit {
+                                continue;
+                            }
+                            ip = to as usize;
+                            continue;
+                        }
+                    }
+                    let left = binop(&BinOp::Rem, slots[src as usize].clone(), p.consts[kmod as usize].clone(), span)?;
+                    let out = binop(&crate::vm::cmp_binop(cmp), left, p.consts[kcmp as usize].clone(), span)?;
+                    match out {
+                        Value::Bool(true) => {}
+                        Value::Bool(false) => ip = to as usize,
+                        other => return rt(span, format!("condition must be bool, found {}", other.type_name())),
+                    }
+                }
+                Instr::AddRem { dst, src, k } => {
+                    // `total = total + i % 13` on integers, with the same
+                    // fallback as above.
+                    let ints = match (&slots[dst as usize], &slots[src as usize], &p.consts[k as usize]) {
+                        (Value::Int(d), Value::Int(x), Value::Int(m)) => Some((*d, *x, *m)),
+                        _ => None,
+                    };
+                    if let Some((d, x, m)) = ints {
+                        if let Some(r) = x.checked_rem(m) {
+                            if let Some(sum) = d.checked_add(r) {
+                                slots[dst as usize] = Value::Int(sum);
+                                continue;
+                            }
+                        }
+                    }
+                    let rem = binop(&BinOp::Rem, slots[src as usize].clone(), p.consts[k as usize].clone(), span)?;
+                    let cur = slots[dst as usize].clone();
+                    slots[dst as usize] = binop(&BinOp::Add, cur, rem, span)?;
+                }
+                Instr::AddSlot { dst, src } => {
+                    // `sum = sum + i` on integers, with the same fallback.
+                    let ints = match (&slots[dst as usize], &slots[src as usize]) {
+                        (Value::Int(d), Value::Int(x)) => Some((*d, *x)),
+                        _ => None,
+                    };
+                    if let Some((d, x)) = ints {
+                        if let Some(sum) = d.checked_add(x) {
+                            slots[dst as usize] = Value::Int(sum);
+                            continue;
+                        }
+                    }
+                    let cur = slots[dst as usize].clone();
+                    slots[dst as usize] = binop(&BinOp::Add, cur, slots[src as usize].clone(), span)?;
+                }
                 Instr::Pop => {
                     stack.pop();
                 }
