@@ -81,6 +81,12 @@ fn agree_where_supported(label: &str, body: &str) {
 
 fn agree_inner(label: &str, body: &str, allow_unsupported: bool) {
     let text = format!("---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\n{body}\n```\n");
+    agree_source(label, text, allow_unsupported);
+}
+
+/// The same comparison, for a program that is more than an `exec` block: a
+/// template and the code that renders it.
+fn agree_source(label: &str, text: String, allow_unsupported: bool) {
     let src: &'static str = Box::leak(text.into_boxed_str());
     let want = interp(src);
     let (p, d) = midad_core::analyze(src);
@@ -102,6 +108,17 @@ fn agree_inner(label: &str, body: &str, allow_unsupported: bool) {
             Err(e) => panic!("{label}: cranelift build: {e:?}"),
         }
     }
+}
+
+
+/// A template that loops and branches renders the same bytes on the interpreter
+/// and on the C backend, which emits the template's instruction list. Cranelift
+/// still refuses such a template by name, which `agree_where_supported` allows:
+/// a refusal is not a wrong answer.
+#[test]
+fn a_template_that_loops_and_branches_agrees() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```html:list\nul\n  for x in items\n    li {{ x }}\n  if show\n    p on\n  else\n    p off\n```\n```exec\nlet items = [\"a\", \"b<\"];\nlet show = true;\nprint(html(\"list\"));\nlet none: list = [];\nshow = false;\nitems = none;\nprint(html(\"list\"));\n```\n";
+    agree_source("html-control-flow", src.to_string(), true);
 }
 
 const MIN: &str = "let x = 0 - 9223372036854775807 - 1;";

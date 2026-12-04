@@ -91,14 +91,23 @@ instead of only where its data happens to be in scope. What they do not have:
   because its literal keys are bound for the hole check. Pass a map held in a
   variable and the holes go unchecked entirely.
 
-- **A template that branches or loops is interpreter-only.** `if`/`else` and
-  `for name in list` render on the interpreter. The C and Cranelift backends
-  render a template from a flat plan of literal text and hole positions, which
-  cannot express a branch or a loop, so a native build refuses such a template
-  by name instead of rendering something different. Until the plan becomes an
-  instruction list, a loop that has to be native belongs in the program around
-  the template: render a small template per item and insert the joined result
-  with `{{! rows }}`, as `examples/html_page.md` does.
+- **Cranelift refuses a template that branches or loops.** The interpreter and
+  the C backend render `if`/`else` and `for name in list` from the template's
+  instruction list; the C backend emits that list as C, one buffer appended to,
+  with a real `if` for a jump and a `for` over the list's items for a loop.
+  Cranelift does not yet, so a build with `--backend cranelift` refuses such a
+  template by name rather than rendering something different, and
+  `four_paths.rs` checks that the interpreter and the C backend agree byte for
+  byte on one. Until Cranelift catches up, a loop that has to run on Cranelift
+  belongs in the program around the template: render a small template per item
+  and insert the joined result with `{{! rows }}`, as `examples/html_page.md`
+  does.
+- **A native build binds a template's holes by name.** The interpreter reads a
+  hole's value from the map you pass, so `html("t", {"name": other})` renders
+  `other`. A native build reads it from the variable named after the hole, so on
+  a native build the map must map each key to the variable of that name;
+  `html("t", {"name": other})` is refused by name there instead of silently
+  rendering `name`.
 - **No partials, includes or layout inheritance.** One template cannot use
   another; `html("NAME")` is the only way in and only from program code.
 - **No filters or pipes.** `{{ ... }}` holds the language's own expression
@@ -107,10 +116,12 @@ instead of only where its data happens to be in scope. What they do not have:
   you built yourself goes in through `{{! expr }}`.
 - **No whitespace control.** Text is emitted exactly as written: no trimming and
   no pretty-printing, so nested elements come out on one line.
-- **Rendering is shared, not reimplemented.** The interpreter, the Cranelift
-  backend and the C backend all render from one plan (`html::plan`), so a
-  template produces the same bytes on every path. `examples/html_page.md` is
-  checked for exactly that by `bench/examples_parity.py`.
+- **Rendering is shared, not reimplemented.** A template compiles to one
+  instruction list (`html::program`), which the interpreter runs and the C
+  backend emits; the flat plan is that list without control flow. A template
+  produces the same bytes on every path. `examples/html_page.md` is checked for
+  exactly that by `bench/examples_parity.py`, and `four_paths.rs` for a template
+  that branches and loops.
 - **Sibling lines must share one indentation.** A dedent that lands between two
   levels is an error (`E0253`), not something to guess at.
 
