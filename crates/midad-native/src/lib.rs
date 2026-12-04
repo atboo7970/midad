@@ -2485,9 +2485,17 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
 /// with no parameters, and the generated C `main` calls it.
 pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), NativeError> {
     reject_wildcard_grants(program)?;
-    if !program.routes.is_empty() || !program.commands.is_empty() {
+    if !program.routes.is_empty() {
         return Err(NativeError::Unsupported(
-            "a whole-program native build covers `exec` and functions, not routes or commands".to_string(),
+            "a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)".to_string(),
+        ));
+    }
+    // Commands are compiled by the C backend; this one has no `args` binding
+    // for a command body yet, so it refuses rather than building a binary that
+    // silently ignores them.
+    if !program.commands.is_empty() {
+        return Err(NativeError::Unsupported(
+            "commands: the C backend builds them (`midad build --native-all --backend c`), this backend does not yet, and a binary that ignored them would look like it worked".to_string(),
         ));
     }
     // `persist:` is the interpreter's: nothing in the native runtime writes the
