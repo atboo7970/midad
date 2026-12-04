@@ -185,7 +185,7 @@ see one program and know nothing about imports.
 | `AiIntent` | `ai:intent` block | schema-constrained LLM call with optional deterministic fallback |
 | `BeforeBlock` | `before` block | middleware: statements that run on every matched request, in the scope its route then runs in |
 | `RouteBlock` | `route:METHOD path [handler]` | a route body, or the name of a function that answers it, so the entry file mounts a library's handler |
-| `HtmlTemplate` | `html:NAME` block | Pug-style indentation template, compiled to nodes at parse time; `html("NAME")` renders it to an escaped string, and `html("NAME", {"k": v})` binds the names its holes read. `if`/`else` and `for name in list` branch and loop over the lines indented under them; the loop variable is `any` and scoped to its body. Rendered by the interpreter and by the C backend, which emits the template's instruction list as C; Cranelift refuses a template with control flow (interpreter only there). A native build binds holes by the variable of the hole's name, so the map must map each key to that variable and a mismatch is refused |
+| `HtmlTemplate` | `html:NAME` block | Pug-style indentation template, compiled to nodes at parse time; `html("NAME")` renders it to an escaped string, and `html("NAME", {"k": v})` binds the names its holes read. `if`/`else` and `for name in list` branch and loop over the lines indented under them; the loop variable is `any` and scoped to its body. Rendered by the interpreter (which runs the instruction list), by the C backend (which emits it as C) and by Cranelift (which emits it as blocks); a native loop binds a string, number or float, so a list of lists is refused. A native build binds holes by the variable of the hole's name, so the map must map each key to that variable and a mismatch is refused |
 
 Types: `number` (i64), `float`, `string`, `boolean`, `list`, `map` (string keys), `any`, `void`.
 No implicit conversions (`1` is not a `float`; write `1.0`). `any` is gradual
@@ -334,7 +334,7 @@ the interpreter's.
 | Faster than Go / safer than Rust | Not met and not claimed. See BENCHMARKS.md. |
 | Native code | In progress: Cranelift backend for all-`number` functions (AOT/JIT, no external toolchain). |
 | Multi-file projects | Met. `imports:` merges declarations before checking; `midad.toml` names the entry; imported permissions never flow. |
-| HTML output | A `html:NAME` block renders escaped HTML from a Pug-style indentation template (`html("NAME")`, or `html("NAME", {"k": v})` to bind the holes). `if`/`else` and `for name in list` work inside a template, with indentation as the nesting and only a boolean as a condition. No partials. The C backend renders a template that branches or loops from the template's instruction list; Cranelift refuses one by name until it does the same, so such a template is interpreter-only there and says so. |
+| HTML output | A `html:NAME` block renders escaped HTML from a Pug-style indentation template (`html("NAME")`, or `html("NAME", {"k": v})` to bind the holes). `if`/`else` and `for name in list` work inside a template, with indentation as the nesting and only a boolean as a condition. No partials. All three backends render a template that branches or loops: the interpreter runs the instruction list, the C backend emits it as C, and Cranelift emits it as blocks. A native loop binds a string, number or float, since the native subset has no dynamic values. |
 | Small static binary | 3.5 MB static musl x86_64 builds. Other targets untested. |
 
 ## 9. Roadmap (not built)
