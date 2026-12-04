@@ -235,6 +235,32 @@ An import adds declarations only: a library's `exec`, routes, commands and
 dropped silently. Permissions do not flow either: the entry file's frontmatter
 is the only grant.
 
+## Project layout
+
+`midad new` writes a project laid out the way midad expects:
+
+    midad.toml          the project marker: `midad run .` starts here
+    main.md             the entry file: imports, routes, the exec block
+    routes/health.md    handler functions, mounted by main.md
+    lib/greeting.md     your own modules
+    README.md           what the project is
+
+The folders are a convention, not a rule, and four names belong to it: `routes/`
+for handlers, `lib/` for your own code, `vendor/` for other people's libraries
+that `midad vendor` copied in, `tests/` for programs that check the project
+rather than serve it. An imported file outside those folders is a warning, not
+an error:
+
+    W007: imported module `store.md` is outside the conventional layout
+      help: put your own modules in `lib/`, handlers in `routes/`, and copies
+            of other people's libraries in `vendor/`
+
+The program still checks and runs. The warning is there because a project with
+its modules scattered next to the entry file is hard to read: `main.md` should
+say what is served, `routes/` should hold the code behind each path, and a
+stranger should be able to tell your code from a vendored library at a glance.
+A single-file program needs none of this and stays at the project root.
+
 ## Using a library
 
 There is no package manager. A library is a directory of `.md` files that import

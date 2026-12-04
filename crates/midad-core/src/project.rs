@@ -419,6 +419,32 @@ pub fn lint(sources: &Sources, root: &Path) -> Vec<Diagnostic> {
                 }
             }
         }
+        // Conventional layout. Advice, never a refusal: a four-file project
+        // does not need folders, and a rule that refuses is a rule people route
+        // around instead of following. An imported module belongs in `lib/`
+        // (your code), `routes/` (handlers the entry mounts) or `vendor/`
+        // (copies of someone else's library); a module at the project root is
+        // the shape this is nudging away from.
+        if i != sources.entry {
+            let here = std::fs::canonicalize(&f.path).unwrap_or_else(|_| f.path.clone());
+            if let Ok(rel) = here.strip_prefix(&root) {
+                let first = rel.components().next().and_then(|c| c.as_os_str().to_str()).unwrap_or("");
+                let inside = matches!(first, "lib" | "routes" | "vendor" | "tests");
+                let at_root = rel.components().count() == 1;
+                if at_root || !inside {
+                    let shown = rel.display().to_string();
+                    out.push(
+                        Diagnostic::warn(
+                            "W007",
+                            format!("imported module `{shown}` is outside the conventional layout"),
+                            f.start,
+                            1,
+                        )
+                        .help("put your own modules in `lib/`, handlers in `routes/`, and copies of other people's libraries in `vendor/`"),
+                    );
+                }
+            }
+        }
         for imp in &front.imports {
             let joined = match f.path.parent() {
                 Some(dir) if !dir.as_os_str().is_empty() => dir.join(imp),

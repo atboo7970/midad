@@ -22,13 +22,16 @@ fn manifest(name: &str) -> String {
     )
 }
 
-/// The starter program: prose a reader can keep, one route they can curl, and a
-/// function with a test-shaped call so the shape of the language is visible.
+/// The starter program. It is the entry file and the only file that serves:
+/// the routes are mounted here, and the code behind them lives in `routes/`.
 fn main_md(name: &str) -> String {
     format!(
         r#"---
 midad: "0.1"
 module: {name}
+imports:
+  - ./routes/health.md
+  - ./lib/greeting.md
 permissions:
   listen: ["127.0.0.1:8787"]
 ---
@@ -38,33 +41,76 @@ permissions:
 A midad program is a Markdown file. The prose is documentation and the fenced
 blocks are the program, so the two cannot drift apart.
 
-`midad run .` serves the routes below on <http://127.0.0.1:8787>. Nothing else
-in this file runs unless you run it.
-
-```fn
-function greeting(name: string): string {{
-  return "hello " + name;
-}}
-```
+This is the entry file, and the only file that serves. It mounts the handlers in
+`routes/` on paths it names itself, so what this program answers is readable in
+one file.
 
 ```exec
-print(greeting("world"));
+print(greeting.hello("world"));
 ```
 
-```route:GET /
-return respond(200, {{"greeting": greeting("world")}});
+```route:GET / health.home
 ```
 
-```route:GET /health
-return respond(200, {{"ok": true}});
+```route:GET /health health.check
 ```
 "#
     )
 }
 
+/// A route module: functions only, mounted by the entry file. It declares no
+/// routes of its own, because a route in an imported file is never served
+/// (E0316), and a file that cannot serve should not look like it can.
+fn routes_health() -> String {
+    r#"---
+midad: "0.1"
+module: health
+---
+
+# Health
+
+The two handlers this program mounts. A handler takes the request as a map and
+returns a response, which is what `respond` builds.
+
+```fn
+function home(req: map): map {
+  return respond(200, {"hello": "world"});
+}
+```
+
+```fn
+function check(req: map): map {
+  return respond(200, {"ok": true});
+}
+```
+"#
+    .to_string()
+}
+
+/// A library module: code with no route and no output of its own.
+fn lib_greeting() -> String {
+    r#"---
+midad: "0.1"
+module: greeting
+---
+
+# Greeting
+
+Shared code. An imported file contributes declarations and nothing else: its
+`exec` blocks, routes and commands never run.
+
+```fn
+function hello(name: string): string {
+  return "hello " + name;
+}
+```
+"#
+    .to_string()
+}
+
 fn project_readme(name: &str) -> String {
     format!(
-        "# {name}\n\nA midad project.\n\n```console\n$ midad check .    # type-check, lint, audit permissions\n$ midad run .      # serve the routes on 127.0.0.1:8787\n$ midad run main.md   # run the `exec` block and print\n```\n\nThe whole program is `main.md`: prose and code in one file. Edit it and run it\nagain.\n"
+        "# {name}\n\nA midad project.\n\n```console\n$ midad check .    # type-check, lint, audit permissions\n$ midad run .      # serve the routes on 127.0.0.1:8787\n```\n\n    main.md          the entry file, and the only file that serves\n    routes/          handler functions, mounted by main.md\n    lib/             your own modules\n    vendor/          copies of other people's libraries (`midad vendor`)\n    tests/           programs that check but never serve\n\n`main.md` names every path this program answers; the code behind each path\nlives in `routes/`. The shape of the program is one file, the code is another.\n"
     )
 }
 
@@ -109,10 +155,15 @@ pub fn create(dir: &str) -> Result<String, String> {
     let files = [
         ("midad.toml", manifest(&name)),
         ("main.md", main_md(&name)),
+        ("routes/health.md", routes_health()),
+        ("lib/greeting.md", lib_greeting()),
         ("README.md", project_readme(&name)),
     ];
     for (file, body) in files {
         let p = path.join(file);
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("cannot create {}: {e}", parent.display()))?;
+        }
         fs::write(&p, body).map_err(|e| format!("cannot write {}: {e}", p.display()))?;
     }
     Ok(format!(
@@ -148,13 +199,21 @@ mod tests {
         create(d).expect("create");
         let manifest_text = fs::read_to_string(dir.join("midad.toml")).expect("manifest");
         assert!(manifest_text.contains("entry = \"main.md\""), "{manifest_text}");
-        let src = fs::read_to_string(dir.join("main.md")).expect("main.md");
-        // The scaffold must be a program the checker accepts: a starter that
-        // fails its own check is worse than no starter.
-        let (prog, diags) = midad_core::analyze(&src);
-        assert!(prog.is_some(), "no program: {diags:?}");
-        assert!(diags.is_empty(), "starter does not check: {diags:?}");
-        assert!(src.contains("```route:GET /"), "no route in starter");
+        for f in ["main.md", "routes/health.md", "lib/greeting.md", "README.md"] {
+            assert!(dir.join(f).exists(), "scaffold is missing {f}");
+        }
+        // The scaffold must be a project the checker accepts, imports and all:
+        // a starter that fails its own check is worse than no starter.
+        let (sources, load_diags) = midad_core::project::load(&dir.join("main.md"));
+        let (prog, diags) = midad_core::project::analyze(&sources);
+        let bad: Vec<String> = load_diags
+            .iter()
+            .chain(diags.iter())
+            .filter(|d| d.severity == midad_core::diag::Severity::Error)
+            .map(|d| format!("{}: {}", d.code, d.message))
+            .collect();
+        assert!(prog.is_some(), "no program: {bad:?}");
+        assert!(bad.is_empty(), "starter does not check: {bad:?}");
         let _ = fs::remove_dir_all(&dir);
     }
 

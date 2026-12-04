@@ -173,6 +173,12 @@ An imported file contributes its declarations and nothing else: its `exec`,
 routes and commands never run, and its `permissions:` are ignored, so a library
 cannot widen what the program that imports it is allowed to do.
 
+`midad new` lays a project out the same way: `main.md` is the entry file and
+the only file that serves, `routes/` holds the handlers it mounts, `lib/` holds
+your own modules, `vendor/` holds libraries copied in by `midad vendor`, and
+`tests/` holds programs that check the project. An imported file outside those
+folders is a `W007` warning, not an error; a one-file program stays at the root.
+
 Each imported file is a module, reached through its name: `rows.row(...)`,
 `money.total(doc)`, `html("view.page")`. The name is the file's `module:`, or
 what an import line asks for with `as`. Inside its own file a module keeps

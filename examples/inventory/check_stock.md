@@ -5,9 +5,9 @@ module: inventory_check
 
 # Stock check
 
-The second program of the example project. It reads the same document as
-`report.md` (midad has no imports yet, so each program carries its own copy) and
-answers one question per item: is there enough, and what should we order.
+The second program of the example project. It works over the same document as
+`report.md` (each program carries its own copy, so either one runs on its own)
+and answers one question per item: is there enough, and what should we order.
 
 It uses an option for "we do not stock that", a result for a bad floor, and the
 `?` operator inside a function that returns an option.

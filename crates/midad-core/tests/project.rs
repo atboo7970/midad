@@ -496,7 +496,9 @@ print(str(cash.twice(2)));
     let (sources, import_diags) = project::load(&t.0.join("main.md"));
     assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
     let warnings = project::lint(&sources, &t.0);
-    assert_eq!(codes(&warnings), vec!["W004"], "warnings: {warnings:?}");
+    let got = codes(&warnings);
+    assert!(got.contains(&"W004"), "no module-name warning: {warnings:?}");
+    assert!(warnings.iter().all(|d| d.is_warning()), "must not be fatal: {warnings:?}");
     assert!(warnings[0].is_warning(), "a naming rule must not be fatal");
 }
 
@@ -543,7 +545,7 @@ print(str(lib.twice(2)));
 #[test]
 fn a_clean_project_produces_no_warnings() {
     let t = temp("clean");
-    write(&t.0, "lib.md", LIB);
+    write(&t.0, "lib/lib.md", LIB);
     write(
         &t.0,
         "main.md",
@@ -551,7 +553,7 @@ fn a_clean_project_produces_no_warnings() {
 midad: "0.1"
 module: main
 imports:
-  - ./lib.md
+  - ./lib/lib.md
 ---
 
 ```exec
@@ -563,6 +565,36 @@ print(str(lib.twice(2)));
     assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
     let warnings = project::lint(&sources, &t.0);
     assert!(warnings.is_empty(), "unexpected warnings: {warnings:?}");
+}
+
+/// The conventional layout is advice, not a rule: a module outside `lib/`,
+/// `routes/` or `vendor/` still checks and still runs, and says where it would
+/// rather live.
+#[test]
+fn a_module_outside_the_conventional_layout_is_a_warning() {
+    let t = temp("layout");
+    write(&t.0, "store.md", LIB);
+    write(
+        &t.0,
+        "main.md",
+        r#"---
+midad: "0.1"
+module: main
+imports:
+  - ./store.md
+---
+
+```exec
+print(str(store.twice(2)));
+```
+"#,
+    );
+    let (sources, import_diags) = project::load(&t.0.join("main.md"));
+    assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
+    let warnings = project::lint(&sources, &t.0);
+    let got = codes(&warnings);
+    assert!(got.contains(&"W007"), "no layout warning: {warnings:?}");
+    assert!(warnings.iter().all(|d| d.is_warning()), "layout must not be fatal: {warnings:?}");
 }
 
 #[test]

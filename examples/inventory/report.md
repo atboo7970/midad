@@ -10,9 +10,10 @@ from it, options for lookups that may be missing, a result for a conversion that
 may fail, and a list of names to reorder. It runs on the interpreter and on the
 C backend and prints the same lines on both.
 
-There are no imports in midad yet, so the JSON document lives in this file as a
-string rather than being read from `data.json`. `data.json` next to this file is
-the same document, for reading.
+This one is deliberately a single file: the JSON document lives here as a
+string rather than being read from `data.json`, so the example runs the same on
+the C backend, which has no file access. `data.json` next to this file is the
+same document, for reading.
 
 ```fn
 function field(doc: string, key: string): string {

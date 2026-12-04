@@ -13,5 +13,5 @@ midad build examples/inventory/report.md --native-all -o /tmp/report && /tmp/rep
 
 Both programs print the same lines through the interpreter and through the C
 backend. `data.json` is the same document as the string inside each program, for
-reading; midad has no imports and no file reads on the C backend, so each program
-carries its own copy.
+reading; the C backend has no file reads, so each program carries its own copy
+instead of sharing a module.
