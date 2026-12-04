@@ -159,14 +159,25 @@ impl<'a> Compiler<'a> {
                     let start = self.code.len() as u32;
                     self.code.push(Instr::Tick(at));
                     let fused = self.cmp_jump(cond, start);
-                    let jf = self.code.len();
-                    match fused {
-                        Some(i) => self.code.push(i),
+                    // The placeholder is pushed after the condition's code, and
+                    // `jf` names it. Taking `jf` before emitting the condition
+                    // pointed it at the condition's first instruction, which the
+                    // patch below then overwrote with the jump: the loop tested
+                    // nothing and ran zero times whenever the bound was not a
+                    // literal the fused compare could take.
+                    let jf = match fused {
+                        Some(i) => {
+                            let jf = self.code.len();
+                            self.code.push(i);
+                            jf
+                        }
                         None => {
                             self.expr(cond)?;
+                            let jf = self.code.len();
                             self.code.push(Instr::JumpIfFalse(0));
+                            jf
                         }
-                    }
+                    };
                     self.block(body, false)?;
                     self.code.push(Instr::Jump(start));
                     let end = self.code.len() as u32;

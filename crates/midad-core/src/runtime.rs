@@ -426,6 +426,18 @@ impl<'a> Runtime<'a> {
     }
 
 
+/// Take one value off the compiled path's stack. An empty stack means the
+/// compiler emitted an instruction that reads a value it never pushed, which is
+/// a bug in this crate rather than in the program: refuse loudly instead of
+/// inventing a value, because an invented value is how a mis-compiled loop once
+/// exited without running and printed a plausible answer.
+fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
+    match stack.pop() {
+        Some(v) => Ok(v),
+        None => rt(span, "internal: the compiled block read a value it never pushed (compiler bug)"),
+    }
+}
+
     /// Run a block that the compiler accepted. The tree walker defines the
     /// language; this produces the same values faster.
     fn run_compiled(
@@ -454,7 +466,7 @@ impl<'a> Runtime<'a> {
                 Instr::PushK(k) => stack.push(p.consts[k as usize].clone()),
                 Instr::Load(i) => stack.push(slots[i as usize].clone()),
                 Instr::Store(i) => {
-                    let v = stack.pop().unwrap_or(Value::Null);
+                    let v = Self::pop_value(&mut stack, span)?;
                     slots[i as usize] = v;
                 }
                 Instr::CmpJump { cmp, slot, k, to } => {
@@ -482,7 +494,7 @@ impl<'a> Runtime<'a> {
                 }
                 Instr::Jump(to) => ip = to as usize,
                 Instr::JumpIfFalse(to) => {
-                    let v = stack.pop().unwrap_or(Value::Bool(false));
+                    let v = Self::pop_value(&mut stack, span)?;
                     if !matches!(v, Value::Bool(true)) {
                         if !matches!(v, Value::Bool(false)) {
                             return rt(span, format!("condition must be bool, found {}", v.type_name()));
@@ -491,7 +503,7 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Instr::JumpIfTrue(to) => {
-                    let v = stack.pop().unwrap_or(Value::Bool(false));
+                    let v = Self::pop_value(&mut stack, span)?;
                     if matches!(v, Value::Bool(true)) {
                         ip = to as usize;
                     } else if !matches!(v, Value::Bool(false)) {
@@ -499,11 +511,11 @@ impl<'a> Runtime<'a> {
                     }
                 }
                 Instr::Neg => {
-                    let v = stack.pop().unwrap_or(Value::Null);
+                    let v = Self::pop_value(&mut stack, span)?;
                     stack.push(binop(&BinOp::Sub, Value::Int(0), v, span)?);
                 }
                 Instr::Not => {
-                    let v = stack.pop().unwrap_or(Value::Null);
+                    let v = Self::pop_value(&mut stack, span)?;
                     match v {
                         Value::Bool(b) => stack.push(Value::Bool(!b)),
                         other => return rt(span, format!("operator cannot be applied to {}", other.type_name())),
@@ -516,8 +528,8 @@ impl<'a> Runtime<'a> {
                     stack.push(out);
                 }
                 op => {
-                    let b = stack.pop().unwrap_or(Value::Null);
-                    let a = stack.pop().unwrap_or(Value::Null);
+                    let b = Self::pop_value(&mut stack, span)?;
+                    let a = Self::pop_value(&mut stack, span)?;
                     let bin = match op {
                         Instr::Add => BinOp::Add,
                         Instr::Sub => BinOp::Sub,

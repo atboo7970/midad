@@ -342,3 +342,85 @@ fn a_missing_map_key_is_an_empty_option() {
     );
     assert_eq!(out, Ok("true\ndflt\n1\n".to_string()));
 }
+
+/// A loop whose bound was not a literal ran zero times and printed a plausible
+/// answer. The compiled path took the jump slot before emitting the condition,
+/// so the patch overwrote the condition's first instruction with the jump: the
+/// loop tested nothing. The tree walker was right all along, which is why a
+/// loop inside a function (not compiled, because it returns) never showed it.
+#[test]
+fn while_counts_with_a_variable_bound() {
+    let out = run(
+        "```exec\nlet n = 3;\nlet i = 0;\nwhile (i < n) {\n  i = i + 1;\n}\nprint(str(i));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("3\n".to_string()));
+}
+
+/// Every bound shape a reader would write, counted the same way, with the side
+/// effect visible: an answer that is silently short is worse than an error.
+#[test]
+fn while_counts_with_every_bound_shape() {
+    let shapes = [
+        ("literal", "let i = 0;\nwhile (i < 3) {\n  print(str(i));\n  i = i + 1;\n}\n"),
+        ("variable", "let n = 3;\nlet i = 0;\nwhile (i < n) {\n  print(str(i));\n  i = i + 1;\n}\n"),
+        ("call", "let xs = [1, 2, 3];\nlet i = 0;\nwhile (i < len(xs)) {\n  print(str(i));\n  i = i + 1;\n}\n"),
+        ("const variable", "const n = 3;\nlet i = 0;\nwhile (i < n) {\n  print(str(i));\n  i = i + 1;\n}\n"),
+        ("two variables, decrementing", "let n = 3;\nlet left = n;\nwhile (left > 0) {\n  print(str(left));\n  left = left - 1;\n}\n"),
+        ("less-or-equal", "let n = 3;\nlet i = 0;\nwhile (i <= n - 1) {\n  print(str(i));\n  i = i + 1;\n}\n"),
+        ("not-equal", "let n = 3;\nlet i = 0;\nwhile (i != n) {\n  print(str(i));\n  i = i + 1;\n}\n"),
+        ("float bound", "let limit = 2.5;\nlet f = 0.0;\nwhile (f < limit) {\n  print(str(f));\n  f = f + 1.0;\n}\n"),
+    ];
+    for (name, body) in shapes {
+        let src = format!("```exec\n{body}```\n");
+        let expected: String = match name {
+            "two variables, decrementing" => "3\n2\n1\n".to_string(),
+            "float bound" => "0\n1\n2\n".to_string(),
+            _ => "0\n1\n2\n".to_string(),
+        };
+        assert_eq!(run(&src, ""), Ok(expected), "shape: {name}");
+    }
+}
+
+/// A call on the right of the comparison, in its own block so it compiles.
+#[test]
+fn while_bound_from_a_call() {
+    let out = run(
+        "```fn\nfunction bound(): number {\n  return 2;\n}\n```\n```exec\nlet i = 0;\nwhile (i < bound()) {\n  print(str(i));\n  i = i + 1;\n}\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("0\n1\n".to_string()));
+}
+
+/// The same loop inside a function, where the compiled path declines the block
+/// because it returns. Both paths must agree.
+#[test]
+fn while_inside_a_function_agrees_with_the_top_level() {
+    let out = run(
+        "```fn\nfunction count(n: number): number {\n  let i = 0;\n  while (i < n) {\n    i = i + 1;\n  }\n  return i;\n}\n```\n```exec\nprint(str(count(4)));\nlet n = 4;\nlet i = 0;\nwhile (i < n) {\n  i = i + 1;\n}\nprint(str(i));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("4\n4\n".to_string()));
+}
+
+/// Siblings of the same shape: other conditions that compare against a variable
+/// rather than a literal must take the same path the tree walker would.
+#[test]
+fn sibling_conditions_compare_variables_the_same_way() {
+    let out = run(
+        "```exec\nlet n = 3;\nlet i = 0;\nif (i < n) {\n  print(\"if-var\");\n}\nwhile (i < n) {\n  i = i + 1;\n}\nif (i == n) {\n  print(\"after-loop\");\n}\nlet a = true;\nlet b = i > 0;\nif (a && b) {\n  print(\"and\");\n}\nif (i < 0 || b) {\n  print(\"or\");\n}\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("if-var\nafter-loop\nand\nor\n".to_string()));
+}
+
+/// Nested loops whose bounds are variables, so the inner one is re-tested each
+/// time the outer body runs.
+#[test]
+fn nested_loops_with_variable_bounds() {
+    let out = run(
+        "```exec\nlet rows = 2;\nlet cols = 2;\nlet r = 0;\nwhile (r < rows) {\n  let c = 0;\n  while (c < cols) {\n    print(str(r) + \",\" + str(c));\n    c = c + 1;\n  }\n  r = r + 1;\n}\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("0,0\n0,1\n1,0\n1,1\n".to_string()));
+}

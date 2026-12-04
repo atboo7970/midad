@@ -6,6 +6,43 @@ what changed and what to do about it.
 
 ## Unreleased
 
+### Fixed: a `while` loop whose bound was not a literal ran zero times
+
+A top-level loop like
+
+    let n = 3;
+    let i = 0;
+    while (i < n) {
+      i = i + 1;
+    }
+    print(str(i));      // printed 0
+
+printed `0` and exited with status 0. No diagnostic, no error, just a wrong
+answer. The compiled path (`crates/midad-core/src/vm.rs`) recorded the jump
+slot before emitting the loop condition, so patching the jump overwrote the
+condition's first instruction. The loop then tested a value that was never
+pushed, the value stack was empty, and the executor's `unwrap_or(false)` read
+that emptiness as "condition is false" and left the loop.
+
+What was affected: any `while` in a block the bytecode compiler accepted whose
+condition was not `variable <op> literal`. `while (i < 3)` worked because it
+takes the fused compare, and `while (i < len(xs))` worked because a call made
+the block fall back to the tree walker. Loops inside functions were unaffected
+for the same reason: a `return` made the compiler decline the block. That is
+why the benchmark suite, which loops inside functions over literal bounds, never
+saw it.
+
+What to do: nothing, if you are on this commit or later. If you are on an
+earlier one, upgrade; do not paper over it by rewriting the bound as a literal.
+
+Two changes: the jump slot is now taken after the condition is emitted, and the
+compiled path refuses an empty value stack with an internal error instead of
+inventing `false`, because an invented value is what made a compiler bug look
+like an answer. Six tests in `crates/midad-core/tests/runtime.rs` pin the bound
+shapes (literal, variable, `const`, call, float, `<=`, `!=`, decrementing,
+nested, and the same loop inside a function), plus the sibling conditions that
+share the code path (`if`, `&&`, `||`).
+
 ### `get(map, key)` on a missing key returns `None`
 
 `get` returned a null value for a key that was not there. It now returns an
