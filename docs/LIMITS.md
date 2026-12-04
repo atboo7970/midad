@@ -194,10 +194,23 @@ what compiles. `examples/sales_report.md` is the worked example.
 ## A native build cannot serve HTTP
 
 `midad build --native-all` produces one executable that runs the `exec` block
-and the functions it calls. A file with `route:` blocks is refused by both
-native backends rather than compiled into a binary that ignores its routes: an
-artifact that starts, does nothing, and exits 0 is worse than an error. Use
-`midad run` for anything that serves.
+and the functions it calls. It does not listen on a socket: use `midad run` for
+anything that serves.
+
+What a native C build does give you is the handler itself. A route answered by a
+named handler (```route:GET /links/:id show```) compiles to an exported function
+with the ABI a server can call:
+
+```c
+MxMap *mx_route_show(MxMap *req);  /* one map in, one map out */
+```
+
+The caller owns the request map and the response map; the runtime drains
+everything the call made before it returns, because the caller is outside the
+runtime and has no pool. A route written with an inline body has no such
+function and is still refused by name, and so is a handler that is not
+`function h(req: map): map`. The Cranelift backend still refuses a program with
+routes.
 
 `command:` blocks are different, and the C backend builds them: the executable
 dispatches on `argv[1]` the way `midad run file.md <command>` does, binds `args`
