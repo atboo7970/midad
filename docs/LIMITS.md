@@ -71,9 +71,17 @@ blocks and `ai` intents, which the C backend already covers.
 
 ## Memory
 
-- **The native runtime never frees.** Peak RSS is fine where buffers are reused
-  and grows in loops that allocate (`maps` 8.1 MB, `splitjoin` 6.0 MB against
-  Go's 3.8 and 3.0). A long-running native program that allocates will grow.
+- **The native C runtime counts references and frees what it made.** Every
+  string, list, map and option payload carries a count; a variable, list slot,
+  map slot or state cell that keeps one takes its own reference, and gives it
+  back when it is overwritten or when its scope ends. A statement that allocates
+  gives its temporaries back when it ends. Measured on the template workload,
+  peak RSS is 1.6 MB at 100,000 renders, the same at 200,000 and at 400,000, with
+  the runtime's own counter at zero live objects on exit. The allocating runtime
+  that came before was 16.7 MB, 32.0 MB and 62.6 MB on the same three counts
+  ([../BENCHMARKS.md](../BENCHMARKS.md) has the table).
+- **A value the program keeps still holds memory**, which is the point: a list of
+  200,000 renders costs what a list of 200,000 strings costs.
 - **No region or arena yet**, so there is no bounded-memory mode.
 
 ## Native builds and `persist:`
@@ -199,25 +207,36 @@ for a name it does not have. The Cranelift backend does the same: each command
 body is compiled to a function of one parameter, `args`, and the generated C
 main dispatches to it.
 
-## A native C binary grows with the work it does
+## How a native C binary frees
 
-The C backend's runtime allocates and never frees. Every string, list, map and
-render result stays resident for the life of the process, so a native binary
-built from a program that loops a million times holds a million allocations.
-Measured on the template workload: 16.7 MB at 100,000 renders, 32.0 MB at
-200,000 and 62.6 MB at 400,000, about 160 bytes each (`BENCHMARKS.md` has the
-table). The Cranelift backend refcounts and stays flat at 4.3 MB on the same
-workload.
+The C runtime counts references. Every string, list, map and option payload
+carries a count; a new object starts with one reference, which belongs to the
+statement that made it, and a variable, list slot, map slot or state cell that
+keeps the object takes its own. Overwriting a slot, leaving a scope or freeing a
+container gives those references back, and a statement that allocates gives its
+temporaries back when it ends. Nothing is left to collect later, so a native C
+binary that loops a million times holds one render at a time instead of a million
+(16.7 / 32.0 / 62.6 MB before, 1.6 MB flat after, [../BENCHMARKS.md](../BENCHMARKS.md)).
 
-This is a memory model, not a bug in one path, and it is written down rather
-than fixed badly. An arena freed at the end of a loop body would not be sound
-without escape analysis: a render's result can be assigned to a variable
-declared outside the loop, and freeing it there is a use-after-free. The sound
-fix is reference counting in the C runtime and an emitter that owns incref on
-copy and decref on overwrite and on scope exit, which is the discipline the
-Cranelift backend already uses. Until then: a native C binary is fine for a
-program that does a bounded amount of work, and a program that allocates in an
-unbounded loop belongs on the Cranelift backend or the interpreter.
+What that does not do:
+
+- A value the program still holds stays. A list of 200,000 renders is 200,000
+  strings, which is what the program asked for.
+- The counts are plain integers until a program uses `par`, where the runtime is
+  compiled with atomic counts. `par` pays a little more per retain than a serial
+  program does.
+- Nothing frees what a program never lets go of: a `state` cell holds its value
+  for the life of the process, by design.
+
+## Native builds and `upper` / `lower`
+
+A native C build refuses `upper(s)` and `lower(s)` by name. The interpreter maps
+the whole of Unicode (Rust's `to_uppercase` and `to_lowercase`) and the C runtime
+carries no case tables, so the alternative was mapping ASCII and quietly
+disagreeing on every other script. The refusal is a compile-time message naming
+the function, not a wrong answer at run time. `trim`, `contains` and `replace` are
+supported and match the interpreter byte for byte, including `trim` over the
+Unicode space characters.
 
 ## Functions are arguments, not values
 
