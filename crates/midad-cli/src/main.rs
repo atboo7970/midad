@@ -109,6 +109,32 @@ fn resolve_entry(path: &str) -> Result<(PathBuf, Option<String>), String> {
     }
 }
 
+/// Every `.md` file under `dir`, recursively. Build output and the two places
+/// a project keeps files that are not its own are skipped: `.git`, `target` and
+/// `node_modules`. Symlinked directories are not followed, so a link back up the
+/// tree cannot loop.
+fn markdown_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        if kind.is_dir() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name == ".git" || name == "target" || name == "node_modules" {
+                continue;
+            }
+            markdown_under(&path, out);
+        } else if kind.is_file() && path.extension().is_some_and(|x| x == "md") {
+            out.push(path);
+        }
+    }
+}
+
 /// The one key a manifest needs. Written by hand rather than pulling a TOML
 /// parser in for it: `[project]` followed by `entry = "main.md"`.
 fn manifest_entry(text: &str) -> Option<String> {
@@ -139,7 +165,7 @@ const USAGE: &str = "usage:
   midad build <file.md> --native-all [-o OUT] [--backend auto|c|cranelift]
                                       AOT-compile the whole program (exec + functions);
                                       auto uses C when available, else Cranelift
-  midad fmt   <file.md> [--check|--stdout]
+  midad fmt   <path> [--check|--stdout]  a file, or a directory (every .md under it)
   midad ast   <file.md>                 dump the AST
   midad vendor <dir> [--into DIR]       copy a library's .md files into a project
                                         and record what was copied (default lib/<name>)
@@ -336,6 +362,57 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "fmt" => {
+            let check = flags.iter().any(|f| f == "--check");
+            let stdout = flags.iter().any(|f| f == "--stdout");
+            if Path::new(path).is_dir() {
+                // A project is a directory: format every `.md` under it, so one
+                // command covers the entry file, its imports and the libraries
+                // it vendored, instead of the user listing them.
+                if stdout {
+                    eprintln!("`--stdout` formats one file; give a file, not a directory");
+                    return ExitCode::from(2);
+                }
+                let mut files = Vec::new();
+                markdown_under(Path::new(path), &mut files);
+                files.sort();
+                if files.is_empty() {
+                    eprintln!("no .md files under {path}");
+                    return ExitCode::FAILURE;
+                }
+                let mut changed = 0usize;
+                for file in &files {
+                    let shown = file.display();
+                    let src = match std::fs::read_to_string(file) {
+                        Ok(s) => s,
+                        Err(e) => {
+                            eprintln!("cannot read {shown}: {e}");
+                            return ExitCode::from(2);
+                        }
+                    };
+                    let out = midad_core::fmt::format_source(&src);
+                    if out == src {
+                        continue;
+                    }
+                    changed += 1;
+                    if check {
+                        eprintln!("{shown}: would reformat");
+                        continue;
+                    }
+                    if let Err(e) = std::fs::write(file, out) {
+                        eprintln!("cannot write {shown}: {e}");
+                        return ExitCode::from(2);
+                    }
+                    println!("{shown}: formatted");
+                }
+                if check && changed > 0 {
+                    eprintln!("{changed} of {} file(s) would change", files.len());
+                    return ExitCode::FAILURE;
+                }
+                if !check {
+                    println!("{changed} of {} file(s) formatted", files.len());
+                }
+                return ExitCode::SUCCESS;
+            }
             let src = match std::fs::read_to_string(path) {
                 Ok(s) => s,
                 Err(e) => {
@@ -344,9 +421,9 @@ fn main() -> ExitCode {
                 }
             };
             let out = midad_core::fmt::format_source(&src);
-            if flags.iter().any(|f| f == "--stdout") {
+            if stdout {
                 print!("{out}");
-            } else if flags.iter().any(|f| f == "--check") {
+            } else if check {
                 if out != src {
                     eprintln!("{path}: would reformat");
                     return ExitCode::FAILURE;
