@@ -1366,6 +1366,14 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
             "routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with `midad run`)",
         ));
     }
+    // `persist:` writes the `state` block back after every run. Nothing in the
+    // native runtime does that yet, and a binary that ran without persisting
+    // would look like it worked: refused by name instead of losing the state.
+    if program.front.persist.is_some() {
+        return Err(refuse(
+            "`persist:` is interpreter-only for now: a native build would run without saving the `state` block, so it refuses rather than losing it (run it interpreted, or drop `persist:`)",
+        ));
+    }
     let mut funcs = HashMap::new();
     for f in &program.functions {
         let mut params = Vec::new();

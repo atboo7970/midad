@@ -2469,6 +2469,13 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
             "a whole-program native build covers `exec` and functions, not routes or commands".to_string(),
         ));
     }
+    // `persist:` is the interpreter's: nothing in the native runtime writes the
+    // `state` block back, so a native binary would run and silently lose it.
+    if program.front.persist.is_some() {
+        return Err(NativeError::Unsupported(
+            "`persist:` is interpreter-only for now: a native build would run without saving the `state` block (run it interpreted, or drop `persist:`)".to_string(),
+        ));
+    }
     const ENTRY: &str = "midad_program_main";
     let mut prog = program.clone();
     // The interpreter runs `exec` and then the entry function (`entry:` or
