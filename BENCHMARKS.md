@@ -73,37 +73,42 @@ allocation (`concat` copies both sides), so one render of this table was roughly
 
 ### After the render-path allocation fix
 
-One growable buffer per render on the C backend, pre-sized from the template's
-static text, with literals copied straight in and holes formatted or escaped
-straight in, so a render allocates one string and nothing per piece. Same
-workload, same harness, same box, three runs each, interleaved, median,
-2026-12-04, and the box quiet (load average 0.15) for the second column:
+One growable buffer per render, on both native backends, pre-sized from the
+template's static text, with literals copied straight in and holes formatted or
+escaped straight in, so a render allocates one string and nothing per piece.
+Same workload, same harness, same box, three runs each, interleaved, median,
+2026-12-04, box quiet (load average 0.15):
 
 | implementation | before | after |
 | --- | --- | --- |
-| midad, interpreter | 543 ms | 563 ms |
+| midad, interpreter | 543 ms | 560 ms |
 | midad, C backend | 302 ms | 131 ms |
-| midad, Cranelift backend | 406 ms | 409 ms |
-| Go 1.26.6 | 147 ms | 157 ms |
-| Node v22.23.5 | 171 ms | 181 ms |
+| midad, Cranelift backend | 406 ms | 93 ms |
+| Go 1.26.6 | 147 ms | 149 ms |
+| Node v22.23.5 | 171 ms | 169 ms |
 
-The C backend is 2.3x faster than it was and now beats Go on this row (131 ms
-against 157 ms), where it was 2.05x behind. Go and Node moved 7% and 6% between
-the two columns with no change on their side, which is this box: one vCPU, and
-the numbers are only meaningful inside one interleaved run.
+The C backend is 2.3x faster than it was and the Cranelift backend 4.4x. Both
+now beat Go on this row, Cranelift by 1.6x (93 ms against 149 ms) and C by 1.1x,
+where both were behind. The two backends used to be 302 and 406 ms against Go's
+147. Go and Node sat at 147-149 and 169-171 ms across every run, so this box was
+quiet and the numbers are comparable.
 
-The first run after the change reported the interpreter at 702 ms against 543 ms
+The first run after the C change reported the interpreter at 702 ms against 543
 before, which looked like a regression in a path that had not been touched. It
 was not: rerun alone on a quiet box, seven runs, the interpreter is 552, 547,
 565, 577, 557, 553 and 572 ms, median 557, minimum 547, the same as before. The
 702 ms came from a concurrent build on the same machine. Written down because
 the first number was published here and was wrong.
 
-Cranelift is unchanged (409 ms against 406 ms, inside the noise) because its
-runtime keeps strings in exact-size blocks with a refcount and a length and no
-capacity, so appending in place there needs a buffer type of its own and an
-emitter that carries it through the template's blocks. That is the next step on
-this row; the arena work in Sprint 2 item 3 follows it.
+Cranelift's gain is the larger one because it had two costs per piece, not one:
+a fresh block per append and a refcount call on each operand. Its runtime keeps
+strings in exact-size blocks (refcount, length, no capacity), so it gained a
+render buffer of its own (`midad_rt_buf_new`, `buf_put`, `buf_put_escaped`,
+`buf_done`), a boxed `Vec<u8>` the emitter carries through the template's
+blocks, and the finished render becomes one block at the end.
+
+The arena work in Sprint 2 item 3 follows this: what is left is the interpreter,
+which still renders 200,000 times in 560 ms and is the slowest path on this row.
 
 ## What the `html` block cost
 
