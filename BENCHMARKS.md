@@ -1100,3 +1100,7 @@ Interpreted gains about 16%; compiled is unchanged within noise because its maps
 ## Small-map representation (rejected), 2026-12-05
 
 Sorted Vec up to 24 entries instead of a BTreeMap node, on top of shared keys. 500-map route, interpreted, 3 interleaved runs, us/req: shared keys only 463, 462, 463; with the small Vec 469, 470, 470. No gain, discarded. Glibc malloc settings (MALLOC_TRIM_THRESHOLD_, MALLOC_TOP_PAD_, MALLOC_MMAP_THRESHOLD_ raised): 466, 462, 464 against 463 default, no effect.
+
+## Constant literals, 2026-12-05
+
+500-map route, interpreted, us/req, 3 interleaved runs, one session: before 386, 384, 377; after 307, 298, 301. Same session: Go 167, 167, 170; Node 211, 215, 207 (native/compiled unchanged). Rejected in the same session: MakeMap from pre-sorted entries, 299 -> 337 (a temporary vector costs more than the searched inserts it saves).
