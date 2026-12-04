@@ -970,3 +970,18 @@ fn whole_program_runs_function_references() {
     let got = std::process::Command::new(&out_s).output().expect("run built program");
     assert_eq!(String::from_utf8_lossy(&got.stdout).to_string(), "12\n81\nhi!!\n30\n20\n14\n42\n");
 }
+
+/// The C backend builds a command and dispatches it on argv; this backend does
+/// not bind `args` for a command body yet, so it refuses by name rather than
+/// building a binary that ignores the command and runs `exec` instead.
+#[test]
+fn cranelift_refuses_a_command_by_name() {
+    let p = prog("```command:greet\nprint(\"hi\");\n```\n```exec\nprint(\"exec\");\n```\n");
+    let out = std::env::temp_dir().join("mdx_cmd_refused");
+    match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+        Err(midad_native::NativeError::Unsupported(m)) => {
+            assert!(m.contains("commands:"), "the refusal names commands: {m}")
+        }
+        other => panic!("Cranelift should refuse a command, got {other:?}"),
+    }
+}
