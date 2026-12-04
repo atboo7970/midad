@@ -28,6 +28,25 @@ Goal: clear the first feedback round, macOS first, without breaking any path.
 Parked, not on `main`: the language-server project overlay (`load_with`) sits on
 branch `lsp-wip`, because the LSP work is paused and `main` stays as it is.
 
+## Sprint 2
+
+Goal: the owner's second feedback round from the macOS tester, reproduced first,
+then built. Order is his: (1), finish (2), (4), (3), then (5) as a design only.
+v0.1.2 closes the part that ships: (1), (2), (4).
+
+| # | Item | Source | Status | What shipped |
+|---|------|--------|--------|--------------|
+| 1 | `native.rs:130` asserted the ELF magic on an object file, so `aot_object_compiles_and_exports_entry` failed on macOS, where Cranelift emits Mach-O | his tester | shipped | Reproduced by reading the test: it compared the first four bytes with the ELF magic on every target. The header check is per target now (`MH_MAGIC_64` on macOS, ELF elsewhere) and the length is checked before slicing, so a short object cannot panic the assertion. Passes on Linux; **not run on a Mac from here**. |
+| 2 | html control flow: loops, then the native instruction list and parity | his tester | building | `if`/`else` and `for name in list` render on the interpreter (Sprint 1, item 4). What is left is the native half: `plan` is still a flat sequence of literal text and hole positions, so both native backends refuse a template that branches or loops, by name, rather than rendering something else. The instruction list and the branch/back-edge emission in C and Cranelift are the remaining piece, with `four_paths.rs` proving the paths agree. |
+| 4 | `midad-web`: middleware state in a shared `req["ctx"]` that an imported handler can read; `request.query(req, name)`; `application/x-www-form-urlencoded` bodies so an HTML form works without JavaScript | his tester | shipped | All three reproduced. A `before` block's declarations lived only in the route's scope, and a route answered by a handler receives only the request, so the state could not reach it; `req["ctx"]` is now filled after every `before` block and exists empty without middleware. `request.query` did not exist and does now. Every non-empty body was parsed as JSON, so a form post answered 400 "invalid JSON body" (a test proved it: the same request answered 400 before the change and 200 after); a urlencoded body is now parsed into the same `req["body"]` map, and any other type is refused with a message naming the two types the server reads. |
+| 3 | Native commands: `build --native-all` emits `main(argc, argv)` dispatching to each `command:NAME`, then a per-request / per-loop-body arena in the C runtime | his tester | planned | Reproduced: both backends refuse a program that has commands ("a whole-program native build covers `exec` and functions, not routes or commands"), and `c_runtime.h` never frees, so a long-lived native server would grow with every request. Built next, after v0.1.2. |
+| 5 | Persistence beyond JSON: an embedded SQLite option (`persist: "sqlite://app.db"`, or a `db` builtin) | his tester | planned | A design question, not a bug: it needs a dependency, a binary-size decision, and a native-backend answer. Design doc first, then the owner decides before anything is built. |
+
+What did not reproduce: nothing in this round. Every item named a real gap, and
+the reproduction for each is in the row above. The one correction is scope, not
+existence: item 2's interpreter half already shipped in Sprint 1, so what is left
+is the native half alone.
+
 ## Process
 
 - A sprint's backlog is the owner's next feedback round plus what reproduction
