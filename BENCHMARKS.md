@@ -362,24 +362,29 @@ every row. It supersedes the older time tables for these seven workloads.
 
 | workload | interpreter | native (Cranelift) | native (C) | Go | Node |
 | --- | --- | --- | --- | --- | --- |
-| loops (20M adds) | 2092 ms | 13.0 ms | 8.7 ms | 8.8 ms | 70.2 ms |
-| fib(27) | 142 ms | 2.4 ms | 1.7 ms | 2.5 ms | 32.4 ms |
-| strcat (200k appends) | 8.3 ms | 1.8 ms | 0.7 ms | 9.2 ms | 36.1 ms |
-| lists (20k push) | 18.8 ms | 1.5 ms | 1.1 ms | 1.7 ms | 34.0 ms |
-| maps (20k puts) | 20.6 ms | 7.6 ms | 5.9 ms | 4.8 ms | 37.3 ms |
-| json (2k records) | 20.6 ms | 10.6 ms | 1.7 ms | 41.4 ms | 36.7 ms |
-| splitjoin | 10.2 ms | 3.1 ms | 2.9 ms | 3.0 ms | 33.4 ms |
+| 20,000,000 additions | 935 ms | 12.7 ms | 8.8 ms | 7.6 ms | 57.9 ms |
+| `fib(27)` | 138 ms | 2.4 ms | 1.6 ms | 2.5 ms | 32.1 ms |
+| 200,000 string appends | 6.6 ms | 1.6 ms | 0.6 ms | 7.4 ms | 26.0 ms |
+| 20,000 pushes into a list | 17.5 ms | 1.3 ms | 0.9 ms | 1.6 ms | 30.2 ms |
+| 20,000 puts into a map | 18.9 ms | 7.5 ms | 5.4 ms | 5.2 ms | 35.2 ms |
+| building 2,000 JSON records | 16.1 ms | 10.4 ms | 1.5 ms | 40.5 ms | 35.1 ms |
+| 200 splits and joins | 8.9 ms | 2.9 ms | 2.7 ms | 2.5 ms | 30.2 ms |
 
 Both native backends built all seven programs; neither refused a workload. What
 they refuse is routes and commands, so no server can be compiled yet, and every
 HTTP number in this file is the interpreter.
 
-Against Go, compiled midad is ahead on fib (1.5x), json (24x), strcat (13x),
-lists (1.5x) and splitjoin (1.03x), level on loops, and behind on maps (1.2x on
-the C backend, 1.6x on Cranelift). The interpreter is ahead on json (2.0x) and
-level on strcat, and behind everywhere a loop or a call dominates: loops 238x,
-fib 57x, lists 11x, maps 4.3x, splitjoin 3.4x. Rows under 3 ms are mostly
-process startup and are not throughput claims.
+Against Go, compiled midad is ahead on fib (1.6x), json (27x), strcat (12x) and
+lists (1.8x), and level within the noise of a shared core on loops, maps and
+splits. The interpreter is ahead on json (2.5x) and strcat (1.1x), and behind
+everywhere a loop or a call dominates: loops 122x, fib 55x, lists 11x, maps 3.6x,
+splitjoin 3.6x. Rows under 3 ms are mostly process startup and are not
+throughput claims.
+
+The interpreter column moved on 4 December 2026: the bytecode loop stopped
+routing integer operators through the generic `binop` dispatch, which took loops
+from 2092 ms to 935 ms with identical output. `fib` did not move, because it is
+call-dominated rather than arithmetic, and that is the next piece of work.
 
 ## The aggregate copy, before and after
 

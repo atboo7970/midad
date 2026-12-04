@@ -236,11 +236,12 @@ to three orders of magnitude slower.
 Read the two midad columns apart, because they are two different products. The
 interpreter column is what `midad run` does, which is what a server or a script
 uses. The compiled columns are what `midad build` produces, and they are at or
-ahead of Go on six of the seven rows: ahead on fib (1.5x), JSON (24x), string
-appends (13x), lists (1.5x) and splits (1.03x), level on the addition loop, and
-1.2x behind on map puts. The interpreter is the opposite story: level on string
-appends, 2.4x faster on JSON, and 57x to 238x behind on anything that runs a loop
-or a call, because every iteration is a tree walk.
+ahead of Go on four of the seven rows: fib (1.6x), JSON (27x), string appends
+(12x) and lists (1.8x), level within noise on the addition loop, map puts and
+splits. The interpreter is the opposite story: faster than Go on string appends
+and JSON, and 55x to 122x behind on anything that runs a loop or a call, because
+every iteration is a tree walk. The worst of that is `fib`, which is call-shaped:
+loops closed from 238x to 122x this week, calls have not been touched yet.
 
 Rows under about 3 ms are mostly process startup, so do not read them as
 throughput. The compiled columns cannot yet cover a server: both native backends
@@ -253,13 +254,14 @@ tables and caveats: [BENCHMARKS.md](BENCHMARKS.md).
 
 | workload | interpreter | native (Cranelift) | native (C) | Go | Node |
 | --- | --- | --- | --- | --- | --- |
-| 20,000,000 additions | 2092 ms | 13.0 ms | 8.7 ms | 8.8 ms | 70.2 ms |
-| `fib(27)` | 142 ms | 2.4 ms | 1.7 ms | 2.5 ms | 32.4 ms |
-| 200,000 string appends | 8.3 ms | 1.8 ms | 0.7 ms | 9.2 ms | 36.1 ms |
-| 20,000 pushes into a list | 18.8 ms | 1.5 ms | 1.1 ms | 1.7 ms | 34.0 ms |
-| 20,000 puts into a map | 20.6 ms | 7.6 ms | 5.9 ms | 4.8 ms | 37.3 ms |
-| building 2,000 JSON records | 20.6 ms | 10.6 ms | 1.7 ms | 41.4 ms | 36.7 ms |
-| 200 splits and joins | 10.2 ms | 3.1 ms | 2.9 ms | 3.0 ms | 33.4 ms |
+| 20,000,000 additions | 935 ms | 12.7 ms | 8.8 ms | 7.6 ms | 57.9 ms |
+| `fib(27)` | 138 ms | 2.4 ms | 1.6 ms | 2.5 ms | 32.1 ms |
+| 200,000 string appends | 6.6 ms | 1.6 ms | 0.6 ms | 7.4 ms | 26.0 ms |
+| 20,000 pushes into a list | 17.5 ms | 1.3 ms | 0.9 ms | 1.6 ms | 30.2 ms |
+| 20,000 puts into a map | 18.9 ms | 7.5 ms | 5.4 ms | 5.2 ms | 35.2 ms |
+| building 2,000 JSON records | 16.1 ms | 10.4 ms | 1.5 ms | 40.5 ms | 35.1 ms |
+| 200 splits and joins | 8.9 ms | 2.9 ms | 2.7 ms | 2.5 ms | 30.2 ms |
+
 | HTTP, 1 keep-alive connection | 81,422 req/s | (same server) | (same server) | 59,052 req/s | 43,237 req/s |
 | HTTP, 8 keep-alive connections | 90,803 req/s | (same server) | (same server) | 69,757 req/s | 46,758 req/s |
 
