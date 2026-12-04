@@ -77,25 +77,29 @@ One growable buffer per render on the C backend, pre-sized from the template's
 static text, with literals copied straight in and holes formatted or escaped
 straight in, so a render allocates one string and nothing per piece. Same
 workload, same harness, same box, three runs each, interleaved, median,
-2026-12-04:
+2026-12-04, and the box quiet (load average 0.15) for the second column:
 
 | implementation | before | after |
 | --- | --- | --- |
-| midad, interpreter | 543 ms | 702 ms |
-| midad, C backend | 302 ms | 135 ms |
-| midad, Cranelift backend | 406 ms | 429 ms |
-| Go 1.26.6 | 147 ms | 169 ms |
-| Node v22.23.5 | 171 ms | 300 ms |
+| midad, interpreter | 543 ms | 563 ms |
+| midad, C backend | 302 ms | 131 ms |
+| midad, Cranelift backend | 406 ms | 409 ms |
+| Go 1.26.6 | 147 ms | 157 ms |
+| Node v22.23.5 | 171 ms | 181 ms |
 
-The C backend is 2.2x faster than it was and now beats Go on this row (135 ms
-against 169 ms), where it was 2.05x behind. The interpreter, Go and Node columns
-moved in the same run without a change on their side: this box is one vCPU and
-noisy, so only the C change, measured inside one interleaved run, is a result.
-The interpreter row is worse than the 543 ms above by more than the noise of a
-single run would explain, and it has not been investigated yet; it may be the
-same box variance, and it is not claimed as a regression or as a fix.
+The C backend is 2.3x faster than it was and now beats Go on this row (131 ms
+against 157 ms), where it was 2.05x behind. Go and Node moved 7% and 6% between
+the two columns with no change on their side, which is this box: one vCPU, and
+the numbers are only meaningful inside one interleaved run.
 
-Cranelift is unchanged (429 ms against 406 ms, inside the noise) because its
+The first run after the change reported the interpreter at 702 ms against 543 ms
+before, which looked like a regression in a path that had not been touched. It
+was not: rerun alone on a quiet box, seven runs, the interpreter is 552, 547,
+565, 577, 557, 553 and 572 ms, median 557, minimum 547, the same as before. The
+702 ms came from a concurrent build on the same machine. Written down because
+the first number was published here and was wrong.
+
+Cranelift is unchanged (409 ms against 406 ms, inside the noise) because its
 runtime keeps strings in exact-size blocks with a refcount and a length and no
 capacity, so appending in place there needs a buffer type of its own and an
 emitter that carries it through the template's blocks. That is the next step on
