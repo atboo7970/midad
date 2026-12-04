@@ -105,6 +105,16 @@ function rich(req: map): map {
   let small = 1.0 / 3000000.0;
   return respond(201, {"zeta": 1, "alpha": [1.5, 0.1, third, big, small, -0.0, "eé \"q\" \\ \n\t", true, false, {"b": 2, "a": "x", "": []}, []], "m": {}, "name": "漢字 </script>", "n": 0 - 9007199254740993});
 }
+function rich2(req: map): map {
+  let third = 10.0 / 3.0;
+  let xs = [];
+  let i = 0;
+  while i < 40 {
+    xs = push(xs, {"id": i, "k" + str(i): [third, 0.1, 1.5, 2.0, 0.0 - 7.25, 1000000.0 * 1000000.0 * 1000000.0 * 1000.0, 1.0 / 3000000.0], "s": "a\"b\\c\nd\te", "z": [true, false, {"b": 1, "a": {}}, []], "n": 0 - i});
+    i = i + 1;
+  }
+  return respond(200, {"zeta": xs, "alpha": 0 - 9007199254740993, "m": {}, "e": ""});
+}
 function rest(req: map): map {
   return respond(200, {"rest": get(get(req, "params"), "*"), "ua": get(get(req, "headers"), "x-agent")});
 }
@@ -124,6 +134,8 @@ function mutate(req: map): map {
 ```route:GET /headers headers
 ```
 ```route:GET /rich rich
+```
+```route:GET /rich2 rich2
 ```
 ```route:GET /files/* rest
 ```
@@ -149,6 +161,7 @@ fn compiled_handlers_answer_a_real_server_like_the_interpreter() {
         "GET /headers HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "GET /files/a/b.txt HTTP/1.1\r\nhost: t\r\nx-agent: probe\r\nconnection: close\r\n\r\n",
         "GET /rich HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
+        "GET /rich2 HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "GET /mutate?q=1 HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "GET /mutate?q=2 HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "GET /nope HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
