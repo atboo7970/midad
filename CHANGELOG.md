@@ -4,7 +4,7 @@ midad is pre-0.1 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
-## Unreleased
+## 0.1.0 - 2026-12-04
 
 ### Fixed: a `while` loop whose bound was not a literal ran zero times
 
@@ -97,7 +97,7 @@ An imported file's declarations are reached through its `module:` name
 (`money.total(...)`, `store.count`, `html("view.page")`), or an `as` alias. A
 bare name that two files declare is an error, not a silent choice.
 
-## 0.1
+### The name
 
 First version with a name. Before this the language was called `mdx`; the
 frontmatter key `mdx: "0.1"` is still accepted.

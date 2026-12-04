@@ -613,6 +613,12 @@ Same `bench/health.md`, same Go `net/http` and Node `http` servers, same
 | 1 | 73,548 req/s | 105,600 req/s | 86,157 req/s |
 | 8 | 93,681 req/s | 121,708 req/s | 98,677 req/s |
 
+Re-run once more after the rename, same servers and same load generator, three
+4-second runs per cell, medians: midad 73,073 / 95,126 req/s, Go 105,457 /
+122,180, Node 89,425 / 96,084 at one and eight connections. That is within 2% of
+the table above, so the table stands: midad is 1.44x behind Go at one
+connection and 1.28x behind at eight, and marginally behind Node at eight.
+
 The earlier table in this file (69,434 / 58,313 / 39,131 at one connection and
 78,118 / 69,961 / 45,426 at eight) put midad first. That does not reproduce:
 today midad is 1.30x behind Go at eight connections and 1.44x behind at one,
