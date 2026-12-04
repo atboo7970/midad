@@ -1057,8 +1057,21 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 }
             }
         }
-        let mut ev = |x: &'a Expr<'a>| -> Result<Value, String> {
-            self.eval(x, scopes).map_err(|d| d.message)
+        // A hole inside a template `for` sees the loop variable through a scope
+        // pushed for the one expression: the template language binds names, and
+        // the interpreter's scopes are the one place a name can live.
+        let mut ev = |x: &'a Expr<'a>, _raw: bool, binds: &[(&'a str, Value)]| -> Result<Value, String> {
+            if binds.is_empty() {
+                return self.eval(x, scopes).map_err(|d| d.message);
+            }
+            let mut scope = Scope::new();
+            for (k, v) in binds {
+                scope.insert(k, v.clone());
+            }
+            scopes.push(scope);
+            let out = self.eval(x, scopes).map_err(|d| d.message);
+            scopes.pop();
+            out
         };
         let out = crate::html::render(&t.nodes, &mut ev);
         if bound {

@@ -654,6 +654,10 @@ impl<'x, 'a> Renamer<'x, 'a> {
                     self.nodes(then);
                     self.nodes(els);
                 }
+                crate::html::Node::For { iter, body, .. } => {
+                    self.expr(iter);
+                    self.nodes(body);
+                }
                 crate::html::Node::Doctype => {}
             }
         }

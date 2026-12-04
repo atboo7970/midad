@@ -748,8 +748,22 @@ impl<'p, 'a> Ctx<'p, 'a> {
                             scope.push(bound.iter().cloned().collect::<HashMap<_, _>>());
                         }
                         if check_holes {
-                            for (x, _raw) in crate::html::holes(&h.nodes) {
-                                self.expr(x, scope);
+                            // A `for` in the template binds its variable for the
+                            // holes in its body. The type is `any`: the element
+                            // type of a list is not tracked, the same reason
+                            // `at(xs, i)` is `any`.
+                            for site in crate::html::sites(&h.nodes) {
+                                let mut pushed_binds = false;
+                                if !site.binds.is_empty() {
+                                    scope.push(
+                                        site.binds.iter().map(|n| (*n, (Any, false))).collect::<HashMap<_, _>>(),
+                                    );
+                                    pushed_binds = true;
+                                }
+                                self.expr(site.expr, scope);
+                                if pushed_binds {
+                                    scope.pop();
+                                }
                             }
                         }
                         if pushed {

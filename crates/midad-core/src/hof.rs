@@ -171,6 +171,17 @@ impl<'a> Spec<'a> {
                     self.nodes(then, env);
                     self.nodes(els, env);
                 }
+                crate::html::Node::For { var, iter, body } => {
+                    self.expr(iter, env);
+                    // The loop variable is a name the body owns, so a
+                    // specialization must not rewrite it as a parameter.
+                    let var = *var;
+                    let had = self.bound.insert(var);
+                    self.nodes(body, env);
+                    if !had {
+                        self.bound.remove(var);
+                    }
+                }
             }
         }
     }
