@@ -78,8 +78,13 @@ while (i < 5) {
 Every statement ends with `;`. Braces are required. Blocks nest.
 
 A block opens on the line that ends with `{` and closes on a line of its own
-that starts with `}`. A whole `if` on one line is a parse error: write
-`if (x > 0) {` and put `}` on its own line.
+that starts with `}`. A whole `if` also fits on one line, with or without an
+`else`: `if (x > 0) { print("a"); } else { print("b"); }`.
+
+A statement ends with `;`, not with the end of its line: while a `(`, `[` or `{`
+is still open, the next line continues the same statement, so a list, a map or an
+argument list can be written one item per line with a comma after each. A line
+that opens a block (`if (…) {`, `else {`, `par … {`) is not a continuation.
 
 `if let` unwraps an option or result and runs the block only when it matches:
 
@@ -215,6 +220,11 @@ nesting:
   `for n in nums { total = total + int(n); }`. Over a range, use `par i in A..B with total {`.
 - A `fn` block defines functions; code that should run goes in `exec`.
 - One statement per line, except a whole block on one line: `if (x > 0) { print("a"); }`
-  parses, and so does `while (i < n) { i++; }`. Multi-line blocks keep `{` last on its line.
+  parses, and so does `while (i < n) { i++; }` and `if (c) { a(); } else { b(); }`.
+  Multi-line blocks keep `{` last on its line.
+- A statement can span lines while a bracket is open, which is how a list, a map
+  or a call is written one item per line:
+  `let xs = [` then `  1,` per line, then `];`. A trailing comma before the
+  closing bracket is allowed.
 - The `?` operator is only valid inside a function that returns `option` or
   `result`; it unwraps or returns the `None`/`Err` early.
