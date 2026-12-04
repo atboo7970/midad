@@ -404,3 +404,9 @@ A client sending many headers (a browser sends about ten) was not measured and
 would cost more; that remains untested. The remaining gap is spread across the
 lock, the native call, the reply read and the JSON response, and was not
 profiled further.
+
+### Browser-sized headers measured (Dec 4)
+
+Ten-header request: native 15.2-15.7, interpreted 15.7-16.1, Go 20.2-20.4, Node
+31-40 us/req. midad stays ahead of both. Table in BENCHMARKS.md. Open: lazy or
+borrowed header map in the server (about 0.5 us at ten headers, not built).
