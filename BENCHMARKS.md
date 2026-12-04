@@ -1096,3 +1096,7 @@ sites. Not built in this session.
 | compiled | 435, 437, 424 | 423, 442, 425 |
 
 Interpreted gains about 16%; compiled is unchanged within noise because its maps are built in the library. Go measured about 255 in comparable sessions, so the gap is still real.
+
+## Small-map representation (rejected), 2026-12-05
+
+Sorted Vec up to 24 entries instead of a BTreeMap node, on top of shared keys. 500-map route, interpreted, 3 interleaved runs, us/req: shared keys only 463, 462, 463; with the small Vec 469, 470, 470. No gain, discarded. Glibc malloc settings (MALLOC_TRIM_THRESHOLD_, MALLOC_TOP_PAD_, MALLOC_MMAP_THRESHOLD_ raised): 466, 462, 464 against 463 default, no effect.
