@@ -194,6 +194,99 @@ static MxStr *mx_concat_own(MxStr *a, MxStr *b) {
   return a;
 }
 
+/* One growable output buffer for a template render. Every literal and hole
+   appends into it: a render used to allocate a string per hole (escape) and
+   copy the whole accumulated text per append (concat), which is what made
+   rendering several times slower than Go. `hint` pre-sizes it from the
+   template's static text, so the common case never grows. */
+typedef struct MxBuf { long len, cap; char *p; } MxBuf;
+
+static void mx_buf_init(MxBuf *b, long hint) {
+  long cap = hint > 0 ? hint + 16 : 64;
+  b->len = 0;
+  b->cap = cap;
+  b->p = mx_alloc_raw((size_t)cap + 1);
+  b->p[0] = 0;
+}
+
+static void mx_buf_put(MxBuf *b, const char *s, long n) {
+  if (n <= 0) return;
+  long need = b->len + n;
+  if (need > b->cap) {
+    long cap = b->cap * 2;
+    while (cap < need) cap *= 2;
+    b->p = mx_realloc(b->p, (size_t)cap + 1);
+    b->cap = cap;
+  }
+  memcpy(b->p + b->len, s, (size_t)n);
+  b->len = need;
+  b->p[need] = 0;
+}
+
+static void mx_buf_put_str(MxBuf *b, MxStr *s) {
+  if (s && s->len > 0) mx_buf_put(b, s->p, s->len);
+}
+
+/* Escaped in place, straight into the buffer: no intermediate string, and the
+   common case of a piece with nothing to escape is one memcpy. */
+static void mx_buf_put_escaped(MxBuf *b, MxStr *s) {
+  if (!s) return;
+  long start = b->len;
+  int clean = 1;
+  for (long i = 0; i < s->len; i++) {
+    unsigned char c = (unsigned char)s->p[i];
+    if (c == '&' || c == '<' || c == '>' || c == '"' || c == '\'') { clean = 0; break; }
+  }
+  if (clean) { mx_buf_put_str(b, s); return; }
+  for (long i = 0; i < s->len; i++) {
+    unsigned char c = (unsigned char)s->p[i];
+    switch (c) {
+      case '&': mx_buf_put(b, "&amp;", 5); break;
+      case '<': mx_buf_put(b, "&lt;", 4); break;
+      case '>': mx_buf_put(b, "&gt;", 4); break;
+      case '"': mx_buf_put(b, "&quot;", 6); break;
+      case '\'': mx_buf_put(b, "&#39;", 5); break;
+      default: mx_buf_put(b, (const char *)&c, 1);
+    }
+  }
+}
+
+static MxStr *mx_to_str(MxVal v);
+
+/* A value formatted straight into the buffer: no string per hole. */
+static void mx_buf_put_val(MxBuf *b, MxVal v) {
+  char tmp[64];
+  switch (v.tag) {
+    case MX_STR: mx_buf_put_str(b, v.s); return;
+    case MX_INT: { int n = snprintf(tmp, sizeof tmp, "%ld", v.i); mx_buf_put(b, tmp, n); return; }
+    case MX_FLOAT: { int n = snprintf(tmp, sizeof tmp, "%g", v.f); mx_buf_put(b, tmp, n); return; }
+    case MX_BOOL: if (v.i) mx_buf_put(b, "true", 4); else mx_buf_put(b, "false", 5); return;
+    default: { MxStr *s = mx_to_str(v); mx_buf_put_str(b, s); return; }
+  }
+}
+
+static void mx_buf_put_val_escaped(MxBuf *b, MxVal v) {
+  if (v.tag == MX_STR) { mx_buf_put_escaped(b, v.s); return; }
+  mx_buf_put_val(b, v);
+}
+
+/* The string a render returns. The buffer's characters are handed to the new
+   string rather than copied, so a render costs one allocation for the string
+   and none for the pieces that went into it. */
+static MxStr *mx_buf_finish(MxBuf *b) {
+  MxStr *s = mx_alloc(sizeof(MxStr) + (size_t)b->len + 1);
+  s->len = b->len;
+  s->cap = b->len;
+  s->heap = 1;
+  s->p = (char *)(s + 1);
+  if (b->len > 0) memcpy(s->p, b->p, (size_t)b->len);
+  s->p[b->len] = 0;
+  free(b->p);
+  b->p = NULL;
+  b->len = b->cap = 0;
+  return s;
+}
+
 /* Escape a string for HTML text and attribute positions: the same table as
    midad_core::html::escape and midad_rt_html_escape, so an interpolated value
    renders identically on every path. */
