@@ -51,6 +51,61 @@ impl Cty {
     }
 }
 
+impl Cty {
+    /// Whether a value of this type is a reference-counted heap object.
+    fn heap(self) -> bool {
+        matches!(self, Cty::Str | Cty::List | Cty::Map | Cty::Val)
+    }
+    /// Take a reference: the expression's value, with its count raised.
+    fn retain(self, code: &str) -> String {
+        match self {
+            Cty::Str => format!("mx_rs({code})"),
+            Cty::List => format!("mx_rl({code})"),
+            Cty::Map => format!("mx_rm({code})"),
+            Cty::Val => format!("mx_rv({code})"),
+            _ => code.to_string(),
+        }
+    }
+    /// Give a reference back (a statement, not an expression).
+    fn release(self, code: &str) -> String {
+        match self {
+            Cty::Str => format!("mx_rel_s({code});"),
+            Cty::List => format!("mx_rel_l({code});"),
+            Cty::Map => format!("mx_rel_m({code});"),
+            Cty::Val => format!("mx_rel_v({code});"),
+            _ => String::new(),
+        }
+    }
+    /// A returned value's reference, handed to the caller's pool.
+    fn ret_wrap(self, code: &str) -> String {
+        match self {
+            Cty::Str => format!("mx_ret_s({code})"),
+            Cty::List => format!("mx_ret_l({code})"),
+            Cty::Map => format!("mx_ret_m({code})"),
+            Cty::Val => format!("mx_ret_v({code})"),
+            _ => code.to_string(),
+        }
+    }
+    /// A read of a shared cell (a `state` variable) that the rest of the
+    /// statement could reassign: the read keeps its own reference until the
+    /// statement ends.
+    fn hold(self, code: &str) -> String {
+        match self {
+            Cty::Str => format!("mx_hold_s({code})"),
+            Cty::List => format!("mx_hold_l({code})"),
+            Cty::Map => format!("mx_hold_m({code})"),
+            Cty::Val => format!("mx_hold({code})"),
+            _ => code.to_string(),
+        }
+    }
+}
+
+/// Builtins that only read their arguments and return a number or a boolean:
+/// a statement made of nothing else allocates nothing, so it needs no drain.
+const SCALAR_BUILTINS: &[&str] = &[
+    "len", "idiv", "is_some", "is_none", "is_ok", "is_err", "has", "contains", "int_or", "float_or", "int", "float",
+];
+
 fn ty_of_ast(t: midad_core::ast::Type) -> Option<Cty> {
     match t {
         midad_core::ast::Type::Int => Some(Cty::Int),
@@ -106,6 +161,20 @@ struct Emitter<'a> {
     /// Counter for the temporaries an `html` call emits: its buffer, and one
     /// list and one index per template loop.
     temps: usize,
+    /// Open scopes, innermost last: the reference-counted variables each one
+    /// declared so far, released when the scope ends, or earlier by a `break`,
+    /// `continue` or `return` that leaves it.
+    scopes: Vec<Vec<(String, Cty)>>,
+    /// Open loops: the name of the loop's pool mark, and the index of the scope
+    /// its body opened.
+    loops: Vec<(String, usize)>,
+    /// Counter for block marks.
+    marks: usize,
+    /// The return type of the function being emitted, and whether the code
+    /// being emitted is inside a function at all (`exec` and commands are
+    /// `main`, which returns an int and never needs the epilogue).
+    in_fn: bool,
+    ret: Option<Cty>,
 }
 
 fn refuse(what: &str) -> NativeError {
@@ -249,8 +318,8 @@ impl<'a> Emitter<'a> {
             ExprKind::Ident(n) => {
                 if self.vars.contains_key(n) {
                     n.to_string()
-                } else if self.states.contains_key(n) {
-                    format!("st_{n}")
+                } else if let Some(st) = self.states.get(n) {
+                    st.hold(&format!("st_{n}"))
                 } else {
                     return Err(refuse(&format!("variable `{n}`")));
                 }
@@ -561,9 +630,14 @@ impl<'a> Emitter<'a> {
                 self.require(args, 0, Cty::Map, "keys")?;
                 format!("mx_keys({})", self.expr(&args[0])?)
             }
+            // The interpreter maps the whole of Unicode here (Rust's
+            // to_uppercase and to_lowercase). The C runtime carries no case
+            // tables, so this refuses instead of mapping ASCII and quietly
+            // disagreeing on every other script.
             "upper" | "lower" => {
-                self.require(args, 0, Cty::Str, name)?;
-                format!("mx_{name}({})", self.expr(&args[0])?)
+                return Err(NativeError::Unsupported(format!(
+                    "native {name}() is not supported yet: Unicode case mapping needs tables the C runtime does not carry; the interpreter has it"
+                )))
             }
             "replace" => {
                 self.require(args, 0, Cty::Str, "replace")?;
@@ -787,10 +861,110 @@ impl<'a> Emitter<'a> {
     }
 
     fn block(&mut self, stmts: &'a [Stmt<'a>], indent: usize) -> Result<(), NativeError> {
+        self.block_with(stmts, indent, Vec::new())
+    }
+
+    /// Whether evaluating this expression can allocate: a call to anything but
+    /// a scalar builtin, a literal list or map, a string concatenation.
+    fn allocs(&self, e: &Expr<'a>) -> bool {
+        match &e.kind {
+            ExprKind::Call(name, args) => {
+                *name != "print" && !SCALAR_BUILTINS.contains(name) || args.iter().any(|a| self.allocs(a))
+            }
+            ExprKind::List(_) | ExprKind::Map(_) | ExprKind::Try(_) => true,
+            ExprKind::Binary(op, l, r) => {
+                (matches!(op, BinOp::Add) && self.ty(l).map(|t| t == Cty::Str).unwrap_or(true))
+                    || self.allocs(l)
+                    || self.allocs(r)
+            }
+            ExprKind::Unary(_, inner) => self.allocs(inner),
+            _ => false,
+        }
+    }
+
+    /// The statements that release every reference-counted variable of the
+    /// scopes from `from` outward, innermost first.
+    fn release_scopes(&self, from: usize, pad: &str) -> String {
+        let mut out = String::new();
+        for sc in self.scopes[from..].iter().rev() {
+            for (name, t) in sc.iter().rev() {
+                out.push_str(&format!("{pad}{}\n", t.release(name)));
+            }
+        }
+        out
+    }
+
+    /// A block: its own scope and pool mark. Every statement that can allocate
+    /// is followed by a drain back to the mark, so temporaries live exactly as
+    /// long as the statement that made them; the variables the block declared
+    /// are released where it ends.
+    fn block_with(
+        &mut self,
+        stmts: &'a [Stmt<'a>],
+        indent: usize,
+        pre: Vec<(String, Cty)>,
+    ) -> Result<(), NativeError> {
+        let pad = "  ".repeat(indent);
+        self.marks += 1;
+        let m = format!("mx_m{}", self.marks);
+        let _ = writeln!(self.out, "{pad}size_t {m} = MX_MARK(); (void){m};");
+        self.scopes.push(pre);
         for s in stmts {
             self.stmt(s, indent)?;
+            let drain = match s {
+                Stmt::Let { expr, .. } | Stmt::Set { expr, .. } | Stmt::Call { expr, .. } => self.allocs(expr),
+                Stmt::If { cond, .. } | Stmt::While { cond, .. } => self.allocs(cond),
+                Stmt::IfLet { .. } => true,
+                _ => false,
+            };
+            if drain {
+                let _ = writeln!(self.out, "{pad}MX_DRAIN({m});");
+            }
         }
+        let rel = self.release_scopes(self.scopes.len() - 1, &pad);
+        self.out.push_str(&rel);
+        self.scopes.pop();
+        let _ = writeln!(self.out, "{pad}MX_DRAIN({m});");
         Ok(())
+    }
+
+    /// `return`, with the function's epilogue: the value takes a reference of
+    /// its own before the locals give theirs back, the pool is drained to the
+    /// function's entry mark, and the value's reference goes to the caller's
+    /// pool.
+    fn emit_return(&mut self, pad: &str, val: Option<String>) {
+        if !self.in_fn {
+            match val {
+                Some(v) => {
+                    let _ = writeln!(self.out, "{pad}return {v};");
+                }
+                None => {
+                    let _ = writeln!(self.out, "{pad}return;");
+                }
+            }
+            return;
+        }
+        let rel = self.release_scopes(0, &format!("{pad}  "));
+        match (self.ret, val) {
+            (Some(t), Some(v)) => {
+                let _ = writeln!(self.out, "{pad}{{ {} mx_r = {v};", t.c());
+                if t.heap() {
+                    let _ = writeln!(self.out, "{pad}  {};", t.retain("mx_r"));
+                }
+                self.out.push_str(&rel);
+                let _ = writeln!(self.out, "{pad}  MX_DRAIN(mx_fm);");
+                if t.heap() {
+                    let _ = writeln!(self.out, "{pad}  {};", t.ret_wrap("mx_r"));
+                }
+                let _ = writeln!(self.out, "{pad}  return mx_r; }}");
+            }
+            _ => {
+                let _ = writeln!(self.out, "{pad}{{");
+                self.out.push_str(&rel);
+                let _ = writeln!(self.out, "{pad}  MX_DRAIN(mx_fm);");
+                let _ = writeln!(self.out, "{pad}  return; }}");
+            }
+        }
     }
 
     fn stmt(&mut self, s: &'a Stmt<'a>, indent: usize) -> Result<(), NativeError> {
@@ -799,11 +973,17 @@ impl<'a> Emitter<'a> {
             // C's own `break` and `continue` mean exactly what midad's do
             // inside the `while` this backend emits, so they pass straight
             // through. The checker has already refused them outside a loop.
-            Stmt::Break { .. } => {
-                let _ = writeln!(self.out, "{pad}break;");
-            }
-            Stmt::Continue { .. } => {
-                let _ = writeln!(self.out, "{pad}continue;");
+            Stmt::Break { .. } | Stmt::Continue { .. } => {
+                let (mark, depth) = self
+                    .loops
+                    .last()
+                    .cloned()
+                    .ok_or_else(|| NativeError::Backend("`break` or `continue` outside a loop reached codegen".into()))?;
+                let rel = self.release_scopes(depth, &format!("{pad}  "));
+                let word = if matches!(s, Stmt::Break { .. }) { "break" } else { "continue" };
+                let _ = writeln!(self.out, "{pad}{{");
+                self.out.push_str(&rel);
+                let _ = writeln!(self.out, "{pad}  MX_DRAIN({mark}); {word}; }}");
             }
             Stmt::Let { name, expr, .. } => {
                 if let ExprKind::Try(inner) = &expr.kind {
@@ -812,18 +992,32 @@ impl<'a> Emitter<'a> {
                     let code = self.expr(inner)?;
                     let t = it;
                     let _ = writeln!(self.out, "{pad}MxVal mx_t_{name} = {code};");
-                    let _ = writeln!(self.out, "{pad}if (mx_t_{name}.tag == MX_NONE) return mx_none();");
-                    let _ = writeln!(self.out, "{pad}if (mx_t_{name}.tag == MX_ERR) return mx_t_{name};");
+                    let _ = writeln!(self.out, "{pad}if (mx_t_{name}.tag == MX_NONE) {{");
+                    self.emit_return(&format!("{pad}  "), Some("mx_none()".to_string()));
+                    let _ = writeln!(self.out, "{pad}}}");
+                    let _ = writeln!(self.out, "{pad}if (mx_t_{name}.tag == MX_ERR) {{");
+                    self.emit_return(&format!("{pad}  "), Some(format!("mx_t_{name}")));
+                    let _ = writeln!(self.out, "{pad}}}");
                     let _ = writeln!(self.out, "{pad}mx_t_{name} = mx_some_payload(mx_t_{name});");
                     let inner_code = self.coerce(it, t, format!("mx_t_{name}"))?;
-                    let _ = writeln!(self.out, "{pad}{} {name} = {inner_code};", t.c());
+                    let _ = writeln!(self.out, "{pad}{} {name} = {};", t.c(), t.retain(&inner_code));
                     self.vars.insert(name, t);
+                    if t.heap() {
+                        if let Some(sc) = self.scopes.last_mut() {
+                            sc.push((name.to_string(), t));
+                        }
+                    }
                     return Ok(());
                 }
                 let t = self.ty(expr)?;
                 let v = self.expr(expr)?;
                 self.vars.insert(name, t);
-                let _ = writeln!(self.out, "{pad}{} {name} = {v};", t.c());
+                let _ = writeln!(self.out, "{pad}{} {name} = {};", t.c(), t.retain(&v));
+                if t.heap() {
+                    if let Some(sc) = self.scopes.last_mut() {
+                        sc.push((name.to_string(), t));
+                    }
+                }
             }
             Stmt::Set { name, expr, .. } => {
                 let t = self.ty(expr)?;
@@ -847,27 +1041,37 @@ impl<'a> Emitter<'a> {
                         if matches!(&l.kind, ExprKind::Ident(base) if *base == name) {
                             let rv = self.expr(r)?;
                             let site = s as *const Stmt as usize;
-                            let call = if self.grow.contains(&site) {
-                                format!("mx_concat_own({name}, {rv})")
+                            if self.grow.contains(&site) {
+                                let _ = writeln!(self.out, "{pad}mx_concat_own(&{name}, {rv});");
                             } else {
-                                format!("mx_concat({name}, {rv})")
-                            };
-                            let _ = writeln!(self.out, "{pad}{name} = {call};");
+                                let _ = writeln!(
+                                    self.out,
+                                    "{pad}{{ MxStr *mx_n = mx_rs(mx_concat({name}, {rv})); mx_rel_s({name}); {name} = mx_n; }}"
+                                );
+                            }
                             return Ok(());
                         }
                     }
                 }
                 let v = self.expr(expr)?;
-                let _ = writeln!(self.out, "{pad}{name} = {v};");
+                if t.heap() {
+                    let _ = writeln!(
+                        self.out,
+                        "{pad}{{ {} mx_n = {}; {} {name} = mx_n; }}",
+                        t.c(),
+                        t.retain(&v),
+                        t.release(name)
+                    );
+                } else {
+                    let _ = writeln!(self.out, "{pad}{name} = {v};");
+                }
             }
             Stmt::Return { expr, .. } => match expr {
                 Some(e) => {
                     let v = self.expr(e)?;
-                    let _ = writeln!(self.out, "{pad}return {v};");
+                    self.emit_return(&pad, Some(v));
                 }
-                None => {
-                    let _ = writeln!(self.out, "{pad}return;");
-                }
+                None => self.emit_return(&pad, None),
             },
             Stmt::If { cond, then, els, .. } => {
                 let c = self.expr(cond)?;
@@ -883,8 +1087,16 @@ impl<'a> Emitter<'a> {
             }
             Stmt::While { cond, body, .. } => {
                 let c = self.expr(cond)?;
-                let _ = writeln!(self.out, "{pad}while ({c}) {{");
-                self.block(body, indent + 1)?;
+                self.marks += 1;
+                let lm = format!("mx_lm{}", self.marks);
+                let _ = writeln!(self.out, "{pad}while (1) {{");
+                let _ = writeln!(self.out, "{pad}  size_t {lm} = MX_MARK(); (void){lm};");
+                let _ = writeln!(self.out, "{pad}  if (!({c})) {{ MX_DRAIN({lm}); break; }}");
+                self.loops.push((lm.clone(), self.scopes.len()));
+                let r = self.block(body, indent + 1);
+                self.loops.pop();
+                r?;
+                let _ = writeln!(self.out, "{pad}  MX_DRAIN({lm});");
                 let _ = writeln!(self.out, "{pad}}}");
             }
             Stmt::Par { var, lo, hi, acc, body, .. } => {
@@ -954,9 +1166,9 @@ impl<'a> Emitter<'a> {
                 let bound = bound.replace("mx_t", &format!("mx_t_{name}"));
                 let _ = writeln!(self.out, "{pad}{{ MxVal mx_t_{name} = {code};");
                 let _ = writeln!(self.out, "{pad}  if ({cond}) {{");
-                let _ = writeln!(self.out, "{pad}    MxVal {name} = {bound};");
+                let _ = writeln!(self.out, "{pad}    MxVal {name} = mx_rv({bound});");
                 self.vars.insert(name, Cty::Val);
-                self.block(then, indent + 2)?;
+                self.block_with(then, indent + 2, vec![(name.to_string(), Cty::Val)])?;
                 if els.is_empty() {
                     let _ = writeln!(self.out, "{pad}  }}");
                 } else {
@@ -983,11 +1195,15 @@ impl<'a> Emitter<'a> {
             let _ = writeln!(self.out, "  {job} *mx_job = ({job} *)arg;");
             let _ = writeln!(self.out, "  {ty} {acc} = ({ty})0;");
             let _ = writeln!(self.out, "  long mx_end = mx_job->hi;");
+            let saved_fn = self.in_fn;
+            self.in_fn = false;
             let _ = writeln!(self.out, "  for (long {var} = mx_job->lo; {var} < mx_end; {var}++) {{");
             self.vars.insert(var, Cty::Int);
             self.vars.insert(acc, acc_ty);
             self.block(body, 2)?;
             let _ = writeln!(self.out, "  }}");
+            self.in_fn = saved_fn;
+            let _ = writeln!(self.out, "  mx_pool_done();");
             let _ = writeln!(self.out, "  mx_job->acc = {acc};");
             let _ = writeln!(self.out, "  return NULL;");
             let _ = writeln!(self.out, "}}\n");
@@ -1314,6 +1530,15 @@ fn c_escape(s: &str) -> String {
 /// Emit the whole program as one C file, compile it with `cc -O2`, and leave the
 /// executable at `out`. Refuses (rather than miscompiles) anything outside the
 /// covered subset.
+/// Extra flags for `cc` from `MIDAD_C_CFLAGS`, for development: a sanitizer, or
+/// `-DMX_STATS` to have the binary report how many heap objects it made and how
+/// many are still live when it exits.
+fn extra_cflags() -> Vec<String> {
+    std::env::var("MIDAD_C_CFLAGS")
+        .map(|v| v.split_whitespace().map(str::to_string).collect())
+        .unwrap_or_default()
+}
+
 pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeError> {
     let checks = std::env::var_os("MIDAD_C_UNCHECKED").is_none();
     build_program_c_with(program, out, checks)
@@ -1323,6 +1548,17 @@ pub fn build_program_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
 /// rather than by environment. `checks` traps on integer overflow and division
 /// by zero instead of wrapping or faulting; BENCHMARKS.md measures what it costs.
 pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> Result<(), NativeError> {
+    build_program_c_flags(program, out, checks, &extra_cflags())
+}
+
+/// [`build_program_c_with`] plus extra `cc` flags, for tests that build with a
+/// sanitizer or `-DMX_STATS` without touching the process environment.
+pub fn build_program_c_flags(
+    program: &Program<'_>,
+    out: &str,
+    checks: bool,
+    flags: &[String],
+) -> Result<(), NativeError> {
     // A native build produces one executable that runs `exec` and its
     // functions. It cannot serve HTTP, so a file with routes or commands is
     // refused rather than compiled into a binary that silently ignores them.
@@ -1444,6 +1680,11 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
         par_next: 0,
         par_work: Vec::new(),
         temps: 0,
+        scopes: Vec::new(),
+        loops: Vec::new(),
+        marks: 0,
+        in_fn: false,
+        ret: None,
     };
     for f in &program.functions {
         register_pars(&mut em, &f.body)?;
@@ -1452,6 +1693,11 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     em.out.push_str("/* generated by mdx: C backend */\n");
     if checks {
         em.out.push_str("#define MX_CHECKS 1\n");
+    }
+    // Worker threads share objects, so counts are atomic when the program has a
+    // `par` loop and plain otherwise.
+    if !em.par_ids.is_empty() {
+        em.out.push_str("#define MX_PAR 1\n");
     }
     em.out.push_str("#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
     em.out.push_str(FMT_F64);
@@ -1462,7 +1708,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     for (text, i) in ordered {
         let _ = writeln!(
             em.out,
-            "static MxStr mx_lit_{i} = {{{}, {}, (char *)\"{}\", 0}};",
+            "static MxStr mx_lit_{i} = {{{}, {}, (char *)\"{}\", 0, MX_IMMORTAL, 0}};",
             text.len(),
             text.len(),
             c_escape(text)
@@ -1520,10 +1766,24 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
             c_fn_name(f.name),
             if ps.is_empty() { "void".to_string() } else { ps.join(", ") }
         );
+        let mut pre: Vec<(String, Cty)> = Vec::new();
+        let _ = writeln!(em.out, "  size_t mx_fm = MX_MARK(); (void)mx_fm;");
         for (i, p) in f.params.iter().enumerate() {
             em.vars.insert(p.0, params[i]);
+            // the callee holds its own reference to a parameter, so assigning
+            // to it cannot give back one the caller still owns
+            if params[i].heap() {
+                let _ = writeln!(em.out, "  {};", params[i].retain(p.0));
+                pre.push((p.0.to_string(), params[i]));
+            }
         }
-        em.block(&f.body, 1)?;
+        em.in_fn = true;
+        em.ret = ret;
+        em.scopes.clear();
+        em.loops.clear();
+        let r = em.block_with(&f.body, 1, pre);
+        em.in_fn = false;
+        r?;
         if let Some(r) = ret {
             let _ = writeln!(em.out, "  return {};", zero_of(r));
         }
@@ -1540,8 +1800,7 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
             .copied()
             .ok_or_else(|| refuse(&format!("state `{}` has a type the C backend cannot emit", st.name)))?;
         let v = em.expr(&st.init)?;
-        let _ = writeln!(em.out, "  st_{} = {v};", st.name);
-        let _ = t;
+        let _ = writeln!(em.out, "  st_{} = {};", st.name, t.retain(&v));
     }
     // A named command runs on its own, with `args` as the words after it, and
     // `exec` does not run: the same dispatch the interpreter does.
@@ -1574,7 +1833,9 @@ pub fn build_program_c_with(program: &Program<'_>, out: &str, checks: bool) -> R
     let c_path = format!("{out}.c");
     std::fs::write(&c_path, &em.out).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
     let status = std::process::Command::new("cc")
-        .args(["-O2", "-fno-math-errno", "-pthread", &c_path, "-o", out])
+        .args(["-O2", "-fno-math-errno", "-pthread"])
+        .args(flags)
+        .args([&c_path, "-o", out])
         .status();
     match status {
         Ok(s) if s.success() => {
