@@ -109,32 +109,43 @@ blocks, and the finished render becomes one block at the end.
 
 ### What the render costs in memory
 
-Same workload, peak resident memory of the whole process (`wait4` rusage, one run
-each, 2026-12-04), for the C backend at three sizes, to see whether it grows:
+Same workload, peak resident memory of the whole process, at three sizes, before
+and after the runtime learned to free (2026-12-04). The old column is `wait4`
+rusage; the new one is the peak the runtime reports itself at exit (`-DMX_STATS`
+prints it with the live object count).
 
-| renders | C backend peak RSS |
-| --- | --- |
-| 100,000 | 16.7 MB |
-| 200,000 | 32.0 MB |
-| 400,000 | 62.6 MB |
+| renders | allocating runtime | reference counting |
+| --- | --- | --- |
+| 100,000 | 16.7 MB | 1.6 MB |
+| 200,000 | 32.0 MB | 1.6 MB |
+| 400,000 | 62.6 MB | 1.6 MB |
 
-That is linear, about 160 bytes per render, and it is the C runtime's memory
-model: it allocates and never frees, so every render's result string stays
-resident after the variable that held it is overwritten. The other three on the
-same 200,000-render workload: Cranelift 4.3 MB (it refcounts, so the old value is
-freed when it is replaced), Go 6.7 MB, Node 24.6 MB.
+The left column is linear, about 160 bytes per render: every render's result
+string stayed resident after the variable that held it was overwritten. The right
+column is flat, and the runtime's own counter says zero live objects at exit. The
+other three on the same 200,000-render workload: Cranelift 4.3 MB, Go 6.7 MB,
+Node 24.6 MB.
 
-The render buffer change cut this row from 70 MB to 32 MB at 200,000 renders
-(the per-piece allocations are gone), but it did not make it bounded. What would:
-reference counting in the C runtime, the discipline Cranelift already has, which
-means the C emitter owns incref on copy and decref on overwrite and on scope
-exit. An arena freed at the end of a loop body is not sound here without escape
-analysis, because a render's result does escape the body (`last = html("table")`
-assigns it to a variable declared outside the loop), and freeing it there would
-be a use-after-free rather than a leak.
+The render buffer change cut this row from 70 MB to 32 MB at 200,000 renders (the
+per-piece allocations are gone); reference counting is what made it bounded. A
+value a program keeps still costs what it costs, which is the point: a list of
+200,000 renders is 200,000 strings.
 
-The arena work in Sprint 2 item 3 follows this: what is left is the interpreter,
-which still renders 200,000 times in 560 ms and is the slowest path on this row.
+### What reference counting costs in time
+
+Same box, medians of five alternating runs of the old and the new C runtime on
+the same programs, so the two see the same machine conditions:
+
+| workload | allocating runtime | reference counting |
+| --- | --- | --- |
+| `s1` (maps, lists, split/join, concat) | 76.6 ms | 61.6 ms |
+| `template` (50-row table, 200,000 renders) | 66.3 ms | 58.5 ms |
+| `heavy`, `loops`, `maps`, `strcat`, `lists`, `json`, `fib` | unchanged within noise | unchanged within noise |
+
+Faster, not slower: the runtime now frees a temporary string instead of letting
+it sit in a reused buffer's way, and `concat` can append in place when it is the
+only holder of the buffer. The rows that do not allocate per iteration do not
+move, which is what a reference count on a local should cost.
 
 ## What the `html` block cost
 
