@@ -252,3 +252,55 @@ Decisions taken while reading for it, so the next change starts from them:
   a loop needs real blocks and a phi for the buffer, so the C backend lands
   first; until Cranelift follows, `agree_where_supported` is the honest contract
   there, and it already allows a backend to refuse by name.
+
+### Item 7, native routes: what the words can mean, and the first increment
+
+`midad build --native-all` refuses a file with `route:` blocks by name today, and
+the refusal is the right answer until a native binary can actually serve. Two
+different jobs sit behind "native routes":
+
+1. **A native binary that serves.** The executable listens, parses HTTP, matches a
+   route, runs the handler and writes the response. Everything the Rust server
+   does (`crates/midad-cli/src/serve.rs`) has to exist in generated C, and again in
+   the Cranelift runtime, or the two native paths disagree with each other. That
+   is a project, not an increment: listener, request parsing, keep-alive, headers,
+   JSON and urlencoded bodies, static files, the busy path, and the same bytes out
+   for the same request.
+2. **Native handlers in the server we already have.** The Rust server keeps the
+   HTTP; handler bodies are compiled and called through a C ABI. Smaller, but it
+   needs a `Value` <-> `MxVal` bridge across the library boundary, a per-call pool
+   discipline (the C pool is thread-local, so the boundary has to drain on the way
+   out), a new dependency to load the library, and a permission story for a
+   handler that calls `fs_read` inside the host process.
+
+What both need, and so what the first increment is: **one route handler compiled
+to a C function with a settled ABI** (`MxMap *handler(MxMap *req)`), plus a test
+that puts the same request through the interpreter and through the compiled
+handler and compares the response byte for byte. That is testable without a
+socket, it is what a native server would call, and it measures something real:
+handler time per request, interpreted against compiled.
+
+The limits to write down when it lands: a handler is in the native subset, so one
+that needs a shape the subset does not carry is refused by name rather than
+compiled to something else, and permissions stay baked into the binary, so a
+compiled handler cannot read a file the program did not declare.
+
+### Item 8, evaluation order and the discarded container: shipped
+
+Two divergences that predate the reference-counting work, both found by running
+the same program on both paths and comparing what came out:
+
+- **Operand and argument order.** C leaves the order of binary operands and call
+  arguments to the compiler, and gcc evaluates them right to left; the
+  interpreter goes left to right. `return cur + swap_state() + cur;` printed
+  `startstartstart+` interpreted and `start+startstart` compiled, and two calls
+  printed their lines in the other order. The C backend now pins an operand or an
+  argument that contains a call into a statement expression, in written order;
+  `&&` and `||` keep C's sequencing so short-circuiting survives. Cost measured
+  at none: `heavy` 678 ms before, 675 ms after, medians of five alternating runs.
+  `four_paths.rs` holds all three paths to the interpreter's order now.
+- **A discarded container.** `push(xs, x)` and `put(m, k, v)` answer a new
+  container interpreted, so a bare statement leaves the original alone; the C
+  runtime grows it in place. Refused by name, with the fix in the message. The
+  churn test in `c_backend.rs` was itself written that way, which is the evidence
+  that the shape is easy to write by accident.
