@@ -17,13 +17,13 @@ fn program(body: &str) -> Runtime<'static> {
     Runtime::new(Box::leak(Box::new(prog))).expect("runtime")
 }
 
-fn get(rt: &mut Runtime<'_>, path: &str, headers: BTreeMap<String, Value>) -> (i64, String) {
+fn get(rt: &mut Runtime<'_>, path: &str, headers: BTreeMap<midad_core::runtime::Key, Value>) -> (i64, String) {
     let r = rt.handle("GET", path, BTreeMap::new(), headers, Value::Null);
     (r.status, r.body.to_json().to_string())
 }
 
-fn auth_headers(token: &str) -> BTreeMap<String, Value> {
-    BTreeMap::from([("authorization".to_string(), Value::Str(token.to_string()))])
+fn auth_headers(token: &str) -> BTreeMap<midad_core::runtime::Key, Value> {
+    BTreeMap::from([("authorization".into(), Value::Str(token.to_string()))])
 }
 
 /// The middleware below answers 401 itself. If the route ran anyway, the body

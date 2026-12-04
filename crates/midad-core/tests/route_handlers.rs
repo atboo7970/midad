@@ -62,7 +62,7 @@ function list(req: map): map {
 "#,
     );
     assert_eq!(rt.handle("GET", "/items", BTreeMap::new(), BTreeMap::new(), Value::Null).status, 401);
-    let headers = BTreeMap::from([("x-ok".to_string(), Value::Str("1".to_string()))]);
+    let headers = BTreeMap::from([("x-ok".into(), Value::Str("1".to_string()))]);
     assert_eq!(rt.handle("GET", "/items", BTreeMap::new(), headers, Value::Null).status, 200);
 }
 
