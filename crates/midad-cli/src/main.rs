@@ -109,6 +109,82 @@ fn resolve_entry(path: &str) -> Result<(PathBuf, Option<String>), String> {
     }
 }
 
+/// Re-run the program whenever a file in the project changes.
+///
+/// The program runs as a child process, not in this one: a program that calls
+/// `exit()` or serves HTTP would otherwise take the watcher with it, and a
+/// restart is then a kill and a spawn rather than a second copy of the whole
+/// program in memory. A program that fails keeps the watcher alive, so the next
+/// edit is the fix and the re-run is automatic.
+///
+/// What counts as a change: any `.md` file next to the entry (recursively, the
+/// same set `midad fmt .` walks) and `midad.toml`. That covers the entry file,
+/// its imports and a vendored library, and it does not need the program to
+/// parse before it can be watched: a half-written file is exactly when the
+/// watcher has to notice.
+fn watch(entry: &Path) -> ExitCode {
+    use std::process::{Child, Command};
+    use std::time::Duration;
+
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("cannot find this executable: {e}");
+            return ExitCode::from(2);
+        }
+    };
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--watch").collect();
+    let mut last = watch_snapshot(entry);
+    loop {
+        let mut child: Child = match Command::new(&exe).args(&args).spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                eprintln!("cannot run {}: {e}", exe.display());
+                return ExitCode::from(2);
+            }
+        };
+        loop {
+            std::thread::sleep(Duration::from_millis(250));
+            // A program that has already finished stays finished until a file
+            // changes; its exit code is not the watcher's.
+            let _ = child.try_wait();
+            let now = watch_snapshot(entry);
+            if now != last {
+                last = now;
+                let _ = child.kill();
+                let _ = child.wait();
+                println!();
+                break;
+            }
+        }
+    }
+}
+
+/// Modification times and sizes of every file a run depends on. A file that
+/// appears or disappears changes the map, so a new import is noticed too.
+fn watch_snapshot(entry: &Path) -> Vec<(PathBuf, u64, u64)> {
+    let mut files = Vec::new();
+    let dir = entry.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    markdown_under(dir, &mut files);
+    files.push(dir.join("midad.toml"));
+    let mut out = Vec::new();
+    for f in files {
+        let Ok(meta) = std::fs::metadata(&f) else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let stamp = modified
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0);
+        out.push((f, stamp, meta.len()));
+    }
+    out.sort();
+    out
+}
+
 /// Every `.md` file under `dir`, recursively. Build output and the two places
 /// a project keeps files that are not its own are skipped: `.git`, `target` and
 /// `node_modules`. Symlinked directories are not followed, so a link back up the
@@ -159,7 +235,9 @@ fn manifest_entry(text: &str) -> Option<String> {
 
 const USAGE: &str = "usage:
   midad check <file.md>                 type-check, lint and audit permissions
-  midad run   <file.md> [--listen ADDR] [command args...]
+  midad run   <file.md> [--listen ADDR] [--watch] [command args...]
+                                        --watch re-runs the program when a
+                                        .md file next to it changes
   midad build <file.md> [-o OUT]        bundle interpreter + source into one executable
   midad build <file.md> --native FN [-o OUT]   AOT-compile function FN to a native executable
   midad build <file.md> --native-all [-o OUT] [--backend auto|c|cranelift]
@@ -438,6 +516,9 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "run" => {
+            if flags.iter().any(|f| f == "--watch") {
+                return watch(&entry);
+            }
             let (sources, import_diags) = project::load(&entry);
             if !import_diags.is_empty() {
                 for d in &import_diags {
