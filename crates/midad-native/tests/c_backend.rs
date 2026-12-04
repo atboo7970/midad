@@ -720,3 +720,116 @@ print("exec");
     assert_eq!(out_text, "");
     assert!(err.contains("unknown command `nope`"), "stderr was {err:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Memory: the C runtime reference-counts, so a loop's temporaries are freed.
+
+/// Build `body` with extra `cc` flags and run it; `(stdout, stderr, success)`.
+fn run_c_flags(body: &str, flags: &[&str]) -> Option<(String, String, bool)> {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return None;
+    }
+    let program = analyze(src_of(body));
+    let out = unique_dir("c-mem").join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    let flags: Vec<String> = flags.iter().map(|f| f.to_string()).collect();
+    midad_native::c_backend::build_program_c_flags(&program, &out_s, true, &flags).expect("build via C");
+    let run = Command::new(&out).env("ASAN_OPTIONS", "detect_leaks=0").output().expect("run built program");
+    Some((
+        String::from_utf8_lossy(&run.stdout).to_string(),
+        String::from_utf8_lossy(&run.stderr).to_string(),
+        run.status.success(),
+    ))
+}
+
+/// The `mx-stats: made=N live=M` line a `-DMX_STATS` build prints at exit.
+fn live_objects(stderr: &str) -> i64 {
+    let line = stderr.lines().find(|l| l.starts_with("mx-stats: made=")).expect("stats line");
+    line.rsplit("live=").next().expect("live=").trim().parse().expect("live count")
+}
+
+fn churn(n: usize) -> String {
+    // strings built and dropped, a map and a list per iteration, a split whose
+    // pieces outlive the list, a returned string, a break and a continue
+    format!(
+        "```fn\nfunction mk(n: number): string {{\n  let s = \"\";\n  let i = 0;\n  while (i < n) {{\n    s = s + str(i) + \",\";\n    i = i + 1;\n  }}\n  return s;\n}}\nfunction wrap(xs: list): map {{\n  let m = {{\"a\": \"x\"}};\n  put(m, \"list\", xs);\n  put(m, \"n\", len(xs));\n  return m;\n}}\nfunction find(xs: list, want: string): option {{\n  let i = 0;\n  while (i < len(xs)) {{\n    let it = at(xs, i);\n    if (str(it) == want) {{\n      return Some(it);\n    }}\n    i = i + 1;\n  }}\n  return None;\n}}\n```\n```exec\nlet total = 0;\nlet kept = \"\";\nlet i = 0;\nwhile (i < {n}) {{\n  let a = mk(3);\n  let ps = split(mk(4), \",\");\n  if (i % 2 == 0) {{\n    i = i + 1;\n    continue;\n  }}\n  let m = wrap(ps);\n  let f = find(ps, \"2\");\n  if let Some(v) = f {{\n    kept = str(v);\n  }}\n  total = total + len(a) + len(ps) + int(get(m, \"n\"));\n  if (total > 100000000) {{\n    break;\n  }}\n  i = i + 1;\n}}\nprint(str(total));\nprint(kept);\n```\n"
+    )
+}
+
+#[test]
+fn a_loop_that_allocates_frees_what_it_allocates() {
+    let few = run_c_flags(&churn(1000), &["-DMX_STATS"]);
+    let many = run_c_flags(&churn(20000), &["-DMX_STATS"]);
+    let (Some(few), Some(many)) = (few, many) else { return };
+    assert!(few.2 && many.2, "{} {}", few.1, many.1);
+    // an odd pass adds len("0,1,2,") + 5 pieces + 5 keys = 16
+    assert_eq!(few.0, format!("{}\n2\n", 1000 / 2 * 16));
+    // everything the loop made is gone by the time it ends: the count of live
+    // objects does not depend on how many times the loop ran
+    assert_eq!(live_objects(&few.1), live_objects(&many.1), "{} vs {}", few.1, many.1);
+}
+
+/// The same programs under AddressSanitizer: a reference released one time too
+/// many is a use-after-free, which this reports and a plain run may not.
+#[test]
+fn reference_counting_has_no_use_after_free() {
+    let probe = run_c_flags("```exec\nprint(\"x\");\n```\n", &["-fsanitize=address"]);
+    let Some(probe) = probe else { return };
+    if !probe.2 {
+        eprintln!("skipping: this compiler cannot build with -fsanitize=address");
+        return;
+    }
+    let (out, err, ok) =
+        run_c_flags(&churn(3000), &["-fsanitize=address", "-fno-omit-frame-pointer"]).expect("built");
+    assert!(ok, "{err}");
+    assert_eq!(out, format!("{}\n2\n", 3000 / 2 * 16));
+}
+
+/// `trim`, `contains` and `replace` used to be emitted by the backend and never
+/// defined in the runtime header, so cc failed with an undefined-function error
+/// for a program the interpreter runs. They are defined now, and this pins their
+/// behaviour to the interpreter's: whitespace trimmed a character at a time
+/// (Unicode White_Space, as Rust's trim does), `contains` a byte substring,
+/// `replace` every non-overlapping hit.
+#[test]
+fn trim_contains_and_replace_match_the_interpreter() {
+    let body = concat!(
+        "```exec\n",
+        "print(trim(\"  hello  \"));\n",
+        "print(str(len(trim(\"   \"))));\n",
+        "print(trim(\"\u{a0}nbsp\u{a0}\"));\n",
+        "print(trim(\"\u{3000}wide\u{3000}\"));\n",
+        "print(contains(\"hello, world\", \"lo, w\"));\n",
+        "print(contains(\"hello\", \"zz\"));\n",
+        "print(contains(\"hello\", \"\"));\n",
+        "print(replace(\"hello\", \"l\", \"L\"));\n",
+        "print(replace(\"aaa\", \"aa\", \"b\"));\n",
+        "print(replace(\"abc\", \"x\", \"y\"));\n",
+        "print(replace(\"abc\", \"b\", \"\"));\n",
+        "```",
+    );
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(
+        out,
+        "hello\n0\nnbsp\nwide\ntrue\nfalse\ntrue\nheLLo\nba\nabc\nac\n"
+    );
+}
+
+/// `upper` and `lower` are refused by name instead of reaching cc, where they
+/// used to fail as an undefined function.
+#[test]
+fn upper_is_refused_with_the_native_message() {
+    let body = r#"```exec
+print(upper("hello"));
+```"#;
+    let program = analyze(src_of(body));
+    let out = unique_dir("c-upper").join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    let err = midad_native::c_backend::build_program_c(&program, &out_s).expect_err("must refuse");
+    let text = err.to_string();
+    assert!(
+        text.contains("native upper() is not supported yet"),
+        "refusal did not carry the native message: {text}"
+    );
+}
