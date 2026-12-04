@@ -139,6 +139,11 @@ pub struct Runtime<'a> {
     depth: u32,
     /// Wall-clock deadline; `None` means no limit.
     pub deadline: Option<std::time::Instant>,
+    /// Run every block through the tree walker even when the bytecode compiler
+    /// would accept it. Exists so a test can compare the two paths on the same
+    /// program: the compiled path is an optimization and must agree with the
+    /// tree walker, which defines the language.
+    pub vm_disabled: bool,
     /// Whether the program has any `html:NAME` block. Checked before the
     /// `html` dispatch so programs without templates pay one boolean test per
     /// call and nothing else.
@@ -231,6 +236,7 @@ impl<'a> Runtime<'a> {
             vm_cache: HashMap::default(),
             depth: 0,
             deadline: None,
+            vm_disabled: false,
             has_html: !prog.html.is_empty(),
         };
         for s in &prog.states {
@@ -563,14 +569,16 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
         if body.is_empty() {
             return Ok(Flow::Next);
         }
-        let key = (body.as_ptr() as usize, body.len());
-        let compiled = self
-            .vm_cache
-            .entry(key)
-            .or_insert_with(|| crate::vm::compile(body).map(std::sync::Arc::new))
-            .clone();
-        if let Some(program) = compiled {
-            return self.run_compiled(&program, scopes);
+        if !self.vm_disabled {
+            let key = (body.as_ptr() as usize, body.len());
+            let compiled = self
+                .vm_cache
+                .entry(key)
+                .or_insert_with(|| crate::vm::compile(body).map(std::sync::Arc::new))
+                .clone();
+            if let Some(program) = compiled {
+                return self.run_compiled(&program, scopes);
+            }
         }
         for s in body {
             match s {
