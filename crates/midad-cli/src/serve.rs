@@ -71,6 +71,31 @@ fn text_response(status: u16, body: Bytes, content_type: &'static str) -> Reply 
     r
 }
 
+/// An HTML form's body (`application/x-www-form-urlencoded`) as a map.
+///
+/// Without this a form submission had nowhere to go: every non-empty body was
+/// parsed as JSON, so a plain `<form method="post">` answered 400 "invalid JSON
+/// body". A repeated name keeps the last value, the same rule the query string
+/// uses, and a name with no `=` is an empty string, as in the query string.
+fn form_body(bytes: &[u8]) -> Value {
+    let text = String::from_utf8_lossy(bytes);
+    let mut m = BTreeMap::new();
+    for kv in text.split('&').filter(|s| !s.is_empty()) {
+        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        m.insert(pct_decode(k), Value::Str(pct_decode(v)));
+    }
+    Value::Map(Arc::new(m))
+}
+
+/// The media type of a `content-type` header, lowercased and without its
+/// parameters: `application/x-www-form-urlencoded; charset=utf-8` is a form.
+fn media_type(headers: &BTreeMap<String, Value>) -> String {
+    match headers.get("content-type") {
+        Some(Value::Str(s)) => s.split(';').next().unwrap_or("").trim().to_ascii_lowercase(),
+        _ => String::new(),
+    }
+}
+
 async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     let rt: Shared = state.rt.clone();
     let method = req.method().as_str().to_string();
@@ -105,6 +130,9 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     };
     let body = if bytes.is_empty() {
         Value::Null
+    } else if media_type(&headers) == "application/x-www-form-urlencoded" {
+        // An HTML form posts this, with no JavaScript involved.
+        form_body(&bytes)
     } else {
         match serde_json::from_slice::<serde_json::Value>(&bytes) {
             Ok(j) => Value::from_json(&j),
@@ -113,7 +141,14 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
                     400,
                     &Value::Map(Arc::new(BTreeMap::from([(
                         "error".to_string(),
-                        Value::Str("invalid JSON body".to_string()),
+                        Value::Str(if media_type(&headers) == "application/json" {
+                            "invalid JSON body".to_string()
+                        } else {
+                            // Naming the types is the point: a client that sent
+                            // `multipart/form-data` or `text/plain` learns what
+                            // the server does read.
+                            "invalid JSON body: send `content-type: application/json` or `application/x-www-form-urlencoded`".to_string()
+                        }),
                     )]))),
                 )
             }
@@ -371,4 +406,57 @@ pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Resu
         #[allow(unreachable_code)]
         Ok::<(), String>(())
     })
+}
+
+#[cfg(test)]
+mod form_tests {
+    use super::*;
+
+    fn as_json(bytes: &str) -> String {
+        form_body(bytes.as_bytes()).to_json().to_string()
+    }
+
+    #[test]
+    fn a_form_body_becomes_a_map_of_fields() {
+        assert_eq!(as_json("title=buy+ink&count=2"), "{\"count\":\"2\",\"title\":\"buy ink\"}");
+    }
+
+    #[test]
+    fn percent_escapes_decode_in_both_the_name_and_the_value() {
+        assert_eq!(as_json("na%6De=Ada%40example.com"), "{\"name\":\"Ada@example.com\"}");
+    }
+
+    #[test]
+    fn a_name_without_an_equals_is_an_empty_string() {
+        assert_eq!(as_json("remember"), "{\"remember\":\"\"}");
+    }
+
+    #[test]
+    fn a_repeated_name_keeps_the_last_value() {
+        assert_eq!(as_json("a=1&a=2"), "{\"a\":\"2\"}");
+    }
+
+    #[test]
+    fn an_empty_body_is_an_empty_map() {
+        assert_eq!(as_json(""), "{}");
+    }
+
+    #[test]
+    fn a_broken_escape_stays_literal_instead_of_dropping_the_field() {
+        assert_eq!(as_json("a=100%"), "{\"a\":\"100%\"}");
+    }
+
+    #[test]
+    fn the_media_type_ignores_parameters_and_case() {
+        let h = BTreeMap::from([(
+            "content-type".to_string(),
+            Value::Str("Application/X-WWW-Form-Urlencoded; charset=utf-8".to_string()),
+        )]);
+        assert_eq!(media_type(&h), "application/x-www-form-urlencoded");
+    }
+
+    #[test]
+    fn a_missing_content_type_is_not_a_form() {
+        assert_eq!(media_type(&BTreeMap::new()), "");
+    }
 }
