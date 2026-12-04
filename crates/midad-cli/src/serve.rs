@@ -6,7 +6,7 @@ use hyper::service::service_fn;
 use hyper::StatusCode;
 use hyper::{Request, Response};
 use hyper_util::rt::TokioIo;
-use midad_core::runtime::{Runtime, Value};
+use midad_core::runtime::{Key, Runtime, Value};
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -65,7 +65,7 @@ fn json_text_response(status: u16, text: String) -> Reply {
 /// The JSON body for a request the server could not run.
 fn error_response(code: u16) -> Reply {
     let msg = if code == 503 { "server busy" } else { "route failed" };
-    json_response(code, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))]))))
+    json_response(code, &Value::Map(Arc::new(BTreeMap::from([("error".into(), Value::Str(msg.to_string()))]))))
 }
 
 fn text_response(status: u16, body: Bytes, content_type: &'static str) -> Reply {
@@ -86,14 +86,14 @@ fn form_body(bytes: &[u8]) -> Value {
     let mut m = BTreeMap::new();
     for kv in text.split('&').filter(|s| !s.is_empty()) {
         let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-        m.insert(pct_decode(k), Value::Str(pct_decode(v)));
+        m.insert(Key::from(pct_decode(k)), Value::Str(pct_decode(v)));
     }
     Value::Map(Arc::new(m))
 }
 
 /// The media type of a `content-type` header, lowercased and without its
 /// parameters: `application/x-www-form-urlencoded; charset=utf-8` is a form.
-fn media_type(headers: &BTreeMap<String, Value>) -> String {
+fn media_type(headers: &BTreeMap<Key, Value>) -> String {
     match headers.get("content-type") {
         Some(Value::Str(s)) => s.split(';').next().unwrap_or("").trim().to_ascii_lowercase(),
         _ => String::new(),
@@ -108,13 +108,13 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     if let Some(q) = req.uri().query() {
         for kv in q.split('&').filter(|s| !s.is_empty()) {
             let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-            query.insert(pct_decode(k), Value::Str(pct_decode(v)));
+            query.insert(Key::from(pct_decode(k)), Value::Str(pct_decode(v)));
         }
     }
     let mut headers = BTreeMap::new();
     for (k, v) in req.headers().iter() {
         if let Ok(v) = v.to_str() {
-            headers.insert(k.as_str().to_string(), Value::Str(v.to_string()));
+            headers.insert(Key::from(k.as_str()), Value::Str(v.to_string()));
         }
     }
     // A request that no route claims and that names a file is answered from
@@ -143,8 +143,7 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
             Err(_) => {
                 return json_response(
                     400,
-                    &Value::Map(Arc::new(BTreeMap::from([(
-                        "error".to_string(),
+                    &Value::Map(Arc::new(BTreeMap::from([("error".into(),
                         Value::Str(if media_type(&headers) == "application/json" {
                             "invalid JSON body".to_string()
                         } else {
@@ -253,8 +252,8 @@ async fn in_pool(
     rt: Shared,
     method: String,
     path: String,
-    query: BTreeMap<String, Value>,
-    headers: BTreeMap<String, Value>,
+    query: BTreeMap<Key, Value>,
+    headers: BTreeMap<Key, Value>,
     body: Value,
     slow: Arc<AtomicU32>,
 ) -> Result<midad_core::runtime::Response, u16> {
@@ -458,7 +457,7 @@ mod form_tests {
     #[test]
     fn the_media_type_ignores_parameters_and_case() {
         let h = BTreeMap::from([(
-            "content-type".to_string(),
+            Key::from("content-type"),
             Value::Str("Application/X-WWW-Form-Urlencoded; charset=utf-8".to_string()),
         )]);
         assert_eq!(media_type(&h), "application/x-www-form-urlencoded");

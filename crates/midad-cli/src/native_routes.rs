@@ -14,7 +14,7 @@
 
 use libloading::Library;
 use midad_core::ast::Program;
-use midad_core::runtime::{RouteBackend, RouteReply, RouteRequest, Value};
+use midad_core::runtime::{Key, RouteBackend, RouteReply, RouteRequest, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::Arc;
@@ -215,7 +215,7 @@ impl NativeRoutes {
         Some(f)
     }
 
-    fn build_map(&self, m: &BTreeMap<String, Value>, arena: &mut Arena) -> Option<*mut c_void> {
+    fn build_map(&self, m: &BTreeMap<Key, Value>, arena: &mut Arena) -> Option<*mut c_void> {
         // SAFETY: see `to_ffi`; the key bytes outlive the call that copies them.
         let h = unsafe { (self.map_new)() };
         for (k, x) in m {
@@ -356,7 +356,7 @@ impl NativeRoutes {
         Ok(())
     }
 
-    fn read_map(&self, h: *mut c_void, depth: u32) -> Result<BTreeMap<String, Value>, String> {
+    fn read_map(&self, h: *mut c_void, depth: u32) -> Result<BTreeMap<Key, Value>, String> {
         // SAFETY: `h` is a live runtime map; slots are read within its capacity.
         let cap = unsafe { (self.map_cap)(h) };
         let mut out = BTreeMap::new();
@@ -368,7 +368,7 @@ impl NativeRoutes {
             }
             let n = usize::try_from(kl).map_err(|_| "a response key has a negative length".to_string())?;
             let bytes = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(k.cast::<u8>(), n) } };
-            out.insert(String::from_utf8_lossy(bytes).into_owned(), self.read_value(&e, depth + 1)?);
+            out.insert(Key::from(String::from_utf8_lossy(bytes).into_owned()), self.read_value(&e, depth + 1)?);
         }
         Ok(out)
     }
@@ -412,7 +412,7 @@ impl NativeRoutes {
                 b"headers" if e.tag == T_MAP => {
                     for (name, v) in self.read_map(e.h, 1)? {
                         if let Value::Str(v) = v {
-                            reply.headers.push((name, v));
+                            reply.headers.push((name.to_string(), v));
                         }
                     }
                 }
