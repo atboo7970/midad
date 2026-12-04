@@ -978,6 +978,10 @@ fn whole_program_runs_function_references() {
 fn commands_dispatch_like_the_interpreter_on_cranelift() {
     let body = "```command:greet\nprint(\"greet \" + str(len(args)));\nlet k = 0;\nwhile k < len(args) {\n  print(\"arg \" + str(k) + \": \" + at(args, k));\n  k = k + 1;\n}\n```\n```command:plain\nprint(\"plain\");\n```\n```exec\nprint(\"exec\");\n```\n";
     let p = prog(body);
+    if !runtime_archive_ready() {
+        eprintln!("skipping: build the runtime archive with cargo build --release first");
+        return;
+    }
     let dir = std::env::temp_dir().join(format!("mdx_cmd_cl_{}", std::process::id()));
     let _ = std::fs::create_dir_all(&dir);
     let out = dir.join("prog");
