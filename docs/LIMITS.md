@@ -198,6 +198,26 @@ to the words after the command name as a list of strings, runs only that command
 for a name it does not have. The Cranelift backend still refuses a program with
 commands by name, because it has no `args` binding for a command body yet.
 
+## A native C binary grows with the work it does
+
+The C backend's runtime allocates and never frees. Every string, list, map and
+render result stays resident for the life of the process, so a native binary
+built from a program that loops a million times holds a million allocations.
+Measured on the template workload: 16.7 MB at 100,000 renders, 32.0 MB at
+200,000 and 62.6 MB at 400,000, about 160 bytes each (`BENCHMARKS.md` has the
+table). The Cranelift backend refcounts and stays flat at 4.3 MB on the same
+workload.
+
+This is a memory model, not a bug in one path, and it is written down rather
+than fixed badly. An arena freed at the end of a loop body would not be sound
+without escape analysis: a render's result can be assigned to a variable
+declared outside the loop, and freeing it there is a use-after-free. The sound
+fix is reference counting in the C runtime and an emitter that owns incref on
+copy and decref on overwrite and on scope exit, which is the discipline the
+Cranelift backend already uses. Until then: a native C binary is fine for a
+program that does a bounded amount of work, and a program that allocates in an
+unbounded loop belongs on the Cranelift backend or the interpreter.
+
 ## Functions are arguments, not values
 
 A parameter typed `fn` takes the name of a function (`twice(double, 3)`, see
