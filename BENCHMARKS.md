@@ -1104,3 +1104,7 @@ Sorted Vec up to 24 entries instead of a BTreeMap node, on top of shared keys. 5
 ## Constant literals, 2026-12-05
 
 500-map route, interpreted, us/req, 3 interleaved runs, one session: before 386, 384, 377; after 307, 298, 301. Same session: Go 167, 167, 170; Node 211, 215, 207 (native/compiled unchanged). Rejected in the same session: MakeMap from pre-sorted entries, 299 -> 337 (a temporary vector costs more than the searched inserts it saves).
+
+## String concat and push fast path, 2026-12-05
+
+500-map route, us/req, 3 interleaved runs, one session: interpreted before 380, 378, 444; after 309, 325, 307. Native handler before 457, 430, 427; after 443, 436, 447 (unchanged). Go 262, 264, 266. Node 328, 336, 325. Interpreted is ahead of Node and 1.2x behind Go; the native handler is behind both on this route.
