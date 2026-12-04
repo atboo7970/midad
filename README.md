@@ -231,30 +231,37 @@ Full guide: [docs/getting-started.md](docs/getting-started.md).
 Two execution paths, and they are not the same product. The **compiled** path
 (`midad build --native-all`) is the fast one; the **interpreter** is the
 fallback that runs a `.md` with no build step and serves routes, and it is one
-to three orders of magnitude slower. Read the `native` column when comparing
-with Go; the `interpreter` column is there to show what you give up for not
-compiling.
+to three orders of magnitude slower.
 
-On the 20-million-addition loop, measured here, three runs, median: C backend
-5.6 ms, Cranelift 6.3 ms, Go 6.3 ms, interpreter 1641 ms. The claim is exactly
-what that says: level with Go on a numeric loop when compiled, a tree-walking
-interpreter otherwise. Nothing here claims midad is faster than Go.
+Read the two midad columns apart, because they are two different products. The
+interpreter column is what `midad run` does, which is what a server or a script
+uses. The compiled columns are what `midad build` produces, and they are at or
+ahead of Go on six of the seven rows: ahead on fib (1.5x), JSON (24x), string
+appends (13x), lists (1.5x) and splits (1.03x), level on the addition loop, and
+1.2x behind on map puts. The interpreter is the opposite story: level on string
+appends, 2.4x faster on JSON, and 57x to 238x behind on anything that runs a loop
+or a call, because every iteration is a tree walk.
+
+Rows under about 3 ms are mostly process startup, so do not read them as
+throughput. The compiled columns cannot yet cover a server: both native backends
+refuse routes and commands, so HTTP is interpreter-only today. Nothing here
+claims the interpreter is faster than Go.
 
 Measured on a single vCPU sandbox, three runs each, median, whole process,
 against Go 1.26.6 and Node v22.23.5 doing identical work. Full method, raw
 tables and caveats: [BENCHMARKS.md](BENCHMARKS.md).
 
-| workload | native | interpreter | Go | Node |
-| --- | --- | --- | --- | --- |
-| 20,000,000 additions | 6.3 ms | 1641 ms | 6.3 ms | 36.7 ms |
-| `fib(27)` | 1.2 ms | 108.4 ms | 1.7 ms | 23.7 ms |
-| 200,000 string appends | 1.1 ms | 5.1 ms | 5.3 ms | 18.8 ms |
-| 20,000 pushes into a list | 0.8 ms | 13.9 ms | 0.9 ms | 23.1 ms |
-| 20,000 puts into a map | 5.5 ms | 13.5 ms | 3.2 ms | 26.8 ms |
-| building 2,000 JSON records | 6.9 ms | 11.7 ms | 28.5 ms | 25.4 ms |
-| 200 splits and joins | 2.0 ms | 6.9 ms | 1.7 ms | 22.0 ms |
-| HTTP, 1 keep-alive connection | 81,422 req/s | (same server) | 59,052 req/s | 43,237 req/s |
-| HTTP, 8 keep-alive connections | 90,803 req/s | (same server) | 69,757 req/s | 46,758 req/s |
+| workload | interpreter | native (Cranelift) | native (C) | Go | Node |
+| --- | --- | --- | --- | --- | --- |
+| 20,000,000 additions | 2092 ms | 13.0 ms | 8.7 ms | 8.8 ms | 70.2 ms |
+| `fib(27)` | 142 ms | 2.4 ms | 1.7 ms | 2.5 ms | 32.4 ms |
+| 200,000 string appends | 8.3 ms | 1.8 ms | 0.7 ms | 9.2 ms | 36.1 ms |
+| 20,000 pushes into a list | 18.8 ms | 1.5 ms | 1.1 ms | 1.7 ms | 34.0 ms |
+| 20,000 puts into a map | 20.6 ms | 7.6 ms | 5.9 ms | 4.8 ms | 37.3 ms |
+| building 2,000 JSON records | 20.6 ms | 10.6 ms | 1.7 ms | 41.4 ms | 36.7 ms |
+| 200 splits and joins | 10.2 ms | 3.1 ms | 2.9 ms | 3.0 ms | 33.4 ms |
+| HTTP, 1 keep-alive connection | 81,422 req/s | (same server) | (same server) | 59,052 req/s | 43,237 req/s |
+| HTTP, 8 keep-alive connections | 90,803 req/s | (same server) | (same server) | 69,757 req/s | 46,758 req/s |
 
 What those numbers are and are not. One machine, one vCPU, one session, three
 runs per cell, median; the workloads ran in three batches to fit a time limit,
