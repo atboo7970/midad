@@ -1125,3 +1125,7 @@ Run: https://github.com/mdexec/midad/actions/runs/47445461802 (workflow `bench-h
 | 500-map | midad1 | 3,378 | 3,348..3,389 | 9,461 | 0 |
 
 Reading it: the pool is what makes the difference on several cores. Four workers raise the interpreter from 66k to 89k req/s on the tiny route (1.34x) and from 3.4k to 6.1k on the 500-map route (1.8x). With the pool midad is ahead of Go and Node on the tiny route and about 3% behind Go (ranges overlap) and 29% ahead of Node on the 500-map route. Without it (one worker) midad is behind Go on both. Limits: one VM on one day; the load generator shares the four vCPUs with the server; Node is one process; no run of native handlers or of a program with `state:` (that one stays on a single interpreter by design, so it does not scale with cores).
+
+## Compiled handlers on the 500-map route (Dec 5, write-back fix)
+
+One vCPU, 45 KB response, 3 runs of 4,000 requests, same session. Compiled handler before the fix: 254, 265, 270 us/req. After: 202, 205, 212. Interpreted: 205 to 237. Bodies are byte-identical. Compiled is level with interpreted, not faster, and the handler call (90 us) is what remains. Go and Node were not measured in this session, so there is no new comparison to them; the last same-session numbers are in the sections above. Real Mac and multi-core compiled-handler runs are still unmeasured.
