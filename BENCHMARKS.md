@@ -1108,3 +1108,20 @@ Sorted Vec up to 24 entries instead of a BTreeMap node, on top of shared keys. 5
 ## String concat and push fast path, 2026-12-05
 
 500-map route, us/req, 3 interleaved runs, one session: interpreted before 380, 378, 444; after 309, 325, 307. Native handler before 457, 430, 427; after 443, 436, 447 (unchanged). Go 262, 264, 266. Node 328, 336, 325. Interpreted is ahead of Node and 1.2x behind Go; the native handler is behind both on this route.
+
+## Hosted 4-vCPU VM, interpreter pool, 2026-12-05 (hosted-VM evidence, not a production claim)
+
+Run: https://github.com/mdexec/midad/actions/runs/47445461802 (workflow `bench-hosted`, started by hand, commit 790dde7, GitHub-hosted ubuntu x64, 4 vCPU). Harness in `bench/hosted/`: a C load generator on the same VM (32 keep-alive connections, 8 s per measurement, one 1 s warm-up, 5 interleaved rounds), Go `net/http` and a single Node process (no cluster) serving the same two routes. midad is the interpreter, no native handlers: `midad1` is `MIDAD_WORKERS=1` (the old single-interpreter behaviour), `midadN` is 4 workers. Go go1.26.11, Node v24.22.3.
+
+| route | server | median req/s | min..max | mean latency us | errors |
+|---|---|---|---|---|---|
+| tiny | midadN (4 workers) | 89,017 | 88,496..90,170 | 359 | 0 |
+| tiny | go | 75,711 | 72,563..76,464 | 422 | 0 |
+| tiny | midad1 | 66,388 | 64,246..66,822 | 482 | 0 |
+| tiny | node | 25,078 | 21,819..25,181 | 1,275 | 0 |
+| 500-map | go | 6,266 | 6,027..6,302 | 5,105 | 0 |
+| 500-map | midadN (4 workers) | 6,072 | 5,854..6,297 | 5,266 | 0 |
+| 500-map | node | 4,706 | 4,606..4,736 | 6,795 | 0 |
+| 500-map | midad1 | 3,378 | 3,348..3,389 | 9,461 | 0 |
+
+Reading it: the pool is what makes the difference on several cores. Four workers raise the interpreter from 66k to 89k req/s on the tiny route (1.34x) and from 3.4k to 6.1k on the 500-map route (1.8x). With the pool midad is ahead of Go and Node on the tiny route and about 3% behind Go (ranges overlap) and 29% ahead of Node on the 500-map route. Without it (one worker) midad is behind Go on both. Limits: one VM on one day; the load generator shares the four vCPUs with the server; Node is one process; no run of native handlers or of a program with `state:` (that one stays on a single interpreter by design, so it does not scale with cores).
