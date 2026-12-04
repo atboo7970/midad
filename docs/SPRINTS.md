@@ -483,3 +483,8 @@ Next: why the native handler loses on map-heavy work (handle graph build plus wr
 ### Hosted 4-vCPU benchmark (Dec 5)
 
 One-off manual workflow `bench-hosted` (no schedule, no release, no credentials), run 47445461802. Interpreter pool, 4 workers vs 1: tiny 66k -> 89k req/s, 500-map 3.4k -> 6.1k. Against Go and Node on the same VM: tiny 89k vs Go 76k vs Node 25k; 500-map 6.07k vs Go 6.27k vs Node 4.71k. Zero errors in 40 measurements. Native handlers and stateful programs not measured (stateful scales only by design limit: one interpreter).
+
+### Native write-back (Dec 5)
+
+Profiled the compiled handler on the 500-map route with timers around each step: call 90 us, read-back to JSON 102 us, release 27 us. The read-back was the cost (a bridge call per value, a key vector per map). Moved the JSON writer into the library with a fallback to the old path for anything it does not write exactly. Compiled 254-270 -> 202-212 us/req (about 21%, same session, byte-identical body). Now level with interpreted (205-237), not ahead. Tests: 459 default, 462 with native handlers, clippy clean in both; `/rich2` added.
+Not done: constant literals and concat fast paths in the C code (the handler call is 90 us), large request bodies, Go/Node re-measure in this session, route selection (not needed: native is no longer slower).
