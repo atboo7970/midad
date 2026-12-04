@@ -565,6 +565,14 @@ static MxList *mx_push(MxList *l, MxVal v) {
   return l;
 }
 
+/* A command's `args`: the words after the command name, one string each. */
+static MxList *mx_args_from(int argc, char **argv, int from) {
+  MxList *l = mx_list_new();
+  for (int i = from; i < argc; i++) mx_push(l, mx_str(mx_str_new(argv[i], (long)strlen(argv[i]))));
+  return l;
+}
+
+
 static MxVal mx_at(MxList *l, long i) {
   if (i < 0 || i >= l->len) return mx_none();
   return l->items[i];
