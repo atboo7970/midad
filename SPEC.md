@@ -177,6 +177,7 @@ see one program and know nothing about imports.
 | `TypeDecl` | `types` block | alias or interface; recorded for tooling, not yet resolved by the checker |
 | `FunctionBlock` | `fn` block | name, typed params, return type, statements |
 | `ControlFlow` | `if` / `while` inside bodies | `Stmt::If`, `Stmt::While` |
+| `For` | `for x in list { }`: one iteration per element | spelled out at parse time as a `while` over an index with `at`, so every backend runs it |
 | `Par` | `par i in A..B with total { }`: independent iterations, summed accumulator | `Stmt::Par` (C backend runs it on threads; the interpreter runs it serially) |
 | `NativeBridge` | `native:` block | foreign symbol and signature |
 | `AiIntent` | `ai:intent` block | schema-constrained LLM call with optional deterministic fallback |

@@ -845,6 +845,26 @@ fn whole_program_runs_break_and_continue() {
     assert_eq!(String::from_utf8_lossy(&got.stdout).to_string(), "16\n9\n");
 }
 
+/// `for x in xs` is spelled out as a `while` over an index at parse time, so
+/// a compiled program must print exactly what the interpreter prints.
+#[test]
+fn whole_program_runs_a_for_loop() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nlet xs = [10, 20, 30];\nlet total = 0;\nfor x in xs {\n  total = total + int(x);\n}\nprint(total);\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    if !runtime_archive_ready() {
+        eprintln!("skipping: build the runtime archive with cargo build --release first");
+        return;
+    }
+    let out = std::env::temp_dir().join("mdx_whole_program_for");
+    let out_s = out.to_string_lossy().to_string();
+    midad_native::build_program_executable(&p, &out_s).expect("whole-program build");
+    let got = std::process::Command::new(&out_s).output().expect("run built program");
+    assert_eq!(String::from_utf8_lossy(&got.stdout).to_string(), "60\n");
+}
+
 #[test]
 fn the_runtime_archive_is_found_without_a_relative_path() {
     // A build run from any other directory used to fail with "cc: cannot find

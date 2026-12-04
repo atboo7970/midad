@@ -4,6 +4,27 @@ midad is pre-0.1 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## Unreleased
+
+### Added: `for x in xs`
+
+A list is now walked without an index:
+
+    let total = 0;
+    for n in nums {
+      total = total + int(n);
+    }
+
+`x` is one element of the list, so it is a list element like `at(nums, i)` and
+needs the same cast before arithmetic or comparison. The loop is spelled out at
+parse time as a `while` over a hidden index with `at`, which is why `break` and
+`continue` work in it, why it runs on the interpreter, the bytecode VM, the C
+backend and Cranelift, and why the index is advanced at the top of the body:
+`continue` cannot skip it and spin forever. The list expression is evaluated
+once, not once per iteration.
+
+Nothing that parsed before parses differently.
+
 ## 0.1.0 - 2026-12-04
 
 ### Fixed: a `while` loop whose bound was not a literal ran zero times

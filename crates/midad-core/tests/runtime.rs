@@ -28,6 +28,25 @@ fn break_and_continue() {
 }
 
 #[test]
+fn for_over_a_list() {
+    let out = run("```exec\nlet xs = [10, 20, 30];\nlet total = 0;\nfor x in xs {\n  total = total + int(x);\n}\nprint(str(total));\nlet ws = [\"a\", \"b\", \"c\"];\nfor w in ws {\n  if (str(w) == \"b\") { continue; }\n  print(str(w));\n}\nlet ys = [1, 2, 3, 4];\nfor y in ys {\n  if (int(y) == 3) { break; }\n  print(str(y));\n}\n```\n", "");
+    assert_eq!(out, Ok("60\na\nc\n1\n2\n".to_string()));
+}
+
+#[test]
+fn for_over_an_empty_list_runs_the_body_zero_times() {
+    let out = run("```exec\nlet xs = [];\nlet n = 0;\nfor x in xs {\n  n = n + 1;\n}\nprint(str(n));\n```\n", "");
+    assert_eq!(out, Ok("0\n".to_string()));
+}
+
+#[test]
+fn for_without_a_list_is_a_static_error() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nfor x in 3 {\n  print(str(x));\n}\n```\n";
+    let (_, d) = analyze(src);
+    assert!(!d.is_empty(), "a non-list should be refused");
+}
+
+#[test]
 fn break_outside_a_loop_is_a_static_error() {
     let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nbreak;\n```\n";
     let (_, d) = analyze(src);

@@ -227,16 +227,16 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
             }
         }
     } else if kind == "types" {
-        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
         bp.type_decls(prog);
     } else if kind == "fn" {
-        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
         bp.functions(prog);
     } else if kind == "exec" {
-        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
         prog.exec.extend(bp.stmts());
     } else if kind == "before" {
-        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
         let body = bp.stmts();
         prog.before.push(BeforeBlock { body, span });
     } else if let Some(method) = kind.strip_prefix("route:") {
@@ -267,7 +267,7 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
                 return;
             }
         };
-        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
         let body = bp.stmts();
         prog.routes.push(RouteBlock { method, path, handler, body, span });
     } else if let Some(name) = kind.strip_prefix("command:") {
@@ -275,7 +275,7 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
             diags.push(err("E0110", format!("invalid command name `{name}`"), start, first_nl));
             return;
         }
-        let mut bp = BP { lines: &lines, cur: 0, diags };
+        let mut bp = BP { lines: &lines, cur: 0, diags, for_seq: 0 };
         let body = bp.stmts();
         prog.commands.push(CommandBlock { name, body, span });
     } else if let Some(name) = kind.strip_prefix("html:") {
@@ -350,6 +350,8 @@ struct BP<'x, 'a> {
     lines: &'x [Line<'a>],
     cur: usize,
     diags: &'x mut Vec<Diagnostic>,
+    /// Counts `for` loops so each one gets its own hidden index variable.
+    for_seq: usize,
 }
 
 impl<'x, 'a> BP<'x, 'a> {
@@ -371,6 +373,12 @@ impl<'x, 'a> BP<'x, 'a> {
                 return out;
             }
             self.cur += 1;
+            if t.starts_with("for ") {
+                // `for` is spelled out here into statements the rest of the
+                // compiler already understands, the way compound assignment is.
+                out.extend(self.for_loop(o, t));
+                continue;
+            }
             if let Some(s) = self.stmt(o, t) {
                 out.push(s);
             }
@@ -450,6 +458,115 @@ impl<'x, 'a> BP<'x, 'a> {
                 None
             }
         }
+    }
+
+    /// `for name in list { body }`.
+    ///
+    /// Spelled out as an index over the list, so every backend that runs a
+    /// `while` runs this too, and `break`/`continue` keep their meaning: the
+    /// index is advanced at the top of the body, so `continue` cannot skip it
+    /// and spin forever.
+    ///
+    /// ```text
+    /// let __for_i1 = 0;
+    /// let __for_l1 = <list>;
+    /// while (__for_i1 < len(__for_l1)) {
+    ///   let name = at(__for_l1, __for_i1);
+    ///   __for_i1 = __for_i1 + 1;
+    ///   <body>
+    /// }
+    /// ```
+    ///
+    /// The hidden names are leaked: a parse allocates one short string per
+    /// `for` loop, the program is parsed once, and the names have to live as
+    /// long as the source they sit next to.
+    fn for_loop(&mut self, o: usize, t: &'a str) -> Vec<Stmt<'a>> {
+        let span = Span { start: o, len: t.len() };
+        let rest = t[3..].trim_end();
+        let Some(header) = rest.strip_suffix('{') else {
+            self.diags.push(err("E0166", "`for` needs an opening brace at the end of the line: `for x in xs {`", o, t.len()));
+            self.skip_block(o);
+            return Vec::new();
+        };
+        let header = header.trim();
+        let Some((var, after)) = header.split_once(" in ") else {
+            self.diags.push(
+                err("E0166", "`for` takes a name, `in`, and the list: `for x in xs {`", o, t.len())
+                    .help("to loop over a range, use `par i in A..B with total {` or a `while` loop"),
+            );
+            self.skip_block(o);
+            return Vec::new();
+        };
+        let var = var.trim();
+        if !is_ident(var) {
+            self.diags.push(err("E0166", format!("invalid loop variable `{var}` in `for`"), o, t.len()));
+            self.skip_block(o);
+            return Vec::new();
+        }
+        let iter = after.trim();
+        if iter.is_empty() {
+            self.diags.push(err("E0166", "`for` needs a list to loop over: `for x in xs {`", o, t.len()));
+            self.skip_block(o);
+            return Vec::new();
+        }
+        let iter_off = o + t.find(iter).unwrap_or(t.len() - iter.len());
+        let list = match parse_expr(iter, iter_off) {
+            Ok(e) => e,
+            Err(d) => {
+                self.diags.push(d);
+                self.skip_block(o);
+                return Vec::new();
+            }
+        };
+        let body = self.stmts();
+        self.close("for", o);
+
+        self.for_seq += 1;
+        let n = self.for_seq;
+        let idx: &'a str = Box::leak(format!("__for_i{n}").into_boxed_str());
+        let lst: &'a str = Box::leak(format!("__for_l{n}").into_boxed_str());
+        let ident = |name: &'a str| Expr { kind: ExprKind::Ident(name), span };
+        let int = |v: i64| Expr { kind: ExprKind::Int(v), span };
+
+        let init_idx = Stmt::Let { name: idx, expr: int(0), mutable: true, span };
+        let init_lst = Stmt::Let { name: lst, expr: list, mutable: false, span };
+        let cond = Expr {
+            kind: ExprKind::Binary(BinOp::Lt, Box::new(ident(idx)), Box::new(Expr { kind: ExprKind::Call("len", vec![ident(lst)]), span })),
+            span,
+        };
+        let bind = Stmt::Let {
+            name: var,
+            expr: Expr { kind: ExprKind::Call("at", vec![ident(lst), ident(idx)]), span },
+            mutable: true,
+            span,
+        };
+        let bump = Stmt::Set {
+            name: idx,
+            expr: Expr { kind: ExprKind::Binary(BinOp::Add, Box::new(ident(idx)), Box::new(int(1))), span },
+            span,
+        };
+        let mut loop_body = vec![bind, bump];
+        loop_body.extend(body);
+        vec![init_idx, init_lst, Stmt::While { cond, body: loop_body, span }]
+    }
+
+    /// Consume the lines of a block whose header could not be used, so one
+    /// mistake does not turn every following line into another one.
+    fn skip_block(&mut self, o: usize) {
+        let mut depth = 1usize;
+        while let Some(t) = self.peek() {
+            self.cur += 1;
+            if t.starts_with('}') {
+                depth -= 1;
+                if depth == 0 {
+                    return;
+                }
+            }
+            if t.ends_with('{') {
+                depth += 1;
+            }
+        }
+        self.diags.push(err("E0162", "`for` block is missing a closing `}`", o, 2));
     }
 
     /// Split a block written on one line, `if (cond) { body }`.

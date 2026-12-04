@@ -155,7 +155,7 @@ the same one-vCPU box, min of 3, the change is worth: loops 4465 -> 2934 ms
 (1.52x), fib 225 -> 157 ms (1.43x), lists 24 -> 19 ms (1.25x), maps 23 -> 20 ms
 (1.15x), strcat 8 -> 7 ms, splitjoin 9 -> 9 ms, json 19 -> 18 ms. The
 interpreter is still 60x to 390x off Go, so this is a first step, not a fix.
-| heavy (2,000,000,000 iterations) | 2292 ms | not run (minutes interpreted) | 1586 ms | 2364 ms |
+| heavy (2,000,000,000 iterations) | 2292 ms | not run in that session | 1586 ms | 2364 ms |
 
 The first seven rows are milliseconds, so a large part of each Go time there is
 process startup and the ratios mean "same order". The `heavy` row exists to
@@ -163,7 +163,10 @@ remove that: two billion iterations, about two seconds of work, no startup
 component. **midad native is 1.44x slower than Go on it** (2292 ms vs 1586 ms) and
 level with Node. So the honest claim today is "native is in Go's range on small
 programs and about 1.5x behind on sustained numeric loops", not "faster than
-Go". The interpreter does not run `heavy` at all: it would take minutes per run.
+Go". The interpreter does run `heavy`, just slowly: one clean run of the whole file took
+70.7 s (output 3428571430), a single run on this box, not a median, so read it as an order of
+magnitude rather than a benchmark. The interpreter work itself was measured on the 20M-iteration
+shape of the same loop, interleaved medians before and after the fusions: 1412.9 ms -> 702.5 ms.
 
 ### Where the 1.5x goes (measured, not guessed)
 

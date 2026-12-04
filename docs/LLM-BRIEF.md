@@ -202,9 +202,10 @@ nesting:
 - A list holds `any`, so every read needs a cast before it is arithmetic or a
   string: `total = total + int(at(nums, j));`, `if (str(at(words, i)) == "cat")`.
   `at` alone gives you a value the checker will not let you add or compare.
-- There is no `for` loop: use `while` with an index.
+- `for x in xs {` loops over a list; `x` is a list element, so it needs the same cast as `at`:
+  `for n in nums { total = total + int(n); }`. Over a range, use `par i in A..B with total {`.
 - A `fn` block defines functions; code that should run goes in `exec`.
-- One statement per line. `if (x > 0) { print("a"); }` does not parse; the `{`
-  ends the line and the `}` gets its own.
+- One statement per line, except a whole block on one line: `if (x > 0) { print("a"); }`
+  parses, and so does `while (i < n) { i++; }`. Multi-line blocks keep `{` last on its line.
 - The `?` operator is only valid inside a function that returns `option` or
   `result`; it unwraps or returns the `None`/`Err` early.
