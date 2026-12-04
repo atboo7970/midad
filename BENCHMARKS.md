@@ -1085,3 +1085,14 @@ nodes) and the ordered map. A shared key representation (`Arc<str>`) would
 remove about five of the 22 allocations per item; the estimate is 8 to 10% of
 the route, not measured, and it changes the core `Value` type at about 46
 sites. Not built in this session.
+
+## Shared map keys (`Key(Arc<str>)`), 2026-12-04
+
+500-map route, 45 KB response, 3,000 requests, one vCPU, 3 interleaved runs, same session (us/req):
+
+| | before | after |
+|---|---|---|
+| interpreted | 551, 561, 549 | 463, 462, 463 |
+| compiled | 435, 437, 424 | 423, 442, 425 |
+
+Interpreted gains about 16%; compiled is unchanged within noise because its maps are built in the library. Go measured about 255 in comparable sessions, so the gap is still real.
