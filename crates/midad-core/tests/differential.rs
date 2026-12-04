@@ -130,3 +130,34 @@ fn function_references_run_the_same_both_ways() {
     assert_eq!(compiled, walked);
     assert_eq!(compiled.expect("runs"), "12\n81\nhi!!\n30\n20\n14\n42\n");
 }
+
+/// Functions that build lists and maps, change collections in place, return from
+/// inside a loop and shadow their parameters: the shapes the bytecode path took
+/// on when it learned list and map literals, in-place calls and function frames.
+/// Each runs once compiled and once on the tree walker and must print the same.
+#[test]
+fn functions_with_collections_agree_between_paths() {
+    let cases: &[(&str, &str)] = &[
+        ("build maps", "```fn\nfunction build(n: number): list {\n  let xs = [];\n  let i = 0;\n  while (i < n) {\n    xs = push(xs, {\"id\": i, \"name\": \"item-\" + str(i), \"price\": 1.5, \"tags\": [\"a\", \"b\"], \"ok\": true});\n    i = i + 1;\n  }\n  return xs;\n}\n```\n```exec\nprint(json.stringify(build(4)));\nprint(json.stringify(build(0)));\n```\n"),
+        ("duplicate literal keys", "```fn\nfunction dup(): map {\n  return {\"a\": 1, \"b\": 2, \"a\": 3};\n}\n```\n```exec\nprint(json.stringify(dup()));\n```\n"),
+        ("param list is not changed for the caller", "```fn\nfunction add(xs: list): list {\n  xs = push(xs, 9);\n  return xs;\n}\n```\n```exec\nlet a = [1, 2];\nlet b = add(a);\nprint(json.stringify(a) + json.stringify(b));\n```\n"),
+        ("alias through push", "```fn\nfunction alias(): list {\n  let xs = [1];\n  let ys = push(xs, 2);\n  return [xs, ys];\n}\n```\n```exec\nprint(json.stringify(alias()));\n```\n"),
+        ("put and del", "```fn\nfunction edit(m: map): map {\n  let n = put(m, \"x\", 1);\n  n = put(n, \"y\", [1, 2]);\n  n = del(n, \"x\");\n  return n;\n}\n```\n```exec\nprint(json.stringify(edit({\"k\": \"v\"})));\n```\n"),
+        ("return from inside a loop", "```fn\nfunction find(xs: list, want: number): number {\n  let i = 0;\n  while (i < len(xs)) {\n    if (at(xs, i) == want) {\n      return i;\n    }\n    i = i + 1;\n  }\n  return 0 - 1;\n}\n```\n```exec\nprint(str(find([5, 6, 7], 7)) + str(find([5, 6, 7], 9)));\n```\n"),
+        ("parameter read after a local is built", "```fn\nfunction up(n: number): number {\n  let k = n + 1;\n  let m = [k, n * 2];\n  return at(m, 1);\n}\n```\n```exec\nprint(str(up(4)));\n```\n"),
+        ("set_at remove_at sort", "```fn\nfunction mix(): list {\n  let xs = [3, 1, 2];\n  xs = set_at(xs, 0, 9);\n  xs = remove_at(xs, 1);\n  xs = sort(xs);\n  return xs;\n}\n```\n```exec\nprint(json.stringify(mix()));\n```\n"),
+        ("respond with a built body", "```fn\nfunction show(req: map): map {\n  let items = [];\n  let i = 0;\n  while (i < 3) {\n    items = push(items, {\"n\": i});\n    i = i + 1;\n  }\n  return respond(201, {\"items\": items, \"count\": len(items)});\n}\n```\n```exec\nprint(json.stringify(show({\"q\": 1})));\n```\n"),
+        ("reads a request map", "```fn\nfunction who(req: map): string {\n  let q = get(get(req, \"query\"), \"q\");\n  return str(q) + \"|\" + str(get(req, \"path\"));\n}\n```\n```exec\nprint(who({\"query\": {\"q\": \"x\"}, \"path\": \"/p\"}));\n```\n"),
+        ("nested literals and strings", "```fn\nfunction deep(): map {\n  let a = {\"l\": [[1, 2], [3]], \"m\": {\"z\": {\"y\": \"w\"}}, \"s\": \"é\\n\\\"q\\\"\"};\n  return a;\n}\n```\n```exec\nprint(json.stringify(deep()));\n```\n"),
+        ("integer overflow error inside a built value", "```fn\nfunction big(): list {\n  let n = 9223372036854775807;\n  return [n + 1];\n}\n```\n```exec\nprint(json.stringify(big()));\n```\n"),
+    ];
+    for (label, body) in cases {
+        let src = program(body);
+        agree(&src, label);
+        // the answer must exist and not be an artefact of both paths failing the same way
+        let (compiled, _) = run_both(&src);
+        if !label.contains("error") {
+            assert!(compiled.is_ok(), "`{label}` failed on both paths: {compiled:?}");
+        }
+    }
+}
