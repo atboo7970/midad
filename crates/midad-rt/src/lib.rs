@@ -425,6 +425,54 @@ pub extern "C" fn midad_rt_float_to_str(v: f64) -> i64 {
     alloc_block(format!("{v}").as_bytes())
 }
 
+// --- the template render buffer ---------------------------------------------
+// One growable buffer per render, so a literal or a hole is copied in once
+// instead of building a fresh block per piece and copying the accumulated text
+// on every append. The buffer is a boxed Vec<u8>; the finished render is one
+// block, allocated once at the end.
+
+#[no_mangle]
+pub extern "C" fn midad_rt_buf_new(hint: i64) -> i64 {
+    let cap = if hint > 0 { hint as usize + 16 } else { 64 };
+    Box::into_raw(Box::new(Vec::<u8>::with_capacity(cap))) as i64
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_buf_put(buf: i64, p: i64) {
+    if buf == 0 || p == 0 {
+        return;
+    }
+    let out = unsafe { &mut *(buf as *mut Vec<u8>) };
+    out.extend_from_slice(unsafe { block_bytes(p) });
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_buf_put_escaped(buf: i64, p: i64) {
+    if buf == 0 || p == 0 {
+        return;
+    }
+    let out = unsafe { &mut *(buf as *mut Vec<u8>) };
+    for &b in unsafe { block_bytes(p) } {
+        match b {
+            b'&' => out.extend_from_slice(b"&amp;"),
+            b'<' => out.extend_from_slice(b"&lt;"),
+            b'>' => out.extend_from_slice(b"&gt;"),
+            b'"' => out.extend_from_slice(b"&quot;"),
+            b'\'' => out.extend_from_slice(b"&#39;"),
+            other => out.push(other),
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_buf_done(buf: i64) -> i64 {
+    if buf == 0 {
+        return alloc_block(&[]);
+    }
+    let out = unsafe { Box::from_raw(buf as *mut Vec<u8>) };
+    alloc_block(&out)
+}
+
 /// Escape a string block for HTML text and attribute positions, as a fresh
 /// block. Same table as `midad_core::html::escape`.
 #[no_mangle]
