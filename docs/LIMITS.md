@@ -91,9 +91,14 @@ instead of only where its data happens to be in scope. What they do not have:
   because its literal keys are bound for the hole check. Pass a map held in a
   variable and the holes go unchecked entirely.
 
-- **No conditionals and no loops inside a template.** A loop belongs in the
-  program around it: render a small template per item and insert the joined
-  result with `{{! rows }}`, as `examples/html_page.md` does.
+- **A template that branches or loops is interpreter-only.** `if`/`else` and
+  `for name in list` render on the interpreter. The C and Cranelift backends
+  render a template from a flat plan of literal text and hole positions, which
+  cannot express a branch or a loop, so a native build refuses such a template
+  by name instead of rendering something different. Until the plan becomes an
+  instruction list, a loop that has to be native belongs in the program around
+  the template: render a small template per item and insert the joined result
+  with `{{! rows }}`, as `examples/html_page.md` does.
 - **No partials, includes or layout inheritance.** One template cannot use
   another; `html("NAME")` is the only way in and only from program code.
 - **No filters or pipes.** `{{ ... }}` holds the language's own expression

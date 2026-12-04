@@ -21,7 +21,8 @@ Goal: clear the first feedback round, macOS first, without breaking any path.
 | 2 | `midad-web` `validate.check_int` rejected every JSON integer | his tester | shipped | `check_int` compared `type_of(x)` with `"number"`, which `type_of` never returns. It checks `"int"` now: `3` passes, `3.5` is refused, a numeric string still parses. Fixed in the library and in both example apps' copies, with the CI copies check green on the final commit. |
 | 1 | Multi-line list, map and call arguments; one-line `if`/`else` | his tester | shipped | A statement now spans lines while a `(` `[` or `{` is open, so a literal or an argument list can be written one item per line, and a trailing comma is allowed. An unclosed bracket says which bracket and what closes it (E0101). `if (c) { a(); } else { b(); }` runs the else branch, and `else if` chains work. Tested on the interpreter, the C backend and Cranelift. |
 | — | `midad fmt` pulled continuation lines back to the left margin | own | shipped | Found while reproducing item 1: the formatter indented a multi-line literal as if each line were a new statement. It now indents a continued list, map or call one level deeper than the statement and puts the closing bracket back at the statement's level. |
-| 4 | `for`/`if` inside html templates, `midad run --watch`, `midad fmt .` for a project | his tester | building | `midad fmt .` shipped: it formats every `.md` under the directory and leaves `.git`, `target` and `node_modules` alone, with `--check` and a summary line. `midad run --watch` shipped: the program runs as a child process and re-runs when a `.md` file next to it or `midad.toml` changes, and a broken program keeps the watcher alive. Still open: control flow inside html templates, designed below and not built yet. |
+| 4 | `for`/`if` inside html templates, `midad run --watch`, `midad fmt .` for a project | his tester | shipped | All three are in. `midad fmt .` formats every `.md` under the directory and leaves `.git`, `target` and `node_modules` alone, with `--check` and a summary line. `midad run --watch` runs the program as a child process and re-runs when a `.md` file next to it or `midad.toml` changes, and a broken program keeps the watcher alive. Templates take `if`/`else` and `for name in list`, indentation as the nesting, a boolean-only condition, the loop variable scoped to its body and `any` like the language's own `for`. Both are interpreter-only until the plan becomes an instruction list (row below): a native build refuses such a template by name instead of rendering something different. |
+| — | The native template plan is still flat, so a template that branches or loops is refused on both native backends | own | planned | The remaining half of item 4, found while building it. `plan` has to become an instruction list (`Lit`, `Hole`, `JumpIfFalse`, `Jump`, and a back-edge for `for`) and the C and Cranelift backends have to emit real branches and loops, with `four_paths.rs` proving the three paths agree. Until then the refusal is the contract. |
 | 3 | Native parity for state, routes, commands, imports, `split`, `join`, `keys`, plus a memory strategy for the C backend | his tester | planned | Reproduced first, and most of the claim does not hold: `state`, `imports`, `split`, `join` and `keys` already build and run natively on both backends. The real gap is routes and commands, and the C backend's memory. Plan below. |
 
 Parked, not on `main`: the language-server project overlay (`load_with`) sits on
@@ -160,7 +161,10 @@ native paths refuse loudly, not a divergence. It is also the reason to do this i
 two pushes rather than one.
 
 Steps 1 and 3 are done (`if`/`else` renders on the interpreter, `plan` refuses a
-branching template). What loops add, found while reading for them:
+branching template). Loops are done too, on the interpreter: the render callback
+now carries local bindings, `sites` reports the names each expression sees, and
+`Node::For` is walked by the checker, the specializer and the project overlay.
+What that took, found while reading for it:
 
 - The render callback takes an expression and nothing else, so a loop body
   cannot see the loop variable: there is nowhere to put it. The callback has to
@@ -175,4 +179,13 @@ branching template). What loops add, found while reading for them:
   piece of work rather than two.
 - The loop variable is one element of a list, so it is `any` inside the body,
   exactly like `for x in xs` in the language: `int(x)`, `str(x)` casts still
-  apply. No new typing rule, and worth stating in the docs when it lands.
+  apply. No new typing rule, and worth stating in the docs when it lands. It is
+  stated in SPEC.md and LIMITS.md now.
+
+What is left is step 4, and it is the whole of the native side: `plan` becomes
+the instruction list and both backends emit the branch and the back-edge. The C
+backend's `html` arm currently returns one nested `mx_concat(...)` expression
+from inside `expr`, so it has no statement context to put a branch in; the
+template has to be lowered to statements appending to a local buffer, and
+Cranelift needs the same shape with blocks. That is one coherent change with
+`four_paths.rs` proving the paths agree, not a small addition.
