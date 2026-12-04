@@ -529,3 +529,15 @@ fn for_diagnostics_say_what_to_write() {
     assert_eq!(d.len(), 1, "{d:?}");
     assert!(d[0].message.contains("`for` loops over a list"), "{d:?}");
 }
+
+#[test]
+fn exponent_literal_gets_a_clear_message() {
+    for lit in ["1e21", "2.5E-3", "1e+9"] {
+        let (_, d) = analyze(&exec(&format!("let x = {lit};\nprint(str(x));")));
+        assert_eq!(d.len(), 1, "{lit}: {d:?}");
+        assert!(d[0].message.contains("exponent notation"), "{lit}: {d:?}");
+    }
+    // an identifier that merely starts with e after a number is not an exponent
+    let (_, d) = analyze(&exec("let x = 1 + 2;\nprint(str(x));"));
+    assert!(d.is_empty(), "{d:?}");
+}

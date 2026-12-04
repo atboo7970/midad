@@ -38,6 +38,16 @@ fn lex<'a>(text: &'a str, base: usize) -> Result<Vec<Lexed<'a>>, Diagnostic> {
                     i += 1;
                 }
             }
+            let exp_at = i;
+            if i < b.len() && (b[i] == b'e' || b[i] == b'E') {
+                let mut j = i + 1;
+                if j < b.len() && (b[j] == b'+' || b[j] == b'-') {
+                    j += 1;
+                }
+                if j < b.len() && b[j].is_ascii_digit() {
+                    return Err(bad(base + s, exp_at + 1 - s, "exponent notation (1e3) is not supported; write the number out in full"));
+                }
+            }
             let lit = &text[s..i];
             let tok = if float {
                 lit.parse::<f64>().map(Tok::Float).map_err(|_| bad(base + s, i - s, "invalid float literal"))?

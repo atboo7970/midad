@@ -32,6 +32,8 @@ before the checks and are not re-measured.
 
 ### Better diagnostics for constructs midad does not have
 
+Exponent literals such as `1e21` now say exponent notation is not supported and to write the number out; before, the error was a vague "expected `)`".
+
 `c ? a : b` now says midad has no `?:` and shows the `if` form. `for x of xs`,
 `for (x in xs)`, `for i in 0..3` and `for x in 3` each name what to write. One
 bad line no longer produces a second, unrelated error: a failed `let` does not
