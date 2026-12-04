@@ -675,6 +675,13 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     Eq | Ne if (lt == rt && !matches!(lt, List | Map | Void)) || any => Some(Bool),
                     Lt | Le | Gt | Ge if (lt == rt && (num(lt) || lt == Str)) || (any && (num(lt) || num(rt) || lt == Str || rt == Str || (lt == Any && rt == Any))) => Some(Bool),
                     And | Or if compat(Bool, lt) && compat(Bool, rt) => Some(Bool),
+                    _ if (lt == Int && rt == Float) || (lt == Float && rt == Int) => {
+                        self.diags.push(
+                            Diagnostic::new("E0230", format!("operator cannot combine {} and {}", lt.name(), rt.name()), e.span.start, e.span.len)
+                                .help("numbers and floats never mix implicitly; convert one side, for example `float(a) == b` or `int(b)`"),
+                        );
+                        None
+                    }
                     _ => err(self, "E0230", format!("operator cannot combine {} and {}", lt.name(), rt.name())),
                 }
             }

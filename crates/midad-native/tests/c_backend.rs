@@ -82,7 +82,7 @@ let b = 0;
 print(a / b);
 ```"#;
     let Some((code, out, err)) = run_c_raw(body) else { return };
-    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert_eq!(code, 1, "exit {code}, stderr {err}");
     assert!(err.contains("division by zero"), "stderr: {err}");
     assert!(out.is_empty(), "printed before refusing: {out}");
 }
@@ -95,7 +95,7 @@ let b = 0;
 print(a % b);
 ```"#;
     let Some((code, _out, err)) = run_c_raw(body) else { return };
-    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert_eq!(code, 1, "exit {code}, stderr {err}");
     assert!(err.contains("division by zero"), "stderr: {err}");
 }
 
@@ -106,7 +106,7 @@ let m = 9223372036854775807;
 print(m + 1);
 ```"#;
     let Some((code, out, err)) = run_c_raw(body) else { return };
-    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert_eq!(code, 1, "exit {code}, stderr {err}");
     assert!(err.contains("integer overflow"), "stderr: {err}");
     assert!(out.is_empty(), "printed a wrapped number: {out}");
 }
@@ -117,7 +117,7 @@ fn int_of_a_non_number_refuses_instead_of_returning_zero() {
 print(int("abc"));
 ```"#;
     let Some((code, out, err)) = run_c_raw(body) else { return };
-    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert_eq!(code, 1, "exit {code}, stderr {err}");
     assert!(err.contains("not an integer"), "stderr: {err}");
     assert!(!out.contains('0'), "returned a value instead of refusing: {out}");
 }
@@ -151,7 +151,7 @@ fn int_of_an_out_of_range_float_refuses_instead_of_saturating() {
 print(int(9007199254740993.0 * 100000.0));
 ```"#;
     let Some((code, out, err)) = run_c_raw(body) else { return };
-    assert_eq!(code, 70, "exit {code}, stderr {err}");
+    assert_eq!(code, 1, "exit {code}, stderr {err}");
     assert!(err.contains("out of range"), "stderr: {err}");
     assert!(!out.contains("9223372036854775807"), "saturated to the maximum: {out}");
 }

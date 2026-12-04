@@ -187,12 +187,19 @@ pub extern "C" fn midad_rt_list_at(p: i64, i: i64) -> i64 {
     list_read(p, i)
 }
 
+/// The one way a native program refuses: `midad runtime error: <message>` on
+/// stderr and exit status 1, the same message core and status the interpreter
+/// and the C backend use. A panic must not unwind across the C ABI.
+fn runtime_fail(message: &str) -> ! {
+    eprintln!("midad runtime error: {message}");
+    std::process::exit(1)
+}
+
 /// Trap: list index out of bounds. Aborts with a message; a panic must not
 /// unwind across the C ABI, and native programs have no error channel yet.
 #[no_mangle]
 pub extern "C" fn midad_rt_oob() -> ! {
-    eprintln!("midad runtime error: list index out of bounds");
-    std::process::abort()
+    runtime_fail("index out of range")
 }
 
 // ---- Maps (native v1: string keys, number values) ----
@@ -356,8 +363,7 @@ pub extern "C" fn midad_rt_map_get(m: i64, key: i64) -> i64 {
 /// Trap: a map lookup for a key that is not there.
 #[no_mangle]
 pub extern "C" fn midad_rt_missing_key() -> ! {
-    eprintln!("midad runtime error: map key not found");
-    std::process::abort()
+    runtime_fail("map key not found")
 }
 
 /// 1 when `key` is present, else 0.
@@ -641,16 +647,14 @@ fn json_path<'a>(mut v: &'a serde_json::Value, path: &str) -> Option<&'a serde_j
 /// the interpreter reports a proper diagnostic).
 #[no_mangle]
 pub extern "C" fn midad_rt_div_zero() -> ! {
-    eprintln!("midad runtime error: integer division by zero");
-    std::process::exit(1);
+    runtime_fail("division by zero");
 }
 
 /// Integer arithmetic left the range of a 64-bit number. The interpreter and the
 /// C backend refuse the same way; wrapping would print a wrong answer.
 #[no_mangle]
 pub extern "C" fn midad_rt_overflow() -> ! {
-    eprintln!("midad runtime error: integer overflow");
-    std::process::exit(1);
+    runtime_fail("integer overflow");
 }
 
 // ---- Results (native v1: Ok payload scalar or string, Err string) ----
@@ -881,8 +885,21 @@ pub extern "C" fn midad_rt_parse_int(p: i64) -> i64 {
 /// Trap: `int()` on a string that is not a number.
 #[no_mangle]
 pub extern "C" fn midad_rt_bad_number() -> ! {
-    eprintln!("midad runtime error: not a number");
-    std::process::abort()
+    runtime_fail("`int`: not an integer")
+}
+
+/// `int(x)` for a float: truncate toward zero, and refuse what does not fit an
+/// i64 instead of saturating or trapping, as the interpreter does.
+#[no_mangle]
+pub extern "C" fn midad_rt_float_to_int(v: f64) -> i64 {
+    if !v.is_finite() {
+        runtime_fail("`int`: cannot convert to int");
+    }
+    let t = v.trunc();
+    if !(-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&t) {
+        runtime_fail("`int`: out of range");
+    }
+    t as i64
 }
 
 /// Print an integer and a newline.
@@ -972,8 +989,7 @@ fn find_sub(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 /// Trap: split() with an empty separator would never advance.
 #[no_mangle]
 pub extern "C" fn midad_rt_bad_split() -> ! {
-    eprintln!("midad runtime error: split() needs a non-empty separator");
-    std::process::abort()
+    runtime_fail("`split`: expected (string, non-empty string)")
 }
 
 /// Split `s` on every occurrence of `sep`; returns a list the caller owns.

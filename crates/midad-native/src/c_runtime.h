@@ -37,24 +37,24 @@ static long mx_threads(long iters) {
 }
 
 static void mx_trap(const char *what) {
-  fprintf(stderr, "mdx: %s\n", what);
-  exit(70);
+  fprintf(stderr, "midad runtime error: %s\n", what);
+  exit(1);
 }
 
 #if MX_CHECKS
 static long mx_chk_add(long a, long b) {
   long r;
-  if (__builtin_add_overflow(a, b, &r)) mx_trap("integer overflow in addition");
+  if (__builtin_add_overflow(a, b, &r)) mx_trap("integer overflow");
   return r;
 }
 static long mx_chk_sub(long a, long b) {
   long r;
-  if (__builtin_sub_overflow(a, b, &r)) mx_trap("integer overflow in subtraction");
+  if (__builtin_sub_overflow(a, b, &r)) mx_trap("integer overflow");
   return r;
 }
 static long mx_chk_mul(long a, long b) {
   long r;
-  if (__builtin_mul_overflow(a, b, &r)) mx_trap("integer overflow in multiplication");
+  if (__builtin_mul_overflow(a, b, &r)) mx_trap("integer overflow");
   return r;
 }
 /* `/` is real division on every pair of numbers, so an integer pair divides as
@@ -66,7 +66,7 @@ static double mx_div(long a, long b) {
 /* `idiv(a, b)` floors: -7 / 2 is -4, not -3. */
 static long mx_idiv(long a, long b) {
   if (b == 0) mx_trap("division by zero");
-  if (a == (-9223372036854775807L - 1) && b == -1) mx_trap("integer overflow in division");
+  if (a == (-9223372036854775807L - 1) && b == -1) mx_trap("integer overflow");
   long q = a / b;
   long r = a % b;
   if (r != 0 && ((r < 0) != (b < 0))) q -= 1;
@@ -74,12 +74,12 @@ static long mx_idiv(long a, long b) {
 }
 static long mx_chk_div(long a, long b) {
   if (b == 0) mx_trap("division by zero");
-  if (a == (-9223372036854775807L - 1) && b == -1) mx_trap("integer overflow in division");
+  if (a == (-9223372036854775807L - 1) && b == -1) mx_trap("integer overflow");
   return a / b;
 }
 static long mx_chk_rem(long a, long b) {
   if (b == 0) mx_trap("division by zero");
-  if (a == (-9223372036854775807LL - 1) && b == -1) mx_trap("integer overflow in remainder");
+  if (a == (-9223372036854775807LL - 1) && b == -1) mx_trap("integer overflow");
   return a % b;
 }
 #endif
@@ -113,19 +113,19 @@ static MxMap *mx_map_new(void);
    written before it is read (a hot allocation path). */
 static void *mx_alloc_raw(size_t n) {
   void *p = malloc(n ? n : 1);
-  if (!p) { fprintf(stderr, "mdx: out of memory\n"); exit(70); }
+  if (!p) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
   return p;
 }
 
 static void *mx_alloc(size_t n) {
   void *p = calloc(1, n ? n : 1);
-  if (!p) { fprintf(stderr, "mdx: out of memory\n"); exit(70); }
+  if (!p) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
   return p;
 }
 
 static void *mx_realloc(void *p, size_t n) {
   void *q = realloc(p, n ? n : 1);
-  if (!q) { fprintf(stderr, "mdx: out of memory\n"); exit(70); }
+  if (!q) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
   return q;
 }
 
@@ -313,21 +313,22 @@ static int mx_try_parse_double(MxStr *s, double *out) {
 
 static long mx_parse_long(MxStr *s) {
   long v;
-  if (!mx_try_parse_long(s, &v)) mx_trap("int: not an integer");
+  if (!mx_try_parse_long(s, &v)) mx_trap("`int`: not an integer");
   return v;
 }
 
 static double mx_parse_double(MxStr *s) {
   double v;
-  if (!mx_try_parse_double(s, &v)) mx_trap("float: not a number");
+  if (!mx_try_parse_double(s, &v)) mx_trap("`float`: not a number");
   return v;
 }
 
 /* A float too large for i64 used to saturate silently. Refuse it instead, so a
    bad number cannot become a plausible-looking id or amount. */
 static long mx_double_to_long(double d) {
-  if (!(d == d) || d >= 9223372036854775808.0 || d < -9223372036854775808.0)
-    mx_trap("int: out of range");
+  if (!(d == d) || d - d != 0) mx_trap("`int`: cannot convert to int");
+  if (d >= 9223372036854775808.0 || d < -9223372036854775808.0)
+    mx_trap("`int`: out of range");
   return (long)d;
 }
 

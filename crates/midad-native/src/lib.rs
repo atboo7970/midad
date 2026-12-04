@@ -1119,6 +1119,7 @@ struct Helpers {
     print_f64_list: FuncId,
     print_map: FuncId,
     parse_int: FuncId,
+    float_to_int: FuncId,
 }
 
 /// Return value from a native call.
@@ -1709,6 +1710,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_print_f64_list", midad_rt::midad_rt_print_f64_list as *const u8);
     jb.symbol("midad_rt_print_map", midad_rt::midad_rt_print_map as *const u8);
     jb.symbol("midad_rt_parse_int", midad_rt::midad_rt_parse_int as *const u8);
+    jb.symbol("midad_rt_float_to_int", midad_rt::midad_rt_float_to_int as *const u8);
     let mut module = JITModule::new(jb);
     let funcs = compile_into(program, &mut module, None)?;
     module
@@ -1813,6 +1815,9 @@ fn compile_into<M: Module>(
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let print_map = module
             .declare_function("midad_rt_print_map", Linkage::Import, &void_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let float_to_int = module
+            .declare_function("midad_rt_float_to_int", Linkage::Import, &f64_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let parse_int = module
             .declare_function("midad_rt_parse_int", Linkage::Import, &one)
@@ -1958,7 +1963,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, html_escape, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, html_escape, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -4100,8 +4105,12 @@ fn build_expr<'s, M: Module>(
             match v.ty {
                 Ty::Int => V { val: v.val, ty: Ty::Int, owned: false },
                 Ty::Float => {
-                    let i = cx.builder.ins().fcvt_to_sint(types::I64, v.val);
-                    V::plain(i, Ty::Int)
+                    let callee = module.declare_func_in_func(helpers.float_to_int, cx.builder.func);
+                    let call = cx.builder.ins().call(callee, &[v.val]);
+                    match cx.builder.inst_results(call).first() {
+                        Some(r) => V::plain(*r, Ty::Int),
+                        None => return Err(NativeError::Backend("int() produced no value".into())),
+                    }
                 }
                 Ty::Str => {
                     let callee = module.declare_func_in_func(helpers.parse_int, cx.builder.func);

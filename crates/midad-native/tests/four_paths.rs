@@ -38,8 +38,8 @@ fn tmp(tag: &str) -> PathBuf {
     d
 }
 
-/// `Ok(stdout)` when the program ran, `Err(())` when it refused.
-fn interp(src: &'static str) -> Result<String, ()> {
+/// `Ok(stdout)` when the program ran, `Err(message)` when it refused.
+fn interp(src: &'static str) -> Result<String, String> {
     let (p, d) = midad_core::analyze(src);
     assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
     let p = p.expect("program");
@@ -48,17 +48,23 @@ fn interp(src: &'static str) -> Result<String, ()> {
     rt.vm_disabled = false;
     match rt.run_main() {
         Ok(()) => Ok(rt.capture.clone().unwrap_or_default()),
-        Err(_) => Err(()),
+        Err(e) => Err(e.message.to_string()),
     }
 }
 
-fn run_bin(path: &std::path::Path) -> Result<String, ()> {
+/// A native refusal is exactly one scheme: exit status 1 and a single stderr
+/// line `midad runtime error: <message>`; the message is what the interpreter says.
+fn run_bin(path: &std::path::Path) -> Result<String, String> {
     let o = Command::new(path).output().expect("run built program");
     if o.status.success() {
         Ok(String::from_utf8_lossy(&o.stdout).to_string())
     } else {
         assert!(o.stdout.is_empty(), "a refusal must not print a partial answer first: {:?}", String::from_utf8_lossy(&o.stdout));
-        Err(())
+        assert_eq!(o.status.code(), Some(1), "a refusal exits with status 1");
+        let err = String::from_utf8_lossy(&o.stderr).to_string();
+        let msg = err.trim_end().strip_prefix("midad runtime error: ").unwrap_or_else(|| panic!("refusal text must start with `midad runtime error: `, got {err:?}"));
+        assert!(!msg.contains('\n'), "one line: {err:?}");
+        Err(msg.to_string())
     }
 }
 
@@ -124,4 +130,10 @@ fn division_by_zero_is_refused_everywhere() {
     agree("div0", "print(str(1 / 0));");
     agree("idiv0", "print(str(idiv(1, 0)));");
     agree("rem0", "print(str(1 % 0));");
+}
+
+#[test]
+fn runtime_refusals_use_one_scheme_and_the_same_message() {
+    agree("int-text", "print(str(int(\"abc\")));");
+    agree("int-range", "print(str(int(9007199254740993.0 * 100000.0)));");
 }

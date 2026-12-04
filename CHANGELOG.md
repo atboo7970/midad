@@ -30,6 +30,14 @@ remainder loop by about 50% (217 ms to 327 ms, median of 7 interleaved runs of
 300 million iterations, one box). Cranelift numbers in BENCHMARKS.md were taken
 before the checks and are not re-measured.
 
+### One runtime-error scheme on every path
+
+A refused operation now looks the same on the interpreter, the C backend and Cranelift: the message core is identical (`integer overflow`, `division by zero`, `` `int`: not an integer ``, `` `int`: out of range ``, ...), native binaries print one line `midad runtime error: <message>` and exit with status 1 (the C backend used `mdx: ...` and 70; Cranelift aborted with a signal on some traps). The interpreter keeps its source-located diagnostic (R0001) and exit 1. `int()` of an out-of-range float crashed Cranelift binaries with SIGILL; it now refuses. `four_paths.rs` asserts the status, the line shape and the message on all three.
+
+### Mixing number and float
+
+`1 == 1.0`, `1 + 1.0` and `1 < 1.0` stay compile errors (E0230) on every path: midad has no implicit number-to-float conversion, and a silent one would be a rule to learn. The error now says to convert one side, for example `float(a) == b`.
+
 ### Better diagnostics for constructs midad does not have
 
 Exponent literals such as `1e21` now say exponent notation is not supported and to write the number out; before, the error was a vague "expected `)`".

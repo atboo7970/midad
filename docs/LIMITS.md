@@ -123,9 +123,10 @@ instead of only where its data happens to be in scope. What they do not have:
 ## Integer safety
 
 - **Checked by default in every backend.** `+ - * / %` refuse to overflow: the
-  interpreter and the Cranelift JIT stop with `R0001: integer overflow` or
-  `division by zero`, and a C build prints `mdx: integer overflow in addition`
-  and exits 70. A compiled program no longer dies on SIGFPE and no longer wraps
+  interpreter stops with `R0001: integer overflow` or `division by zero`, and
+  every compiled build (C and Cranelift) prints one line,
+  `midad runtime error: integer overflow` (or `division by zero`), and exits 1.
+  A compiled program no longer dies on SIGFPE and no longer wraps
   around to a wrong number.
 - **The checks cost something.** On the 2e9-iteration `heavy` workload the C
   backend takes 1543 ms with checks and 1393 ms without (about 11% slower), min

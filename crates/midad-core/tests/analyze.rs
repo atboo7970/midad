@@ -541,3 +541,12 @@ fn exponent_literal_gets_a_clear_message() {
     let (_, d) = analyze(&exec("let x = 1 + 2;\nprint(str(x));"));
     assert!(d.is_empty(), "{d:?}");
 }
+
+#[test]
+fn mixing_number_and_float_is_refused_with_the_fix() {
+    for op in ["==", "+", "<"] {
+        let (_, d) = analyze(&exec(&format!("let a = 1;\nlet b = 1.0;\nprint(str(a {op} b));")));
+        assert_eq!(d.iter().filter(|d| d.code == "E0230").count(), 1, "{op}: {d:?}");
+        assert!(d.iter().any(|d| d.help.as_deref().is_some_and(|h| h.contains("float(a)"))), "{op}: {d:?}");
+    }
+}
