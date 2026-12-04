@@ -1251,7 +1251,11 @@ impl<'a> Runtime<'a> {
             "get" => {
                 need(2)?;
                 match (&a[0], &a[1]) {
-                    (Value::Map(m), Value::Str(k)) => Ok(m.get(k).cloned().unwrap_or(Value::Null)),
+                    // A key that is not there is an empty option, not null: null
+                    // is not a value the language has any more, and `unwrap_or`
+                    // is what a caller reaches for. The C backend's `mx_get`
+                    // already answered this way, so this also ends a divergence.
+                    (Value::Map(m), Value::Str(k)) => Ok(m.get(k).cloned().unwrap_or(Value::Option(None))),
                     _ => bad("expected (map, string)"),
                 }
             }

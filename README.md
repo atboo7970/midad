@@ -288,6 +288,7 @@ Next:
 
 | | |
 | --- | --- |
+| [CHANGELOG.md](CHANGELOG.md) | What changed, and what to do about it |
 | [docs/getting-started.md](docs/getting-started.md) | Write your first program |
 | [docs/tutorial.md](docs/tutorial.md) | One program, built in eleven steps, with real output at each step |
 | [docs/cookbook.md](docs/cookbook.md) | Recipes: sum, split, CSV, par, result, option, files, json, routes, ffi |

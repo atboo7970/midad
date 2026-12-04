@@ -5,10 +5,12 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
 
 ## Structure
 
-- **No imports or modules.** One `.md` file is one program. The frontmatter has
-  a `dependencies` field and the parser accepts it, but nothing resolves it. A
-  project is several programs plus data files; they cannot share code.
-- **No package manager and no dependency resolution.**
+- **Imports exist, a package manager does not.** `imports:` in the frontmatter
+  joins files into one program and each file's declarations are reached through
+  its `module:` name (or an `as` alias). What is missing is everything above
+  that: no versioning, no registry, no dependency resolution, so a library is
+  copied into your project and `bench/framework_copies.py` is how this repo
+  keeps its own copies from drifting.
 - **No types of your own.** No structs, records, enums or classes. A map with
   string keys is the only record.
 - **No generics, no closures, no function values.** You cannot pass a function

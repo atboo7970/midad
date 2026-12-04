@@ -200,13 +200,16 @@ Found while writing the getting-started server: the header lookup
 `unwrap_or(get(get(req, "headers"), "x-user"), "anonymous")` is the obvious
 idiom and it fails on the first request that does not send the header.
 
-Workaround: `is_null(get(m, "k"))`, or build the map entry first. Documented in
-docs/getting-started.md so a first program does not hit it.
-Fix: not made yet, and it is a semantics decision rather than a bug fix: either
-`get` on a missing key returns an option (breaks `get(m, "k") == x`
-comparisons), or `unwrap_or` treats null as absent and returns its default
-(narrow, but changes what `unwrap_or` means for every existing call). Worth the
-user's call.
+Workaround: `is_null(get(m, "k"))`, or build the map entry first.
+Fixed: `get` on a missing key returns `None`, which is what docs/LLM-BRIEF.md
+said it returned all along and what the C backend's `mx_get` already did, so
+this was a divergence in the interpreter rather than a change of intent. The
+obvious idiom now works: `unwrap_or(get(get(req, "headers"), "x-user"),
+"anonymous")` gives the default instead of null. `unwrap_or`'s own semantics are
+unchanged. Every call site that reads a key it knows is there is unaffected,
+because `get` still returns the value itself when the key is present; the sites
+that could read a missing key were checked one by one and already guarded with
+`has` or `type_of`. See CHANGELOG.md for the migration note.
 
 ## Smaller things
 

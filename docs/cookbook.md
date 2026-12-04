@@ -330,6 +330,9 @@ handed it.
     $ curl -s -H 'authorization: secret' 127.0.0.1:8811/me
     {"who":"alice"}
 
+A missing header is `None`, which is why `unwrap_or` gives the empty string
+rather than a value that fails at the next `+`.
+
 It runs per request, not per process: a `state` counter bumped inside `before`
 moves on every request. A path no route matches is a 404 and never runs it, so
 an auth check here costs nothing on a stray request. `before` belongs to the file

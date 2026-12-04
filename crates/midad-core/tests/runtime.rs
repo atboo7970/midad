@@ -330,3 +330,15 @@ fn route_headers_wildcard_and_404() {
     assert_eq!(r.status, 404);
     assert!(r.not_found, "a 404 from no matching route must be marked for static fallback");
 }
+
+/// A key that is not in the map is an empty option, not null: `unwrap_or` is
+/// then the obvious way to read an optional field, and a value that is there is
+/// still the value, so no call site that knows its key changes.
+#[test]
+fn a_missing_map_key_is_an_empty_option() {
+    let out = run(
+        "```exec\nlet m = {\"a\": 1};\nprint(str(is_none(get(m, \"b\"))));\nprint(unwrap_or(get(m, \"b\"), \"dflt\"));\nprint(str(get(m, \"a\")));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("true\ndflt\n1\n".to_string()));
+}

@@ -77,19 +77,18 @@ print(get(m, "title") + " " + str(get(m, "pages")));
     4 4
     Dune 412
 
-A missing map key is not an option: `get(m, "absent")` is a null value, and
-`unwrap_or` passes it through rather than replacing it. Test it with `is_null`:
+A missing key is `None`, so `unwrap_or` is what you reach for:
 
 ```exec
 let m = {"title": "Dune"};
-print(str(is_null(get(m, "absent"))));
-if is_null(get(m, "absent")) {
-  print("no such key");
-}
+print(str(is_none(get(m, "absent"))));
+print(unwrap_or(get(m, "absent"), "untitled"));
+print(unwrap_or(get(m, "title"), "untitled"));
 ```
 
     true
-    no such key
+    untitled
+    Dune
 
 ## Options and results
 
