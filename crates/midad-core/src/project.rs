@@ -157,6 +157,9 @@ struct Loader {
     stack: Vec<PathBuf>,
     diags: Vec<Diagnostic>,
     entry: usize,
+    /// Text that stands in for a file's contents on disk, keyed by canonical
+    /// path: an editor's unsaved buffers.
+    overlay: BTreeMap<PathBuf, String>,
 }
 
 impl Loader {
@@ -188,7 +191,11 @@ impl Loader {
         if let Some(i) = self.seen.get(&canon) {
             return Some(*i);
         }
-        let text = match std::fs::read_to_string(&canon) {
+        let from_disk = match self.overlay.get(&canon) {
+            Some(t) => Ok(t.clone()),
+            None => std::fs::read_to_string(&canon),
+        };
+        let text = match from_disk {
             Ok(t) => t,
             Err(e) => {
                 self.diags.push(Diagnostic::new("E0311", format!("cannot read `{}`: {e}", path.display()), at, 1));
@@ -271,7 +278,15 @@ fn short(p: &Path) -> String {
 /// Resolve the import graph of `entry`. Returns the sources and any import
 /// errors; when errors are present the program is not run.
 pub fn load(entry: &Path) -> (Sources, Vec<Diagnostic>) {
+    load_with(entry, BTreeMap::new())
+}
+
+/// Like [`load`], but a file named in `overlay` (by canonical path) is read from
+/// the given text instead of from disk. A language server passes its open,
+/// unsaved buffers this way, so imports are checked against what the editor shows.
+pub fn load_with(entry: &Path, overlay: BTreeMap<PathBuf, String>) -> (Sources, Vec<Diagnostic>) {
     let mut l = Loader {
+        overlay,
         buf: String::new(),
         files: Vec::new(),
         seen: BTreeMap::new(),
