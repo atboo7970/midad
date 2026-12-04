@@ -186,10 +186,17 @@ what compiles. `examples/sales_report.md` is the worked example.
 ## A native build cannot serve HTTP
 
 `midad build --native-all` produces one executable that runs the `exec` block
-and the functions it calls. A file with `route:` blocks or `command:` blocks is
-refused by both native backends rather than compiled into a binary that ignores
-its routes: an artifact that starts, does nothing, and exits 0 is worse than an
-error. Use `midad run` for anything that serves.
+and the functions it calls. A file with `route:` blocks is refused by both
+native backends rather than compiled into a binary that ignores its routes: an
+artifact that starts, does nothing, and exits 0 is worse than an error. Use
+`midad run` for anything that serves.
+
+`command:` blocks are different, and the C backend builds them: the executable
+dispatches on `argv[1]` the way `midad run file.md <command>` does, binds `args`
+to the words after the command name as a list of strings, runs only that command
+(`exec` does not run), and exits 2 with ``unknown command `name` `` on stderr
+for a name it does not have. The Cranelift backend still refuses a program with
+commands by name, because it has no `args` binding for a command body yet.
 
 ## Functions are arguments, not values
 
