@@ -121,6 +121,34 @@ fn a_template_that_loops_and_branches_agrees() {
     agree_source("html-control-flow", src.to_string(), true);
 }
 
+
+/// The same template control flow on all three paths, with no refusal allowed:
+/// a loop with a nested `if`/`else`, and a second template whose loop runs over
+/// an empty list (the path that skips the body entirely).
+#[test]
+fn template_control_flow_agrees_on_every_path() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```html:list\nul\n  for x in items\n    li {{ x }}\n  if show\n    p on\n  else\n    p off\n```\n```html:empty\nul\n  for x in none\n    li {{ x }}\n  p end\n```\n```exec\nlet items = [\"a\", \"b<\"];\nlet show = true;\nlet none: list = [];\nprint(html(\"list\"));\nprint(html(\"empty\"));\n```\n";
+    agree_source("html-control-flow-all-paths", src.to_string(), false);
+}
+
+/// Nested loops, a loop over numbers, a raw hole inside a loop, and a loop
+/// inside an `if` branch, all byte-identical on the interpreter, the C backend
+/// and Cranelift.
+#[test]
+fn nested_template_loops_agree_on_every_path() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```html:deep\ntable\n  for r in rows\n    tr\n      td {{ r }}\n      for n in ns\n        td {{ n }}\n```\n```html:raw\ndiv\n  for h in holes\n    b {{! h }}\n```\n```html:branched\nsection\n  if on\n    for x in items\n      em {{ x }}\n  p after\n```\n```exec\nlet rows = [\"ab\", \"cd\"];\nlet ns = [1, 2, 3];\nlet holes = [\"<i>x</i>\"];\nlet items = [\"q\"];\nlet on = true;\nprint(html(\"deep\"));\nprint(html(\"raw\"));\nprint(html(\"branched\"));\non = false;\nprint(html(\"branched\"));\n```\n";
+    agree_source("html-nested-loops-all-paths", src.to_string(), false);
+}
+
+/// A string literal written in a template hole. The C backend registered a
+/// template's literal text but not the literals inside its expressions, so this
+/// failed to build there with "string literal missing from the table".
+#[test]
+fn a_template_hole_with_a_string_literal_agrees() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```html:lit\np {{ \"hi\" }}\n  for x in items\n    i {{ x == \"a\" }}\n```\n```exec\nlet items = [\"a\", \"b\"];\nprint(html(\"lit\"));\n```\n";
+    agree_source("html-hole-string-literal", src.to_string(), false);
+}
+
 const MIN: &str = "let x = 0 - 9223372036854775807 - 1;";
 
 #[test]
