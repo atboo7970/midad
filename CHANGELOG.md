@@ -6,6 +6,9 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- A statement no longer ends at the end of its line: while a `(`, `[` or `{` is still open, the next line continues it. So a list, a map or an argument list can be written one item per line, and a trailing comma before the closing bracket is allowed. `let xs = [` … `];` used to be three parse errors; an unclosed bracket now says which bracket is open and what closes it (E0101) instead of "unexpected end of expression".
+- `if (c) { a(); } else { b(); }` on one line runs the else branch. It used to run the then-branch and then fail on the `else`; `else if (…) { … }` chains work the same way. A one-line `while` is unchanged.
+- `midad fmt` keeps a list, map or call written across lines where it was, indented one level deeper than the statement, and puts the closing bracket back at the statement's level. It used to pull every continuation line back to the left margin.
 - `midad-web` `validate.check_int` accepted no JSON integer: it compared `type_of(x)` with `"number"`, a name `type_of` never returns (it says `"int"` or `"float"`). It now checks `"int"`, so a JSON `3` passes and `3.5` is rejected as not a whole number. `type_of` keeps naming the two kinds apart; `number` stays the annotation word for the integer type. Fixed in the library and in both example apps' copies.
 - The `ffi_calls_libm` test named Linux shared objects only; it now picks `libSystem.B.dylib` on macOS, so the foreign-call path is tested there too. Not run on a Mac from here.
 
