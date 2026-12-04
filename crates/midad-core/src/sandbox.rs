@@ -53,7 +53,7 @@ fn run_inner(source: &str, fuel: u64, budget_ms: u64, max_output: usize) -> Sand
     let source = if source.trim_start().starts_with("---") {
         source
     } else {
-        owned = format!("---\nmdx: \"0.1\"\nmodule: playground\n---\n{source}");
+        owned = format!("---\nmidad: \"0.1\"\nmodule: playground\n---\n{source}");
         owned.as_str()
     };
     let (prog, diags) = analyze(source);

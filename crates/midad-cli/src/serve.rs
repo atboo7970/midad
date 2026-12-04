@@ -276,7 +276,7 @@ pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Resu
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;
-        eprintln!("mdx: listening on http://{addr}");
+        eprintln!("midad: listening on http://{addr}");
         let app = Router::new().fallback(handler).with_state(AppState { rt: shared, static_root, routes });
         axum::serve(listener, app).await.map_err(|e| e.to_string())
     })
