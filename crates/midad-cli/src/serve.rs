@@ -52,7 +52,11 @@ fn pct_decode(s: &str) -> String {
 }
 
 fn json_response(status: u16, body: &Value) -> Reply {
-    let mut r = Response::new(Full::new(Bytes::from(body.to_json_string())));
+    json_text_response(status, body.to_json_string())
+}
+
+fn json_text_response(status: u16, text: String) -> Reply {
+    let mut r = Response::new(Full::new(Bytes::from(text)));
     *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     r.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/json"));
     r
@@ -196,9 +200,10 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     // everything else stays JSON
     let extra_headers = resp.headers.clone();
     if let Some(ct) = resp.content_type.clone() {
-        let text = match &resp.body {
-            Value::Str(s) => s.clone(),
-            other => other.to_json_string(),
+        let text = match (&resp.body_json, &resp.body) {
+            (Some(j), _) => j.clone(),
+            (None, Value::Str(s)) => s.clone(),
+            (None, other) => other.to_json_string(),
         };
         let mut r = Response::new(Full::new(Bytes::from(text)));
         *r.status_mut() = StatusCode::from_u16(u16::try_from(resp.status).unwrap_or(500))
@@ -225,7 +230,11 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
             }
         }
     }
-    let mut r = json_response(u16::try_from(resp.status).unwrap_or(500), &resp.body);
+    let status = u16::try_from(resp.status).unwrap_or(500);
+    let mut r = match resp.body_json {
+        Some(j) => json_text_response(status, j),
+        None => json_response(status, &resp.body),
+    };
     for (k, v) in &resp.headers {
         if k.eq_ignore_ascii_case("content-type") {
             continue;

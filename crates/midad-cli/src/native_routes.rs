@@ -270,6 +270,89 @@ impl NativeRoutes {
         })
     }
 
+    /// Write a value the handler returned as JSON text, byte for byte what
+    /// `read_value(..).to_json_string()` gives, without building the `Value`.
+    /// Floats and strings go through serde_json, so they are formatted and
+    /// escaped the way the interpreter's answer is; map keys come out sorted.
+    fn write_json(&self, f: &Ffi, depth: u32, out: &mut Vec<u8>) -> Result<(), String> {
+        if depth > 64 {
+            return Err("the response is nested deeper than 64 levels".to_string());
+        }
+        match f.tag {
+            T_INT => out.extend_from_slice(f.i.to_string().as_bytes()),
+            T_FLOAT => {
+                let _ = serde_json::to_writer(&mut *out, &f.f);
+            }
+            T_BOOL => out.extend_from_slice(if f.i != 0 { b"true" } else { b"false" }),
+            T_STR => {
+                let n = usize::try_from(f.n).map_err(|_| "a response string has a negative length".to_string())?;
+                // SAFETY: `p` and `n` name the bytes of a live runtime string.
+                let bytes = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(f.p, n) } };
+                let _ = serde_json::to_writer(&mut *out, &*String::from_utf8_lossy(bytes));
+            }
+            T_NONE => out.extend_from_slice(b"null"),
+            T_LIST => {
+                // SAFETY: `h` is a live runtime list; indices are in range.
+                let n = unsafe { (self.list_len)(f.h) };
+                out.push(b'[');
+                for i in 0..n {
+                    if i > 0 {
+                        out.push(b',');
+                    }
+                    let (mut e, mut scratch) = (Ffi::empty(), Ffi::empty());
+                    unsafe { (self.list_at)(f.h, i, &mut e, &mut scratch) };
+                    self.write_json(&e, depth + 1, out)?;
+                }
+                out.push(b']');
+            }
+            T_MAP => {
+                // SAFETY: `h` is a live runtime map; slots are read within its capacity.
+                let cap = unsafe { (self.map_cap)(f.h) };
+                let mut keys: Vec<(String, i64)> = Vec::new();
+                for i in 0..cap {
+                    let (mut k, mut kl) = (std::ptr::null::<c_char>(), 0i64);
+                    let (mut e, mut scratch) = (Ffi::empty(), Ffi::empty());
+                    if unsafe { (self.map_slot)(f.h, i, &mut k, &mut kl, &mut e, &mut scratch) } == 0 {
+                        continue;
+                    }
+                    let n = usize::try_from(kl).map_err(|_| "a response key has a negative length".to_string())?;
+                    let bytes = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(k.cast::<u8>(), n) } };
+                    keys.push((String::from_utf8_lossy(bytes).into_owned(), i));
+                }
+                keys.sort_by(|a, b| a.0.cmp(&b.0));
+                // two keys that collapse to the same text after lossy decoding
+                // keep the last one, as the map the interpreter builds would
+                let mut first = true;
+                out.push(b'{');
+                for (j, (key, slot)) in keys.iter().enumerate() {
+                    if keys.get(j + 1).is_some_and(|nx| nx.0 == *key) {
+                        continue;
+                    }
+                    if !first {
+                        out.push(b',');
+                    }
+                    first = false;
+                    let _ = serde_json::to_writer(&mut *out, key);
+                    out.push(b':');
+                    let (mut k, mut kl) = (std::ptr::null::<c_char>(), 0i64);
+                    let (mut e, mut scratch) = (Ffi::empty(), Ffi::empty());
+                    unsafe { (self.map_slot)(f.h, *slot, &mut k, &mut kl, &mut e, &mut scratch) };
+                    self.write_json(&e, depth + 1, out)?;
+                }
+                out.push(b'}');
+            }
+            T_SOME | T_ERR => {
+                if f.inner.is_null() {
+                    return Err("the response holds an option or error inside another".to_string());
+                }
+                // SAFETY: `inner` is the caller's scratch value, alive here.
+                self.write_json(unsafe { &*f.inner }, depth + 1, out)?;
+            }
+            other => return Err(format!("the response holds a value of an unknown kind ({other})")),
+        }
+        Ok(())
+    }
+
     fn read_map(&self, h: *mut c_void, depth: u32) -> Result<BTreeMap<String, Value>, String> {
         // SAFETY: `h` is a live runtime map; slots are read within its capacity.
         let cap = unsafe { (self.map_cap)(h) };
@@ -294,7 +377,7 @@ impl NativeRoutes {
     fn read_reply(&self, h: *mut c_void) -> Result<RouteReply, String> {
         // SAFETY: `h` is the live response map of the call that just returned.
         let cap = unsafe { (self.map_cap)(h) };
-        let mut reply = RouteReply { status: 200, body: Value::Null, headers: Vec::new(), content_type: None };
+        let mut reply = RouteReply { status: 200, body: Value::Null, headers: Vec::new(), content_type: None, body_json: None };
         for i in 0..cap {
             let (mut k, mut kl) = (std::ptr::null::<c_char>(), 0i64);
             let (mut e, mut scratch) = (Ffi::empty(), Ffi::empty());
@@ -309,7 +392,15 @@ impl NativeRoutes {
                         reply.status = e.i;
                     }
                 }
-                b"body" => reply.body = self.read_value(&e, 1)?,
+                // A string body keeps its own handling (it is text for a `content_type`
+                // and a JSON string otherwise); anything else is written as JSON
+                // text straight from the library's memory, with no `Value` built.
+                b"body" if e.tag == T_STR => reply.body = self.read_value(&e, 1)?,
+                b"body" => {
+                    let mut out = Vec::with_capacity(256);
+                    self.write_json(&e, 1, &mut out)?;
+                    reply.body_json = Some(String::from_utf8(out).map_err(|_| "the response is not valid text".to_string())?);
+                }
                 b"content_type" => {
                     if let Value::Str(s) = self.read_value(&e, 1)? {
                         reply.content_type = Some(s);
