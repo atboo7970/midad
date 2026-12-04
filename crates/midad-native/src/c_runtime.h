@@ -539,11 +539,26 @@ static long mx_has(MxMap *m, MxStr *k) {
   return 0;
 }
 
+/* Byte order, shorter first on a common prefix: the same comparison as the
+   interpreter's BTreeMap keys and the Rust runtime's block_bytes(a).cmp(b).
+   Without this the C backend returned keys in hash order, so the same program
+   printed different key order here and in the other two paths. */
+static int mx_key_cmp(const void *a, const void *b) {
+  MxStr *x = ((const MxVal *)a)->s;
+  MxStr *y = ((const MxVal *)b)->s;
+  long n = x->len < y->len ? x->len : y->len;
+  int c = n > 0 ? memcmp(x->p, y->p, (size_t)n) : 0;
+  if (c != 0) return c;
+  if (x->len == y->len) return 0;
+  return x->len < y->len ? -1 : 1;
+}
+
 static MxList *mx_keys(MxMap *m) {
   MxList *l = mx_list_new();
   for (long i = 0; i < m->cap; i++) {
     if (m->state[i]) mx_push(l, mx_str(m->keys[i]));
   }
+  if (l->len > 1) qsort(l->items, (size_t)l->len, sizeof(MxVal), mx_key_cmp);
   return l;
 }
 

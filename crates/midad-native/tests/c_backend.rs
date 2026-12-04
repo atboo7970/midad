@@ -257,9 +257,22 @@ while (i < 100) {
 print(str(len(keys(m))));
 print(str(int(unwrap_or(get(m, "k42"), "0"))));
 print(str(int(unwrap_or(get(m, "absent"), "7"))));
+// Keys come back in byte order, as the interpreter's sorted map gives them. The
+// C runtime returned them in hash order until this loop existed: the same
+// program printed "c a b" here and "a b c" in the other two paths.
+let o = {};
+o = put(o, "b", 1);
+o = put(o, "a", 2);
+o = put(o, "c", 3);
+let ks = keys(o);
+let j = 0;
+while (j < len(ks)) {
+  print(at(ks, j));
+  j = j + 1;
+}
 ```"#;
     let Some(out) = run_c(body) else { return };
-    assert_eq!(out, "100\n42\n7\n");
+    assert_eq!(out, "100\n42\n7\na\nb\nc\n");
 }
 
 #[test]
