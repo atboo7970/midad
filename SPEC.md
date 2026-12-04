@@ -258,11 +258,11 @@ E0300-E0304 permissions, E0310-E0319 imports, modules and projects.
 ## 6.1 `break` and `continue`
 
 Both are statements, not expressions, and both apply to the innermost enclosing
-`while`. The tree walker runs them. The bytecode VM refuses any block that
-contains one and falls back to the tree walker, so the value is the same either
-way. The two native backends refuse a program that uses them, with
-`unsupported in native subset: \`break\` and \`continue\` in compiled code`,
-rather than compiling something that does not mean what it says.
+`while`. The tree walker runs them, and so does the bytecode VM, by falling back to the
+tree walker for any block that contains one. Both native backends compile them:
+`break` jumps to the loop's exit block and `continue` to its head, which is the
+same shape C uses, and the differential tests compare the printed output with
+the interpreter's.
 
 ## 7. Runtime semantics (implemented)
 

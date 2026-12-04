@@ -296,23 +296,26 @@ print(str(xs));
 }
 
 #[test]
-fn break_is_refused_in_compiled_code() {
+fn break_and_continue_run_in_compiled_code() {
+    // C's break and continue mean what midad's do inside the emitted while, so
+    // the same program must print the same thing here as in the interpreter.
     let body = r#"```exec
 let i = 0;
-while (i < 5) {
+let total = 0;
+while (i < 10) {
   i++;
-  if (i == 2) {
+  if (i % 2 == 0) {
+    continue;
+  }
+  if (i > 7) {
     break;
   }
+  total += i;
 }
-print(str(i));
+print(str(total) + " " + str(i));
 ```"#;
-    let program = analyze(src_of(body));
-    let out = unique_dir("c-break").join("prog");
-    let out_s = out.to_str().expect("utf-8 path").to_string();
-    let err = midad_native::c_backend::build_program_c(&program, &out_s).expect_err("must refuse");
-    let text = err.to_string();
-    assert!(text.contains("`break` and `continue` in compiled code"), "refusal said: {text}");
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "16 9\n");
 }
 
 #[test]

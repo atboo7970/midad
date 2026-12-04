@@ -2524,6 +2524,9 @@ struct BodyCx<'s, 'f, 'b> {
     /// intent's own fallback, exactly what the interpreter returns with no model
     /// configured.
     intents: &'s [midad_core::ast::AiIntent<'s>],
+    /// The (head, exit) blocks of every `while` currently being built, innermost
+    /// last, so `continue` can jump to the test and `break` to the exit.
+    loops: Vec<(cranelift_codegen::ir::Block, cranelift_codegen::ir::Block)>,
 }
 
 /// A string literal as a data-section block with refcount -1 (never freed).
@@ -2793,7 +2796,7 @@ fn build_body<'s, M: Module>(
             }
         }
     }
-    let mut cx = BodyCx { vars, builder: b, fn_ret: fret, expect: None, err_env, html, states, intents };
+    let mut cx = BodyCx { vars, builder: b, fn_ret: fret, expect: None, err_env, html, states, intents, loops: Vec::new() };
     let terminated = build_stmts(&mut cx, &f.body, funcs, helpers, module)?;
     if !terminated {
         // Falling off the end: decref locals, then return a zero value of the
@@ -2920,11 +2923,6 @@ fn build_stmts<'s, M: Module>(
 ) -> Result<bool, NativeError> {
     for (i, s) in stmts.iter().enumerate() {
         match s {
-            // Refused rather than mis-compiled: the interpreter and the VM run
-            // `break` and `continue`, and a compiled program says so plainly.
-            Stmt::Break { .. } | Stmt::Continue { .. } => {
-                return Err(NativeError::Unsupported("`break` and `continue` in compiled code".into()))
-            }
             // assignment to a `state` variable: write the cell, releasing the
             // value it held (a string/list/map cell owns one reference)
             Stmt::Set { name, expr, .. }
@@ -3068,6 +3066,20 @@ fn build_stmts<'s, M: Module>(
                 }
                 cx.builder.seal_block(merge);
             }
+            Stmt::Break { .. } => {
+                let Some((_, exit)) = cx.loops.last().copied() else {
+                    return Err(NativeError::Unsupported("`break` outside a loop".into()));
+                };
+                cx.builder.ins().jump(exit, &[]);
+                return Ok(true);
+            }
+            Stmt::Continue { .. } => {
+                let Some((head, _)) = cx.loops.last().copied() else {
+                    return Err(NativeError::Unsupported("`continue` outside a loop".into()));
+                };
+                cx.builder.ins().jump(head, &[]);
+                return Ok(true);
+            }
             Stmt::While { cond, body, .. } => {
                 let head = cx.builder.create_block();
                 let body_b = cx.builder.create_block();
@@ -3086,7 +3098,9 @@ fn build_stmts<'s, M: Module>(
 
                 let pre_body: Vec<&str> = cx.vars.keys().copied().collect();
                 cx.builder.switch_to_block(body_b);
+                cx.loops.push((head, exit));
                 let body_term = build_stmts(cx, body, funcs, helpers, module)?;
+                cx.loops.pop();
                 if !body_term {
                     cx.builder.ins().jump(head, &[]);
                 }

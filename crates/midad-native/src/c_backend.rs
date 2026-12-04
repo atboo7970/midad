@@ -667,10 +667,14 @@ impl<'a> Emitter<'a> {
     fn stmt(&mut self, s: &'a Stmt<'a>, indent: usize) -> Result<(), NativeError> {
         let pad = "  ".repeat(indent);
         match s {
-            // Refused rather than mis-compiled. The tree walker and the
-            // bytecode VM run these; a compiled program says so plainly.
-            Stmt::Break { .. } | Stmt::Continue { .. } => {
-                return Err(NativeError::Unsupported("`break` and `continue` in compiled code".into()))
+            // C's own `break` and `continue` mean exactly what midad's do
+            // inside the `while` this backend emits, so they pass straight
+            // through. The checker has already refused them outside a loop.
+            Stmt::Break { .. } => {
+                let _ = writeln!(self.out, "{pad}break;");
+            }
+            Stmt::Continue { .. } => {
+                let _ = writeln!(self.out, "{pad}continue;");
             }
             Stmt::Let { name, expr, .. } => {
                 if let ExprKind::Try(inner) = &expr.kind {
