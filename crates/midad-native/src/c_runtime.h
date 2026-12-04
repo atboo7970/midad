@@ -84,11 +84,31 @@ static long mx_chk_rem(long a, long b) {
 }
 #endif
 
-typedef struct MxStr { long len, cap; char *p; int heap; } MxStr;
+/* Memory model: reference counting. Every heap object (string, list, map, the
+   box inside an option or result) carries `rc`. A new object starts at 1, and
+   that one reference belongs to the autorelease pool, which gives it up when the
+   statement that made it ends. A variable, a list slot, a map slot or a state
+   cell that keeps an object takes its own reference (`mx_rs`, `mx_rl`, ...) and
+   gives it back when it is overwritten, when its scope ends, or when the
+   container holding it is freed. String literals are static and start at
+   MX_IMMORTAL, so they are never freed. */
+#define MX_IMMORTAL (1u << 30)
+#ifdef MX_PAR
+#define MX_INC(r) __atomic_add_fetch(&(r), 1, __ATOMIC_RELAXED)
+#define MX_DEC(r) __atomic_sub_fetch(&(r), 1, __ATOMIC_ACQ_REL)
+#else
+#define MX_INC(r) (++(r))
+#define MX_DEC(r) (--(r))
+#endif
+typedef struct MxBlk MxBlk;
+/* `blk` is set on a piece of `split`: the pieces of one split share a block
+   with the source string, and a piece's reference count is the block's. */
+typedef struct MxStr { long len, cap; char *p; int heap; unsigned rc; MxBlk *blk; } MxStr;
 typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP, MX_ERR, MX_SOME } MxTag;
 typedef struct MxVal MxVal;
-typedef struct MxList { long len, cap; MxVal *items; } MxList;
-typedef struct MxMap { long len, cap; MxStr **keys; MxVal *vals; unsigned char *state; } MxMap;
+typedef struct MxList { long len, cap; MxVal *items; unsigned rc; int inblk; } MxList;
+typedef struct MxMap { long len, cap; MxStr **keys; MxVal *vals; unsigned char *state; unsigned rc; } MxMap;
+typedef struct MxBox MxBox;
 
 /* One value: a tag and exactly one payload. The payload is a union so a value
    is 16 bytes instead of 56, which is what a list of 200 pieces actually costs
@@ -101,7 +121,7 @@ struct MxVal {
     MxStr *s;
     MxList *l;
     MxMap *m;
-    MxVal *inner; /* payload of an error value */
+    MxBox *inner; /* payload of an option or an error value */
   };
 };
 
@@ -129,29 +149,197 @@ static void *mx_realloc(void *p, size_t n) {
   return q;
 }
 
+struct MxBox { unsigned rc; MxVal v; };
+/* The pieces of one `split` share one allocation with this header; the source
+   string is kept alive for as long as any piece is. */
+struct MxBlk { unsigned rc; MxStr *src; };
+
+enum { MXK_STR, MXK_LIST, MXK_MAP, MXK_BOX };
+typedef struct { void *p; int k; } MxPoolEnt;
+/* The autorelease pool: one per thread. */
+static __thread MxPoolEnt *mx_pool_e;
+static __thread size_t mx_pool_n, mx_pool_cap;
+
+#ifdef MX_STATS
+static long mx_live_objs, mx_made_objs;
+#define MX_MADE() (mx_live_objs++, mx_made_objs++)
+#define MX_FREED() (mx_live_objs--)
+#else
+#define MX_MADE() ((void)0)
+#define MX_FREED() ((void)0)
+#endif
+
+#ifdef MX_STATS
+static void mx_stats_report(void) {
+  fprintf(stderr, "mx-stats: made=%ld live=%ld\n", mx_made_objs, mx_live_objs);
+  FILE *f = fopen("/proc/self/status", "r");
+  if (f) {
+    char line[256];
+    while (fgets(line, sizeof line, f))
+      if (strncmp(line, "VmHWM:", 6) == 0) fprintf(stderr, "mx-stats: %s", line);
+    fclose(f);
+  }
+}
+__attribute__((constructor)) static void mx_stats_init(void) { atexit(mx_stats_report); }
+#endif
+
+static void mx_rel_s(MxStr *s);
+static void mx_rel_l(MxList *l);
+static void mx_rel_m(MxMap *m);
+static void mx_rel_b(MxBox *b);
+
+static inline MxStr *mx_rs(MxStr *s) {
+  if (s) { if (s->blk) MX_INC(s->blk->rc); else MX_INC(s->rc); }
+  return s;
+}
+static inline MxList *mx_rl(MxList *l) { if (l) MX_INC(l->rc); return l; }
+static inline MxMap *mx_rm(MxMap *m) { if (m) MX_INC(m->rc); return m; }
+static inline MxBox *mx_rb(MxBox *b) { if (b) MX_INC(b->rc); return b; }
+static inline MxVal mx_rv(MxVal v) {
+  switch (v.tag) {
+    case MX_STR: mx_rs(v.s); break;
+    case MX_LIST: mx_rl(v.l); break;
+    case MX_MAP: mx_rm(v.m); break;
+    case MX_ERR: case MX_SOME: mx_rb(v.inner); break;
+    default: break;
+  }
+  return v;
+}
+static void mx_rel_v(MxVal v) {
+  switch (v.tag) {
+    case MX_STR: mx_rel_s(v.s); break;
+    case MX_LIST: mx_rel_l(v.l); break;
+    case MX_MAP: mx_rel_m(v.m); break;
+    case MX_ERR: case MX_SOME: mx_rel_b(v.inner); break;
+    default: break;
+  }
+}
+
+static void mx_rel_s(MxStr *s) {
+  if (!s) return;
+  if (s->blk) {
+    MxBlk *b = s->blk;
+    if (MX_DEC(b->rc) == 0) { mx_rel_s(b->src); free(b); MX_FREED(); }
+    return;
+  }
+  if (MX_DEC(s->rc) == 0) { free(s); MX_FREED(); }
+}
+static void mx_rel_l(MxList *l) {
+  if (!l) return;
+  if (MX_DEC(l->rc) != 0) return;
+  for (long i = 0; i < l->len; i++) mx_rel_v(l->items[i]);
+  if (!l->inblk) free(l->items);
+  free(l);
+  MX_FREED();
+}
+static void mx_rel_m(MxMap *m) {
+  if (!m) return;
+  if (MX_DEC(m->rc) != 0) return;
+  for (long i = 0; i < m->cap; i++) {
+    if (!m->state[i]) continue;
+    mx_rel_s(m->keys[i]);
+    mx_rel_v(m->vals[i]);
+  }
+  free(m->keys);
+  free(m->vals);
+  free(m->state);
+  free(m);
+  MX_FREED();
+}
+static void mx_rel_b(MxBox *b) {
+  if (!b) return;
+  if (MX_DEC(b->rc) != 0) return;
+  mx_rel_v(b->v);
+  free(b);
+  MX_FREED();
+}
+
+static void mx_pool_push(void *p, int k) {
+  if (mx_pool_n == mx_pool_cap) {
+    mx_pool_cap = mx_pool_cap ? mx_pool_cap * 2 : 256;
+    mx_pool_e = (MxPoolEnt *)mx_realloc(mx_pool_e, sizeof(MxPoolEnt) * mx_pool_cap);
+  }
+  mx_pool_e[mx_pool_n].p = p;
+  mx_pool_e[mx_pool_n].k = k;
+  mx_pool_n++;
+}
+static void mx_pool_drain(size_t mark) {
+  while (mx_pool_n > mark) {
+    MxPoolEnt e = mx_pool_e[--mx_pool_n];
+    switch (e.k) {
+      case MXK_STR: mx_rel_s((MxStr *)e.p); break;
+      case MXK_LIST: mx_rel_l((MxList *)e.p); break;
+      case MXK_MAP: mx_rel_m((MxMap *)e.p); break;
+      default: mx_rel_b((MxBox *)e.p); break;
+    }
+  }
+}
+#define MX_MARK() (mx_pool_n)
+#define MX_DRAIN(m) do { if (mx_pool_n > (m)) mx_pool_drain(m); } while (0)
+/* A thread that is about to exit gives back everything its pool holds. */
+static void mx_pool_done(void) {
+  mx_pool_drain(0);
+  free(mx_pool_e);
+  mx_pool_e = NULL;
+  mx_pool_cap = 0;
+}
+
+/* Give a value a reference that the pool drops at the end of the statement:
+   what an accessor returns when the thing it hands out lives in a container
+   the same statement might change. */
+static MxVal mx_hold(MxVal v) {
+  switch (v.tag) {
+    case MX_STR: mx_rs(v.s); mx_pool_push(v.s, MXK_STR); break;
+    case MX_LIST: mx_rl(v.l); mx_pool_push(v.l, MXK_LIST); break;
+    case MX_MAP: mx_rm(v.m); mx_pool_push(v.m, MXK_MAP); break;
+    case MX_ERR: case MX_SOME: mx_rb(v.inner); mx_pool_push(v.inner, MXK_BOX); break;
+    default: break;
+  }
+  return v;
+}
+static MxStr *mx_hold_s(MxStr *s) { if (s) { mx_rs(s); mx_pool_push(s, MXK_STR); } return s; }
+static MxList *mx_hold_l(MxList *l) { if (l) { mx_rl(l); mx_pool_push(l, MXK_LIST); } return l; }
+static MxMap *mx_hold_m(MxMap *m) { if (m) { mx_rm(m); mx_pool_push(m, MXK_MAP); } return m; }
+/* The value a function returns: it already holds one reference for the caller
+   (taken before the function's locals were released), which the caller's pool
+   now owns. */
+static MxStr *mx_ret_s(MxStr *s) { if (s) mx_pool_push(s, MXK_STR); return s; }
+static MxList *mx_ret_l(MxList *l) { if (l) mx_pool_push(l, MXK_LIST); return l; }
+static MxMap *mx_ret_m(MxMap *m) { if (m) mx_pool_push(m, MXK_MAP); return m; }
+static MxVal mx_ret_v(MxVal v) {
+  switch (v.tag) {
+    case MX_STR: mx_pool_push(v.s, MXK_STR); break;
+    case MX_LIST: mx_pool_push(v.l, MXK_LIST); break;
+    case MX_MAP: mx_pool_push(v.m, MXK_MAP); break;
+    case MX_ERR: case MX_SOME: mx_pool_push(v.inner, MXK_BOX); break;
+    default: break;
+  }
+  return v;
+}
+
 /* The header and the characters share one allocation: a string costs one
    allocation instead of two, which is most of what the map and split/join rows
-   spend their time on. */
-static MxStr *mx_str_new(const char *src, long len) {
-  MxStr *s = mx_alloc(sizeof(MxStr) + (size_t)len + 1);
-  s->len = len;
-  s->cap = len;
+   spend their time on. `cap` is the room for characters, not counting the NUL.
+   The string starts empty with one reference, owned by the pool. */
+static MxStr *mx_str_alloc(long cap) {
+  MxStr *s = (MxStr *)mx_alloc_raw(sizeof(MxStr) + (size_t)cap + 1);
+  s->len = 0;
+  s->cap = cap;
   s->heap = 1;
   s->p = (char *)(s + 1);
-  if (len > 0) memcpy(s->p, src, (size_t)len);
-  s->p[len] = 0;
+  s->rc = 1;
+  s->blk = NULL;
+  s->p[0] = 0;
+  MX_MADE();
+  mx_pool_push(s, MXK_STR);
   return s;
 }
 
-/* A string that points into another string's buffer instead of owning one.
-   Nothing here ever frees a string, so a view stays valid for the life of the
-   program; it can never be appended to in place (heap is 0). */
-static MxStr *mx_str_view(char *p, long len) {
-  MxStr *s = mx_alloc(sizeof(MxStr));
+static MxStr *mx_str_new(const char *src, long len) {
+  MxStr *s = mx_str_alloc(len);
   s->len = len;
-  s->cap = len;
-  s->heap = 0;
-  s->p = p;
+  if (len > 0) memcpy(s->p, src, (size_t)len);
+  s->p[len] = 0;
   return s;
 }
 
@@ -159,39 +347,41 @@ static MxStr *mx_concat(MxStr *a, MxStr *b) {
   long n = a->len + b->len;
   /* spare capacity, so a loop that appends to this string can grow in place */
   long cap = n + n / 2 + 16;
-  MxStr *s = mx_alloc(sizeof(MxStr) + (size_t)cap + 1);
+  MxStr *s = mx_str_alloc(cap);
   s->len = n;
-  s->heap = 1;
-  s->cap = cap;
-  s->p = (char *)(s + 1);
   if (a->len > 0) memcpy(s->p, a->p, (size_t)a->len);
   if (b->len > 0) memcpy(s->p + a->len, b->p, (size_t)b->len);
   s->p[n] = 0;
   return s;
 }
 
-/* Append in place. Only ever called for a string the compiler has proved is
-   the sole holder of its buffer (see `sole` in c_backend.rs): another variable
-   holding the same pointer would see the change, so the backend falls back to
-   mx_concat whenever a second reference exists. */
-static MxStr *mx_concat_own(MxStr *a, MxStr *b) {
-  /* a literal (or any string we did not allocate) cannot be reallocated, so
-     fall back to a fresh string; that is also the first iteration of a loop
-     whose variable started as a literal */
-  if (!a->heap) return mx_concat(a, b);
+/* `*slot = *slot + b`. Appends in place when the string in the slot is a plain
+   heap string that nothing else holds (one reference, which is the slot's) and
+   the compiler has proved it is the only holder of the buffer (see `sole` in
+   c_backend.rs); otherwise it builds a new string, takes a reference for the
+   slot and gives the old one back. The reference count is checked at run time
+   as well, so the analysis cannot make this unsound by being wrong. */
+static void mx_concat_own(MxStr **slot, MxStr *b) {
+  MxStr *a = *slot;
+  if (!a->heap || a->blk || a->rc != 1 || b == a) {
+    MxStr *n = mx_rs(mx_concat(a, b));
+    mx_rel_s(a);
+    *slot = n;
+    return;
+  }
   long need = a->len + b->len;
   if (a->cap < need) {
     long cap = a->cap * 2;
     if (cap < need) cap = need;
     if (cap < 32) cap = 32;
-    a = mx_realloc(a, sizeof(MxStr) + (size_t)cap + 1);
+    a = (MxStr *)mx_realloc(a, sizeof(MxStr) + (size_t)cap + 1);
     a->cap = cap;
     a->p = (char *)(a + 1);
   }
   if (b->len > 0) memcpy(a->p + a->len, b->p, (size_t)b->len);
   a->len = need;
   a->p[need] = 0;
-  return a;
+  *slot = a;
 }
 
 /* One growable output buffer for a template render. Every literal and hole
@@ -274,11 +464,8 @@ static void mx_buf_put_val_escaped(MxBuf *b, MxVal v) {
    string rather than copied, so a render costs one allocation for the string
    and none for the pieces that went into it. */
 static MxStr *mx_buf_finish(MxBuf *b) {
-  MxStr *s = mx_alloc(sizeof(MxStr) + (size_t)b->len + 1);
+  MxStr *s = mx_str_alloc(b->len);
   s->len = b->len;
-  s->cap = b->len;
-  s->heap = 1;
-  s->p = (char *)(s + 1);
   if (b->len > 0) memcpy(s->p, b->p, (size_t)b->len);
   s->p[b->len] = 0;
   free(b->p);
@@ -310,6 +497,7 @@ static MxStr *mx_html_escape(MxStr *s) {
     }
   }
   MxStr *out = mx_str_new(buf, k);
+  free(buf);
   return out;
 }
 
@@ -350,8 +538,11 @@ static MxVal mx_some(MxVal payload) {
   MxVal v;
   memset(&v, 0, sizeof v);
   v.tag = MX_SOME;
-  v.inner = mx_alloc(sizeof(MxVal));
-  *v.inner = payload;
+  v.inner = (MxBox *)mx_alloc_raw(sizeof(MxBox));
+  v.inner->rc = 1;
+  v.inner->v = mx_rv(payload);
+  MX_MADE();
+  mx_pool_push(v.inner, MXK_BOX);
   return v;
 }
 
@@ -458,20 +649,23 @@ static double mx_parse_double_or(MxStr *s, double fallback) {
 }
 
 static MxVal mx_some_payload(MxVal v) {
-  return v.tag == MX_SOME && v.inner ? *v.inner : v;
+  return v.tag == MX_SOME && v.inner ? v.inner->v : v;
 }
 
 static MxVal mx_err(MxVal payload) {
   MxVal v;
   memset(&v, 0, sizeof v);
   v.tag = MX_ERR;
-  v.inner = mx_alloc(sizeof(MxVal));
-  *v.inner = payload;
+  v.inner = (MxBox *)mx_alloc_raw(sizeof(MxBox));
+  v.inner->rc = 1;
+  v.inner->v = mx_rv(payload);
+  MX_MADE();
+  mx_pool_push(v.inner, MXK_BOX);
   return v;
 }
 
 static MxVal mx_err_payload(MxVal v) {
-  return v.tag == MX_ERR && v.inner ? *v.inner : mx_none();
+  return v.tag == MX_ERR && v.inner ? v.inner->v : mx_none();
 }
 
 static MxVal mx_none(void) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_NONE; return v; }
@@ -494,6 +688,7 @@ static MxVal mx_read_file(MxStr *p) {
   fclose(f);
   buf[got] = '\0';
   MxStr *out = mx_str_new(buf, (long)got);
+  free(buf);
   return mx_some(mx_str(out));
 }
 
@@ -541,27 +736,44 @@ static MxStr *mx_to_str(MxVal v) {
 }
 
 static MxList *mx_list_new(void) {
-  MxList *l = mx_alloc(sizeof(MxList));
+  MxList *l = (MxList *)mx_alloc(sizeof(MxList));
   l->cap = 4;
-  l->items = mx_alloc(sizeof(MxVal) * 4);
+  l->items = (MxVal *)mx_alloc(sizeof(MxVal) * 4);
+  l->rc = 1;
+  MX_MADE();
+  mx_pool_push(l, MXK_LIST);
   return l;
 }
 
 static MxList *mx_list_lit(long n, MxVal *items) {
-  MxList *l = mx_alloc(sizeof(MxList));
+  MxList *l = (MxList *)mx_alloc(sizeof(MxList));
   l->len = n;
   l->cap = n > 4 ? n : 4;
-  l->items = mx_alloc(sizeof(MxVal) * (size_t)l->cap);
-  if (n > 0) memcpy(l->items, items, sizeof(MxVal) * (size_t)n);
+  l->items = (MxVal *)mx_alloc(sizeof(MxVal) * (size_t)l->cap);
+  for (long i = 0; i < n; i++) l->items[i] = mx_rv(items[i]);
+  l->rc = 1;
+  MX_MADE();
+  mx_pool_push(l, MXK_LIST);
   return l;
 }
 
 static MxList *mx_push(MxList *l, MxVal v) {
   if (l->len == l->cap) {
-    l->cap *= 2;
-    l->items = mx_realloc(l->items, sizeof(MxVal) * (size_t)l->cap);
+    long cap = l->cap * 2;
+    if (cap < 4) cap = 4;
+    if (l->inblk) {
+      /* the items of a split live inside the pieces' block: move them out
+         before growing, and leave the block to the pieces that still use it */
+      MxVal *fresh = (MxVal *)mx_alloc_raw(sizeof(MxVal) * (size_t)cap);
+      if (l->len > 0) memcpy(fresh, l->items, sizeof(MxVal) * (size_t)l->len);
+      l->items = fresh;
+      l->inblk = 0;
+    } else {
+      l->items = (MxVal *)mx_realloc(l->items, sizeof(MxVal) * (size_t)cap);
+    }
+    l->cap = cap;
   }
-  l->items[l->len++] = v;
+  l->items[l->len++] = mx_rv(v);
   return l;
 }
 
@@ -575,15 +787,18 @@ static MxList *mx_args_from(int argc, char **argv, int from) {
 
 static MxVal mx_at(MxList *l, long i) {
   if (i < 0 || i >= l->len) return mx_none();
-  return l->items[i];
+  return mx_hold(l->items[i]);
 }
 
 static MxMap *mx_map_new(void) {
-  MxMap *m = mx_alloc(sizeof(MxMap));
+  MxMap *m = (MxMap *)mx_alloc(sizeof(MxMap));
   m->cap = 32;
-  m->keys = mx_alloc(sizeof(MxStr *) * 32);
-  m->vals = mx_alloc(sizeof(MxVal) * 32);
-  m->state = mx_alloc(32);
+  m->keys = (MxStr **)mx_alloc(sizeof(MxStr *) * 32);
+  m->vals = (MxVal *)mx_alloc(sizeof(MxVal) * 32);
+  m->state = (unsigned char *)mx_alloc(32);
+  m->rc = 1;
+  MX_MADE();
+  mx_pool_push(m, MXK_MAP);
   return m;
 }
 
@@ -602,9 +817,9 @@ static void mx_map_grow(MxMap *m) {
   MxVal *old_vals = m->vals;
   unsigned char *old_state = m->state;
   m->cap = old_cap * 4;
-  m->keys = mx_alloc(sizeof(MxStr *) * (size_t)m->cap);
-  m->vals = mx_alloc(sizeof(MxVal) * (size_t)m->cap);
-  m->state = mx_alloc((size_t)m->cap);
+  m->keys = (MxStr **)mx_alloc(sizeof(MxStr *) * (size_t)m->cap);
+  m->vals = (MxVal *)mx_alloc(sizeof(MxVal) * (size_t)m->cap);
+  m->state = (unsigned char *)mx_alloc((size_t)m->cap);
   m->len = 0;
   for (long i = 0; i < old_cap; i++) {
     if (!old_state[i]) continue;
@@ -626,12 +841,17 @@ static MxMap *mx_put(MxMap *m, MxStr *k, MxVal v) {
   unsigned long mask = (unsigned long)m->cap - 1;
   unsigned long i = mx_hash(k->p, k->len) & mask;
   while (m->state[i]) {
-    if (mx_streq(m->keys[i], k)) { m->vals[i] = v; return m; }
+    if (mx_streq(m->keys[i], k)) {
+      MxVal old = m->vals[i];
+      m->vals[i] = mx_rv(v);
+      mx_rel_v(old);
+      return m;
+    }
     i = (i + 1) & mask;
   }
   m->state[i] = 1;
-  m->keys[i] = k;
-  m->vals[i] = v;
+  m->keys[i] = mx_rs(k);
+  m->vals[i] = mx_rv(v);
   m->len++;
   return m;
 }
@@ -641,7 +861,7 @@ static MxVal mx_get(MxMap *m, MxStr *k) {
   unsigned long mask = (unsigned long)m->cap - 1;
   unsigned long i = mx_hash(k->p, k->len) & mask;
   while (m->state[i]) {
-    if (mx_streq(m->keys[i], k)) return m->vals[i];
+    if (mx_streq(m->keys[i], k)) return mx_hold(m->vals[i]);
     i = (i + 1) & mask;
   }
   return mx_none();
@@ -722,10 +942,21 @@ static MxList *mx_split(MxStr *s, MxStr *sep) {
       if (memcmp(p, sep->p, (size_t)sep->len) == 0) { n++; p += sep->len; } else p++;
     }
   }
-  MxList *l = mx_alloc(sizeof(MxList));
+  /* One allocation holds the block header, the n piece headers and the n list
+     slots. The pieces are views into `s`, which the block keeps alive; each
+     list slot holds one reference to the block, so the block (and `s`) go when
+     the last piece does, wherever the pieces ended up. */
+  MxList *l = (MxList *)mx_alloc(sizeof(MxList));
   l->cap = n;
-  void *one = mx_alloc_raw(sizeof(MxStr) * (size_t)n + sizeof(MxVal) * (size_t)n);
-  MxStr *block = (MxStr *)one;
+  l->rc = 1;
+  l->inblk = 1;
+  MX_MADE();
+  mx_pool_push(l, MXK_LIST);
+  MxBlk *blk = (MxBlk *)mx_alloc_raw(sizeof(MxBlk) + sizeof(MxStr) * (size_t)n + sizeof(MxVal) * (size_t)n);
+  MX_MADE();
+  blk->rc = (unsigned)n;
+  blk->src = mx_rs(s);
+  MxStr *block = (MxStr *)(blk + 1);
   l->items = (MxVal *)(block + n);
   long at = 0;
   char one_char = sep->len == 1 ? sep->p[0] : 0;
@@ -743,6 +974,8 @@ static MxList *mx_split(MxStr *s, MxStr *sep) {
     piece->len = (long)((hit ? hit : end) - start);
     piece->cap = piece->len;
     piece->heap = 0;
+    piece->rc = 0;
+    piece->blk = blk;
     piece->p = start;
     l->items[at] = mx_str(piece);
     at++;
@@ -759,8 +992,8 @@ static MxStr *mx_join(MxList *l, MxStr *sep) {
     total += mx_to_str(l->items[i])->len;
     if (i + 1 < l->len) total += sep->len;
   }
-  MxStr *out = mx_alloc_raw(sizeof(MxStr) + (size_t)total + 1);
-  char *buf = (char *)(out + 1);
+  MxStr *out = mx_str_alloc(total);
+  char *buf = out->p;
   long at = 0;
   for (long i = 0; i < l->len; i++) {
     MxStr *piece = mx_to_str(l->items[i]);
@@ -773,9 +1006,82 @@ static MxStr *mx_join(MxList *l, MxStr *sep) {
   }
   buf[total] = 0;
   out->len = total;
-  out->cap = total;
-  out->heap = 1;
-  out->p = buf;
+  return out;
+}
+
+/* Unicode White_Space: the set Rust's str::trim strips, which is what the
+   interpreter trims. */
+static int mx_space_cp(unsigned long c) {
+  return (c >= 0x09 && c <= 0x0D) || c == 0x20 || c == 0x85 || c == 0xA0 ||
+         c == 0x1680 || (c >= 0x2000 && c <= 0x200A) || c == 0x2028 ||
+         c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
+}
+/* Decode the UTF-8 character at `p`, at most `n` bytes. Sets *cp and returns the
+   bytes it took; a byte that cannot start a character counts as itself, so a
+   walk over the text always advances. */
+static long mx_utf8_at(const char *p, long n, unsigned long *cp) {
+  unsigned char c = (unsigned char)p[0];
+  long len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1;
+  if (len > n) len = 1;
+  unsigned long v = len == 1 ? (unsigned long)c : (unsigned long)(c & (0x7Fu >> len));
+  for (long i = 1; i < len; i++) v = (v << 6) | ((unsigned long)(unsigned char)p[i] & 0x3F);
+  *cp = v;
+  return len;
+}
+/* `trim(s)`: strip the whitespace at both ends, a character at a time. */
+static MxStr *mx_trim(MxStr *s) {
+  long a = 0, b = s->len;
+  while (a < b) {
+    unsigned long cp = 0;
+    long n = mx_utf8_at(s->p + a, b - a, &cp);
+    if (!mx_space_cp(cp)) break;
+    a += n;
+  }
+  while (b > a) {
+    long st = b - 1;
+    while (st > a && ((unsigned char)s->p[st] & 0xC0) == 0x80) st--;
+    unsigned long cp = 0;
+    if (mx_utf8_at(s->p + st, b - st, &cp) != b - st || !mx_space_cp(cp)) break;
+    b = st;
+  }
+  return mx_str_new(s->p + a, b - a);
+}
+/* `contains(s, x)`: is `x` a byte substring of `s`? UTF-8 cannot put a
+   substring match across a character boundary, so bytes are exact here. */
+static long mx_contains(MxStr *s, MxStr *x) {
+  if (x->len == 0) return 1;
+  if (x->len > s->len) return 0;
+  const char *p = s->p;
+  const char *end = s->p + s->len - x->len + 1;
+  while (p < end) {
+    const char *hit = (const char *)memchr(p, x->p[0], (size_t)(end - p));
+    if (!hit) return 0;
+    if (memcmp(hit, x->p, (size_t)x->len) == 0) return 1;
+    p = hit + 1;
+  }
+  return 0;
+}
+/* `replace(s, from, to)`: every non-overlapping `from` becomes `to`. */
+static MxStr *mx_replace(MxStr *s, MxStr *from, MxStr *to) {
+  if (from->len == 0) mx_trap("expected (string, non-empty string, string)");
+  long hits = 0;
+  for (long i = 0; i + from->len <= s->len;) {
+    if (memcmp(s->p + i, from->p, (size_t)from->len) == 0) { hits++; i += from->len; } else i++;
+  }
+  long n = s->len + hits * (to->len - from->len);
+  MxStr *out = mx_str_alloc(n);
+  long at = 0;
+  for (long i = 0; i < s->len;) {
+    if (i + from->len <= s->len && memcmp(s->p + i, from->p, (size_t)from->len) == 0) {
+      if (to->len > 0) memcpy(out->p + at, to->p, (size_t)to->len);
+      at += to->len;
+      i += from->len;
+    } else {
+      out->p[at++] = s->p[i++];
+    }
+  }
+  out->p[at] = 0;
+  out->len = at;
   return out;
 }
 
