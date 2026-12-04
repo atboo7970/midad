@@ -175,12 +175,33 @@ struct Emitter<'a> {
     /// `main`, which returns an int and never needs the epilogue).
     in_fn: bool,
     ret: Option<Cty>,
+    /// Counter for the temporaries that pin an operand or an argument, so C
+    /// evaluates it where the interpreter does (see `has_side_effects`).
+    ord: usize,
+    /// Expressions an enclosing binary operation or call has already pinned,
+    /// keyed by address: `expr` answers the pinned name instead of re-emitting.
+    bound: HashMap<usize, String>,
 }
 
 fn refuse(what: &str) -> NativeError {
     NativeError::Unsupported(format!(
         "the C backend does not cover this yet: {what} is not supported there"
     ))
+}
+
+/// Whether evaluating `e` can change something another expression can see. A
+/// call is the only way to change anything (a `state` write hides inside one),
+/// so a binary operation or a call whose operands are all reads keeps C's own
+/// order, and one with a call in it is pinned left to right.
+fn has_side_effects(e: &Expr<'_>) -> bool {
+    match &e.kind {
+        ExprKind::Call(..) => true,
+        ExprKind::Try(inner) | ExprKind::Unary(_, inner) => has_side_effects(inner),
+        ExprKind::Binary(_, l, r) => has_side_effects(l) || has_side_effects(r),
+        ExprKind::List(items) => items.iter().any(has_side_effects),
+        ExprKind::Map(pairs) => pairs.iter().any(|(k, v)| has_side_effects(k) || has_side_effects(v)),
+        _ => false,
+    }
 }
 
 /// Wrap a scalar C expression as an `MxVal` for storage in a collection.
@@ -307,6 +328,9 @@ impl<'a> Emitter<'a> {
     }
 
     fn expr(&mut self, e: &Expr<'a>) -> Result<String, NativeError> {
+        if let Some(name) = self.bound.get(&(e as *const Expr as usize)) {
+            return Ok(name.clone());
+        }
         Ok(match &e.kind {
             ExprKind::Int(i) => format!("{i}L"),
             ExprKind::Float(f) => format!("{f:?}"),
@@ -373,7 +397,19 @@ impl<'a> Emitter<'a> {
             ExprKind::Binary(op, l, r) => {
                 let mut lt = self.ty(l)?;
                 let rt = self.ty(r)?;
-                let (mut a, mut b) = (self.expr(l)?, self.expr(r)?);
+                // Left to right, the way the interpreter evaluates. `&&` and
+                // `||` are already sequenced in C, and pinning them would
+                // evaluate the right side when the left one decides the answer.
+                let ordered = !matches!(op, BinOp::And | BinOp::Or)
+                    && (has_side_effects(l) || has_side_effects(r));
+                let mut head = String::new();
+                let (mut a, mut b) = if ordered {
+                    let a = self.pin(l, &mut head)?;
+                    let b = self.pin(r, &mut head)?;
+                    (a, b)
+                } else {
+                    (self.expr(l)?, self.expr(r)?)
+                };
                 // a dynamic value (from `at`, `get`, an option binding) takes
                 // the type of the other side; two dynamic values are numbers
                 if lt == Cty::Val || rt == Cty::Val {
@@ -388,7 +424,7 @@ impl<'a> Emitter<'a> {
                     b = self.coerce(rt, want, b)?;
                     lt = want;
                 }
-                match op {
+                let out = match op {
                     BinOp::Add if lt == Cty::Str => format!("mx_concat({a}, {b})"),
                     BinOp::Eq if lt == Cty::Str => format!("(mx_streq({a}, {b}))"),
                     BinOp::Ne if lt == Cty::Str => format!("(!mx_streq({a}, {b}))"),
@@ -414,58 +450,106 @@ impl<'a> Emitter<'a> {
                     BinOp::Ge => format!("({a} >= {b})"),
                     BinOp::And => format!("({a} && {b})"),
                     BinOp::Or => format!("({a} || {b})"),
+                };
+                if !ordered {
+                    return Ok(out);
                 }
+                self.unpin(l);
+                self.unpin(r);
+                format!("({{ {head}{out}; }})")
             }
             ExprKind::Call(name, args) => {
-                if *name == "print" {
-                    if args.len() != 1 {
-                        return Err(refuse("print with more than one argument"));
+                // Arguments are evaluated left to right, the way the
+                // interpreter does; C leaves the order to the compiler, and gcc
+                // goes right to left. A statement expression is the one place
+                // in C where the written order is the order that runs.
+                let ordered = args.len() > 1 && args.iter().any(has_side_effects);
+                let mut head = String::new();
+                if ordered {
+                    for a in args.iter() {
+                        self.pin(a, &mut head)?;
                     }
-                    let t = self.ty(&args[0])?;
-                    let v = self.expr(&args[0])?;
-                    return Ok(match t {
-                        Cty::Int => format!("printf(\"%ld\\n\", {v})"),
-                        Cty::Bool => format!("printf(\"%s\\n\", {v} ? \"true\" : \"false\")"),
-                        Cty::Float => format!("printf(\"%s\\n\", mx_fmt_f64({v}))"),
-                        Cty::Str => format!("(mx_print_str({v}), putchar('\\n'))"),
-                        _ => format!("(mx_print_val({v}), putchar('\\n'))"),
-                    });
                 }
-                if let Some(t) = self.builtin_ty(name, args)? {
-                    return self.builtin_expr(name, args, t);
+                let out = self.call_expr(name, args)?;
+                if !ordered {
+                    return Ok(out);
                 }
-                if let Some(intent) = self.intents.iter().find(|i| i.name == *name) {
-                    return match &intent.fallback {
-                        Some(fb) => {
-                            let t = self.ty(fb)?;
-                            let v = self.expr(fb)?;
-                            Ok(self.coerce(t, Cty::Str, v)?)
-                        }
-                        None => Err(refuse(&format!(
-                            "`ai:intent {name}`: a native build has no model, and the intent has no fallback to use instead"
-                        ))),
-                    };
+                for a in args.iter() {
+                    self.unpin(a);
                 }
-                let (params, _) = self
-                    .funcs
-                    .get(name)
-                    .ok_or_else(|| refuse(&format!("builtin `{name}`")))?
-                    .clone();
-                if params.len() != args.len() {
-                    return Err(refuse(&format!("arity mismatch calling `{name}`")));
-                }
-                let mut vals = Vec::new();
-                for (i, a) in args.iter().enumerate() {
-                    let at = self.ty(a)?;
-                    let code = self.expr(a)?;
-                    vals.push(self.coerce(at, params[i], code).map_err(|_| {
-                        refuse(&format!("argument {} of `{name}` has the wrong type", i + 1))
-                    })?);
-                }
-                format!("{}({})", c_fn_name(name), vals.join(", "))
+                format!("({{ {head}{out}; }})")
             }
             ExprKind::Try(_) => return Err(refuse("the `?` operator")),
         })
+    }
+
+    /// A call's own expression. Its arguments are already pinned by `expr` when
+    /// the call needed its argument order fixed.
+    fn call_expr(&mut self, name: &&'a str, args: &[Expr<'a>]) -> Result<String, NativeError> {
+        if *name == "print" {
+            if args.len() != 1 {
+                return Err(refuse("print with more than one argument"));
+            }
+            let t = self.ty(&args[0])?;
+            let v = self.expr(&args[0])?;
+            return Ok(match t {
+                Cty::Int => format!("printf(\"%ld\\n\", {v})"),
+                Cty::Bool => format!("printf(\"%s\\n\", {v} ? \"true\" : \"false\")"),
+                Cty::Float => format!("printf(\"%s\\n\", mx_fmt_f64({v}))"),
+                Cty::Str => format!("(mx_print_str({v}), putchar('\\n'))"),
+                _ => format!("(mx_print_val({v}), putchar('\\n'))"),
+            });
+        }
+        if let Some(t) = self.builtin_ty(name, args)? {
+            return self.builtin_expr(name, args, t);
+        }
+        if let Some(intent) = self.intents.iter().find(|i| i.name == *name) {
+            return match &intent.fallback {
+                Some(fb) => {
+                    let t = self.ty(fb)?;
+                    let v = self.expr(fb)?;
+                    Ok(self.coerce(t, Cty::Str, v)?)
+                }
+                None => Err(refuse(&format!(
+                    "`ai:intent {name}`: a native build has no model, and the intent has no fallback to use instead"
+                ))),
+            };
+        }
+        let (params, _) = self
+            .funcs
+            .get(name)
+            .ok_or_else(|| refuse(&format!("builtin `{name}`")))?
+            .clone();
+        if params.len() != args.len() {
+            return Err(refuse(&format!("arity mismatch calling `{name}`")));
+        }
+        let mut vals = Vec::new();
+        for (i, a) in args.iter().enumerate() {
+            let at = self.ty(a)?;
+            let code = self.expr(a)?;
+            vals.push(self.coerce(at, params[i], code).map_err(|_| {
+                refuse(&format!("argument {} of `{name}` has the wrong type", i + 1))
+            })?);
+        }
+        Ok(format!("{}({})", c_fn_name(name), vals.join(", ")))
+    }
+
+    /// Pin `e` into a local inside the statement expression being built, and
+    /// answer the local's name. The statements land in `head` in the order they
+    /// were written, which is the order the interpreter evaluates them in.
+    fn pin(&mut self, e: &Expr<'a>, head: &mut String) -> Result<String, NativeError> {
+        let t = self.ty(e)?;
+        let code = self.expr(e)?;
+        let name = format!("mx_o{}", self.ord);
+        self.ord += 1;
+        head.push_str(&format!("{} {name} = {code}; ", t.c()));
+        self.bound.insert(e as *const Expr as usize, name.clone());
+        Ok(name)
+    }
+
+    /// Drop a pin once the expression that used it is built.
+    fn unpin(&mut self, e: &Expr<'a>) {
+        self.bound.remove(&(e as *const Expr as usize));
     }
 
     fn builtin_expr(&mut self, name: &str, args: &[Expr<'a>], result: Cty) -> Result<String, NativeError> {
@@ -1147,6 +1231,18 @@ impl<'a> Emitter<'a> {
                 self.par_work.push((k, var, acc, acc_ty, body.as_slice()));
             }
             Stmt::Call { expr, .. } => {
+                // `push(l, x)` and `put(m, k, v)` answer a new container in the
+                // interpreter, so a bare statement throws that answer away and
+                // leaves the original alone. The C runtime grows the container
+                // in place, so the same statement would change it. Refuse rather
+                // than pick one of the two meanings.
+                if let ExprKind::Call(name, args) = &expr.kind {
+                    if matches!(*name, "push" | "put") && !args.is_empty() {
+                        return Err(NativeError::Unsupported(format!(
+                            "`{name}(...)` as a statement throws its result away, and the interpreter leaves the container unchanged; a native build grows it in place, so this refuses instead of disagreeing. Assign the result instead: `xs = {name}(xs, ...)`."
+                        )));
+                    }
+                }
                 let v = self.expr(expr)?;
                 let _ = writeln!(self.out, "{pad}(void)({v});");
             }
@@ -1680,6 +1776,8 @@ pub fn build_program_c_flags(
         par_next: 0,
         par_work: Vec::new(),
         temps: 0,
+        ord: 0,
+        bound: HashMap::new(),
         scopes: Vec::new(),
         loops: Vec::new(),
         marks: 0,
