@@ -6,6 +6,7 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- `midad fmt` takes a directory now: `midad fmt .` formats every `.md` file under it (the entry file, its imports, vendored libraries), skips `.git`, `target` and `node_modules`, and prints how many of how many changed. `--check` reports each file that would change and exits 1; `--stdout` stays one file. Formatting one file is unchanged.
 - A statement no longer ends at the end of its line: while a `(`, `[` or `{` is still open, the next line continues it. So a list, a map or an argument list can be written one item per line, and a trailing comma before the closing bracket is allowed. `let xs = [` … `];` used to be three parse errors; an unclosed bracket now says which bracket is open and what closes it (E0101) instead of "unexpected end of expression".
 - `if (c) { a(); } else { b(); }` on one line runs the else branch. It used to run the then-branch and then fail on the `else`; `else if (…) { … }` chains work the same way. A one-line `while` is unchanged.
 - `midad fmt` keeps a list, map or call written across lines where it was, indented one level deeper than the statement, and puts the closing bracket back at the statement's level. It used to pull every continuation line back to the left margin.
