@@ -14,7 +14,7 @@
 
 use libloading::Library;
 use midad_core::ast::Program;
-use midad_core::runtime::{RouteBackend, Value};
+use midad_core::runtime::{RouteBackend, RouteReply, RouteRequest, Value};
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{c_char, c_int, c_void};
 use std::sync::Arc;
@@ -64,6 +64,9 @@ type ListLen = unsafe extern "C" fn(*mut c_void) -> i64;
 type ListAt = unsafe extern "C" fn(*mut c_void, i64, *mut Ffi, *mut Ffi);
 type ErrFn = unsafe extern "C" fn() -> *const c_char;
 type Call = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> c_int;
+type ReqBegin = unsafe extern "C" fn(*const c_char, i64, *const c_char, i64) -> *mut c_void;
+type ReqStr = unsafe extern "C" fn(c_int, *const c_char, i64, *const c_char, i64);
+type ReqBody = unsafe extern "C" fn(*const Ffi);
 
 pub struct NativeRoutes {
     begin: Begin,
@@ -77,6 +80,10 @@ pub struct NativeRoutes {
     list_len: ListLen,
     list_at: ListAt,
     error: ErrFn,
+    req_begin: ReqBegin,
+    req_str: ReqStr,
+    req_body: ReqBody,
+    req_end: End,
     calls: HashMap<String, Call>,
     // Keeps the code the function pointers above point into mapped.
     _lib: Library,
@@ -135,6 +142,10 @@ fn open(path: &std::path::Path, handlers: &[&str]) -> Result<NativeRoutes, Strin
         list_len: sym(&lib, "mx_ffi_list_len")?,
         list_at: sym(&lib, "mx_ffi_list_at")?,
         error: sym(&lib, "mx_ffi_error")?,
+        req_begin: sym(&lib, "mx_ffi_req_begin")?,
+        req_str: sym(&lib, "mx_ffi_req_str")?,
+        req_body: sym(&lib, "mx_ffi_req_body")?,
+        req_end: sym(&lib, "mx_ffi_req_end")?,
         calls,
         _lib: lib,
     })
@@ -277,7 +288,106 @@ impl NativeRoutes {
     }
 }
 
+impl NativeRoutes {
+    /// Read the handler's answer straight into a reply: the four entries the
+    /// response rules look at, without building a map of the rest.
+    fn read_reply(&self, h: *mut c_void) -> Result<RouteReply, String> {
+        // SAFETY: `h` is the live response map of the call that just returned.
+        let cap = unsafe { (self.map_cap)(h) };
+        let mut reply = RouteReply { status: 200, body: Value::Null, headers: Vec::new(), content_type: None };
+        for i in 0..cap {
+            let (mut k, mut kl) = (std::ptr::null::<c_char>(), 0i64);
+            let (mut e, mut scratch) = (Ffi::empty(), Ffi::empty());
+            if unsafe { (self.map_slot)(h, i, &mut k, &mut kl, &mut e, &mut scratch) } == 0 {
+                continue;
+            }
+            let n = usize::try_from(kl).map_err(|_| "a response key has a negative length".to_string())?;
+            let key = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(k.cast::<u8>(), n) } };
+            match key {
+                b"status" => {
+                    if e.tag == T_INT {
+                        reply.status = e.i;
+                    }
+                }
+                b"body" => reply.body = self.read_value(&e, 1)?,
+                b"content_type" => {
+                    if let Value::Str(s) = self.read_value(&e, 1)? {
+                        reply.content_type = Some(s);
+                    }
+                }
+                b"headers" if e.tag == T_MAP => {
+                    for (name, v) in self.read_map(e.h, 1)? {
+                        if let Value::Str(v) = v {
+                            reply.headers.push((name, v));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(reply)
+    }
+}
+
 impl RouteBackend for NativeRoutes {
+    fn call_request(&mut self, handler: &str, req: &RouteRequest<'_>) -> Option<Result<RouteReply, String>> {
+        let call = *self.calls.get(handler)?;
+        let mut arena = Vec::new();
+        // The body is the one part of a request that can be any value; build it
+        // before anything is started, so a body the library cannot hold leaves
+        // the interpreter to answer without a call to undo.
+        let body = match req.body {
+            Value::Null => None,
+            other => {
+                // SAFETY: one request at a time (the runtime lock), on one thread.
+                let mark = unsafe { (self.begin)() };
+                let f = self.to_ffi(other, &mut arena);
+                if f.is_none() {
+                    unsafe { (self.end)(mark, std::ptr::null_mut()) };
+                    return None;
+                }
+                // the objects built for the body belong to this call's mark
+                f.map(|f| (mark, f))
+            }
+        };
+        // SAFETY: as above; every pointer passed names bytes that outlive the call.
+        let mark = match &body {
+            Some((m, _)) => *m,
+            None => unsafe { (self.begin)() },
+        };
+        let h = unsafe {
+            (self.req_begin)(req.method.as_ptr().cast(), req.method.len() as i64, req.path.as_ptr().cast(), req.path.len() as i64)
+        };
+        for (k, v) in req.params {
+            unsafe { (self.req_str)(0, k.as_ptr().cast(), k.len() as i64, v.as_ptr().cast(), v.len() as i64) };
+        }
+        for (which, m) in [(1, req.query), (2, req.headers)] {
+            for (k, v) in m {
+                if let Value::Str(v) = v {
+                    unsafe { (self.req_str)(which, k.as_ptr().cast(), k.len() as i64, v.as_ptr().cast(), v.len() as i64) };
+                }
+            }
+        }
+        if let Some((_, f)) = &body {
+            unsafe { (self.req_body)(f) };
+        }
+        let mut out: *mut c_void = std::ptr::null_mut();
+        let rc = unsafe { call(h, &mut out) };
+        let result = if rc == 0 && !out.is_null() {
+            self.read_reply(out)
+        } else {
+            let msg = unsafe { std::ffi::CStr::from_ptr((self.error)()) }.to_string_lossy().into_owned();
+            Err(if msg.is_empty() { "native handler failed".to_string() } else { msg })
+        };
+        unsafe { (self.req_end)(mark, out) };
+        drop(arena);
+        Some(result.map(|mut r| {
+            // the interpreter's map keeps headers in key order
+            r.headers.sort_by(|a, b| a.0.cmp(&b.0));
+            r
+        }))
+    }
+
     fn call(&mut self, handler: &str, req: &Value) -> Option<Result<Value, String>> {
         let call = *self.calls.get(handler)?;
         let Value::Map(m) = req else { return None };
