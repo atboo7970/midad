@@ -323,14 +323,17 @@ and reading the body length (medians of three runs, same box):
 
 | path | total | per request |
 | --- | --- | --- |
-| interpreted handler | 304 ms | 1.52 us |
-| compiled handler through the ABI | 164 ms | 0.82 us |
+| interpreted handler | 308 ms | 1.54 us |
+| compiled handler through the ABI | 84 ms | 0.42 us |
 | Go, same work | 80 ms | 0.40 us |
 | Node, same work | 23 ms | 0.11 us |
 
-The compiled handler is 1.9x the interpreter. It is behind Go and well behind
-Node on this row, and the row is dominated by building three maps per request
-plus the reference counts on each, not by the handler's arithmetic.
+The compiled handler is 3.7x the interpreter and level with Go. The first
+measurement was 164 ms; the per-request map cost was the gap, so a map's three
+arrays became one allocation and a new map starts at 16 slots with only the
+occupancy bitmap zeroed: 160 -> 113 -> 84 ms, with the handler alone (a reused
+request map) at 48 ms. Node stays ahead because V8's object literals are cheaper
+than any map here.
 
 That measurement decides the design question the way the sprint notes framed it:
 the handler is now callable, so the choice is where the HTTP lives, not whether
