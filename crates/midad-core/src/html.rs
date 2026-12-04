@@ -22,6 +22,7 @@
 
 use crate::ast::Expr;
 use crate::expr::parse_expr;
+use crate::runtime::Value;
 
 /// Elements that never take a closing tag.
 const VOID: &[&str] = &[
@@ -310,9 +311,12 @@ pub enum Seg {
 }
 
 /// Render a template with a closure that supplies hole values.
+///
+/// The closure returns the value itself, not its text: a condition needs a value
+/// to branch on, and formatting it first would throw the type away.
 pub fn render<'a, 'b, F>(nodes: &'b [Node<'a>], eval: &mut F) -> Result<String, String>
 where
-    F: FnMut(&'b Expr<'a>) -> Result<String, String>,
+    F: FnMut(&'b Expr<'a>) -> Result<Value, String>,
 {
     render_with(nodes, &mut |e, _raw| eval(e))
 }
@@ -322,7 +326,7 @@ where
 /// or escaping. `eval` also gets the hole's `raw` flag.
 fn render_with<'a, 'b, F>(nodes: &'b [Node<'a>], eval: &mut F) -> Result<String, String>
 where
-    F: FnMut(&'b Expr<'a>, bool) -> Result<String, String>,
+    F: FnMut(&'b Expr<'a>, bool) -> Result<Value, String>,
 {
     let mut out = String::new();
     for n in nodes {
@@ -338,7 +342,7 @@ pub fn holes<'a, 'b>(nodes: &'b [Node<'a>]) -> Vec<(&'b Expr<'a>, bool)> {
     let mut found = Vec::new();
     let _ = render_with(nodes, &mut |e, raw| {
         found.push((e, raw));
-        Ok(String::new())
+        Ok(Value::Null)
     });
     found
 }
@@ -354,7 +358,7 @@ pub fn plan<'a, 'b>(nodes: &'b [Node<'a>]) -> Result<Vec<Seg>, String> {
     let mut raw_flags = Vec::new();
     let text = render_with(nodes, &mut |_e, raw| {
         raw_flags.push(raw);
-        Ok(format!("{MARK}{}{MARK}", raw_flags.len() - 1))
+        Ok(Value::Str(format!("{MARK}{}{MARK}", raw_flags.len() - 1)))
     })?;
     let mut out = Vec::new();
     let mut rest = text.as_str();
@@ -382,7 +386,7 @@ pub fn plan<'a, 'b>(nodes: &'b [Node<'a>]) -> Result<Vec<Seg>, String> {
 
 fn render_node<'a, 'b, F>(n: &'b Node<'a>, eval: &mut F, out: &mut String) -> Result<(), String>
 where
-    F: FnMut(&'b Expr<'a>, bool) -> Result<String, String>,
+    F: FnMut(&'b Expr<'a>, bool) -> Result<Value, String>,
 {
 
     match n {
@@ -431,13 +435,13 @@ where
 
 fn render_pieces<'a, 'b, F>(ps: &'b [Piece<'a>], eval: &mut F, out: &mut String) -> Result<(), String>
 where
-    F: FnMut(&'b Expr<'a>, bool) -> Result<String, String>,
+    F: FnMut(&'b Expr<'a>, bool) -> Result<Value, String>,
 {
     for p in ps {
         match p {
             Piece::Lit(s) => out.push_str(&escape(s)),
             Piece::Hole { expr, raw } => {
-                let v = eval(expr, *raw)?;
+                let v = eval(expr, *raw)?.display();
                 if *raw {
                     out.push_str(&v);
                 } else {

@@ -64,7 +64,7 @@ impl Value {
             J::Object(o) => Value::Map(Arc::new(o.iter().map(|(k, v)| (k.clone(), Value::from_json(v))).collect())),
         }
     }
-    fn display(&self) -> String {
+    pub fn display(&self) -> String {
         match self {
             Value::Str(s) => s.clone(),
             Value::Null => "null".into(),
@@ -1057,8 +1057,8 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 }
             }
         }
-        let mut ev = |x: &'a Expr<'a>| -> Result<String, String> {
-            self.eval(x, scopes).map(|v| v.display()).map_err(|d| d.message)
+        let mut ev = |x: &'a Expr<'a>| -> Result<Value, String> {
+            self.eval(x, scopes).map_err(|d| d.message)
         };
         let out = crate::html::render(&t.nodes, &mut ev);
         if bound {
