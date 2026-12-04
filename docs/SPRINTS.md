@@ -440,3 +440,12 @@ shapes run on both engines. Big route interpreted 619 -> 560 us/req (about 10%),
 Go 255. The rest is allocation and the call path. Next candidates, unmeasured:
 the name lookup in `call_user` per builtin call, and a shared representation for
 literal strings and keys (a `Value` change).
+
+### Borrowed keys in the native JSON write-out (Dec 4)
+
+Compiled big route 490 -> 426 us/req. Per-construct costs on the bytecode path
+measured (BENCHMARKS.md): about 85 ns per map key. Lever 1 (name lookup in
+`call_user`) was looked at and not changed: the lookup is a hash of a short
+name plus a string match, and without a profiler on this box I could not
+isolate it, so I did not claim or ship a change. Open: a profiler run (perf is
+not installed here), then literal-string sharing.
