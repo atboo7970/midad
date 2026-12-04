@@ -241,8 +241,6 @@ static void mx_rel_m(MxMap *m) {
     mx_rel_v(m->vals[i]);
   }
   free(m->keys);
-  free(m->vals);
-  free(m->state);
   free(m);
   MX_FREED();
 }
@@ -790,12 +788,24 @@ static MxVal mx_at(MxList *l, long i) {
   return mx_hold(l->items[i]);
 }
 
+/* The three arrays one map needs come from one allocation: a server makes and
+   frees a request map per request, and three `malloc`s and three `free`s for one
+   map is most of what building a request costs. `keys` is the block. */
+static void mx_map_arrays(MxMap *m, long cap) {
+  size_t n = (size_t)cap;
+  char *block = (char *)mx_alloc_raw(sizeof(MxStr *) * n + sizeof(MxVal) * n + n);
+  m->cap = cap;
+  m->keys = (MxStr **)block;
+  m->vals = (MxVal *)(block + sizeof(MxStr *) * n);
+  m->state = (unsigned char *)(block + sizeof(MxStr *) * n + sizeof(MxVal) * n);
+  /* only the occupancy bitmap has to start zeroed */
+  memset(m->state, 0, n);
+}
+
 static MxMap *mx_map_new(void) {
   MxMap *m = (MxMap *)mx_alloc(sizeof(MxMap));
-  m->cap = 32;
-  m->keys = (MxStr **)mx_alloc(sizeof(MxStr *) * 32);
-  m->vals = (MxVal *)mx_alloc(sizeof(MxVal) * 32);
-  m->state = (unsigned char *)mx_alloc(32);
+  mx_map_arrays(m, 16);
+  m->len = 0;
   m->rc = 1;
   MX_MADE();
   mx_pool_push(m, MXK_MAP);
@@ -816,10 +826,7 @@ static void mx_map_grow(MxMap *m) {
   MxStr **old_keys = m->keys;
   MxVal *old_vals = m->vals;
   unsigned char *old_state = m->state;
-  m->cap = old_cap * 4;
-  m->keys = (MxStr **)mx_alloc(sizeof(MxStr *) * (size_t)m->cap);
-  m->vals = (MxVal *)mx_alloc(sizeof(MxVal) * (size_t)m->cap);
-  m->state = (unsigned char *)mx_alloc((size_t)m->cap);
+  mx_map_arrays(m, old_cap * 4);
   m->len = 0;
   for (long i = 0; i < old_cap; i++) {
     if (!old_state[i]) continue;
@@ -832,8 +839,6 @@ static void mx_map_grow(MxMap *m) {
     m->len++;
   }
   free(old_keys);
-  free(old_vals);
-  free(old_state);
 }
 
 static MxMap *mx_put(MxMap *m, MxStr *k, MxVal v) {
