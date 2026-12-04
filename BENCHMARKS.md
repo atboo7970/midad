@@ -987,3 +987,28 @@ both. Building it lazily would need the handler API to take borrowed
 headers; it was not done and is the one remaining server-side candidate. The
 response here is the same 8-byte body, so a larger response path was not
 exercised.
+
+### Large response: 500 maps, 45 KB of JSON (Dec 4)
+
+Handler builds a list of 500 maps (`id`, `name`, `price`, `tags`, `ok`) and
+answers with it. 3,000 requests per run, three runs interleaved, us/req:
+
+| server | run 1 | run 2 | run 3 |
+| --- | --- | --- | --- |
+| midad interpreted, before the JSON change | 813 | 835 | 801 |
+| midad native, before | 915 | 886 | 880 |
+| midad interpreted, after | 486 | 487 | 491 |
+| midad native, after | 554 | 550 | |
+| Go (encoding/json) | 172 | 170 | 164 |
+| Node (JSON.stringify) | 217 | 186 | 140 |
+
+Where it goes (interpreted, after): building the 500 maps is about 424 us (the
+same route answering only the list length); the JSON text is about 60 us. The
+interpreter keeps a map as a `BTreeMap<String, Value>`, so each map literal
+allocates its keys and values every time. Go and Node build the same object
+for a fraction of that. This is a real loss: on a response-heavy handler midad
+is 2.3 to 3 times slower than Go and 2.3 to 3.5 times slower than Node's best
+run. Compiled handlers are not faster here (550 vs 487) because the library's
+maps are copied back into the server's values; emitting JSON from the C side
+would avoid that but needs float formatting that matches Rust's byte for byte,
+and was not done. Go's and Node's numbers were taken in the same run as midad's.
