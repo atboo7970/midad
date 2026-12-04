@@ -474,3 +474,8 @@ Open: multi-core measurement needs a multi-core machine; native handlers still s
 
 Profile after shared keys showed per item: the `tags` list (list, Arc, two strings) rebuilt every iteration. Literal-only lists and maps are now built at compile time. Big route interpreted 386 -> 301 us/req (22%), Go 167, Node 210 in the same session. Tried and rejected: building the map from a pre-sorted entry list (temporary Vec plus a bulk build) was slower, 299 -> 337.
 Left: the map node itself, `"item-" + str(i)` (three allocations), `Value::Str(String)` copies for string literals. Next lever to measure: a string literal that is cloned only to be appended to.
+
+### String concat, push fast path (Dec 5)
+
+Big route interpreted 380-444 -> 307-325 us/req; Go 262-266, Node 325-336 in the same session (the box was about 1.6x slower than the previous session, so only same-session rows compare). Native handler 427-457 -> 436-447, unchanged and now slower than interpreted on this route. A leaner map node was already measured and rejected (sorted Vec, no gain), so it is not repeated.
+Next: why the native handler loses on map-heavy work (handle graph build plus write-back), and the hosted 4-vCPU benchmark for the interpreter pool.
