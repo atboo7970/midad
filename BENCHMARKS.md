@@ -1061,3 +1061,27 @@ same session. About 1.65x behind Go. Per-construct costs on the bytecode path
 Roughly 85 ns per map key, mostly allocation. A lookup of the builtin by name
 per call and shared literal strings are the remaining candidates; neither has
 been measured in isolation, so no gain is claimed for them.
+
+### Profile of the map-heavy route, interpreted (Dec 4)
+
+In-process sampling (pprof, 2,000 Hz, 4,000 requests of the 500-map route, a
+scratch program linking `midad-core`, not part of the repository; the profiler
+is not installed on this box and needs root, so a signal-based sampler was used).
+The run itself was 506 us/req. Flat share of samples by leaf function:
+
+| share | where |
+| --- | --- |
+| 35.7% | allocator: malloc 15.7, realloc 10.1, free 9.9 |
+| 15.7% | `run_compiled` (the instruction loop itself) |
+| 14.4% | BTreeMap insert and key compare (6.2 + 3.0 + 5.2) |
+| 4.0% | `call_user` + `call_other` (the name lookup and builtin match) |
+| 3.0% | JSON string escaping |
+| rest | memcpy, refcounts, drop glue, `tick`, integer formatting |
+
+What this settles: the call-lookup lever is worth about 4% at most and was
+correctly not changed. The time is allocation (about 22 allocations per item:
+five key strings, a string per literal, the argument vectors, list and map
+nodes) and the ordered map. A shared key representation (`Arc<str>`) would
+remove about five of the 22 allocations per item; the estimate is 8 to 10% of
+the route, not measured, and it changes the core `Value` type at about 46
+sites. Not built in this session.
