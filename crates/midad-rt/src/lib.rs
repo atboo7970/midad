@@ -425,6 +425,28 @@ pub extern "C" fn midad_rt_float_to_str(v: f64) -> i64 {
     alloc_block(format!("{v}").as_bytes())
 }
 
+/// A command's `args`: the words after the command name, one string each. The
+/// generated C main passes its own `argc`/`argv` here, so a native command sees
+/// exactly what `midad run file.md <command> ...` sees.
+#[no_mangle]
+pub extern "C" fn midad_rt_args_from(argc: i64, argv: i64, from: i64) -> i64 {
+    let argv = argv as *const *const std::os::raw::c_char;
+    let mut list = midad_rt_list_new();
+    let mut i = from;
+    while i < argc {
+        let p = unsafe { *argv.offset(i as isize) };
+        let text = if p.is_null() {
+            String::new()
+        } else {
+            unsafe { std::ffi::CStr::from_ptr(p) }.to_string_lossy().into_owned()
+        };
+        let block = alloc_block(text.as_bytes());
+        list = midad_rt_list_push(list, block);
+        i += 1;
+    }
+    list
+}
+
 // --- the template render buffer ---------------------------------------------
 // One growable buffer per render, so a literal or a hole is copied in once
 // instead of building a fresh block per piece and copying the accumulated text
