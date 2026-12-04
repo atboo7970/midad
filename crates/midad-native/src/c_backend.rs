@@ -315,6 +315,7 @@ impl<'a> Emitter<'a> {
             ("keys", 1) => Cty::List,
             ("json_get", 2) => Cty::Val,
             ("has", 2) => Cty::Bool,
+            ("respond", 2) => Cty::Map,
             ("type_of", 1) => Cty::Str,
             ("upper", 1) | ("lower", 1) => Cty::Str,
             ("replace", 3) => Cty::Str,
@@ -706,13 +707,29 @@ impl<'a> Emitter<'a> {
                 format!("mx_put({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
             }
             "get" => {
-                self.require(args, 0, Cty::Map, "get")?;
                 self.require(args, 1, Cty::Str, "get")?;
-                format!("mx_get({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+                // A map taken out of another map or a list is a dynamic value,
+                // and the interpreter indexes it when it holds a map (a route
+                // handler reads `req["params"]` that way). `mx_as_map` is the
+                // same runtime check the interpreter makes.
+                let t = self.ty(&args[0])?;
+                let m = self.expr(&args[0])?;
+                let m = match t {
+                    Cty::Map => m,
+                    Cty::Val => format!("mx_as_map({m})"),
+                    _ => return Err(refuse("get() of something that is not a map")),
+                };
+                format!("mx_get({m}, {})", self.expr(&args[1])?)
             }
             "keys" => {
-                self.require(args, 0, Cty::Map, "keys")?;
-                format!("mx_keys({})", self.expr(&args[0])?)
+                let t = self.ty(&args[0])?;
+                let m = self.expr(&args[0])?;
+                let m = match t {
+                    Cty::Map => m,
+                    Cty::Val => format!("mx_as_map({m})"),
+                    _ => return Err(refuse("keys() of something that is not a map")),
+                };
+                format!("mx_keys({m})")
             }
             // The interpreter maps the whole of Unicode here (Rust's
             // to_uppercase and to_lowercase). The C runtime carries no case
@@ -739,6 +756,15 @@ impl<'a> Emitter<'a> {
                 self.require(args, 1, Cty::Str, "contains")?;
                 format!("mx_contains({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
             }
+            // `respond(status, body)`: the map a route answers with, the same
+            // shape the interpreter builds ({"status": n, "body": v}).
+            "respond" => {
+                self.require(args, 0, Cty::Int, "respond")?;
+                let st = self.expr(&args[0])?;
+                let bt = self.ty(&args[1])?;
+                let b = self.expr(&args[1])?;
+                format!("mx_respond({st}, {})", to_val(bt, &b))
+            }
             "type_of" => {
                 let t = self.ty(&args[0])?;
                 let v = self.expr(&args[0])?;
@@ -746,9 +772,15 @@ impl<'a> Emitter<'a> {
                 format!("mx_type_of({as_val})")
             }
             "has" => {
-                self.require(args, 0, Cty::Map, "has")?;
                 self.require(args, 1, Cty::Str, "has")?;
-                format!("mx_has({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+                let t = self.ty(&args[0])?;
+                let m = self.expr(&args[0])?;
+                let m = match t {
+                    Cty::Map => m,
+                    Cty::Val => format!("mx_as_map({m})"),
+                    _ => return Err(refuse("has() of something that is not a map")),
+                };
+                format!("mx_has({m}, {})", self.expr(&args[1])?)
             }
             "chars" => {
                 self.require(args, 0, Cty::Str, "chars")?;
@@ -1655,13 +1687,42 @@ pub fn build_program_c_flags(
     checks: bool,
     flags: &[String],
 ) -> Result<(), NativeError> {
-    // A native build produces one executable that runs `exec` and its
-    // functions. It cannot serve HTTP, so a file with routes or commands is
-    // refused rather than compiled into a binary that silently ignores them.
-    if !program.routes.is_empty() {
-        return Err(refuse(
-            "routes: a native build runs `exec`, its functions and its commands, and cannot serve HTTP (run it interpreted with `midad run`)",
-        ));
+    let source = emit_program_c(program, checks)?;
+    let c_path = format!("{out}.c");
+    std::fs::write(&c_path, &source).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
+    let status = std::process::Command::new("cc")
+        .args(["-O2", "-fno-math-errno", "-pthread"])
+        .args(flags)
+        .args([&c_path, "-o", out])
+        .status();
+    match status {
+        Ok(s) if s.success() => {
+            if std::env::var_os("MIDAD_KEEP_C").is_none() {
+                let _ = std::fs::remove_file(&c_path);
+            }
+            Ok(())
+        }
+        Ok(s) => Err(NativeError::Backend(format!("cc failed with {s}; kept {c_path}"))),
+        Err(e) => Err(NativeError::Backend(format!("run cc: {e}"))),
+    }
+}
+
+/// The C source a native build compiles: the runtime header, the program's
+/// functions, its commands, `exec`, `main`, and one exported entry point per
+/// route handler. Public so a test can compile it with its own driver and call a
+/// handler the way a server would.
+pub fn emit_program_c(program: &Program<'_>, checks: bool) -> Result<String, NativeError> {
+    // A route's handler is an ordinary `function h(req: map): map`, which is
+    // exactly the shape a server can call: one map in, one map out. A route
+    // written inline has no such function, so it is refused by name rather than
+    // compiled into a binary that ignores it.
+    for r in &program.routes {
+        if r.handler.is_none() {
+            return Err(NativeError::Unsupported(format!(
+                "route:{} {}: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body",
+                r.method, r.path
+            )));
+        }
     }
     // `persist:` writes the `state` block back after every run. Nothing in the
     // native runtime does that yet, and a binary that ran without persisting
@@ -1928,21 +1989,31 @@ pub fn build_program_c_flags(
     em.emit_par_workers()?;
     em.out.push_str(&em.par_defs);
 
-    let c_path = format!("{out}.c");
-    std::fs::write(&c_path, &em.out).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
-    let status = std::process::Command::new("cc")
-        .args(["-O2", "-fno-math-errno", "-pthread"])
-        .args(flags)
-        .args([&c_path, "-o", out])
-        .status();
-    match status {
-        Ok(s) if s.success() => {
-            if std::env::var_os("MIDAD_KEEP_C").is_none() {
-                let _ = std::fs::remove_file(&c_path);
-            }
-            Ok(())
+    // A route handler is an ordinary `function h(req: map): map`, so the ABI at
+    // the boundary is the one it already has. The wrapper gives the caller a
+    // reference it owns and drains everything the call made: the caller is
+    // outside the runtime and has no pool to give them back to.
+    let mut seen: HashSet<&str> = HashSet::new();
+    for r in &program.routes {
+        let Some(h) = r.handler else { continue };
+        if !seen.insert(h) {
+            continue;
         }
-        Ok(s) => Err(NativeError::Backend(format!("cc failed with {s}; kept {c_path}"))),
-        Err(e) => Err(NativeError::Backend(format!("run cc: {e}"))),
+        let (params, ret) = funcs
+            .get(h)
+            .ok_or_else(|| refuse(&format!("route handler `{h}` (no such function)")))?
+            .clone();
+        if params.as_slice() != [Cty::Map] || ret != Some(Cty::Map) {
+            return Err(NativeError::Unsupported(format!(
+                "route handler `{h}`: a native build calls it as `function {h}(req: map): map`, which is what a server can pass a request to"
+            )));
+        }
+        let _ = writeln!(
+            em.out,
+            "\nMxMap *mx_route_{}(MxMap *req) {{\n  size_t mx_fm = MX_MARK(); (void)mx_fm;\n  MxMap *out = {}(req);\n  mx_rm(out);\n  MX_DRAIN(mx_fm);\n  return out;\n}}",
+            c_fn_name(h),
+            c_fn_name(h)
+        );
     }
+    Ok(em.out)
 }
