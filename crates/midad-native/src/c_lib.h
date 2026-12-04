@@ -89,6 +89,169 @@ void mx_ffi_list_at(void *l, long i, MxFfi *v, MxFfi *scratch) {
   mx_ffi_out(ll->items[i], v, scratch);
 }
 
+
+/* ---- the response as JSON text ----
+   The host asks for a list or a map as JSON in one call, instead of reading it
+   back value by value. The text is byte for byte what the host writes for the
+   same value: keys in byte order, integers and strings as the interpreter writes
+   them. A float is formatted by the host (`fmt` writes the shortest text into a
+   buffer of at least 64 bytes and returns its length). Anything the writer does
+   not handle exactly (a non-ASCII string or key, a nesting past 64, an option
+   inside an option, a duplicate key) makes the call return -1, and the host
+   reads the value the slow way. The text lives in a per-thread buffer until the
+   next call. */
+typedef int (*MxFmtF64)(double, char *);
+typedef struct MxJb { char *p; size_t n, cap; int fail; MxFmtF64 fmt; } MxJb;
+static __thread char *mx_jb_buf;
+static __thread size_t mx_jb_cap;
+
+static void mx_jb_need(MxJb *b, size_t k) {
+  if (b->n + k <= b->cap) return;
+  size_t nc = b->cap ? b->cap : 4096;
+  while (nc < b->n + k) nc *= 2;
+  char *np = (char *)realloc(b->p, nc);
+  if (!np) { b->fail = 1; return; }
+  b->p = np;
+  b->cap = nc;
+}
+
+static void mx_jb_str(MxJb *b, const char *s, long n) {
+  mx_jb_need(b, (size_t)n * 6 + 2);
+  if (b->fail) return;
+  char *o = b->p + b->n;
+  *o++ = '"';
+  for (long i = 0; i < n; i++) {
+    unsigned char c = (unsigned char)s[i];
+    if (c >= 0x80) { b->fail = 1; return; }
+    if (c == '"') { *o++ = '\\'; *o++ = '"'; }
+    else if (c == '\\') { *o++ = '\\'; *o++ = '\\'; }
+    else if (c >= 0x20) *o++ = (char)c;
+    else switch (c) {
+      case '\b': *o++ = '\\'; *o++ = 'b'; break;
+      case '\f': *o++ = '\\'; *o++ = 'f'; break;
+      case '\n': *o++ = '\\'; *o++ = 'n'; break;
+      case '\r': *o++ = '\\'; *o++ = 'r'; break;
+      case '\t': *o++ = '\\'; *o++ = 't'; break;
+      default: {
+        static const char hx[] = "0123456789abcdef";
+        *o++ = '\\'; *o++ = 'u'; *o++ = '0'; *o++ = '0';
+        *o++ = hx[c >> 4]; *o++ = hx[c & 15];
+      }
+    }
+  }
+  *o++ = '"';
+  b->n = (size_t)(o - b->p);
+}
+
+static int mx_jb_keycmp(const MxMap *m, long a, long c) {
+  const MxStr *x = m->keys[a], *y = m->keys[c];
+  long n = x->len < y->len ? x->len : y->len;
+  int r = n ? memcmp(x->p, y->p, (size_t)n) : 0;
+  if (r) return r;
+  return x->len < y->len ? -1 : (x->len > y->len);
+}
+
+static void mx_jb_val(MxJb *b, MxVal v, int depth) {
+  if (b->fail) return;
+  if (depth > 64) { b->fail = 1; return; }
+  switch (v.tag) {
+    case MX_INT: {
+      mx_jb_need(b, 24);
+      if (b->fail) return;
+      char t[24];
+      int k = 0;
+      unsigned long u = v.i < 0 ? 0UL - (unsigned long)v.i : (unsigned long)v.i;
+      do { t[k++] = (char)('0' + u % 10); u /= 10; } while (u);
+      if (v.i < 0) b->p[b->n++] = '-';
+      while (k) b->p[b->n++] = t[--k];
+      return;
+    }
+    case MX_FLOAT: {
+      mx_jb_need(b, 64);
+      if (b->fail) return;
+      b->n += (size_t)b->fmt(v.f, b->p + b->n);
+      return;
+    }
+    case MX_BOOL:
+      mx_jb_need(b, 5);
+      if (b->fail) return;
+      if (v.i) { memcpy(b->p + b->n, "true", 4); b->n += 4; }
+      else { memcpy(b->p + b->n, "false", 5); b->n += 5; }
+      return;
+    case MX_STR: mx_jb_str(b, v.s->p, v.s->len); return;
+    case MX_NONE: mx_jb_need(b, 4); if (!b->fail) { memcpy(b->p + b->n, "null", 4); b->n += 4; } return;
+    case MX_LIST: {
+      MxList *l = v.l;
+      mx_jb_need(b, 2);
+      if (b->fail) return;
+      b->p[b->n++] = '[';
+      for (long i = 0; i < l->len; i++) {
+        if (i) { mx_jb_need(b, 1); if (b->fail) return; b->p[b->n++] = ','; }
+        mx_jb_val(b, l->items[i], depth + 1);
+        if (b->fail) return;
+      }
+      mx_jb_need(b, 1);
+      if (!b->fail) b->p[b->n++] = ']';
+      return;
+    }
+    case MX_MAP: {
+      MxMap *m = v.m;
+      long idx_small[16], *idx = idx_small, cnt = 0;
+      if (m->len > 16) {
+        idx = (long *)malloc((size_t)m->len * sizeof(long));
+        if (!idx) { b->fail = 1; return; }
+      }
+      for (long i = 0; i < m->cap; i++) {
+        if (!m->state[i]) continue;
+        long j = cnt++;
+        while (j > 0 && mx_jb_keycmp(m, idx[j - 1], i) > 0) { idx[j] = idx[j - 1]; j--; }
+        idx[j] = i;
+      }
+      mx_jb_need(b, 2);
+      if (b->fail) goto done;
+      b->p[b->n++] = '{';
+      for (long j = 0; j < cnt; j++) {
+        if (j) { mx_jb_need(b, 1); if (b->fail) goto done; b->p[b->n++] = ','; }
+        mx_jb_str(b, m->keys[idx[j]]->p, m->keys[idx[j]]->len);
+        if (b->fail) goto done;
+        mx_jb_need(b, 1);
+        if (b->fail) goto done;
+        b->p[b->n++] = ':';
+        mx_jb_val(b, m->vals[idx[j]], depth + 1);
+        if (b->fail) goto done;
+      }
+      mx_jb_need(b, 1);
+      if (!b->fail) b->p[b->n++] = '}';
+    done:
+      if (idx != idx_small) free(idx);
+      return;
+    }
+    case MX_SOME: case MX_ERR: {
+      MxVal in = v.tag == MX_SOME ? mx_some_payload(v) : mx_err_payload(v);
+      if (in.tag == MX_SOME || in.tag == MX_ERR) { b->fail = 1; return; }
+      mx_jb_val(b, in, depth + 1);
+      return;
+    }
+    default: b->fail = 1; return;
+  }
+}
+
+/* `h` is a list (tag MX_LIST) or a map (tag MX_MAP). */
+long mx_ffi_json(int tag, void *h, MxFmtF64 fmt, const char **out) {
+  MxJb b;
+  b.p = mx_jb_buf; b.n = 0; b.cap = mx_jb_cap; b.fail = 0; b.fmt = fmt;
+  MxVal v;
+  memset(&v, 0, sizeof v);
+  if (tag == MX_LIST) v = mx_list_val((MxList *)h);
+  else if (tag == MX_MAP) v = mx_map_val((MxMap *)h);
+  else return -1;
+  mx_jb_val(&b, v, 1);
+  mx_jb_buf = b.p; mx_jb_cap = b.cap;
+  if (b.fail) return -1;
+  *out = b.p;
+  return (long)b.n;
+}
+
 /* ---- the request path ----
    A server calls a handler once per request, so the request map is not built
    from scratch each time. The five maps a request is made of (the request and
