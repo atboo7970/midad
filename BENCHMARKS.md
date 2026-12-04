@@ -156,18 +156,27 @@ runs, medians; 2026-12-04.
 
 | path | time | per request |
 | --- | --- | --- |
-| interpreted handler (`midad run`) | 304 ms | 1.52 us |
-| compiled handler, called as `MxMap *mx_route_show(MxMap *req)` | 164 ms | 0.82 us |
+| interpreted handler (`midad run`) | 308 ms | 1.54 us |
+| compiled handler, called as `MxMap *mx_route_show(MxMap *req)` | 84 ms | 0.42 us |
 | Go, same work on `map[string]any` | 80 ms | 0.40 us |
 | Node, same work on object literals | 23 ms | 0.11 us |
 
-The compiled handler is 1.9x the interpreter's speed on the same work. It is
-slower than Go and much slower than Node here, and the row is dominated by what
-the request costs rather than by the handler's arithmetic: every request builds
-three maps and a handful of strings, and the C runtime counts references on each
-one, while V8's object literals are the cheapest allocation in the table. The
-next increment that would move this number is a request map built once and
-mutated per request, or a smaller request shape, not faster handler code.
+The compiled handler is 3.7x the interpreter's speed on the same work and level
+with Go. Node stays far ahead: V8's object literals are the cheapest allocation
+in the table, and a request here is three maps and five strings.
+
+Where the time went, measured by swapping one thing at a time (same workload):
+
+| variant | time |
+| --- | --- |
+| request map built per call, before the map allocation change | 160 ms |
+| one allocation for a map's three arrays, still 32 slots | 113 ms |
+| 16 slots by default, and only the occupancy bitmap zeroed | 84 ms |
+| one request map reused for every call (the handler alone) | 48 ms |
+
+So building the request was 70% of the row and is now half of it; the handler
+itself is 0.24 us per call. What is left in a request is the handler's three
+lookups and the strings it builds, not the maps.
 
 ## What the `html` block cost
 
