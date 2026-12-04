@@ -1068,7 +1068,10 @@ struct Helpers {
     str_cmp: FuncId,
     int_to_str: FuncId,
     float_to_str: FuncId,
-    html_escape: FuncId,
+    buf_new: FuncId,
+    buf_put: FuncId,
+    buf_put_escaped: FuncId,
+    buf_done: FuncId,
     bool_to_str: FuncId,
     incref: FuncId,
     decref: FuncId,
@@ -1693,7 +1696,13 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_str_cmp", midad_rt::midad_rt_str_cmp as *const u8);
     jb.symbol("midad_rt_int_to_str", midad_rt::midad_rt_int_to_str as *const u8);
     jb.symbol("midad_rt_float_to_str", midad_rt::midad_rt_float_to_str as *const u8);
-    jb.symbol("midad_rt_html_escape", midad_rt::midad_rt_html_escape as *const u8);
+    jb.symbol("midad_rt_buf_new", midad_rt::midad_rt_buf_new as *const u8);
+    jb.symbol("midad_rt_buf_put", midad_rt::midad_rt_buf_put as *const u8);
+    jb.symbol(
+        "midad_rt_buf_put_escaped",
+        midad_rt::midad_rt_buf_put_escaped as *const u8,
+    );
+    jb.symbol("midad_rt_buf_done", midad_rt::midad_rt_buf_done as *const u8);
     jb.symbol("midad_rt_bool_to_str", midad_rt::midad_rt_bool_to_str as *const u8);
     jb.symbol("midad_rt_res_err_map", midad_rt::midad_rt_res_err_map as *const u8);
     jb.symbol("midad_rt_res_err_opt", midad_rt::midad_rt_res_err_opt as *const u8);
@@ -1942,8 +1951,20 @@ fn compile_into<M: Module>(
         let float_to_str = module
             .declare_function("midad_rt_float_to_str", Linkage::Import, &f64_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        let html_escape = module
-            .declare_function("midad_rt_html_escape", Linkage::Import, &one)
+        let buf_new = module
+            .declare_function("midad_rt_buf_new", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let mut two_void = Signature::new(CallConv::SystemV);
+        two_void.params.push(AbiParam::new(types::I64));
+        two_void.params.push(AbiParam::new(types::I64));
+        let buf_put = module
+            .declare_function("midad_rt_buf_put", Linkage::Import, &two_void)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let buf_put_escaped = module
+            .declare_function("midad_rt_buf_put_escaped", Linkage::Import, &two_void)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let buf_done = module
+            .declare_function("midad_rt_buf_done", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
         let bool_to_str = module
             .declare_function("midad_rt_bool_to_str", Linkage::Import, &one)
@@ -1963,7 +1984,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, html_escape, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, param_map, err_map, param_err_map) = resolve_all(program);
@@ -2636,21 +2657,52 @@ fn html_label(
     b
 }
 
-/// `concat(a, b)` with both operands released, as the plan renderer does.
-fn html_concat<M: Module>(
+
+/// A render buffer: one growable allocation for the whole render.
+fn html_buf_new<M: Module>(
     cx: &mut BodyCx<'_, '_, '_>,
-    a: V,
-    b: V,
+    hint: i64,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<cranelift_codegen::ir::Value, NativeError> {
+    let callee = module.declare_func_in_func(helpers.buf_new, cx.builder.func);
+    let h = cx.builder.ins().iconst(types::I64, hint);
+    let call = cx.builder.ins().call(callee, &[h]);
+    cx.builder.inst_results(call)
+        .first()
+        .copied()
+        .ok_or_else(|| NativeError::Backend("buf_new produced no value".into()))
+}
+
+/// Append a piece to the render buffer, escaped unless it is raw, and release
+/// the piece's temporary string. Nothing is allocated per append.
+fn html_buf_put<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    buf: cranelift_codegen::ir::Value,
+    piece: V,
+    escaped: bool,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<(), NativeError> {
+    let id = if escaped { helpers.buf_put_escaped } else { helpers.buf_put };
+    let callee = module.declare_func_in_func(id, cx.builder.func);
+    cx.builder.ins().call(callee, &[buf, piece.val]);
+    drop_temp(cx, piece, helpers, module);
+    Ok(())
+}
+
+/// The string a render returns: the buffer becomes one block.
+fn html_buf_done<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    buf: cranelift_codegen::ir::Value,
     helpers: &Helpers,
     module: &mut M,
 ) -> Result<V, NativeError> {
-    let callee = module.declare_func_in_func(helpers.concat, cx.builder.func);
-    let call = cx.builder.ins().call(callee, &[a.val, b.val]);
-    drop_temp(cx, a, helpers, module);
-    drop_temp(cx, b, helpers, module);
+    let callee = module.declare_func_in_func(helpers.buf_done, cx.builder.func);
+    let call = cx.builder.ins().call(callee, &[buf]);
     match cx.builder.inst_results(call).first().copied() {
         Some(r) => Ok(V { val: r, ty: Ty::Str, owned: true }),
-        None => Err(NativeError::Backend("concat produced no value".into())),
+        None => Err(NativeError::Backend("buf_done produced no value".into())),
     }
 }
 
@@ -2697,7 +2749,17 @@ fn emit_html_ops<'s, M: Module>(
     // the only reference to it.
     let mut drops: HashMap<usize, Vec<(cranelift_frontend::Variable, Ty)>> = HashMap::new();
     let mut loops: Vec<HtmlLoop> = Vec::new();
-    let mut acc = V { val: emit_empty(cx, helpers, module)?, ty: Ty::Str, owned: true };
+    // One growable buffer for the whole render, pre-sized from the template's
+    // static text: a literal or a hole is copied in once, with no block per
+    // piece and no copy of the accumulated text per append.
+    let hint: i64 = ops
+        .iter()
+        .map(|op| match op {
+            midad_core::html::Op::Lit(t) => t.len() as i64,
+            _ => 8,
+        })
+        .sum();
+    let mut acc = html_buf_new(cx, hint, helpers, module)?;
     let mut reachable = true;
 
     for (i, op) in ops.iter().enumerate() {
@@ -2707,14 +2769,14 @@ fn emit_html_ops<'s, M: Module>(
                 None => return Err(NativeError::Backend("template label vanished".into())),
             };
             if reachable {
-                cx.builder.ins().jump(blk, &[BlockArg::Value(acc.val)]);
+                cx.builder.ins().jump(blk, &[BlockArg::Value(acc)]);
             }
             cx.builder.switch_to_block(blk);
             let p = match cx.builder.block_params(blk).first() {
                 Some(p) => *p,
                 None => return Err(NativeError::Backend("template label has no buffer".into())),
             };
-            acc = V { val: p, ty: Ty::Str, owned: true };
+            acc = p;
             reachable = true;
             if let Some(ds) = drops.remove(&i) {
                 for (var, ty) in ds {
@@ -2730,7 +2792,7 @@ fn emit_html_ops<'s, M: Module>(
         match op {
             midad_core::html::Op::Lit(text) => {
                 let piece = V::plain(emit_static_str(cx, module, text)?, Ty::Str);
-                acc = html_concat(cx, acc, piece, helpers, module)?;
+                html_buf_put(cx, acc, piece, false, helpers, module)?;
             }
             midad_core::html::Op::Hole { site } => {
                 let site = match sites.get(*site) {
@@ -2740,21 +2802,8 @@ fn emit_html_ops<'s, M: Module>(
                     }
                 };
                 let v = build_expr(cx, site.expr, funcs, helpers, module)?;
-                let mut s = emit_to_str(cx, v, helpers, module)?;
-                if !site.raw {
-                    let callee = module.declare_func_in_func(helpers.html_escape, cx.builder.func);
-                    let call = cx.builder.ins().call(callee, &[s.val]);
-                    drop_temp(cx, s, helpers, module);
-                    s = match cx.builder.inst_results(call).first().copied() {
-                        Some(r) => V { val: r, ty: Ty::Str, owned: true },
-                        None => {
-                            return Err(NativeError::Backend(
-                                "html_escape produced no value".into(),
-                            ))
-                        }
-                    };
-                }
-                acc = html_concat(cx, acc, s, helpers, module)?;
+                let s = emit_to_str(cx, v, helpers, module)?;
+                html_buf_put(cx, acc, s, !site.raw, helpers, module)?;
             }
             midad_core::html::Op::JumpIfFalse { site, target } => {
                 let site = match sites.get(*site) {
@@ -2777,20 +2826,20 @@ fn emit_html_ops<'s, M: Module>(
                 cx.builder.ins().brif(
                     c.val,
                     cont,
-                    &[BlockArg::Value(acc.val)],
+                    &[BlockArg::Value(acc)],
                     tgt,
-                    &[BlockArg::Value(acc.val)],
+                    &[BlockArg::Value(acc)],
                 );
                 cx.builder.switch_to_block(cont);
                 let p = match cx.builder.block_params(cont).first() {
                     Some(p) => *p,
                     None => return Err(NativeError::Backend("branch has no buffer".into())),
                 };
-                acc = V { val: p, ty: Ty::Str, owned: true };
+                acc = p;
             }
             midad_core::html::Op::Jump(target) => {
                 let tgt = html_label(cx, &mut labels, &mut seal, *target);
-                cx.builder.ins().jump(tgt, &[BlockArg::Value(acc.val)]);
+                cx.builder.ins().jump(tgt, &[BlockArg::Value(acc)]);
                 reachable = false;
             }
             midad_core::html::Op::Iter { site, var, end } => {
@@ -2831,7 +2880,7 @@ fn emit_html_ops<'s, M: Module>(
                 cx.builder.ins().brif(
                     empty,
                     end_blk,
-                    &[BlockArg::Value(acc.val)],
+                    &[BlockArg::Value(acc)],
                     head,
                     &[],
                 );
@@ -2850,7 +2899,7 @@ fn emit_html_ops<'s, M: Module>(
                     end: *end,
                     prev,
                 });
-                cx.builder.ins().jump(start, &[BlockArg::Value(acc.val)]);
+                cx.builder.ins().jump(start, &[BlockArg::Value(acc)]);
                 reachable = false;
             }
             midad_core::html::Op::Next { var, start } => {
@@ -2881,12 +2930,12 @@ fn emit_html_ops<'s, M: Module>(
                     body,
                     &[],
                     end_blk,
-                    &[BlockArg::Value(acc.val)],
+                    &[BlockArg::Value(acc)],
                 );
                 cx.builder.switch_to_block(body);
                 let item = html_list_at(cx, list, next, slot.elem, helpers, module)?;
                 cx.builder.def_var(slot.item, item.val);
-                cx.builder.ins().jump(start_blk, &[BlockArg::Value(acc.val)]);
+                cx.builder.ins().jump(start_blk, &[BlockArg::Value(acc)]);
                 reachable = false;
                 // The loop's name goes out of scope with its `Next`.
                 match slot.prev {
@@ -2906,14 +2955,14 @@ fn emit_html_ops<'s, M: Module>(
     if labels.contains_key(&ops.len()) {
         let exit = html_label(cx, &mut labels, &mut seal, ops.len());
         if reachable {
-            cx.builder.ins().jump(exit, &[BlockArg::Value(acc.val)]);
+            cx.builder.ins().jump(exit, &[BlockArg::Value(acc)]);
         }
         cx.builder.switch_to_block(exit);
         let p = match cx.builder.block_params(exit).first() {
             Some(p) => *p,
             None => return Err(NativeError::Backend("template exit has no buffer".into())),
         };
-        acc = V { val: p, ty: Ty::Str, owned: true };
+        acc = p;
         if let Some(ds) = drops.remove(&ops.len()) {
             for (var, ty) in ds {
                 let v = cx.builder.use_var(var);
@@ -2924,12 +2973,12 @@ fn emit_html_ops<'s, M: Module>(
         // Nothing after this point runs; keep the function's shape valid.
         let dead = cx.builder.create_block();
         cx.builder.switch_to_block(dead);
-        acc = V { val: emit_empty(cx, helpers, module)?, ty: Ty::Str, owned: true };
+        acc = html_buf_new(cx, 0, helpers, module)?;
     }
     for b in seal {
         cx.builder.seal_block(b);
     }
-    Ok(acc)
+    html_buf_done(cx, acc, helpers, module)
 }
 
 /// Load a state cell as a typed value. The slot always holds an i64: a block
@@ -4557,67 +4606,11 @@ fn build_expr<'s, M: Module>(
                     )))
                 }
             };
-            // A template that branches or loops has no flat plan, so it is
-            // rendered from its instruction list instead.
-            if midad_core::html::plan(&tpl.nodes).is_err() {
-                let (ops, sites) = midad_core::html::program(&tpl.nodes);
-                return emit_html_ops(cx, &ops, &sites, funcs, helpers, module);
-            }
-            let plan = midad_core::html::plan(&tpl.nodes).map_err(NativeError::Unsupported)?;
-            let sites = midad_core::html::holes(&tpl.nodes);
-            let mut sites = sites.into_iter();
-            // The accumulator starts as the shared static empty block. Concat
-            // always returns a fresh block and decref on a static block is a
-            // no-op, so one ownership rule covers every step.
-            let mut acc = V { val: emit_empty(cx, helpers, module)?, ty: Ty::Str, owned: true };
-            for seg in plan {
-                let piece = match seg {
-                    midad_core::html::Seg::Lit(text) => {
-                        V::plain(emit_static_str(cx, module, &text)?, Ty::Str)
-                    }
-                    midad_core::html::Seg::Hole { raw } => {
-                        let (expr, site_raw) = match sites.next() {
-                            Some(site) => site,
-                            None => {
-                                return Err(NativeError::Backend(
-                                    "template plan and holes disagree".into(),
-                                ))
-                            }
-                        };
-                        if site_raw != raw {
-                            return Err(NativeError::Backend(
-                                "template plan and holes disagree".into(),
-                            ));
-                        }
-                        let v = build_expr(cx, expr, funcs, helpers, module)?;
-                        let s = emit_to_str(cx, v, helpers, module)?;
-                        if raw {
-                            s
-                        } else {
-                            let callee = module.declare_func_in_func(helpers.html_escape, cx.builder.func);
-                            let call = cx.builder.ins().call(callee, &[s.val]);
-                            drop_temp(cx, s, helpers, module);
-                            match cx.builder.inst_results(call).first().copied() {
-                                Some(r) => V { val: r, ty: Ty::Str, owned: true },
-                                None => {
-                                    return Err(NativeError::Backend(
-                                        "html_escape produced no value".into(),
-                                    ))
-                                }
-                            }
-                        }
-                    }
-                };
-                let callee = module.declare_func_in_func(helpers.concat, cx.builder.func);
-                let call = cx.builder.ins().call(callee, &[acc.val, piece.val]);
-                drop_temp(cx, acc, helpers, module);
-                drop_temp(cx, piece, helpers, module);
-                acc = match cx.builder.inst_results(call).first().copied() {
-                    Some(r) => V { val: r, ty: Ty::Str, owned: true },
-                    None => return Err(NativeError::Backend("concat produced no value".into())),
-                };
-            }
-            acc
+            // Every template goes out as its instruction list, flat or not:
+            // one growable buffer takes the literals and the holes, so a
+            // render allocates one block and nothing per piece.
+            let (ops, sites) = midad_core::html::program(&tpl.nodes);
+            emit_html_ops(cx, &ops, &sites, funcs, helpers, module)?
         }
         ExprKind::Call(name, args) => {
             if !funcs.contains_key(*name) {
