@@ -308,7 +308,7 @@ impl NativeRoutes {
             T_MAP => {
                 // SAFETY: `h` is a live runtime map; slots are read within its capacity.
                 let cap = unsafe { (self.map_cap)(f.h) };
-                let mut keys: Vec<(String, i64)> = Vec::new();
+                let mut keys: Vec<(std::borrow::Cow<'_, str>, i64)> = Vec::with_capacity(8);
                 for i in 0..cap {
                     let (mut k, mut kl) = (std::ptr::null::<c_char>(), 0i64);
                     let (mut e, mut scratch) = (Ffi::empty(), Ffi::empty());
@@ -317,7 +317,10 @@ impl NativeRoutes {
                     }
                     let n = usize::try_from(kl).map_err(|_| "a response key has a negative length".to_string())?;
                     let bytes = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(k.cast::<u8>(), n) } };
-                    keys.push((String::from_utf8_lossy(bytes).into_owned(), i));
+                    // SAFETY of the borrow: the key bytes belong to the live map and
+                    // are only read until this function returns, and a valid key
+                    // is not copied.
+                    keys.push((String::from_utf8_lossy(bytes), i));
                 }
                 keys.sort_by(|a, b| a.0.cmp(&b.0));
                 // two keys that collapse to the same text after lossy decoding
@@ -332,7 +335,7 @@ impl NativeRoutes {
                         out.push(b',');
                     }
                     first = false;
-                    let _ = serde_json::to_writer(&mut *out, key);
+                    let _ = serde_json::to_writer(&mut *out, &**key);
                     out.push(b':');
                     let (mut k, mut kl) = (std::ptr::null::<c_char>(), 0i64);
                     let (mut e, mut scratch) = (Ffi::empty(), Ffi::empty());
