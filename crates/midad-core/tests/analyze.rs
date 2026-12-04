@@ -159,6 +159,22 @@ fn compound_assignment_is_sugar_for_the_plain_form() {
 }
 
 #[test]
+fn a_block_written_on_one_line_parses() {
+    // `if (i == 2) { break; }` used to report "needs a condition and an
+    // opening brace", pointing at a brace that was already there.
+    let src = with("```exec\nlet i = 0;\nwhile (i < 5) {\n  i++;\n  if (i == 2) { break; }\n  if (i == 3) { continue; }\n  print(i);\n}\nlet n = 0;\nwhile (n < 3) { n++; }\nprint(n);\n```\n");
+    let (_, d) = analyze(&src);
+    assert!(d.is_empty(), "{d:?}");
+}
+
+#[test]
+fn a_one_line_body_still_reports_a_bad_statement() {
+    let src = with("```exec\nlet i = 0;\nif (i == 0) { i+++; }\n```\n");
+    let (_, d) = analyze(&src);
+    assert!(!d.is_empty(), "a malformed body should still be reported");
+}
+
+#[test]
 fn entry_point_rules() {
     let src = "---\nmdx: \"0.1\"\nmodule: t\nentry: nope\n---\n```fn\nfunction a() {\n  print(\"x\");\n}\n```\n";
     assert_eq!(codes(src).first().map(|c| c.0), Some("E0220"));

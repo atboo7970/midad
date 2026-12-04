@@ -426,9 +426,98 @@ impl<'x, 'a> BP<'x, 'a> {
         match inner {
             Some((c, coff)) if !c.is_empty() => Some((c, coff)),
             _ => {
-                self.diags.push(err("E0161", format!("`{kw}` needs a condition and an opening brace: `{kw} (condition) ...`"), o, t.len()));
+                // A body written on the same line as the `{` used to report
+                // "needs a condition and an opening brace", pointing at a brace
+                // that is right there. Say what is actually wrong.
+                if t.contains('{') {
+                    self.diags.push(
+                        err(
+                            "E0161",
+                            format!("`{kw}` wants the `{{` at the end of the line, with the body on the lines below"),
+                            o,
+                            t.len(),
+                        )
+                        .help("put the opening brace last on its line, the statements under it, and `}` on its own line; a body on the same line as the `{` is not supported"),
+                    );
+                } else {
+                    self.diags.push(err(
+                        "E0161",
+                        format!("`{kw}` needs a condition and an opening brace: `{kw} (condition) {{`"),
+                        o,
+                        t.len(),
+                    ));
+                }
                 None
             }
+        }
+    }
+
+    /// Split a block written on one line, `if (cond) { body }`.
+    /// Returns the condition text and its offset, then the body text and its
+    /// offset. `None` when the line is not of that shape, so the caller falls
+    /// through to the multi-line form.
+    fn inline_block(&self, t: &'a str, o: usize, kw: &str) -> Option<(&'a str, usize, &'a str, usize)> {
+        let t = t.trim_end();
+        if !t.ends_with('}') {
+            return None;
+        }
+        let open = t.find('{')?;
+        let close = t.rfind('}')?;
+        if close < open {
+            return None;
+        }
+        let head_raw = &t[kw.len()..open];
+        let head = head_raw.trim();
+        let head_off = o + kw.len() + (head_raw.len() - head_raw.trim_start().len());
+        let (cond, cond_off) = if let Some(r) = head.strip_prefix('(') {
+            (r.strip_suffix(')')?.trim(), head_off + 1)
+        } else {
+            (head, head_off)
+        };
+        if cond.is_empty() {
+            return None;
+        }
+        let body_raw = &t[open + 1..close];
+        let body = body_raw.trim();
+        if body.is_empty() {
+            return None;
+        }
+        let body_off = o + open + 1 + (body_raw.len() - body_raw.trim_start().len());
+        Some((cond, cond_off, body, body_off))
+    }
+
+    /// Parse the statements of a one-line body, `i++; break;`.
+    fn inline_body(&mut self, body: &'a str, off: usize) -> Vec<Stmt<'a>> {
+        let mut out = Vec::new();
+        let b = body.as_bytes();
+        let mut in_str = false;
+        let mut start = 0usize;
+        let mut i = 0usize;
+        while i < b.len() {
+            match b[i] {
+                b'"' if !in_str => in_str = true,
+                b'"' => in_str = false,
+                b'\\' if in_str && i + 1 < b.len() => i += 1,
+                b';' if !in_str => {
+                    self.inline_push(&mut out, &body[start..=i], off + start);
+                    start = i + 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        self.inline_push(&mut out, &body[start..], off + start);
+        out
+    }
+
+    fn inline_push(&mut self, out: &mut Vec<Stmt<'a>>, raw: &'a str, off: usize) {
+        let lead = raw.len() - raw.trim_start().len();
+        let part = raw.trim();
+        if part.is_empty() {
+            return;
+        }
+        if let Some(s) = self.stmt(off + lead, part) {
+            out.push(s);
         }
     }
 
@@ -482,6 +571,17 @@ impl<'x, 'a> BP<'x, 'a> {
             return Some(Stmt::IfLet { pat, name, expr, then, els, span });
         }
         if t.starts_with("if ") || t.starts_with("if(") || t == "if" {
+            if let Some((ct, coff, bt, boff)) = self.inline_block(t, o, "if") {
+                let cond = match parse_expr(ct, coff) {
+                    Ok(c) => c,
+                    Err(d) => {
+                        self.diags.push(d);
+                        return None;
+                    }
+                };
+                let then = self.inline_body(bt, boff);
+                return Some(Stmt::If { cond, then, els: Vec::new(), span });
+            }
             let (ct, coff) = self.cond_of(t, o, "if")?;
             let cond = match parse_expr(ct, coff) {
                 Ok(c) => c,
@@ -512,6 +612,17 @@ impl<'x, 'a> BP<'x, 'a> {
             return Some(Stmt::If { cond, then, els, span });
         }
         if t.starts_with("while ") || t.starts_with("while(") || t == "while" {
+            if let Some((ct, coff, bt, boff)) = self.inline_block(t, o, "while") {
+                let cond = match parse_expr(ct, coff) {
+                    Ok(c) => c,
+                    Err(d) => {
+                        self.diags.push(d);
+                        return None;
+                    }
+                };
+                let body = self.inline_body(bt, boff);
+                return Some(Stmt::While { cond, body, span });
+            }
             let (ct, coff) = self.cond_of(t, o, "while")?;
             let cond = match parse_expr(ct, coff) {
                 Ok(c) => c,
