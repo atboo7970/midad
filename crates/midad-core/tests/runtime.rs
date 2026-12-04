@@ -133,10 +133,20 @@ fn ai_intent_uses_fallback_only() {
     assert!(e.is_err_and(|m| m.contains("no LLM provider")));
 }
 
+/// The C library and the maths library are different files on every OS: two
+/// shared objects on Linux, one `libSystem` on macOS (which holds `cos` and
+/// `labs` both). The test names whichever pair the host has, so it checks the
+/// foreign-call path rather than one platform's file names.
+#[cfg(target_os = "macos")]
+const LIBS: (&str, &str) = ("libSystem.B.dylib", "libSystem.B.dylib");
+#[cfg(not(target_os = "macos"))]
+const LIBS: (&str, &str) = ("libm.so.6", "libc.so.6");
+
 #[test]
 fn ffi_calls_libm() {
-    let src = "```native:cos\nlib: libm.so.6\nsymbol: cos\nsig: (float) -> float\n```\n```native:labs\nlib: libc.so.6\nsymbol: labs\nsig: (int) -> int\n```\n```exec\nprint(str(cos(0.0)));\nprint(str(labs(-7)));\n```\n";
-    let out = run(src, "permissions:\n  ffi: [\"libm.so.6\", \"libc.so.6\"]\n");
+    let (m, c) = LIBS;
+    let src = format!("```native:cos\nlib: {m}\nsymbol: cos\nsig: (float) -> float\n```\n```native:labs\nlib: {c}\nsymbol: labs\nsig: (int) -> int\n```\n```exec\nprint(str(cos(0.0)));\nprint(str(labs(-7)));\n```\n");
+    let out = run(&src, &format!("permissions:\n  ffi: [\"{m}\", \"{c}\"]\n"));
     assert_eq!(out, Ok("1\n7\n".to_string()));
 }
 
