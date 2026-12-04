@@ -63,21 +63,43 @@ five print the same bytes, which `bench/suite.py` checks.
 | Go 1.26.6 | 147 ms |
 | Node v22.23.5 | 171 ms |
 
-midad is about twice as slow as Go on this row (302 ms against 147 ms), and that
+midad was about twice as slow as Go on this row (302 ms against 147 ms), and that
 is a loss, not a win: this is the first benchmark row where the language is not
-competitive with Go, and it is written down for that reason. The cause is in the
-generated code rather than in the template compiler: every render allocates one
-output buffer, and every literal and hole appends to it with a fresh allocation
-(`concat` copies both sides), so one render of this table is roughly 400
-allocations where Go appends into a single `strings.Builder`. Cranelift is
-another 34% behind the C backend on the same workload, consistent with the same
-allocation pattern plus its per-value refcount calls inside the loop. Node at
-171 ms is between them, because concatenation in a modern JS engine is ropes
-rather than copies.
+competitive with Go, and it is written down for that reason. The cause was in
+the generated code rather than in the template compiler: every render allocated
+one output buffer, and every literal and hole appended to it with a fresh
+allocation (`concat` copies both sides), so one render of this table was roughly
+400 allocations where Go appends into a single `strings.Builder`.
 
-The arena work in Sprint 2 item 3 is what should move this number: one buffer
-per request or per loop body, freed at the end. This row exists so that work has
-a measured before-and-after instead of an impression.
+### After the render-path allocation fix
+
+One growable buffer per render on the C backend, pre-sized from the template's
+static text, with literals copied straight in and holes formatted or escaped
+straight in, so a render allocates one string and nothing per piece. Same
+workload, same harness, same box, three runs each, interleaved, median,
+2026-12-04:
+
+| implementation | before | after |
+| --- | --- | --- |
+| midad, interpreter | 543 ms | 702 ms |
+| midad, C backend | 302 ms | 135 ms |
+| midad, Cranelift backend | 406 ms | 429 ms |
+| Go 1.26.6 | 147 ms | 169 ms |
+| Node v22.23.5 | 171 ms | 300 ms |
+
+The C backend is 2.2x faster than it was and now beats Go on this row (135 ms
+against 169 ms), where it was 2.05x behind. The interpreter, Go and Node columns
+moved in the same run without a change on their side: this box is one vCPU and
+noisy, so only the C change, measured inside one interleaved run, is a result.
+The interpreter row is worse than the 543 ms above by more than the noise of a
+single run would explain, and it has not been investigated yet; it may be the
+same box variance, and it is not claimed as a regression or as a fix.
+
+Cranelift is unchanged (429 ms against 406 ms, inside the noise) because its
+runtime keeps strings in exact-size blocks with a refcount and a length and no
+capacity, so appending in place there needs a buffer type of its own and an
+emitter that carries it through the template's blocks. That is the next step on
+this row; the arena work in Sprint 2 item 3 follows it.
 
 ## What the `html` block cost
 
