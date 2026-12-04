@@ -22,7 +22,7 @@ Goal: clear the first feedback round, macOS first, without breaking any path.
 | 1 | Multi-line list, map and call arguments; one-line `if`/`else` | his tester | shipped | A statement now spans lines while a `(` `[` or `{` is open, so a literal or an argument list can be written one item per line, and a trailing comma is allowed. An unclosed bracket says which bracket and what closes it (E0101). `if (c) { a(); } else { b(); }` runs the else branch, and `else if` chains work. Tested on the interpreter, the C backend and Cranelift. |
 | — | `midad fmt` pulled continuation lines back to the left margin | own | shipped | Found while reproducing item 1: the formatter indented a multi-line literal as if each line were a new statement. It now indents a continued list, map or call one level deeper than the statement and puts the closing bracket back at the statement's level. |
 | 4 | `for`/`if` inside html templates, `midad run --watch`, `midad fmt .` for a project | his tester | building | `midad fmt .` shipped: it formats every `.md` under the directory and leaves `.git`, `target` and `node_modules` alone, with `--check` and a summary line. `midad run --watch` shipped: the program runs as a child process and re-runs when a `.md` file next to it or `midad.toml` changes, and a broken program keeps the watcher alive. Still open: control flow inside html templates, designed below and not built yet. |
-| 3 | Native parity for state, routes, commands, imports, `split`, `join`, `keys`, plus a memory strategy for the C backend | his tester | planned | Scoping and risks go to the owner before any of it is built. |
+| 3 | Native parity for state, routes, commands, imports, `split`, `join`, `keys`, plus a memory strategy for the C backend | his tester | planned | Reproduced first, and most of the claim does not hold: `state`, `imports`, `split`, `join` and `keys` already build and run natively on both backends. The real gap is routes and commands, and the C backend's memory. Plan below. |
 
 Parked, not on `main`: the language-server project overlay (`load_with`) sits on
 branch `lsp-wip`, because the LSP work is paused and `main` stays as it is.
@@ -80,3 +80,44 @@ Risk: the plan change touches every template in the examples and the site, and
 a mistake shows up as different bytes on one backend, which is the failure mode
 this project cares about most. So it goes in as two increments, each with the
 parity check run before anything is pushed.
+
+### Item 3, reproduced: what is actually missing
+
+Run against the current binary, each as a whole-program native build on both
+backends:
+
+| Shape | C backend | Cranelift |
+|---|---|---|
+| `state` declaration and mutation | builds, prints `1` | builds, prints `1` |
+| two files with `imports:` and a cross-module call | builds, prints `6` | builds, prints `6` |
+| `split`, `join`, `keys` | builds, prints `2 / a-b / a` | builds, prints `2 / a-b / a` |
+| routes or commands (`examples/todo_api.md`) | refused: a native build runs exec and functions only, and cannot serve HTTP | refused: a whole-program native build covers exec and functions, not routes or commands |
+
+So five of the seven named items are already done and stay as regression tests
+rather than work. What is left, honestly scoped:
+
+1. **Routes and commands in a native binary.** Two very different things sit
+   behind that one word. A *command* is a function the CLI dispatches on an
+   argument, which a native binary can do: `midad build --native-all` could emit
+   `main(argc, argv)` dispatching to each `command:NAME` body, the way it already
+   emits `main` for `exec`. That is a contained increment. A *route* is an HTTP
+   server: a native binary can serve, but that means a socket implementation in
+   the C and Cranelift output (listener, request parsing, response writing, the
+   same behaviour on both), which is a project of its own and should not be
+   smuggled in under "parity".
+   Risk: the C backend generates one function per program today, so dispatching
+   means an argument table and one function per command, and the parity test has
+   to compare `midad run x.md serve` against the native binary for each command
+   or the two drift.
+
+2. **Memory in the C backend.** `docs/LIMITS.md` is explicit: the native runtime
+   never frees, so a long-running program that allocates grows without bound.
+   The strategy worth building is not a garbage collector. A *command* run is one
+   short-lived process, so its memory ends when it exits; the honest fix for a
+   long-running native program is a documented arena per request or per loop
+   body. That changes the runtime's contract, not just its internals, so it needs
+   the owner's decision before code.
+
+Recommended order: commands in a native binary first (contained, testable
+against the interpreter), then the memory decision, then routes only if serving
+from a native binary is wanted at all, since the interpreter already serves.
