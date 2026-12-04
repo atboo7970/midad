@@ -1036,3 +1036,19 @@ concatenation with `str(i)` about 180 ns more. The cost is spread across
 evaluating and allocating, so key interning alone would save roughly 100 ns of
 about 850 per item (an estimate, not a measurement); it was not built. The bytecode
 VM does not cover list or map literals, which is the larger lever and is next.
+
+#### Large response, bytecode path for list/map/push (Dec 4, same session as the table above)
+
+| server | run 1 | run 2 | run 3 |
+| --- | --- | --- | --- |
+| midad interpreted, before (earlier today) | 619 | 619 | 623 |
+| midad interpreted, bytecode covers the handler | 570 | 560 | 559 |
+| midad native | 488 | 490 | 493 |
+| Go | 254 | 258 | 260 |
+
+About 10% on the interpreted path, which is less than the dispatch overhead
+suggested: the handler spends its time allocating (a `String` for every
+literal, key and `str(i)`, a map node per entry) and in the generic call path,
+not decoding instructions. Still about 2x behind Go on this route, and the
+compiled handler is still the faster midad path. The tiny-handler rows are
+unchanged by this work.
