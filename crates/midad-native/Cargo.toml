@@ -8,17 +8,18 @@ homepage.workspace = true
 authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
+readme = "README.md"
 description = "Native backends for midad: Cranelift JIT and a C backend"
 
 [dependencies]
-midad-core = { path = "../midad-core" }
+midad-core = { path = "../midad-core", version = "0.1.1" }
 cranelift-jit = "0.125"
 cranelift-module = "0.125"
 cranelift-frontend = "0.125"
 cranelift-codegen = "0.125"
 cranelift-native = "0.125"
 cranelift-object = "0.125"
-midad-rt = { path = "../midad-rt" }
+midad-rt = { path = "../midad-rt", version = "0.1.1" }
 
 [lints]
 workspace = true
