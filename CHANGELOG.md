@@ -4,7 +4,36 @@ midad is pre-0.1 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
-## Unreleased
+## 0.1.1 - 2026-12-04
+
+### Breaking changes (read before upgrading from 0.1.0)
+
+1. **`/` is real division.** `7 / 2` is now 3.5, not 3, on every path. Integer
+   division is `idiv(a, b)`, which floors (`idiv(-7, 2)` is -4). `midad check`
+   warns W008 at every `/` between two numbers. `x /= 2` on a `number` variable is
+   now a type error. Details: "`/` is real division" below.
+2. **Integer overflow is refused on the Cranelift backend.** It used to wrap
+   silently (`9223372036854775807 + 1` printed a negative number). It now stops
+   with `integer overflow`, like the interpreter and the C backend. A tight
+   arithmetic loop is slower for it (a 300-million-iteration add, multiply and
+   remainder loop went from 217 ms to 327 ms; `heavy` +4%, measured in
+   BENCHMARKS.md).
+3. **Runtime errors have one format.** Compiled programs (C and Cranelift) now
+   print one line, `midad runtime error: <message>`, and exit with status 1. The C
+   backend used `mdx: <message>` and status 70, and Cranelift could abort with a
+   signal. The interpreter keeps its source-located `R0001` diagnostic and exit 1.
+   Anything that matched the old text or the status 70 must change.
+4. **Mixing a number and a float is a compile error (E0230)**, as it was, and now
+   says how to convert: `float(a) == b`. Nothing changed in behaviour; it is
+   listed so no one expects an implicit conversion.
+5. **Exponent literals (`1e21`) are refused** with a clear message. They never
+   parsed; only the message changed.
+
+Also new: functions as arguments (`fn` parameters), `for x in xs`, and clearer
+diagnostics for `?:`, `for x of`, `for (x in)`, `for i in 0..3`. Fixed: the four
+execution paths disagreed on overflow, string order, float text, float negation,
+`chars` and `unwrap_or` on an error in the C backend, and `int()` of a huge float
+crashed Cranelift binaries.
 
 ### Fixed: the four execution paths disagreed
 
