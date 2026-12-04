@@ -449,3 +449,9 @@ measured (BENCHMARKS.md): about 85 ns per map key. Lever 1 (name lookup in
 name plus a string match, and without a profiler on this box I could not
 isolate it, so I did not claim or ship a change. Open: a profiler run (perf is
 not installed here), then literal-string sharing.
+
+### Profile (Dec 4)
+
+Sampling profile of the 500-map route: 36% allocator, 14% BTreeMap, 16% the
+instruction loop, 4% call lookup. Lever 1 is settled (about 4%, not worth a
+change). Arc<str> keys estimated at 8-10%, not built. Table in BENCHMARKS.md.
