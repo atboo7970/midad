@@ -130,6 +130,36 @@ pub struct Response {
 /// handler's return value otherwise.
 pub trait RouteBackend: Send {
     fn call(&mut self, handler: &str, req: &Value) -> Option<std::result::Result<Value, String>>;
+
+    /// The same, for a request that has not been turned into a `Value` yet. The
+    /// server calls this when the program has no `before` blocks, so a host can
+    /// read the pieces of the request directly and skip building the request map
+    /// and the response map as interpreter values. `None` falls back to the
+    /// interpreter exactly as `call` does.
+    fn call_request(&mut self, _handler: &str, _req: &RouteRequest<'_>) -> Option<std::result::Result<RouteReply, String>> {
+        None
+    }
+}
+
+/// A matched request, borrowed from the server: what `req` holds, before it is
+/// a `Value`. `params` includes the `*` rest of a prefix route.
+pub struct RouteRequest<'r> {
+    pub method: &'r str,
+    pub path: &'r str,
+    pub params: &'r [(&'r str, &'r str)],
+    pub query: &'r BTreeMap<String, Value>,
+    pub headers: &'r BTreeMap<String, Value>,
+    pub body: &'r Value,
+}
+
+/// What a handler answered, before the response rules apply: the `status`,
+/// `body`, `headers` and `content_type` entries of the map it returned.
+/// `headers` is in the key order the interpreter's map would have produced.
+pub struct RouteReply {
+    pub status: i64,
+    pub body: Value,
+    pub headers: Vec<(String, String)>,
+    pub content_type: Option<String>,
 }
 
 pub struct Runtime<'a> {
@@ -353,9 +383,6 @@ impl<'a> Runtime<'a> {
             Some(Value::Int(s)) => *s,
             _ => 200,
         };
-        if let Err(e) = self.persist_if_dirty() {
-            return err_response(500, &e.message);
-        }
         let mut headers = Vec::new();
         if let Some(Value::Map(hs)) = m.get("headers") {
             for (k, v) in hs.iter() {
@@ -364,15 +391,26 @@ impl<'a> Runtime<'a> {
                 }
             }
         }
-        let content_type = headers
+        let content_type = match m.get("content_type") {
+            Some(Value::Str(s)) => Some(s.clone()),
+            _ => None,
+        };
+        self.reply(RouteReply { status, body: m.get("body").cloned().unwrap_or(Value::Null), headers, content_type })
+    }
+
+    /// The response rules, for a reply however it was produced: persisted state
+    /// is flushed first, and a `content-type` header wins over `content_type`.
+    fn reply(&mut self, r: RouteReply) -> Response {
+        if let Err(e) = self.persist_if_dirty() {
+            return err_response(500, &e.message);
+        }
+        let content_type = r
+            .headers
             .iter()
             .find(|(k, _)| k.eq_ignore_ascii_case("content-type"))
             .map(|(_, v)| v.clone())
-            .or_else(|| match m.get("content_type") {
-                Some(Value::Str(s)) => Some(s.clone()),
-                _ => None,
-            });
-        Response { status, body: m.get("body").cloned().unwrap_or(Value::Null), content_type, headers, not_found: false }
+            .or(r.content_type);
+        Response { status: r.status, body: r.body, content_type, headers: r.headers, not_found: false }
     }
 
     pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<String, Value>, headers: BTreeMap<String, Value>, body: Value) -> Response {
@@ -390,10 +428,10 @@ impl<'a> Runtime<'a> {
             if (!star && rsegs.len() != segs.len()) || (star && segs.len() < rsegs.len()) {
                 continue;
             }
-            let mut params = BTreeMap::new();
+            let mut params: Vec<(&str, &str)> = Vec::new();
             let ok = rsegs.iter().zip(&segs).all(|(rs, s)| match rs.strip_prefix(':') {
                 Some(n) => {
-                    params.insert(n.to_string(), Value::Str((*s).to_string()));
+                    params.push((n, *s));
                     true
                 }
                 None => rs == s,
@@ -401,13 +439,27 @@ impl<'a> Runtime<'a> {
             if !ok {
                 continue;
             }
+            let rest = if star { segs[rsegs.len()..].join("/") } else { String::new() };
             if star {
-                params.insert("*".to_string(), Value::Str(segs[rsegs.len()..].join("/")));
+                params.push(("*", rest.as_str()));
             }
             path_matched = true;
             if r.method != method {
                 continue;
             }
+            // A host that holds compiled handlers reads the request pieces
+            // directly, when nothing needs `req` as a value first.
+            if let (Some(h), true) = (r.handler, prog.before.is_empty()) {
+                if let Some(backend) = self.route_backend.as_mut() {
+                    let rr = RouteRequest { method, path, params: &params, query: &query, headers: &headers, body: &body };
+                    match backend.call_request(h, &rr) {
+                        Some(Ok(rep)) => return self.reply(rep),
+                        Some(Err(msg)) => return err_response(500, &msg),
+                        None => {}
+                    }
+                }
+            }
+            let params: BTreeMap<String, Value> = params.into_iter().map(|(k, v)| (k.to_string(), Value::Str(v.to_string()))).collect();
             // `ctx` is the request's middleware state: empty to start, filled
             // with the names each `before` block declares. A route body sees
             // those names directly, but a route answered by a handler only gets
