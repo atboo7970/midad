@@ -1046,6 +1046,16 @@ static MxStr *mx_trim(MxStr *s) {
   }
   return mx_str_new(s->p + a, b - a);
 }
+/* `respond(status, body)`: the map a route answers with, the shape the
+   interpreter builds. */
+static MxMap *mx_respond(long status, MxVal body) {
+  if (status < 100 || status > 599) mx_trap("respond() needs a status between 100 and 599");
+  MxMap *m = mx_map_new();
+  mx_put(m, mx_str_new("status", 6), mx_int(status));
+  mx_put(m, mx_str_new("body", 4), body);
+  return m;
+}
+
 /* `contains(s, x)`: is `x` a byte substring of `s`? UTF-8 cannot put a
    substring match across a character boundary, so bytes are exact here. */
 static long mx_contains(MxStr *s, MxStr *x) {
