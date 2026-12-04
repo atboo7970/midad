@@ -142,11 +142,49 @@ the language. The answer is no full ORM now, and this is the order:
 Only the design runs in parallel with Sprint 2. Building any of the three is
 the owner's decision.
 
-## 9. Open decisions
+## 9. Decisions
 
-- A or B in section 3 (recommendation: A).
-- The static binary's size budget after SQLite is linked; the amalgamation
-  number has to be measured first.
-- Whether migrations are code (`lib/midad-db`) or SQL files the runtime applies.
-- Whether `db` is one connection per program or one per request in the server.
-- Whether a transaction may nest (savepoints) or is refused.
+The owner delegated these five to me with the instruction to take my best
+recommendation and write it down. They are decisions, not open questions, and
+any of them can be reversed before anything is built; each says what would
+change it. Nothing here is built.
+
+**1. The surface is A: `persist: "sqlite://app.db"`.** The `state` block keeps
+its meaning and its one-line switch; tables, queries and transactions arrive as
+a library (`lib/midad-db`), not as new language surface. A `db` builtin would
+need a connection value type in the language, a checker rule for it, and three
+implementations, to buy a two-table app something the library can give it.
+Revisit if a real program needs SQL that a query builder cannot express, or if
+`lib/midad-db` grows into a language-shaped thing.
+
+**2. Static binary: the bundled amalgamation, with a measured ceiling.** One
+static binary that always works is the promise the small-binary work already
+makes; `dlopen` would trade that for a deployment that can fail on a machine
+without libsqlite3. The cost is real and unknown until measured: today's static
+musl build is 3.5 MB. The rule I am recording, so the decision is not a matter
+of taste later: measure the amalgamation build; if the static binary grows past
+7 MB (double today), take `dlopen` for the C and Cranelift backends and keep the
+bundled build behind a `--static` flag. A build without SQLite refuses
+`persist: "sqlite://…"` by name.
+
+**3. Migrations are code, in `lib/midad-db`.** An ordered list of named
+functions the library runs once each and records in `_midad_migrations`. The
+runtime itself never applies a migration, so a program's schema changes only
+where the program says so. SQL files would need a file-format decision, a
+permission for reading them, and a rule for what happens when one fails
+half-way; a function is already the language's own unit of ordered work.
+
+**4. One connection per program, including the server.** WAL mode on open, so a
+reader does not block the writer, and SQLite's own locking is the concurrency
+control. A pool would need a decision about how many, and a request that holds
+a connection across a suspended call is a deadlock waiting to happen. Revisit
+when a measured workload shows contention, not before.
+
+**5. A transaction does not nest.** A `db.tx` inside a `db.tx` is refused by the
+library with a message naming the outer call. Savepoints are the escape hatch
+if a real program needs one, and they can be added without changing what a
+program that does not nest already does. Refusing now is the choice that cannot
+silently produce half-committed data.
+
+**What the owner still decides:** whether to build any of it, and when. This
+document is the design and these are its decisions; the code is his call.
