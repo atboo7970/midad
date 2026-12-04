@@ -1,15 +1,20 @@
-use axum::body::{to_bytes, Body};
-use axum::extract::State;
-use axum::http::{header, Request, StatusCode};
-use axum::response::Response;
-use axum::Router;
+use bytes::Bytes;
+use http_body_util::{BodyExt, Full, Limited};
+use hyper::body::Incoming;
+use hyper::header;
+use hyper::service::service_fn;
+use hyper::StatusCode;
+use hyper::{Request, Response};
+use hyper_util::rt::TokioIo;
 use midad_core::runtime::{Runtime, Value};
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 type Shared = Arc<tokio::sync::Mutex<Runtime<'static>>>;
+type Reply = Response<Full<Bytes>>;
 
 const REQUEST_FUEL: u64 = 50_000_000;
 /// How long one request may hold the runtime.
@@ -46,14 +51,27 @@ fn pct_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn json_response(status: u16, body: &Value) -> Response {
-    let mut r = Response::new(Body::from(body.to_json().to_string()));
+fn json_response(status: u16, body: &Value) -> Reply {
+    let mut r = Response::new(Full::new(Bytes::from(body.to_json().to_string())));
     *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
     r.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static("application/json"));
     r
 }
 
-async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response {
+/// The JSON body for a request the server could not run.
+fn error_response(code: u16) -> Reply {
+    let msg = if code == 503 { "server busy" } else { "route failed" };
+    json_response(code, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))]))))
+}
+
+fn text_response(status: u16, body: Bytes, content_type: &'static str) -> Reply {
+    let mut r = Response::new(Full::new(body));
+    *r.status_mut() = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    r.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static(content_type));
+    r
+}
+
+async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     let rt: Shared = state.rt.clone();
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
@@ -70,41 +88,46 @@ async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response 
             headers.insert(k.as_str().to_string(), Value::Str(v.to_string()));
         }
     }
-    let bytes = match to_bytes(req.into_body(), 1 << 20).await {
-        Ok(b) => b,
-        Err(_) => return json_response(413, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("body too large".to_string()))])))),
-    };
-    let body = if bytes.is_empty() {
-        Value::Null
-    } else {
-        match serde_json::from_slice::<serde_json::Value>(&bytes) {
-            Ok(j) => Value::from_json(&j),
-            Err(_) => return json_response(400, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str("invalid JSON body".to_string()))])))),
-        }
-    };
     // A request that no route claims and that names a file is answered from
     // disk without touching the interpreter, so static files do not queue
     // behind a route that is busy.
     if state.static_root.is_some() && matches!(method.as_str(), "GET" | "HEAD") && !state.routes.matches(&method, &path) {
         if let Some(root) = state.static_root.as_deref() {
             if let Some((bytes, ct)) = read_static(root, &path) {
-                let body = if method == "HEAD" { Body::empty() } else { Body::from(bytes) };
-                let mut r = Response::new(body);
-                *r.status_mut() = StatusCode::OK;
-                r.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static(ct));
-                return r;
+                let body = if method == "HEAD" { Bytes::new() } else { Bytes::from(bytes) };
+                return text_response(200, body, ct);
             }
         }
     }
+    let bytes = match Limited::new(req.into_body(), 1 << 20).collect().await {
+        Ok(c) => c.to_bytes(),
+        Err(_) => return error_response(413),
+    };
+    let body = if bytes.is_empty() {
+        Value::Null
+    } else {
+        match serde_json::from_slice::<serde_json::Value>(&bytes) {
+            Ok(j) => Value::from_json(&j),
+            Err(_) => {
+                return json_response(
+                    400,
+                    &Value::Map(Arc::new(BTreeMap::from([(
+                        "error".to_string(),
+                        Value::Str("invalid JSON body".to_string()),
+                    )]))),
+                )
+            }
+        }
+    };
     // A route body is synchronous and CPU-bound, and one shared interpreter
     // means handlers run one at a time. There are two ways to get there:
     //
-    //   inline  the interpreter is free, so the handler runs on this worker.
-    //           That saves the thread hop, which measured 4.2 us of CPU per
-    //           request here - 28% of the whole request.
+    //   inline  the interpreter is free, so the handler runs on this task.
+    //           That saves the thread hop, which measured 4.2 to 5.0 us of CPU
+    //           per request here - 28% of the whole request.
     //   pool    the interpreter is busy, or the program has already shown a
     //           handler slower than SLOW_HANDLER. The wait and the call go to
-    //           the blocking pool, so the worker keeps accepting connections
+    //           the blocking pool, so the runtime keeps accepting connections
     //           and serving static files. Before that, one slow route stopped
     //           the whole server on a one-core box: a static file took 433 ms
     //           behind a 481 ms route, because the only worker thread was
@@ -142,7 +165,7 @@ async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response 
             Value::Str(s) => s.clone(),
             other => other.to_json().to_string(),
         };
-        let mut r = Response::new(Body::from(text));
+        let mut r = Response::new(Full::new(Bytes::from(text)));
         *r.status_mut() = StatusCode::from_u16(u16::try_from(resp.status).unwrap_or(500))
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
         if let Ok(v) = header::HeaderValue::from_str(&ct) {
@@ -162,11 +185,8 @@ async fn handler(State(state): State<AppState>, req: Request<Body>) -> Response 
     if resp.not_found {
         if let (Some(root), "GET" | "HEAD") = (state.static_root.as_deref(), method.as_str()) {
             if let Some((bytes, ct)) = read_static(root, &path) {
-                let body = if method == "HEAD" { Body::empty() } else { Body::from(bytes) };
-                let mut r = Response::new(body);
-                *r.status_mut() = StatusCode::OK;
-                r.headers_mut().insert(header::CONTENT_TYPE, header::HeaderValue::from_static(ct));
-                return r;
+                let body = if method == "HEAD" { Bytes::new() } else { Bytes::from(bytes) };
+                return text_response(200, body, ct);
             }
         }
     }
@@ -222,12 +242,6 @@ async fn in_pool(
         Ok(None) => Err(503),
         Err(_) => Err(500),
     }
-}
-
-/// The JSON body for a request the server could not run.
-fn error_response(code: u16) -> Response {
-    let msg = if code == 503 { "server busy" } else { "route failed" };
-    json_response(code, &Value::Map(Arc::new(BTreeMap::from([("error".to_string(), Value::Str(msg.to_string()))]))))
 }
 
 /// Does a route in the program claim this method and path? Cheap enough to run
@@ -330,12 +344,31 @@ pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Resu
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;
         eprintln!("midad: listening on http://{addr}");
-        let app = Router::new().fallback(handler).with_state(AppState {
+        let state = AppState {
             rt: shared,
             static_root,
             routes,
             slow: Arc::new(AtomicU32::new(0)),
-        });
-        axum::serve(listener, app).await.map_err(|e| e.to_string())
+        };
+        loop {
+            let (stream, _) = match listener.accept().await {
+                Ok(s) => s,
+                Err(_) => continue,
+            };
+            // Responses are small and keep-alive is the common case, so a
+            // request's bytes should leave as soon as the handler returns.
+            let _ = stream.set_nodelay(true);
+            let state = state.clone();
+            tokio::spawn(async move {
+                let io = TokioIo::new(stream);
+                let svc = service_fn(move |req: Request<Incoming>| {
+                    let state = state.clone();
+                    async move { Ok::<Reply, Infallible>(handler(state, req).await) }
+                });
+                let _ = hyper::server::conn::http1::Builder::new().serve_connection(io, svc).await;
+            });
+        }
+        #[allow(unreachable_code)]
+        Ok::<(), String>(())
     })
 }

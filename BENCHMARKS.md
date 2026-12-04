@@ -296,46 +296,62 @@ runs per cell, median, the three servers interleaved in one session.
 
 | connections | midad | Go | Node |
 | --- | --- | --- | --- |
-| 1 | 73,944 req/s | 61,709 req/s | 44,498 req/s |
-| 8 | 82,522 req/s | 73,130 req/s | 48,778 req/s |
+| 1 | 81,422 req/s | 59,052 req/s | 43,237 req/s |
+| 8 | 90,803 req/s | 69,757 req/s | 46,758 req/s |
 
 Zero errors in every run. Server CPU per request, from the server process's own
 `utime + stime` in `/proc` divided by the requests served, so the client is
-excluded: 9.6 us at one connection and 8.8 us at eight, against Go's 12.1 and
-10.2 us.
+excluded: 8.2 us at one connection and 7.4 us at eight, against Go's 12.4 and
+10.6 us.
 
 Absolute throughput on this one-vCPU machine moves between sessions. The table
 that stood here before read 69,434 req/s for midad and 58,313 for Go at one
-connection; in the session above the same unchanged Go server measured 61,709,
-and midad measured 53,538 before the change described next. Read a table, not a
-row across tables.
+connection; in the session above the same unchanged Go server measured 59,052,
+and midad measured 53,538 before the changes described below. Read a table, not
+a row across tables.
 
 ### Where a request's CPU went
 
-Measured by building three stripped-back variants of the same axum stack beside
-the real server, running them with the same load generator, and reading each
-server's own CPU per request from `/proc`. One connection, per request:
+Measured by building stripped-back variants beside the real server, running them
+with the same load generator, and reading each server's own CPU per request from
+`/proc`. One connection, per request:
 
 | variant | CPU per request |
 | --- | --- |
-| a fixed response, no interpreter | 6.1 us |
+| a fixed response from hyper's http1 server, no framework | 5.3 us |
+| the same response through an axum Router | 6.2 us |
 | plus parsing the query, headers and body | 6.9 us |
 | plus the `spawn_blocking` hop | 11.1 us |
-| the real server before the change | 15.2 us |
-| the real server after it | 9.6 us |
+| the real server before the changes | 15.2 us |
+| after the inline path, still on axum | 9.6 us |
+| after dropping axum for hyper's service | 8.2 us |
 
-The framework floor is 6.1 us of the old 15.2: hyper and axum, plus the request
-parsing at 0.8 us. The thread hop cost 4.2 to 5.0 us across runs, and the
-interpreter itself - the lock, the route match, running the route and
-serialising the response - about 3.3 us.
+Three things came out of that ladder, in the order they were taken:
 
-So the server now runs a request inline on the async worker when the interpreter
-is free, and keeps the blocking pool for the contended case and for programs
-that have shown a handler slower than 1 ms. A slow route still cannot hold the
-only worker, which is what the pool was added for: a static file took 433 ms
-behind a 481 ms route before it. The change is worth 38% of throughput and 37%
-of the CPU per request, measured against the old binary in the same session
-(53,538 req/s and 15.2 us against 73,962 req/s and 9.6 us).
+- **The thread hop.** Every request used to go through `spawn_blocking`, which
+  cost 4.2 to 5.0 us of CPU, 28% of the request. A request now runs inline on
+  its task when the interpreter lock is free, and goes to the pool when the
+  lock is contended or when the program has shown a handler slower than 1 ms.
+  The pool path re-arms that verdict, so a slow program stays in the pool
+  instead of returning inline every thousand requests to stall the worker
+  again. Worth 38% of throughput and 37% of the CPU per request, measured
+  against the old binary in one session (53,538 req/s and 15.2 us against
+  73,962 req/s and 9.6 us).
+- **The framework.** axum's Router cost 0.9 us per request over hyper's own
+  http1 service, and the server only ever used `Router::fallback`, so axum is
+  gone: `serve.rs` runs a hyper http1 service directly and axum is no longer a
+  dependency. Worth another 13% of throughput and 15% of the CPU (72,021 req/s
+  and 9.8 us against 81,570 req/s and 8.3 us).
+- **What is left.** The hyper floor is 5.3 us of the 8.2. The interpreter slice
+  is about 2.5 us: the lock, the route match, the request map the route sees,
+  running the route and serialising the response. Serialising measured 0.4 us,
+  so the allocations in the request path are the next target, not the JSON
+  writer.
+
+A slow route still cannot hold the only worker, which is what the pool was
+added for: a static file took 433 ms behind a 481 ms route before it. Checked
+again after both changes: an 800 ms route running in the pool answered while a
+static file was served in 1.1 ms.
 
 ## The aggregate copy, before and after
 
