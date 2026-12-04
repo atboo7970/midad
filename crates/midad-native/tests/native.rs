@@ -776,6 +776,22 @@ fn whole_program_lists_of_strings_and_floats() {
     assert_eq!(text, "2\nNut M8\n12.5\n[12.5,3.25]\n");
 }
 
+
+/// A native build reads a template's holes from variables of the hole's name, so
+/// `html("card", {"name": other})` would read `name`, not `other`. That is a
+/// silent wrong answer, so it is refused by name instead.
+#[test]
+fn a_hole_map_that_names_a_different_variable_is_refused() {
+    let p = prog("```html:card\np {{ name }}\n```\n```fn\nfunction render(other: string): string {\n  return html(\"card\", {\"name\": other});\n}\n```\n");
+    let out = std::env::temp_dir().join("mdx_hole_map_refused");
+    match midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8")) {
+        Err(midad_native::NativeError::Unsupported(m)) => {
+            assert!(m.contains("holes by name"), "the refusal says why: {m}")
+        }
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
 /// `html("NAME")` renders a template natively: escaped holes, raw holes, and a
 /// float hole, all byte-identical to the interpreter.
 #[test]
