@@ -3,8 +3,10 @@
 The landing page, deployed by `.github/workflows/pages.yml` to
 https://mdexec.github.io/midad/ on every push to `main` that touches this folder.
 
-- `landing.html` is the page. One file: no build step, no JavaScript, no external
-  fonts or images.
+- `landing.html` is the page. One file: no build step, no external fonts or images. It carries both
+  languages (English and Arabic, with right-to-left layout); a few lines of inline
+  JavaScript switch the language and remember the choice. Without JavaScript it
+  shows English.
 - `site.md` is the same page as an midad program. `midad run site.md` serves it at
   `127.0.0.1:8787`, and `midad run site.md export` writes `index.html`.
 - `index.html` is that export, committed because GitHub Pages serves files and
