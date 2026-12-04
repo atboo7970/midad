@@ -33,7 +33,7 @@ fn unique_dir(tag: &str) -> PathBuf {
     use std::sync::atomic::{AtomicU64, Ordering};
     static N: AtomicU64 = AtomicU64::new(0);
     let n = N.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("mdx-{tag}-{}-{n}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("midad-{tag}-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     dir
 }
@@ -359,7 +359,7 @@ let zero = 0;
 print(str(1 / zero));
 ```"#;
     let program = analyze(src_of(body));
-    let dir = std::env::temp_dir().join(format!("mdx-c-chk-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("midad-c-chk-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let out = dir.join("chk");
     let out_s = out.to_str().expect("utf-8 path").to_string();
@@ -380,12 +380,12 @@ fn examples_match_the_interpreter() {
         return;
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mdx_bin = root.join("target/release/midad");
-    if !mdx_bin.exists() {
+    let midad_bin = root.join("target/release/midad");
+    if !midad_bin.exists() {
         eprintln!("skipping: build the release binary first (cargo build --release)");
         return;
     }
-    let temp = std::env::temp_dir().join(format!("mdx-c-ex-{}", std::process::id()));
+    let temp = std::env::temp_dir().join(format!("midad-c-ex-{}", std::process::id()));
     std::fs::create_dir_all(&temp).expect("temp dir");
     let mut compared = 0;
     let mut dirs = vec![root.join("docs/brief")];
@@ -417,7 +417,7 @@ fn examples_match_the_interpreter() {
             continue;
         }
         let native = Command::new(&out).output().expect("run native");
-        let interp = Command::new(&mdx_bin).arg("run").arg(&path).output().expect("run interpreter");
+        let interp = Command::new(&midad_bin).arg("run").arg(&path).output().expect("run interpreter");
         assert_eq!(
             String::from_utf8_lossy(&native.stdout),
             String::from_utf8_lossy(&interp.stdout),
@@ -461,7 +461,7 @@ par k in 0..10 with f {
 print(str(f));
 ```
 "#;
-    let dir = std::env::temp_dir().join(format!("mdx-par-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("midad-par-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let src_path = dir.join("par_test.md");
     std::fs::write(&src_path, src).expect("write source");
@@ -473,9 +473,9 @@ print(str(f));
     let out_s = out.to_str().expect("utf-8 path").to_string();
     midad_native::c_backend::build_program_c(&program, &out_s).expect("C backend builds par");
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let mdx_bin = root.join("target/release/midad");
-    let expected = if mdx_bin.exists() {
-        let interp = Command::new(&mdx_bin).arg("run").arg(&src_path).output().expect("run interpreter");
+    let midad_bin = root.join("target/release/midad");
+    let expected = if midad_bin.exists() {
+        let interp = Command::new(&midad_bin).arg("run").arg(&src_path).output().expect("run interpreter");
         String::from_utf8_lossy(&interp.stdout).to_string()
     } else {
         // the values are stable: the interpreter and every thread count agree
@@ -515,7 +515,7 @@ fn every_workload_prints_the_interpreted_value() {
         let text = std::fs::read_to_string(&path).expect("read workload");
         let leaked: &'static str = Box::leak(text.into_boxed_str());
         let program = analyze(leaked);
-        let dir = std::env::temp_dir().join(format!("mdx-c-bench-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("midad-c-bench-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("temp dir");
         let out = dir.join(name);
         let out_s = out.to_str().expect("utf-8 path").to_string();
@@ -537,7 +537,7 @@ fn state_and_a_function_named_main() {
     let program = analyze(src_of(
         "```state\ncount: number = 0;\ngreeting: string = \"hi\";\n```\n```fn\nfunction bump() {\n  count = count + 2;\n}\nfunction main() {\n  bump();\n  bump();\n  print(greeting + \" \" + str(count));\n}\n```\n",
     ));
-    let dir = std::env::temp_dir().join(format!("mdx-c-state-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("midad-c-state-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let out = dir.join("prog");
     let out_s = out.to_str().expect("utf-8 path").to_string();
@@ -559,7 +559,7 @@ fn intent_call_lowers_to_its_fallback() {
         .into_boxed_str(),
     );
     let program = analyze(src);
-    let dir = std::env::temp_dir().join(format!("mdx-c-intent-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("midad-c-intent-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let out = dir.join("prog");
     let out_s = out.to_str().expect("utf-8 path").to_string();
@@ -576,7 +576,7 @@ fn html_block_renders_through_c() {
     let program = analyze(src_of(
         "```html:t\np.a {{ v }}|{{! v }}|{{ n }}\n```\n```exec\nlet v = \"<b>&\\\"\";\nlet n = 1.5;\nprint(html(\"t\"));\n```\n",
     ));
-    let dir = std::env::temp_dir().join(format!("mdx-c-html-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("midad-c-html-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("temp dir");
     let out = dir.join("prog");
     let out_s = out.to_str().expect("utf-8 path").to_string();

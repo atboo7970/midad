@@ -191,7 +191,7 @@ pub extern "C" fn midad_rt_list_at(p: i64, i: i64) -> i64 {
 /// unwind across the C ABI, and native programs have no error channel yet.
 #[no_mangle]
 pub extern "C" fn midad_rt_oob() -> ! {
-    eprintln!("mdx runtime error: list index out of bounds");
+    eprintln!("midad runtime error: list index out of bounds");
     std::process::abort()
 }
 
@@ -356,7 +356,7 @@ pub extern "C" fn midad_rt_map_get(m: i64, key: i64) -> i64 {
 /// Trap: a map lookup for a key that is not there.
 #[no_mangle]
 pub extern "C" fn midad_rt_missing_key() -> ! {
-    eprintln!("mdx runtime error: map key not found");
+    eprintln!("midad runtime error: map key not found");
     std::process::abort()
 }
 
@@ -641,7 +641,7 @@ fn json_path<'a>(mut v: &'a serde_json::Value, path: &str) -> Option<&'a serde_j
 /// the interpreter reports a proper diagnostic).
 #[no_mangle]
 pub extern "C" fn midad_rt_div_zero() -> ! {
-    eprintln!("mdx runtime error: integer division by zero");
+    eprintln!("midad runtime error: integer division by zero");
     std::process::exit(1);
 }
 
@@ -873,7 +873,7 @@ pub extern "C" fn midad_rt_parse_int(p: i64) -> i64 {
 /// Trap: `int()` on a string that is not a number.
 #[no_mangle]
 pub extern "C" fn midad_rt_bad_number() -> ! {
-    eprintln!("mdx runtime error: not a number");
+    eprintln!("midad runtime error: not a number");
     std::process::abort()
 }
 
@@ -964,7 +964,7 @@ fn find_sub(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 /// Trap: split() with an empty separator would never advance.
 #[no_mangle]
 pub extern "C" fn midad_rt_bad_split() -> ! {
-    eprintln!("mdx runtime error: split() needs a non-empty separator");
+    eprintln!("midad runtime error: split() needs a non-empty separator");
     std::process::abort()
 }
 

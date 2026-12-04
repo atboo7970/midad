@@ -1,4 +1,4 @@
-//! Native (Cranelift JIT + AOT) compilation for the statically typed subset of mdx.
+//! Native (Cranelift JIT + AOT) compilation for the statically typed subset of midad.
 //! The interpreter stays the fallback for everything else.
 //!
 //! Subset v3: functions whose params and return type are `number`, `float`,
@@ -2441,7 +2441,7 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
 }
 
 /// Compile a whole program: every function in the native subset plus the `exec`
-/// block as the program entry. `exec` becomes a void function `mdx_program_main`
+/// block as the program entry. `exec` becomes a void function `midad_program_main`
 /// with no parameters, and the generated C `main` calls it.
 pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), NativeError> {
     reject_wildcard_grants(program)?;
@@ -2450,7 +2450,7 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
             "a whole-program native build covers `exec` and functions, not routes or commands".to_string(),
         ));
     }
-    const ENTRY: &str = "mdx_program_main";
+    const ENTRY: &str = "midad_program_main";
     let mut prog = program.clone();
     // The interpreter runs `exec` and then the entry function (`entry:` or
     // `main`). Without the call, a program whose work lives in `function main()`
@@ -2533,7 +2533,7 @@ fn emit_static_str<M: Module>(
     text: &str,
 ) -> Result<cranelift_codegen::ir::Value, NativeError> {
     let id = DATA_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dname = format!("mdx_str_{id}");
+    let dname = format!("midad_str_{id}");
     let data_id = module
         .declare_data(&dname, Linkage::Local, false, false)
         .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -4492,7 +4492,7 @@ fn build_binary<'s, M: Module>(
         (BinOp::Div, Ty::Float) => V::plain(b.ins().fdiv(lv.val, rv.val), Ty::Float),
         (BinOp::Rem, Ty::Float) => {
             return Err(NativeError::Unsupported(
-                "% is not defined on float in mdx".into(),
+                "% is not defined on float in midad".into(),
             ))
         }
         (BinOp::Eq | BinOp::Ne, Ty::Bool) => {

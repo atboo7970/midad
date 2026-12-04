@@ -130,8 +130,8 @@ fn formatter_is_idempotent_and_reindents() {
 
 #[test]
 fn option_values_roundtrip() {
-    let out = run("```fn\nfunction pick(flag: boolean): option {\n  if (flag) {\n    return Some(\"mdx\");\n  }\n  return None;\n}\n```\n```exec\nconst a = pick(true);\nconst b = pick(false);\nprint(str(is_some(a)));\nprint(str(is_none(b)));\nprint(unwrap_or(a, \"x\"));\nprint(unwrap_or(b, \"x\"));\n```\n", "");
-    assert_eq!(out, Ok("true\ntrue\nmdx\nx\n".to_string()));
+    let out = run("```fn\nfunction pick(flag: boolean): option {\n  if (flag) {\n    return Some(\"midad\");\n  }\n  return None;\n}\n```\n```exec\nconst a = pick(true);\nconst b = pick(false);\nprint(str(is_some(a)));\nprint(str(is_none(b)));\nprint(unwrap_or(a, \"x\"));\nprint(unwrap_or(b, \"x\"));\n```\n", "");
+    assert_eq!(out, Ok("true\ntrue\nmidad\nx\n".to_string()));
 }
 
 #[test]
@@ -142,8 +142,8 @@ fn iflet_some_destructures_option() {
 
 #[test]
 fn question_mark_type_sugar_means_option() {
-    let out = run("```fn\nfunction pick(flag: boolean): string? {\n  if (flag) {\n    return Some(\"mdx\");\n  }\n  return None;\n}\n```\n```exec\nprint(unwrap_or(pick(true), \"x\"));\nprint(unwrap_or(pick(false), \"x\"));\n```\n", "");
-    assert_eq!(out, Ok("mdx\nx\n".to_string()));
+    let out = run("```fn\nfunction pick(flag: boolean): string? {\n  if (flag) {\n    return Some(\"midad\");\n  }\n  return None;\n}\n```\n```exec\nprint(unwrap_or(pick(true), \"x\"));\nprint(unwrap_or(pick(false), \"x\"));\n```\n", "");
+    assert_eq!(out, Ok("midad\nx\n".to_string()));
 }
 
 #[test]
@@ -155,8 +155,8 @@ fn question_mark_propagates_none_and_unwraps_some() {
 
 #[test]
 fn question_mark_works_inside_nested_blocks() {
-    let src = "```fn\nfunction deep(flag: boolean): string? {\n  let i = 0;\n  while (i < 2) {\n    if (i == 1) {\n      let v = read_file(\"/definitely/missing-mdx-file\")?;\n      print(v);\n    }\n    i = i + 1;\n  }\n  return Some(\"done\");\n}\n```\n```exec\nprint(unwrap_or(deep(true), \"propagated\"));\n```\n";
-    let out = run(src, "permissions:\n  fs_read: [\"/definitely/missing-mdx-file\"]\n");
+    let src = "```fn\nfunction deep(flag: boolean): string? {\n  let i = 0;\n  while (i < 2) {\n    if (i == 1) {\n      let v = read_file(\"/definitely/missing-midad-file\")?;\n      print(v);\n    }\n    i = i + 1;\n  }\n  return Some(\"done\");\n}\n```\n```exec\nprint(unwrap_or(deep(true), \"propagated\"));\n```\n";
+    let out = run(src, "permissions:\n  fs_read: [\"/definitely/missing-midad-file\"]\n");
     assert_eq!(out, Ok("propagated\n".to_string()));
 }
 
@@ -317,7 +317,7 @@ fn route_headers_wildcard_and_404() {
     let prog = prog.expect("prog");
     let mut rt = Runtime::new(&prog).expect("runtime");
     let mut headers = BTreeMap::new();
-    headers.insert("x-agent".to_string(), Value::Str("mdx-test".to_string()));
+    headers.insert("x-agent".to_string(), Value::Str("midad-test".to_string()));
     let r = rt.handle("GET", "/h", BTreeMap::new(), headers.clone(), Value::Null);
     assert_eq!(r.status, 200);
     assert_eq!(r.headers, vec![("content-type".to_string(), "application/json".to_string()), ("x-test".to_string(), "1".to_string())]);
@@ -325,7 +325,7 @@ fn route_headers_wildcard_and_404() {
     assert_eq!(r.status, 200);
     assert_eq!(r.body.to_json()["rest"], "a/b/c.txt");
     let r = rt.handle("GET", "/whoami", BTreeMap::new(), headers.clone(), Value::Null);
-    assert_eq!(r.body.to_json()["ua"], "mdx-test");
+    assert_eq!(r.body.to_json()["ua"], "midad-test");
     let r = rt.handle("GET", "/nope", BTreeMap::new(), headers, Value::Null);
     assert_eq!(r.status, 404);
     assert!(r.not_found, "a 404 from no matching route must be marked for static fallback");

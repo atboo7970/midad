@@ -156,7 +156,7 @@ fn question_mark_rejected_on_non_option() {
 
 #[test]
 fn question_mark_rejected_in_non_option_function() {
-    let src = with("```fn\nfunction bad(): string {\n  let v = read_file(\"/definitely/missing-mdx-file\")?;\n  return v;\n}\n```\n```exec\nprint(\"x\");\n```\n");
+    let src = with("```fn\nfunction bad(): string {\n  let v = read_file(\"/definitely/missing-midad-file\")?;\n  return v;\n}\n```\n```exec\nprint(\"x\");\n```\n");
     let c = codes(&src);
     assert!(c.iter().any(|(code, _)| *code == "E0246"), "{c:?}");
 }

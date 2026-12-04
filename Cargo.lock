@@ -675,12 +675,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "47e1ffaa40ddd1f3ed91f717a33c8c0ee23fff369e3aa8772b9605cc1d22f4c3"
 
 [[package]]
-name = "mdx"
+name = "memchr"
+version = "2.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "midad"
 version = "0.1.0"
 dependencies = [
  "axum",
- "mdx-core",
- "mdx-native",
+ "midad-core",
+ "midad-native",
  "miette",
  "serde_json",
  "thiserror",
@@ -688,11 +694,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "mdx-bench"
+name = "midad-bench"
 version = "0.1.0"
 
 [[package]]
-name = "mdx-core"
+name = "midad-core"
 version = "0.1.0"
 dependencies = [
  "libloading",
@@ -704,7 +710,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "mdx-native"
+name = "midad-native"
 version = "0.1.0"
 dependencies = [
  "cranelift-codegen",
@@ -713,22 +719,16 @@ dependencies = [
  "cranelift-module",
  "cranelift-native",
  "cranelift-object",
- "mdx-core",
- "mdx-rt",
+ "midad-core",
+ "midad-rt",
 ]
 
 [[package]]
-name = "mdx-rt"
+name = "midad-rt"
 version = "0.1.0"
 dependencies = [
  "serde_json",
 ]
-
-[[package]]
-name = "memchr"
-version = "2.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "miette"
