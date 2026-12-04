@@ -235,6 +235,22 @@ impl<'a> Scope<'a> {
     }
 }
 
+/// The names a `before` block declared, as the map `req["ctx"]` carries.
+///
+/// Every scope is read, innermost last, and `req` itself is skipped: the point
+/// is the middleware's own state, not the request it already has.
+fn middleware_state(scopes: &Scopes<'_>) -> BTreeMap<String, Value> {
+    let mut out = BTreeMap::new();
+    for s in scopes {
+        for (k, v) in s.vars.iter() {
+            if k.as_ref() != "req" {
+                out.insert(k.to_string(), v.clone());
+            }
+        }
+    }
+    out
+}
+
 impl<'a> Runtime<'a> {
     pub fn new(prog: &'a Program<'a>) -> R<Self> {
         let mut rt_ = Runtime {
@@ -379,6 +395,10 @@ impl<'a> Runtime<'a> {
             if r.method != method {
                 continue;
             }
+            // `ctx` is the request's middleware state: empty to start, filled
+            // with the names each `before` block declares. A route body sees
+            // those names directly, but a route answered by a handler only gets
+            // the request, so `ctx` is how middleware state reaches it.
             let req = Value::Map(Arc::new(BTreeMap::from([
                 ("method".to_string(), Value::Str(method.to_string())),
                 ("path".to_string(), Value::Str(path.to_string())),
@@ -386,6 +406,7 @@ impl<'a> Runtime<'a> {
                 ("query".to_string(), Value::Map(Arc::new(query))),
                 ("headers".to_string(), Value::Map(Arc::new(headers))),
                 ("body".to_string(), body),
+                ("ctx".to_string(), Value::Map(Arc::new(BTreeMap::new()))),
             ])));
             // `before` blocks run on every matched request, in source order, in
             // the same scope the route body then runs in: what they declare is
@@ -398,6 +419,17 @@ impl<'a> Runtime<'a> {
                     Ok(Flow::Return(Value::Map(m))) => return self.response(m),
                     Ok(_) => {}
                     Err(e) => return err_response(500, &e.message),
+                }
+                // What the block declared is the request's state. Fold it into
+                // `req["ctx"]` after every block, so a handler sees it and a
+                // later block sees the earlier ones through `req` too.
+                let ctx = middleware_state(&scopes);
+                if let Some(slot) = scopes.first_mut().and_then(|s| s.get_mut("req")) {
+                    if let Value::Map(m) = &*slot {
+                        let mut m = (**m).clone();
+                        m.insert("ctx".to_string(), Value::Map(Arc::new(ctx)));
+                        *slot = Value::Map(Arc::new(m));
+                    }
                 }
             }
             if let Some(h) = r.handler {
