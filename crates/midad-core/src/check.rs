@@ -15,6 +15,9 @@ struct Ctx<'p, 'a> {
     globals: HashMap<&'a str, Type>,
     diags: Vec<Diagnostic>,
     cur_ret: Type,
+    /// How many `while` loops enclose the statement being checked. `break` and
+    /// `continue` are only legal when this is above zero.
+    loop_depth: usize,
 }
 
 use Type::*;
@@ -136,7 +139,7 @@ fn module_of<'s>(full: &'s str, short: &str) -> Option<&'s str> {
 }
 
 pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
-    let mut cx = Ctx { prog, fns: HashMap::new(), globals: HashMap::new(), diags: vec![], cur_ret: Void };
+    let mut cx = Ctx { prog, fns: HashMap::new(), globals: HashMap::new(), diags: vec![], cur_ret: Void, loop_depth: 0 };
     let perms = &prog.front.permissions;
 
     for n in &prog.natives {
@@ -434,8 +437,19 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 Stmt::While { cond, body, .. } => {
                     self.cond(cond, scope);
                     scope.push(HashMap::new());
+                    self.loop_depth += 1;
                     self.stmts(body, scope, ret);
+                    self.loop_depth -= 1;
                     scope.pop();
+                }
+                Stmt::Break { span } | Stmt::Continue { span } => {
+                    if self.loop_depth == 0 {
+                        let word = if matches!(s, Stmt::Break { .. }) { "break" } else { "continue" };
+                        self.diags.push(
+                            Diagnostic::new("E0235", format!("`{word}` outside a loop"), span.start, span.len)
+                                .help("`break` and `continue` only work inside a `while` loop"),
+                        );
+                    }
                 }
                 Stmt::Par { var, lo, hi, acc, body, span } => {
                     for e in [lo, hi] {

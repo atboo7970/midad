@@ -667,6 +667,11 @@ impl<'a> Emitter<'a> {
     fn stmt(&mut self, s: &'a Stmt<'a>, indent: usize) -> Result<(), NativeError> {
         let pad = "  ".repeat(indent);
         match s {
+            // Refused rather than mis-compiled. The tree walker and the
+            // bytecode VM run these; a compiled program says so plainly.
+            Stmt::Break { .. } | Stmt::Continue { .. } => {
+                return Err(NativeError::Unsupported("`break` and `continue` in compiled code".into()))
+            }
             Stmt::Let { name, expr, .. } => {
                 if let ExprKind::Try(inner) = &expr.kind {
                     // `let v = f()?;` unwraps, or returns the None/Err from here
@@ -929,6 +934,7 @@ fn collect_lits<'a>(e: &Expr<'a>, out: &mut HashMap<String, usize>) {
 fn collect_lits_block<'a>(stmts: &[Stmt<'a>], out: &mut HashMap<String, usize>) {
     for s in stmts {
         match s {
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
             Stmt::Let { expr, .. } | Stmt::Set { expr, .. } | Stmt::Call { expr, .. } => collect_lits(expr, out),
             Stmt::Return { expr: Some(e), .. } => collect_lits(e, out),
             Stmt::Return { expr: None, .. } => {}
@@ -1000,6 +1006,7 @@ fn note_reads<'a>(e: &Expr<'a>, state: &mut HashMap<&'a str, bool>) {
 fn analyze_block<'a>(stmts: &[Stmt<'a>], state: &mut HashMap<&'a str, bool>, grow: &mut HashSet<usize>) {
     for s in stmts {
         match s {
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
             Stmt::Let { name, expr, .. } => {
                 note_reads(expr, state);
                 state.insert(name, is_concat(expr));

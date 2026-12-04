@@ -100,6 +100,10 @@ fn rt<T>(span: Span, msg: impl Into<String>) -> R<T> {
 enum Flow {
     Next,
     Return(Value),
+    /// `break` reached the enclosing loop.
+    Break,
+    /// `continue` reached the enclosing loop.
+    Continue,
 }
 
 /// Internal signal: a `?` operator hit None and is returning None from the
@@ -753,8 +757,9 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     scopes.push(Scope::new());
                     let f = self.block(if c { then } else { els }, scopes);
                     scopes.pop();
-                    if let Flow::Return(v) = f? {
-                        return Ok(Flow::Return(v));
+                    match f? {
+                        Flow::Next => {}
+                        other => return Ok(other),
                     }
                 }
                 Stmt::IfLet { pat, name, expr, then, els, span } => {
@@ -783,16 +788,18 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                             }
                             let f = self.block(then, scopes);
                             scopes.pop();
-                            if let Flow::Return(v) = f? {
-                                return Ok(Flow::Return(v));
+                            match f? {
+                                Flow::Next => {}
+                                other => return Ok(other),
                             }
                         }
                         None => {
                             scopes.push(Scope::new());
                             let f = self.block(els, scopes);
                             scopes.pop();
-                            if let Flow::Return(v) = f? {
-                                return Ok(Flow::Return(v));
+                            match f? {
+                                Flow::Next => {}
+                                other => return Ok(other),
                             }
                         }
                     }
@@ -805,8 +812,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     scopes.push(Scope::new());
                     let f = self.block(body, scopes);
                     scopes.pop();
-                    if let Flow::Return(v) = f? {
-                        return Ok(Flow::Return(v));
+                    match f? {
+                        Flow::Next | Flow::Continue => {}
+                        Flow::Break => break,
+                        Flow::Return(v) => return Ok(Flow::Return(v)),
                     }
                 },
                 Stmt::Par { var, lo, hi, acc, body, span } => {
@@ -852,6 +861,14 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                             *slot = v;
                         }
                     }
+                }
+                Stmt::Break { span } => {
+                    self.tick(*span)?;
+                    return Ok(Flow::Break);
+                }
+                Stmt::Continue { span } => {
+                    self.tick(*span)?;
+                    return Ok(Flow::Continue);
                 }
                 Stmt::Call { expr, span } => {
                     self.tick(*span)?;
@@ -1087,6 +1104,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
         let out = match block_out {
             Flow::Return(v) => v,
             Flow::Next => Value::Null,
+            Flow::Break | Flow::Continue => return rt(span, "`break` and `continue` only work inside a loop"),
         };
         if let Some(mut s) = scopes.pop() {
             s.vars.clear();

@@ -296,6 +296,26 @@ print(str(xs));
 }
 
 #[test]
+fn break_is_refused_in_compiled_code() {
+    let body = r#"```exec
+let i = 0;
+while (i < 5) {
+  i++;
+  if (i == 2) {
+    break;
+  }
+}
+print(str(i));
+```"#;
+    let program = analyze(src_of(body));
+    let out = unique_dir("c-break").join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    let err = midad_native::c_backend::build_program_c(&program, &out_s).expect_err("must refuse");
+    let text = err.to_string();
+    assert!(text.contains("`break` and `continue` in compiled code"), "refusal said: {text}");
+}
+
+#[test]
 fn json_get_and_arithmetic() {
     let body = r#"```exec
 const doc = "{\"a\": 1, \"b\": \"two\", \"c\": 3}";

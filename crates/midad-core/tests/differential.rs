@@ -37,6 +37,16 @@ fn agree(src: &str, label: &str) {
     assert_eq!(compiled, walked, "compiled path and tree walker disagree on `{label}`");
 }
 
+#[test]
+fn break_and_continue_agree() {
+    // The VM refuses a block containing either, so this exercises the fallback
+    // to the tree walker as much as the statements themselves.
+    let src = program("```exec\nlet i = 0;\nlet total = 0;\nwhile (i < 10) {\n  i++;\n  if (i % 2 == 0) {\n    continue;\n  }\n  if (i > 7) {\n    break;\n  }\n  total += i;\n}\nprint(str(total) + \" \" + str(i));\n```\n");
+    agree(&src, "break and continue");
+    let nested = program("```exec\nlet a = 0;\nlet out = 0;\nwhile (a < 3) {\n  a++;\n  let b = 0;\n  while (b < 5) {\n    b++;\n    if (b == 2) {\n      continue;\n    }\n    if (b == 4) {\n      break;\n    }\n    out += a * 10 + b;\n  }\n}\nprint(str(out));\n```\n");
+    agree(&nested, "break in an inner loop only");
+}
+
 fn program(body: &str) -> String {
     format!("---\nmidad: \"0.1\"\nmodule: diff\n---\n{body}")
 }

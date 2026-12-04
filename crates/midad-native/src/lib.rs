@@ -2920,6 +2920,11 @@ fn build_stmts<'s, M: Module>(
 ) -> Result<bool, NativeError> {
     for (i, s) in stmts.iter().enumerate() {
         match s {
+            // Refused rather than mis-compiled: the interpreter and the VM run
+            // `break` and `continue`, and a compiled program says so plainly.
+            Stmt::Break { .. } | Stmt::Continue { .. } => {
+                return Err(NativeError::Unsupported("`break` and `continue` in compiled code".into()))
+            }
             // assignment to a `state` variable: write the cell, releasing the
             // value it held (a string/list/map cell owns one reference)
             Stmt::Set { name, expr, .. }

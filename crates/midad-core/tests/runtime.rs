@@ -21,6 +21,21 @@ fn fib_and_loops() {
     assert_eq!(out, Ok("10 610\n".to_string()));
 }
 
+#[test]
+fn break_and_continue() {
+    let out = run("```exec\nlet i = 0;\nlet total = 0;\nwhile (i < 10) {\n  i++;\n  if (i % 2 == 0) {\n    continue;\n  }\n  if (i > 7) {\n    break;\n  }\n  total += i;\n}\nprint(str(total) + \" \" + str(i));\n```\n", "");
+    assert_eq!(out, Ok("16 9\n".to_string()));
+}
+
+#[test]
+fn break_outside_a_loop_is_a_static_error() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nbreak;\n```\n";
+    let (_, d) = analyze(src);
+    assert_eq!(d.first().map(|d| d.code), Some("E0235"), "{d:?}");
+    let h = d.first().and_then(|d| d.help.clone()).unwrap_or_default();
+    assert!(h.contains("inside a `while` loop"), "{h}");
+}
+
 /// A number too large for `number` must be refused, not quietly turned into the
 /// biggest possible number: a wrong id or amount is worse than an error.
 #[test]

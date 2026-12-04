@@ -824,6 +824,19 @@ fn whole_program_refuses_routes_clearly() {
     assert!(err.contains("route"), "{err}");
 }
 
+/// `break` and `continue` run in the interpreter and the VM; a compiled
+/// program says so plainly instead of compiling to something else.
+#[test]
+fn whole_program_refuses_break_clearly() {
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nlet i = 0;\nwhile (i < 5) {\n  i++;\n  if (i == 2) { break; }\n}\nprint(str(i));\n```\n";
+    let leaked: &'static str = Box::leak(src.to_string().into_boxed_str());
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    let err = format!("{:?}", midad_native::build_program_executable(&p, "/tmp/mdx_should_not_build_break").expect_err("must refuse"));
+    assert!(err.contains("`break` and `continue` in compiled code"), "{err}");
+}
+
 #[test]
 fn the_runtime_archive_is_found_without_a_relative_path() {
     // A build run from any other directory used to fail with "cc: cannot find

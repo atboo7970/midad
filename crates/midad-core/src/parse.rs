@@ -570,6 +570,18 @@ impl<'x, 'a> BP<'x, 'a> {
                 }
             };
         }
+        // `break;` and `continue;`
+        for (word, mk) in [("break", 0usize), ("continue", 1usize)] {
+            if let Some(rest) = t.strip_prefix(word) {
+                let rest = rest.trim();
+                if rest == ";" || rest.is_empty() {
+                    if rest.is_empty() {
+                        self.missing_semi(o, t);
+                    }
+                    return Some(if mk == 0 { Stmt::Break { span } } else { Stmt::Continue { span } });
+                }
+            }
+        }
         // `i++;` and `i--;`: sugar for `i = i + 1`, for the same reason as
         // compound assignment, and resolved in the same place so every path
         // sees one statement. The postfix form is a statement here, not an

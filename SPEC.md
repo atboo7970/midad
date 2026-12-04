@@ -73,6 +73,8 @@ stmt    = "let" ident [ ":" type ] "=" expr ";"        (* mutable binding *)
         | "return" [ expr ] ";"
         | "if" "(" expr ")" "{" NL , { stmt } , "}" [ "else" ( "{" NL { stmt } "}" | if-stmt ) ] NL
         | "while" "(" expr ")" "{" NL , { stmt } , "}" NL
+        | "break" ";"                                   (* leaves the innermost while *)
+        | "continue" ";"                                (* next test of the innermost while *)
         | call ";" ;
 (* one statement per line; `}` may share a line with `else {`; blank lines are
    skipped and `//` starts a line comment *)
@@ -249,8 +251,18 @@ E0001 not an midad file, E0002-E0005 frontmatter, E0100 expression syntax,
 E0110-E0111 names/function declarations, E0120-E0182 block syntax,
 E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
+E0235 `break`/`continue` outside a loop,
 E0240-E0243 names/calls, E0251-E0257 `html:` templates, `before` blocks and route handlers,
 E0300-E0304 permissions, E0310-E0319 imports, modules and projects.
+
+## 6.1 `break` and `continue`
+
+Both are statements, not expressions, and both apply to the innermost enclosing
+`while`. The tree walker runs them. The bytecode VM refuses any block that
+contains one and falls back to the tree walker, so the value is the same either
+way. The two native backends refuse a program that uses them, with
+`unsupported in native subset: \`break\` and \`continue\` in compiled code`,
+rather than compiling something that does not mean what it says.
 
 ## 7. Runtime semantics (implemented)
 

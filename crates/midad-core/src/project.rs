@@ -597,6 +597,7 @@ impl<'x, 'a> Renamer<'x, 'a> {
 
     fn stmt(&self, s: &mut Stmt<'a>) {
         match s {
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
             Stmt::Let { expr, .. } => self.expr(expr),
             // `count = count + 1` names its target in a field, not in an
             // expression, so a module that assigns its own state has to be
@@ -666,6 +667,7 @@ impl<'x, 'a> Renamer<'x, 'a> {
 fn collect_locals<'a>(v: &[Stmt<'a>], out: &mut BTreeSet<&'a str>) {
     for s in v {
         match s {
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
             Stmt::Let { name, .. } => {
                 out.insert(name);
             }

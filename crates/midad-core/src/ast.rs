@@ -113,6 +113,10 @@ pub enum Stmt<'a> {
     /// its own locals, and nothing else, so iterations cannot interfere.
     Par { var: &'a str, lo: Expr<'a>, hi: Expr<'a>, acc: &'a str, body: Vec<Stmt<'a>>, span: Span },
     Call { expr: Expr<'a>, span: Span },
+    /// `break;`: leave the innermost `while` loop.
+    Break { span: Span },
+    /// `continue;`: skip to the next test of the innermost `while` loop.
+    Continue { span: Span },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
