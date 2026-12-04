@@ -145,6 +145,17 @@ fn compound_assignment_is_sugar_for_the_plain_form() {
         assert!(prog.is_some(), "{op} did not parse");
         let _ = sign;
     }
+    // The postfix form is a statement, not an expression: `y = i++` stays an
+    // error, which is deliberate rather than an oversight.
+    for op in ["++", "--"] {
+        let src = with(&format!("```exec\nlet i = 8;\ni{op};\nprint(str(i));\n```\n"));
+        let (prog, d) = analyze(&src);
+        assert!(d.is_empty(), "{op}: {d:?}");
+        assert!(prog.is_some(), "{op} did not parse");
+    }
+    let src = with("```exec\nlet i = 1;\nlet y = i++;\n```\n");
+    let (_, d) = analyze(&src);
+    assert!(!d.is_empty(), "`y = i++` must stay an error");
 }
 
 #[test]

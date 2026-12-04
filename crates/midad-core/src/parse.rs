@@ -570,6 +570,27 @@ impl<'x, 'a> BP<'x, 'a> {
                 }
             };
         }
+        // `i++;` and `i--;`: sugar for `i = i + 1`, for the same reason as
+        // compound assignment, and resolved in the same place so every path
+        // sees one statement. The postfix form is a statement here, not an
+        // expression: `y = i++` stays an error.
+        {
+            let (body, had) = self.semi(t);
+            let body = body.trim();
+            for (suffix, op) in [("++", BinOp::Add), ("--", BinOp::Sub)] {
+                if let Some(name) = body.strip_suffix(suffix).map(str::trim) {
+                    if is_ident(name) {
+                        let lhs = Expr { kind: ExprKind::Ident(name), span: Span { start: o, len: name.len() } };
+                        let one = Expr { kind: ExprKind::Int(1), span };
+                        let expr = Expr { kind: ExprKind::Binary(op, Box::new(lhs), Box::new(one)), span };
+                        if !had {
+                            self.missing_semi(o, t);
+                        }
+                        return Some(Stmt::Set { name, expr, span });
+                    }
+                }
+            }
+        }
         // assignment: `name = expr;` (name is a plain identifier)
         if let Some(set) = self.assignment(o, t, span) {
             return Some(set);
