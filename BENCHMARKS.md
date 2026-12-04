@@ -107,6 +107,32 @@ render buffer of its own (`midad_rt_buf_new`, `buf_put`, `buf_put_escaped`,
 `buf_done`), a boxed `Vec<u8>` the emitter carries through the template's
 blocks, and the finished render becomes one block at the end.
 
+### What the render costs in memory
+
+Same workload, peak resident memory of the whole process (`wait4` rusage, one run
+each, 2026-12-04), for the C backend at three sizes, to see whether it grows:
+
+| renders | C backend peak RSS |
+| --- | --- |
+| 100,000 | 16.7 MB |
+| 200,000 | 32.0 MB |
+| 400,000 | 62.6 MB |
+
+That is linear, about 160 bytes per render, and it is the C runtime's memory
+model: it allocates and never frees, so every render's result string stays
+resident after the variable that held it is overwritten. The other three on the
+same 200,000-render workload: Cranelift 4.3 MB (it refcounts, so the old value is
+freed when it is replaced), Go 6.7 MB, Node 24.6 MB.
+
+The render buffer change cut this row from 70 MB to 32 MB at 200,000 renders
+(the per-piece allocations are gone), but it did not make it bounded. What would:
+reference counting in the C runtime, the discipline Cranelift already has, which
+means the C emitter owns incref on copy and decref on overwrite and on scope
+exit. An arena freed at the end of a loop body is not sound here without escape
+analysis, because a render's result does escape the body (`last = html("table")`
+assigns it to a variable declared outside the loop), and freeing it there would
+be a use-after-free rather than a leak.
+
 The arena work in Sprint 2 item 3 follows this: what is left is the interpreter,
 which still renders 200,000 times in 560 ms and is the slowest path on this row.
 
