@@ -121,3 +121,40 @@ rather than work. What is left, honestly scoped:
 Recommended order: commands in a native binary first (contained, testable
 against the interpreter), then the memory decision, then routes only if serving
 from a native binary is wanted at all, since the interpreter already serves.
+
+### Item 4, html control flow: the first thing to change
+
+Reading the renderer for the increment turned up one blocker that has to be
+settled before any syntax is added, and it is worth writing down rather than
+discovering halfway through:
+
+`render_with` is the single traversal behind `render`, `holes` and `plan`, and
+its callback evaluates an expression **to a `String`** (`F: FnMut(&Expr, bool) ->
+Result<String, String>`). A hole only ever needs text, so that was enough. A
+condition cannot be branched on through it: by the time the callback returns, the
+value has already been turned into text, and `"false"` is a non-empty string.
+
+So increment one is not "add `if` to the node enum". It is:
+
+1. Widen the callback to return the runtime's `Value` (`Result<Value, String>`),
+   and convert to text at the two places that need text: a hole (with escaping)
+   and an attribute value. The interpreter's closure then returns what it already
+   has instead of formatting it first; `holes` returns a dummy value, since the
+   checker only needs the expressions; `plan`'s marker trick keeps working
+   because it formats the value it is given.
+2. `Node::If { cond, then, els }`, the indentation-based syntax, and a truthiness
+   rule that matches the language: only `bool` is a condition, anything else is a
+   check-time error, not a silent "non-empty is true". That rule is the reason
+   the checker has to see the condition, so `holes` becomes `sites`, returning
+   holes and conditions together.
+3. `plan` refuses a template with control flow (a clear `Unsupported`) until the
+   instruction list lands, so the interpreter can gain `if` without the two
+   native backends silently rendering something different. That is the same
+   contract the backends already use for shapes they do not cover.
+4. Increment two: `plan` becomes the instruction list (`Lit`, `Hole`,
+   `JumpIfFalse`, `Jump`) and both backends emit branches; then loops, which add
+   a back-edge.
+
+Point 3 is what keeps the promise: an interpreter-only `if` is a feature the
+native paths refuse loudly, not a divergence. It is also the reason to do this in
+two pushes rather than one.
