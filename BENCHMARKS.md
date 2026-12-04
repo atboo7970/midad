@@ -929,3 +929,33 @@ for handlers that do real work: the heavy route is 57x faster than interpreted a
 and floor division are in that loop). Both midad servers on the tiny route are in
 the same range as Go and Node, not clearly ahead: the gaps there are 5% to 25%, on
 one core, with the client on it too.
+
+### Native handlers after the request-path work (Dec 4)
+
+Same route as above (`GET /links/42?q=x`), one vCPU, client on the same core,
+C keep-alive client, 50,000 requests per run, three runs interleaved. Each run is
+shown as µs per request.
+
+| server | run 1 | run 2 | run 3 |
+| --- | --- | --- | --- |
+| midad native (before this change, measured earlier) | 8.4 | 8.5 | 8.4 |
+| midad native (after) | 7.1 | 7.0 | 7.0 |
+| midad interpreted | 8.0 | 8.0 | 8.0 |
+| Go net/http | 8.7 | 8.9 | 8.6 |
+| Node http | 14.1 | 12.2 | 10.0 |
+| bare hyper + tokio, constant response (earlier session) | 5.3 | | |
+| C blocking server, constant response (earlier session) | 4.4 | | |
+
+What changed: the library is handed the method, path, params, query, headers and
+body as borrowed slices and fills reused maps, instead of the server building a
+request map and the bridge copying it. The fast path applies only when the route
+has a handler, no `before` block exists and a backend is loaded; everything else
+takes the unchanged interpreter path.
+
+What this says: on this row native midad is faster than Go and Node and the
+interpreter. It is still behind a bare hyper server and a C server, because the
+HTTP stack and the server's own per-request work are most of the 7 µs. The Go
+and Node handlers compute the body length as 0 and midad's as 4 (a test-handler
+difference); the work is otherwise the same. The Go number moves between
+sessions, so only numbers taken together here are comparable. Single core,
+loopback, keep-alive only. Not measured on a Mac.
