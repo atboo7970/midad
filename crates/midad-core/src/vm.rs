@@ -57,6 +57,20 @@ pub enum Instr {
     Tick(u32),
     /// Leave the block with the value on top of the stack.
     Return,
+    /// Pop `n` values and push them as a list, first pushed first.
+    MakeList(u32),
+    /// Pop one value per key of `keysets[i]` and push them as a map. The keys are
+    /// string literals; a repeated key keeps the last value, as the tree walker's
+    /// insert does.
+    MakeMap(u32),
+    /// `push(xs, v)`, `put(m, k, v)` and the other in-place collection calls whose
+    /// first argument is the slot `slot`. The arguments after the first are on
+    /// the stack. When the slot holds the kind of collection the call works on,
+    /// it is taken out of the slot, handed to the call (so a collection nothing
+    /// else holds is changed in place instead of copied) and the answer is stored
+    /// back into the slot, which is what the tree walker does; otherwise the call
+    /// runs as an ordinary one on a copy of the slot.
+    CallInPlace { call: u32, argc: u8, slot: u16 },
     /// `slots[i] <op> consts[k]`, and jump to `to` when it is false: the loop
     /// condition `i < 20000000`, which is otherwise a Load, a PushK, a compare
     /// and a jump on every iteration.
@@ -97,6 +111,8 @@ pub struct Program<'a> {
     pub calls: Vec<&'a str>,
     pub spans: Vec<Span>,
     pub slots: Vec<&'a str>,
+    /// Key lists of the map literals, in the order their values are pushed.
+    pub keysets: Vec<Vec<String>>,
 }
 
 /// Builtins the fast path may call: pure, answered by the builtin dispatcher,
@@ -107,8 +123,19 @@ const BUILTINS: &[&str] = &[
     "contains", "starts_with", "ends_with",
     "at", "get", "keys", "has",
     "json.stringify", "json.parse", "json.get",
-    "abs", "min", "max", "idiv",
+    "abs", "min", "max", "idiv", "respond",
 ];
+
+/// Calls the tree walker runs in place when their first argument is a bare
+/// variable holding the right kind of collection, and the kind each works on
+/// (true: a list, false: a map).
+fn in_place_kind(name: &str) -> Option<bool> {
+    match name {
+        "push" | "set_at" | "remove_at" | "sort" => Some(true),
+        "put" | "del" => Some(false),
+        _ => None,
+    }
+}
 
 struct Compiler<'a> {
     code: Vec<Instr>,
@@ -116,6 +143,10 @@ struct Compiler<'a> {
     calls: Vec<&'a str>,
     spans: Vec<Span>,
     slots: Vec<&'a str>,
+    keysets: Vec<Vec<String>>,
+    /// A function body: its frame is dropped when it returns, so a `return` needs
+    /// no write-back of the block's slots into an enclosing scope.
+    fn_body: bool,
 }
 
 /// Refusal: the block is not in the subset, so the tree walker should run it.
@@ -248,7 +279,7 @@ impl<'a> Compiler<'a> {
                     // the block when it declares any slot, so the only compiled
                     // returns are in blocks with nothing to write back and the
                     // two paths cannot disagree.
-                    if !self.slots.is_empty() {
+                    if !self.slots.is_empty() && !self.fn_body {
                         return Err(No);
                     }
                     let at = self.span(*span);
@@ -450,6 +481,21 @@ impl<'a> Compiler<'a> {
                 // user function, or a call the tree walker treats specially
                 // (`html`, `push`/`put` in-place mutation), sends the block back
                 // to the tree walker rather than risk a different meaning.
+                if let (Some(want_list), Some(first)) = (in_place_kind(name), args.first()) {
+                    // `push(xs, v)` with a variable first: the tree walker changes the
+                    // variable's collection in place. Only a slot of this block can
+                    // be one; anything else goes back to the tree walker.
+                    let _ = want_list;
+                    let ExprKind::Ident(vn) = &first.kind else { return Err(No) };
+                    let slot = self.slot(vn).ok_or(No)?;
+                    for a in &args[1..] {
+                        self.expr(a)?;
+                    }
+                    self.calls.push(name);
+                    let call = (self.calls.len() - 1) as u32;
+                    self.code.push(Instr::CallInPlace { call, argc: u8::try_from(args.len()).map_err(|_| No)?, slot });
+                    return Ok(());
+                }
                 if !BUILTINS.contains(name) {
                     return Err(No);
                 }
@@ -460,7 +506,25 @@ impl<'a> Compiler<'a> {
                 let idx = (self.calls.len() - 1) as u32;
                 self.code.push(Instr::Call(idx, args.len() as u8));
             }
-            // Options, lists, maps, `?` and `None` stay with the tree walker.
+            ExprKind::List(items) => {
+                for i in items {
+                    self.expr(i)?;
+                }
+                self.code.push(Instr::MakeList(u32::try_from(items.len()).map_err(|_| No)?));
+            }
+            ExprKind::Map(pairs) => {
+                let mut keys = Vec::with_capacity(pairs.len());
+                for (k, v) in pairs {
+                    // only literal keys: a computed key could be a non-string, and
+                    // its error belongs to the tree walker
+                    let ExprKind::Str(ks) = &k.kind else { return Err(No) };
+                    keys.push(ks.clone());
+                    self.expr(v)?;
+                }
+                self.keysets.push(keys);
+                self.code.push(Instr::MakeMap((self.keysets.len() - 1) as u32));
+            }
+            // Options, `?` and `None` stay with the tree walker.
             _ => return Err(No),
         }
         Ok(())
@@ -469,7 +533,18 @@ impl<'a> Compiler<'a> {
 
 /// Compile a block, or `None` when it is outside the subset.
 pub fn compile<'a>(body: &'a [Stmt<'a>]) -> Option<Program<'a>> {
-    let mut c = Compiler { code: Vec::new(), consts: Vec::new(), calls: Vec::new(), spans: Vec::new(), slots: Vec::new() };
+    compile_with(body, &[], false)
+}
+
+/// Compile a function body. The parameters are slots (read from the frame the
+/// call set up), and a `return` may skip the write-back because the frame is
+/// dropped.
+pub fn compile_fn<'a>(params: &[&'a str], body: &'a [Stmt<'a>]) -> Option<Program<'a>> {
+    compile_with(body, params, true)
+}
+
+fn compile_with<'a>(body: &'a [Stmt<'a>], params: &[&'a str], fn_body: bool) -> Option<Program<'a>> {
+    let mut c = Compiler { code: Vec::new(), consts: Vec::new(), calls: Vec::new(), spans: Vec::new(), slots: params.to_vec(), keysets: Vec::new(), fn_body };
     c.block(body, true).ok()?;
-    Some(Program { code: c.code, consts: c.consts, calls: c.calls, spans: c.spans, slots: c.slots })
+    Some(Program { code: c.code, consts: c.consts, calls: c.calls, spans: c.spans, slots: c.slots, keysets: c.keysets })
 }

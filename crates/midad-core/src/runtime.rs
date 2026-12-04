@@ -365,7 +365,14 @@ impl<'a> Runtime<'a> {
             max_depth: 10_000,
             frame_pool: Vec::new(),
             fn_index: prog.functions.iter().enumerate().map(|(i, f)| (f.name, i)).collect(),
-            fn_prog: prog.functions.iter().map(|f| crate::vm::compile(&f.body).map(std::sync::Arc::new)).collect(),
+            fn_prog: prog
+                .functions
+                .iter()
+                .map(|f| {
+                    let params: Vec<&str> = f.params.iter().map(|(n, _)| *n).collect();
+                    crate::vm::compile_fn(&params, &f.body).map(std::sync::Arc::new)
+                })
+                .collect(),
             vm_cache: HashMap::default(),
             depth: 0,
             deadline: None,
@@ -811,6 +818,37 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         Value::Bool(b) => stack.push(Value::Bool(!b)),
                         other => return rt(span, format!("operator cannot be applied to {}", other.type_name())),
                     }
+                }
+                Instr::MakeList(n) => {
+                    let items = stack.split_off(stack.len().saturating_sub(n as usize));
+                    stack.push(Value::List(Arc::new(items)));
+                }
+                Instr::MakeMap(i) => {
+                    let keys = &p.keysets[i as usize];
+                    let vals = stack.split_off(stack.len().saturating_sub(keys.len()));
+                    let mut m = BTreeMap::new();
+                    for (k, v) in keys.iter().zip(vals) {
+                        m.insert(k.clone(), v);
+                    }
+                    stack.push(Value::Map(Arc::new(m)));
+                }
+                Instr::CallInPlace { call, argc, slot } => {
+                    let name = p.calls[call as usize];
+                    let rest = stack.split_off(stack.len().saturating_sub(argc as usize - 1));
+                    let want_list = matches!(name, "push" | "set_at" | "remove_at" | "sort");
+                    let fits = matches!((want_list, &slots[slot as usize]), (true, Value::List(_)) | (false, Value::Map(_)));
+                    let mut vals = Vec::with_capacity(rest.len() + 1);
+                    if fits {
+                        vals.push(std::mem::replace(&mut slots[slot as usize], Value::Null));
+                    } else {
+                        vals.push(slots[slot as usize].clone());
+                    }
+                    vals.extend(rest);
+                    let out = self.call(name, vals, span)?;
+                    if fits {
+                        slots[slot as usize] = out.clone();
+                    }
+                    stack.push(out);
                 }
                 Instr::Call(idx, argc) => {
                     let n = argc as usize;
@@ -1277,7 +1315,8 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             frame.insert(pn, v);
         }
         let mut scopes = vec![frame];
-        let body_out = match idx.and_then(|i| self.fn_prog.get(i)).and_then(|p| p.clone()) {
+        let compiled = if self.vm_disabled { None } else { idx.and_then(|i| self.fn_prog.get(i)).and_then(|p| p.clone()) };
+        let body_out = match compiled {
             Some(p) => self.run_compiled(&p, &mut scopes),
             None => self.block(&f.body, &mut scopes),
         };
