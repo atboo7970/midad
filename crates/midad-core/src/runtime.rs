@@ -379,6 +379,16 @@ impl<'a> Runtime<'a> {
                     Err(e) => return err_response(500, &e.message),
                 }
             }
+            if let Some(h) = r.handler {
+                // The handler answers the request: same contract as a body,
+                // written somewhere a library can hold it.
+                let req = scopes.first().and_then(|s| s.get("req")).cloned().unwrap_or(Value::Null);
+                return match self.call_user(h, vec![req], r.span) {
+                    Ok(Value::Map(m)) => self.response(m),
+                    Ok(_) => err_response(500, "route handler did not return a response"),
+                    Err(e) => err_response(500, &e.message),
+                };
+            }
             return match self.block(&r.body, &mut scopes) {
                 Ok(Flow::Return(Value::Map(m))) => self.response(m),
                 Ok(_) => err_response(500, "route did not return a response"),

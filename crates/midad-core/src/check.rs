@@ -236,6 +236,32 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
         seen_routes.push((r.method, r.path));
         // The middleware's declarations are in scope, and a fresh level lets a
         // route shadow one of those names without a duplicate-declaration error.
+        if let Some(h) = r.handler {
+            // A handler is a function the entry file mounts: one request in,
+            // one response out, so a library can offer a route without
+            // deciding that it is served.
+            if !r.body.is_empty() {
+                cx.diags.push(
+                    Diagnostic::new("E0173", format!("route {} {} names handler `{}` and also has statements", r.method, r.path, unmodule(h)), r.span.start, r.span.len)
+                        .help("keep one: either the handler name in the fence, or the statements in the body"),
+                );
+            }
+            match cx.fns.get(h) {
+                None => cx.diags.push(
+                    Diagnostic::new("E0256", format!("route handler `{}` is not a function in this program", unmodule(h)), r.span.start, r.span.len)
+                        .help("a handler must be declared in a `fn` block and imported if it lives in a library"),
+                ),
+                Some(sig) => {
+                    if sig.params.as_slice() != [Map] || sig.ret != Map {
+                        cx.diags.push(
+                            Diagnostic::new("E0257", format!("route handler `{}` must take one map and return a map", unmodule(h)), r.span.start, r.span.len)
+                                .help("write `function it(req: map): map { ... return respond(status, body); }`"),
+                        );
+                    }
+                }
+            }
+            continue;
+        }
         let mut scope = before_scope.clone();
         scope.push(HashMap::new());
         cx.stmts(&r.body, &mut scope, Map);

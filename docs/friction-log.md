@@ -211,6 +211,18 @@ because `get` still returns the value itself when the key is present; the sites
 that could read a missing key were checked one by one and already guarded with
 `has` or `type_of`. See CHANGELOG.md for the migration note.
 
+## 17. A library could not offer a route
+
+A framework could hold the code behind a route but not say the route exists, so
+every app repeated the same one-line body: `return api.list(req);`. That is not a
+hard bug, but it is the difference between a library that ships handlers and one
+that ships functions the app must wire by hand.
+
+Workaround: write the one-line body in the entry file.
+Fixed: a route may name its handler in the fence (`route:GET /items api.list`),
+so the entry file still decides what is served and the library supplies the
+answer. Signature errors are `E0257`, a missing function is `E0256`, and a route
+with both a handler and a body is `E0173`.
 ## Smaller things
 
 - `number` is `i64` and `float` is separate with no implicit conversion, so

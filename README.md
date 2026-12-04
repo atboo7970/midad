@@ -265,8 +265,9 @@ Done:
 - Cranelift native backend: JIT, AOT functions, whole-program AOT for the typed
   subset with `print`, `int`/`float` conversion and collection printing
 - HTTP server: routing, params, query, headers in and out, static files,
-  catch-all routes, JSON bodies, and `before` blocks that run middleware on
-  every request and hand the route its per-request state
+  catch-all routes, JSON bodies, `before` blocks that run middleware on every
+  request and hand the route its per-request state, and routes that mount a
+  library's handler (`route:GET /items api.list`)
 - `option`/`result` with `?`, `if let` and `unwrap_or`
 - `html:` templates that take their hole values as a map, so a view is callable
   from anywhere (`html("view.page", {"title": t})`)

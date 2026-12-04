@@ -45,7 +45,10 @@ before  = "```before" NL , { stmt } , "```" ;              (* runs on every matc
                                                                `req: map` in scope; what it declares is in the
                                                                route's scope; `return respond(...)` answers and
                                                                the route never runs *)
-route   = "```route:" METHOD path NL , { stmt } , "```" ;   (* `req: map` in scope; must return respond(...) *)
+route   = "```route:" METHOD path [ handler ] NL , { stmt } , "```" ;
+                                                            (* `req: map` in scope; must return respond(...);
+                                                               with a handler the body is empty and the named
+                                                               function answers: `function h(req: map): map` *)
 command = "```command:" ident NL , { stmt } , "```" ;      (* `args: list` in scope *)
 html    = "```html:" ident NL , { template-line } , "```" ; (* indentation is nesting; rendered by html("NAME") *)
 template-line = indent , ( "doctype html" | "|" text | element ) NL ;
@@ -176,6 +179,7 @@ see one program and know nothing about imports.
 | `NativeBridge` | `native:` block | foreign symbol and signature |
 | `AiIntent` | `ai:intent` block | schema-constrained LLM call with optional deterministic fallback |
 | `BeforeBlock` | `before` block | middleware: statements that run on every matched request, in the scope its route then runs in |
+| `RouteBlock` | `route:METHOD path [handler]` | a route body, or the name of a function that answers it, so the entry file mounts a library's handler |
 | `HtmlTemplate` | `html:NAME` block | Pug-style indentation template, compiled to nodes at parse time; `html("NAME")` renders it to an escaped string, and `html("NAME", {"k": v})` binds the names its holes read (interpreter only) |
 
 Types: `number` (i64), `float`, `string`, `boolean`, `list`, `map` (string keys), `any`, `void`.
@@ -245,7 +249,7 @@ E0001 not an midad file, E0002-E0005 frontmatter, E0100 expression syntax,
 E0110-E0111 names/function declarations, E0120-E0182 block syntax,
 E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
-E0240-E0243 names/calls, E0251-E0255 `html:` templates and `before` blocks,
+E0240-E0243 names/calls, E0251-E0257 `html:` templates, `before` blocks and route handlers,
 E0300-E0304 permissions, E0310-E0319 imports, modules and projects.
 
 ## 7. Runtime semantics (implemented)

@@ -709,6 +709,15 @@ fn rename_program<'a>(p: &mut Program<'a>, alias: Option<&str>, aliases: &BTreeS
     }
     r.stmts(&mut p.exec);
     for rt in &mut p.routes {
+        // A route's handler is a name in the fence line, not an expression, so
+        // the renamer has to resolve it here: `api.list` becomes the merged
+        // name of that function, and a bare name is the entry file's own.
+        if let Some(h) = rt.handler {
+            rt.handler = Some(match h.split_once('.') {
+                Some((alias, rest)) if aliases.contains(alias) => mangle(alias, rest),
+                _ => h,
+            });
+        }
         r.stmts(&mut rt.body);
     }
     for c in &mut p.commands {

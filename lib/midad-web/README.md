@@ -29,10 +29,12 @@ shape of the error, the wording of the check, the reading of the body.
 
 ## What it does not do, and why
 
-- **No router.** Routes are top-level blocks in the file that serves them. A
-  framework cannot register a route at runtime, so "add a route" means "edit the
-  entry file". That is a language gap, not a design choice: route bodies are
-  attached to the program, not to a value a library could hold.
+- **Routes are mounted, not registered.** A library can now offer handlers
+  (`function list(req: map): map`) and the entry file mounts one with
+  `route:GET /items api.list`, so a framework can ship the code behind a route.
+  What it cannot do is decide that the route exists: the entry file names every
+  path, which is deliberate. There are no function values, so a library cannot
+  hand over a table of routes either.
 - **Middleware is the app's, not the library's.** A `before` block runs on every
   matched request and what it declares is the request's state, which is how
   `demo.md` logs a request line and `/whoami` reads it. But a `before` block in

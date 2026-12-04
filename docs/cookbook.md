@@ -301,6 +301,32 @@ print("visit " + str(visits));
 In the interpreter a `state` value lives for the run; in a server it lives for the
 process. It is not per-request storage.
 
+## A library that offers routes
+
+A library cannot serve anything, and it does not have to: it declares functions
+that answer a request, and the entry file mounts the ones it wants.
+
+    # lib/api.md
+    module: api
+
+    ```fn
+    function list(req: map): map {
+      return respond(200, {"items": []});
+    }
+    ```
+
+    # main.md
+    imports:
+      - ./lib/api.md
+
+    ```route:GET /items api.list
+    ```
+
+The fence names the handler, the body stays empty, and `midad check` holds the
+contract: one `map` in, one `map` out (`E0257`), a function that exists
+(`E0256`), and not both a handler and a body (`E0173`). Two routes with the same
+method and path are still `E0204`.
+
 ## Vendor a library into a project
 
     $ midad vendor ~/src/midad-web --into lib/web

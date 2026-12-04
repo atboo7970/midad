@@ -204,6 +204,10 @@ Routes are blocks, the `before` block runs on every matched request, and
     $ curl -s 127.0.0.1:8822/
     <!doctype html><html><body><h1>Notes</h1><p>1 notes</p></body></html>
 
+A route whose body would be one call can name its handler instead, which is how
+a library offers a route the entry file mounts: `route:GET /items api.list`, with
+`function list(req: map): map` declared in `api`.
+
 `req` is a map of `method`, `path`, `params`, `query`, `headers` and `body`.
 `state` lives for the process; what a `before` block declares lives for one
 request and is in scope for the route. A route body must return a response: one

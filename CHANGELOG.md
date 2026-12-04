@@ -45,6 +45,15 @@ runs in, so what it declares is the request's state and a `return respond(...)`
 in it answers the request. A `before` block in an imported file is refused
 (`E0319`); a `before` block with no routes is `E0255`.
 
+### A route can mount a handler: `route:GET /items api.list`
+
+A library could not offer a route, because routes belong to the file that serves
+them. It still does not decide what is served, but it can supply the code: the
+fence names a function, the body is empty, and the function takes one `map` and
+returns a `map`. `E0257` if the signature is wrong, `E0256` if there is no such
+function, `E0173` if a route has both a handler and a body. A `before` block
+still runs first.
+
 ### Imports carry namespaces
 
 An imported file's declarations are reached through its `module:` name

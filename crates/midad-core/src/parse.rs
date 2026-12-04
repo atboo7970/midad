@@ -249,9 +249,27 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
             diags.push(err("E0171", "route path must start with `/`, e.g. ```route:GET /items/:id", start, first_nl));
             return;
         }
+        // An optional third token names the function that answers this route,
+        // so a library's handler can be mounted from the file that serves it.
+        let words: Vec<&str> = fence_line.trim_start().trim_start_matches(['`', '~']).split_whitespace().collect();
+        let handler = match words.len() {
+            2 => None,
+            3 => {
+                let h = words[2];
+                if !h.split('.').all(is_ident) {
+                    diags.push(err("E0172", format!("invalid route handler `{h}`"), start, first_nl));
+                    return;
+                }
+                Some(h)
+            }
+            _ => {
+                diags.push(err("E0172", "a route takes a method, a path, and at most a handler name", start, first_nl));
+                return;
+            }
+        };
         let mut bp = BP { lines: &lines, cur: 0, diags };
         let body = bp.stmts();
-        prog.routes.push(RouteBlock { method, path, body, span });
+        prog.routes.push(RouteBlock { method, path, handler, body, span });
     } else if let Some(name) = kind.strip_prefix("command:") {
         if !is_ident(name) {
             diags.push(err("E0110", format!("invalid command name `{name}`"), start, first_nl));

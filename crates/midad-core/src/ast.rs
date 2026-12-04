@@ -206,10 +206,15 @@ pub struct BeforeBlock<'a> {
 }
 
 /// HTTP route: ```route:GET /items/:id```. Body runs with `req: map` in scope.
+///
+/// A route may instead name a handler function, ```route:GET /items api.list```,
+/// which is how a library offers routes without serving any: the entry file
+/// decides what is served, and mounts a handler it names.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RouteBlock<'a> {
     pub method: &'a str,
     pub path: &'a str,
+    pub handler: Option<&'a str>,
     pub body: Vec<Stmt<'a>>,
     pub span: Span,
 }
