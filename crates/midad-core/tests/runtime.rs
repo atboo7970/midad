@@ -480,3 +480,29 @@ fn nested_loops_with_variable_bounds() {
     );
     assert_eq!(out, Ok("0,0\n0,1\n1,0\n1,1\n".to_string()));
 }
+
+/// The direct JSON writer must answer exactly what the serde tree answers.
+#[test]
+fn direct_json_text_equals_the_serde_tree_text() {
+    use std::collections::BTreeMap;
+    use std::sync::Arc;
+    let mut inner = BTreeMap::new();
+    inner.insert("k\"q\\".to_string(), Value::Str("tab\t nl\n quote\" é 漢 \u{1} \u{7f} 😀 </script>".to_string()));
+    inner.insert("none".to_string(), Value::Option(None));
+    inner.insert("some".to_string(), Value::Option(Some(Box::new(Value::Int(-7)))));
+    let mut m = BTreeMap::new();
+    m.insert("a".to_string(), Value::Int(i64::MIN));
+    m.insert("b".to_string(), Value::Float(1.5));
+    m.insert("c".to_string(), Value::Float(1e21));
+    m.insert("d".to_string(), Value::Float(f64::NAN));
+    m.insert("e".to_string(), Value::Float(f64::INFINITY));
+    m.insert("f".to_string(), Value::Float(-0.0));
+    m.insert("g".to_string(), Value::Float(0.1 + 0.2));
+    m.insert("h".to_string(), Value::List(Arc::new(vec![Value::Bool(true), Value::Bool(false), Value::Null, Value::Map(Arc::new(inner)), Value::List(Arc::new(vec![]))])));
+    m.insert("".to_string(), Value::Map(Arc::new(BTreeMap::new())));
+    let v = Value::Map(Arc::new(m));
+    assert_eq!(v.to_json_string(), v.to_json().to_string());
+    for x in [Value::Null, Value::Int(0), Value::Str(String::new()), Value::Float(5e-324), Value::Float(123456789.125)] {
+        assert_eq!(x.to_json_string(), x.to_json().to_string());
+    }
+}
