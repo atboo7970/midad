@@ -469,3 +469,8 @@ Open: static shared keys for the request map and `from_json`.
 Small-map experiment (a sorted Vec of Key/Value up to 24 entries, BTreeMap above): built and measured, no gain (interpreted 469 vs 463 us/req with Arc keys alone), not shipped. A malloc tuning run (no trim, large top pad) also showed nothing (462-466). Profile after shared keys: allocator about 25%, Arc drops 6%, BTree insert 9%, Value writes 22%.
 Found by reading serve.rs: every request locked one interpreter, so extra cores did nothing for interpreted routes. Added a pool for programs without `state:` (see CHANGELOG). One vCPU here, so the speed-up itself is unmeasured; tests prove correctness (stateless answers stay separate, stateful counts stay exact).
 Open: multi-core measurement needs a multi-core machine; native handlers still single interpreter.
+
+### Constant literals (Dec 5)
+
+Profile after shared keys showed per item: the `tags` list (list, Arc, two strings) rebuilt every iteration. Literal-only lists and maps are now built at compile time. Big route interpreted 386 -> 301 us/req (22%), Go 167, Node 210 in the same session. Tried and rejected: building the map from a pre-sorted entry list (temporary Vec plus a bulk build) was slower, 299 -> 337.
+Left: the map node itself, `"item-" + str(i)` (three allocations), `Value::Str(String)` copies for string literals. Next lever to measure: a string literal that is cloned only to be appended to.
