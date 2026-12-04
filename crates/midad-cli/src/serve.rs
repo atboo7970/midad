@@ -13,7 +13,24 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-type Shared = Arc<tokio::sync::Mutex<Runtime<'static>>>;
+/// The interpreters that answer requests. A program with no `state:` keeps
+/// nothing between requests, so any number of identical interpreters can
+/// answer at once (one per core); a program with state has exactly one, which
+/// is the only way every request sees the same state.
+pub struct Pool {
+    slots: Vec<tokio::sync::Mutex<Runtime<'static>>>,
+    next: std::sync::atomic::AtomicUsize,
+}
+
+impl Pool {
+    fn try_lock(&self) -> Option<tokio::sync::MutexGuard<'_, Runtime<'static>>> {
+        let n = self.slots.len();
+        let start = self.next.fetch_add(1, Ordering::Relaxed);
+        (0..n).find_map(|i| self.slots[(start + i) % n].try_lock().ok())
+    }
+}
+
+type Shared = Arc<Pool>;
 type Reply = Response<Full<Bytes>>;
 
 const REQUEST_FUEL: u64 = 50_000_000;
@@ -172,7 +189,7 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     //           inside the interpreter.
     let resp = if state.slow.load(Ordering::Relaxed) == 0 {
         match rt.try_lock() {
-            Ok(mut guard) => {
+            Some(mut guard) => {
                 let started = Instant::now();
                 guard.fuel = REQUEST_FUEL;
                 guard.deadline = Some(started + REQUEST_BUDGET);
@@ -183,7 +200,7 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
                 }
                 r
             }
-            Err(_) => match in_pool(rt.clone(), method.clone(), path.clone(), query, headers, body, Arc::clone(&state.slow)).await {
+            None => match in_pool(rt.clone(), method.clone(), path.clone(), query, headers, body, Arc::clone(&state.slow)).await {
                 Ok(r) => r,
                 Err(code) => return error_response(code),
             },
@@ -261,9 +278,9 @@ async fn in_pool(
         let queued = Instant::now();
         let mut guard = loop {
             match rt.try_lock() {
-                Ok(g) => break g,
-                Err(_) if queued.elapsed() >= QUEUE_WAIT => return None,
-                Err(_) => std::thread::sleep(Duration::from_millis(1)),
+                Some(g) => break g,
+                None if queued.elapsed() >= QUEUE_WAIT => return None,
+                None => std::thread::sleep(Duration::from_millis(1)),
             }
         };
         let started = Instant::now();
@@ -370,7 +387,7 @@ struct AppState {
     slow: Arc<AtomicU32>,
 }
 
-pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Result<(), String> {
+pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, static_dir: Option<&str>) -> Result<(), String> {
     let static_root = match static_dir {
         Some(d) => {
             let p = std::fs::canonicalize(d).map_err(|e| format!("static: cannot use {d}: {e}"))?;
@@ -382,7 +399,9 @@ pub fn serve(rt: Runtime<'static>, addr: &str, static_dir: Option<&str>) -> Resu
         None => None,
     };
     let routes = Routes::from_program(rt.prog);
-    let shared: Shared = Arc::new(tokio::sync::Mutex::new(rt));
+    let mut slots = vec![tokio::sync::Mutex::new(rt)];
+    slots.extend(extra.into_iter().map(tokio::sync::Mutex::new));
+    let shared: Shared = Arc::new(Pool { slots, next: std::sync::atomic::AtomicUsize::new(0) });
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;

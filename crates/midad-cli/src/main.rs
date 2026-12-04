@@ -749,7 +749,25 @@ fn run(sources: &'static Sources, flags: &[String]) -> ExitCode {
         }
         None => granted.iter().find(|g| *g != "*").cloned().unwrap_or_else(|| "127.0.0.1:8080".to_string()),
     };
-    match serve::serve(rt, &addr, prog.front.static_dir.as_deref()) {
+    // A program with no `state:` keeps nothing between requests, so one
+    // interpreter per core can answer at once. Native handlers and programs
+    // with state keep the single interpreter.
+    let mut extra = Vec::new();
+    if prog.states.is_empty() && rt.route_backend.is_none() {
+        // MIDAD_WORKERS overrides the count (1 turns the pool off)
+        let cores = std::env::var("MIDAD_WORKERS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_else(|| std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1))
+            .clamp(1, 64);
+        for _ in 1..cores {
+            match Runtime::new(prog) {
+                Ok(r) => extra.push(r),
+                Err(e) => return rt_err(e),
+            }
+        }
+    }
+    match serve::serve(rt, extra, &addr, prog.front.static_dir.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("{e}");
