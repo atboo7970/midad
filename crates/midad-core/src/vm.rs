@@ -61,6 +61,12 @@ pub enum Instr {
     Return,
     /// Pop `n` values and push them as a list, first pushed first.
     MakeList(u32),
+    /// `consts[k] + <top>` where the constant is a string literal: one string of
+    /// the right size instead of a copy of the literal that then has to grow.
+    AddKL(u32),
+    /// `consts[k] + str(<top>)`: as `AddKL`, and a number is written straight
+    /// into the result instead of into a string of its own first.
+    AddKLStr(u32),
     /// Pop one value per key of `keysets[i]` and push them as a map. The keys are
     /// string literals; a repeated key keeps the last value, as the tree walker's
     /// insert does.
@@ -459,6 +465,20 @@ impl<'a> Compiler<'a> {
                 self.expr(r)?;
                 let end = self.code.len() as u32;
                 self.code[jt] = Instr::JumpIfTrue(end);
+            }
+            ExprKind::Binary(BinOp::Add, l, r) if matches!(l.kind, ExprKind::Str(_)) => {
+                let ExprKind::Str(ls) = &l.kind else { return Err(No) };
+                let k = self.k(Value::Str(ls.clone()));
+                match &r.kind {
+                    ExprKind::Call("str", args) if args.len() == 1 && BUILTINS.contains(&"str") => {
+                        self.expr(&args[0])?;
+                        self.code.push(Instr::AddKLStr(k));
+                    }
+                    _ => {
+                        self.expr(r)?;
+                        self.code.push(Instr::AddKL(k));
+                    }
+                }
             }
             ExprKind::Binary(op, l, r) => {
                 self.expr(l)?;

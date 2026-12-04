@@ -280,6 +280,10 @@ pub struct Runtime<'a> {
     /// Compiled blocks for the fast path, keyed by the statement list's address
     /// and length. `None` means the block is outside the subset.
     frame_pool: Vec<Scope<'a>>,
+    /// True when nothing in the program is called `push`, so the compiled
+    /// `push(xs, v)` may append directly instead of going through the call
+    /// dispatch (which looks for a user function, a native and an intent first).
+    plain_push: bool,
     /// Function name to index in `prog.functions`, built once. A recursive call
     /// otherwise scans every function name and compares strings, which for
     /// `fib` is a string compare per call.
@@ -406,6 +410,7 @@ impl<'a> Runtime<'a> {
             pending: None,
             max_depth: 10_000,
             frame_pool: Vec::new(),
+            plain_push: !prog.functions.iter().any(|f| f.name == "push") && !prog.natives.iter().any(|n| n.name == "push") && !prog.intents.iter().any(|i| i.name == "push"),
             fn_index: prog.functions.iter().enumerate().map(|(i, f)| (f.name, i)).collect(),
             fn_prog: prog
                 .functions
@@ -861,6 +866,39 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         other => return rt(span, format!("operator cannot be applied to {}", other.type_name())),
                     }
                 }
+                Instr::AddKL(k) => {
+                    let b = stack.pop().unwrap_or(Value::Null);
+                    let Value::Str(x) = &p.consts[k as usize] else { return rt(span, "internal: bad constant") };
+                    if let Value::Str(y) = &b {
+                        let mut out = String::with_capacity(x.len() + y.len());
+                        out.push_str(x);
+                        out.push_str(y);
+                        stack.push(Value::Str(out));
+                    } else {
+                        stack.push(binop(&BinOp::Add, Value::Str(x.clone()), b, span)?);
+                    }
+                }
+                Instr::AddKLStr(k) => {
+                    let b = stack.pop().unwrap_or(Value::Null);
+                    let Value::Str(x) = &p.consts[k as usize] else { return rt(span, "internal: bad constant") };
+                    let out = match &b {
+                        Value::Int(n) => {
+                            use std::fmt::Write;
+                            let mut out = String::with_capacity(x.len() + 20);
+                            out.push_str(x);
+                            let _ = write!(out, "{n}");
+                            out
+                        }
+                        other => {
+                            let y = other.display();
+                            let mut out = String::with_capacity(x.len() + y.len());
+                            out.push_str(x);
+                            out.push_str(&y);
+                            out
+                        }
+                    };
+                    stack.push(Value::Str(out));
+                }
                 Instr::MakeList(n) => {
                     let items = stack.split_off(stack.len().saturating_sub(n as usize));
                     stack.push(Value::List(Arc::new(items)));
@@ -874,6 +912,17 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         m.insert(k.clone(), v);
                     }
                     stack.push(Value::Map(Arc::new(m)));
+                }
+                Instr::CallInPlace { call, argc, slot } if argc == 2 && self.plain_push && p.calls[call as usize] == "push" && matches!(slots[slot as usize], Value::List(_)) => {
+                    // `push(xs, v)` on a list in a slot: append in place (a list
+                    // nothing else holds is not copied) and store it back
+                    let v = stack.pop().unwrap_or(Value::Null);
+                    let taken = std::mem::replace(&mut slots[slot as usize], Value::Null);
+                    if let Value::List(mut l) = taken {
+                        Arc::make_mut(&mut l).push(v);
+                        slots[slot as usize] = Value::List(Arc::clone(&l));
+                        stack.push(Value::List(l));
+                    }
                 }
                 Instr::CallInPlace { call, argc, slot } => {
                     let name = p.calls[call as usize];
