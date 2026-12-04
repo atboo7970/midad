@@ -4,420 +4,284 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>midad - Markdown files that run</title>
-<meta name="description" content="midad is a language where one Markdown file holds your prose, your functions, your HTTP routes and your CLI. Type-checked, interpreted, or compiled to machine code.">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b0f14'/%3E%3Cpath d='M9 22V10l7 7 7-7v12' stroke='%235eead4' stroke-width='2.4' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<meta name="description" content="midad is a small language where one Markdown file holds prose and program: type-checked, interpreted, or compiled to a native binary through C. Measured numbers and honest limits.">
 <style>
-  :root{
-    --bg:#08090c; --panel:#0d0f14; --panel-2:#11141b; --line:rgba(255,255,255,.08);
-    --line-2:rgba(255,255,255,.14); --text:#e9ecf1; --muted:#98a0ad; --dim:#6b7482;
-    --teal:#5eead4; --violet:#a78bfa; --amber:#fbbf24;
-    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;
-    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-    --r:14px; --maxw:1120px;
+  :root {
+    --bg: #0b0d10; --panel: #12161c; --panel-2: #161b23; --line: #232a35;
+    --text: #e7eaf0; --muted: #98a2b3; --accent: #6ee7a8; --accent-dim: #2f7f5b;
+    --radius: 14px; --maxw: 940px;
   }
-  *{box-sizing:border-box}
-  html{scroll-behavior:smooth}
-  body{margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);
-       -webkit-font-smoothing:antialiased;line-height:1.6;font-size:16px;overflow-x:hidden}
-  a{color:inherit;text-decoration:none}
-  .wrap{max-width:var(--maxw);margin:0 auto;padding:0 24px}
-  /* ---------- header ---------- */
-  header{position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);
-         background:rgba(8,9,12,.72);border-bottom:1px solid var(--line)}
-  .nav{display:flex;align-items:center;gap:14px;height:62px}
-  .brand{display:flex;align-items:center;gap:10px;font-weight:650;letter-spacing:-.02em;font-size:16px}
-  .brand svg{width:26px;height:26px;display:block}
-  .nav .links{display:flex;gap:22px;margin-left:auto;font-size:14px;color:var(--muted)}
-  .nav .links a{transition:color .2s}
-  .nav .links a:hover{color:var(--text)}
-  @media(max-width:640px){.nav .links a:nth-child(2),.nav .links a:nth-child(3){display:none}}
-  /* ---------- hero ---------- */
-  .hero{position:relative;padding:76px 0 44px;overflow:hidden}
-  .glow{position:absolute;inset:-30% -10% auto -10%;height:620px;pointer-events:none;
-        background:radial-gradient(46% 46% at 22% 30%,rgba(94,234,212,.16),transparent 70%),
-                   radial-gradient(44% 44% at 78% 18%,rgba(167,139,250,.16),transparent 70%);
-        filter:blur(12px);animation:drift 18s ease-in-out infinite alternate}
-  @keyframes drift{from{transform:translate3d(0,0,0)}to{transform:translate3d(0,-26px,0)}}
-  .grid-bg{position:absolute;inset:0;pointer-events:none;opacity:.5;
-        background-image:linear-gradient(var(--line) 1px,transparent 1px),linear-gradient(90deg,var(--line) 1px,transparent 1px);
-        background-size:64px 64px;mask-image:radial-gradient(60% 50% at 50% 0%,#000,transparent)}
-  .hero-inner{position:relative;display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center}
-  @media(max-width:920px){.hero-inner{grid-template-columns:1fr;gap:36px}}
-  .badge{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;letter-spacing:.06em;
-         text-transform:uppercase;color:var(--teal);border:1px solid rgba(94,234,212,.28);
-         background:rgba(94,234,212,.06);padding:5px 11px;border-radius:999px}
-  .dot{width:6px;height:6px;border-radius:50%;background:var(--teal);box-shadow:0 0 0 0 rgba(94,234,212,.6);animation:pulse 2.6s infinite}
-  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(94,234,212,.5)}70%{box-shadow:0 0 0 9px rgba(94,234,212,0)}100%{box-shadow:0 0 0 0 rgba(94,234,212,0)}}
-  h1{font-size:clamp(2.5rem,5.4vw,4.1rem);line-height:1.03;letter-spacing:-.035em;margin:20px 0 0;font-weight:680}
-  h1 .grad{background:linear-gradient(96deg,var(--teal),#8be9d8 38%,var(--violet));
-           -webkit-background-clip:text;background-clip:text;color:transparent}
-  .lede{color:var(--muted);font-size:17.5px;max-width:34em;margin:20px 0 0}
-  .cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:30px}
-  .btn{display:inline-flex;align-items:center;gap:9px;padding:12px 20px;border-radius:11px;
-       font-weight:600;font-size:14.5px;border:1px solid transparent;transition:transform .18s,background .2s,border-color .2s}
-  .btn:hover{transform:translateY(-1px)}
-  .btn-primary{background:linear-gradient(180deg,#6ff0da,#48d6bd);color:#04231f}
-  .btn-ghost{border-color:var(--line-2);color:var(--text);background:rgba(255,255,255,.02)}
-  .btn-ghost:hover{border-color:rgba(255,255,255,.28)}
-  .hero-note{margin-top:16px;font-size:12.5px;color:var(--dim)}
-  /* code card */
-  .card{background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));
-        border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
-  .card-top{display:flex;align-items:center;gap:7px;padding:11px 14px;border-bottom:1px solid var(--line);
-            background:rgba(255,255,255,.02)}
-  .tl{width:9px;height:9px;border-radius:50%;background:#2b303a}
-  .card-top .name{margin-left:8px;font-family:var(--mono);font-size:12px;color:var(--dim)}
-  pre{margin:0;padding:16px;font-family:var(--mono);font-size:13px;line-height:1.7;overflow-x:auto;
-      -webkit-overflow-scrolling:touch;tab-size:2}
-  pre code{font-family:inherit}
-  .k{color:#c4b5fd}.s{color:#7dd3c0}.c{color:#5c6572}.n{color:#fbbf24}.f{color:#93c5fd}
-  .caret{display:inline-block;width:7px;height:15px;background:var(--teal);vertical-align:-2px;
-         margin-left:2px;animation:blink 1.05s steps(1) infinite}
-  @keyframes blink{50%{opacity:0}}
-  /* ---------- sections ---------- */
-  section{padding:74px 0}
-  .eyebrow{font-family:var(--mono);font-size:12px;letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
-  h2{font-size:clamp(1.6rem,3vw,2.3rem);letter-spacing:-.03em;margin:10px 0 0;font-weight:660}
-  .sub{color:var(--muted);margin:12px 0 0;max-width:44em}
-  .cards{display:grid;grid-template-columns:repeat(2,1fr);gap:16px;margin-top:34px}
-  @media(max-width:760px){.cards{grid-template-columns:1fr}}
-  .feat{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);padding:22px 22px 20px;
-        transition:border-color .25s,transform .25s,background .25s}
-  .feat:hover{border-color:var(--line-2);transform:translateY(-2px);background:var(--panel-2)}
-  .feat h3{margin:0 0 8px;font-size:16.5px;letter-spacing:-.01em}
-  .feat p{margin:0;color:var(--muted);font-size:14.5px}
-  .ico{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;margin-bottom:14px;
-       border:1px solid rgba(94,234,212,.24);background:rgba(94,234,212,.08);color:var(--teal);font-family:var(--mono);font-size:13px}
-  /* ---------- playground ---------- */
-  .play{margin-top:30px;display:grid;grid-template-columns:1.15fr .85fr;gap:16px}
-  @media(max-width:900px){.play{grid-template-columns:1fr}}
-  .tabs{display:flex;gap:8px;padding:11px 12px;border-bottom:1px solid var(--line);flex-wrap:wrap;background:rgba(255,255,255,.02)}
-  .tab{font-family:var(--mono);font-size:12px;color:var(--muted);padding:6px 11px;border-radius:8px;
-       border:1px solid transparent;background:transparent;cursor:pointer;transition:.18s}
-  .tab:hover{color:var(--text)}
-  .tab[aria-selected="true"]{color:var(--teal);border-color:rgba(94,234,212,.3);background:rgba(94,234,212,.08)}
-  #src{width:100%;min-height:250px;background:transparent;border:0;color:var(--text);font-family:var(--mono);
-       font-size:13px;line-height:1.7;padding:16px;resize:vertical;outline:none;display:block;tab-size:2}
-  .run-bar{display:flex;align-items:center;gap:12px;padding:12px 14px;border-top:1px solid var(--line);background:rgba(255,255,255,.02)}
-  .run-bar .hint{font-size:12px;color:var(--dim)}
-  #out{min-height:250px;max-height:360px;overflow:auto;background:#07080b;border-left:1px solid var(--line)}
-  #out .out-head{padding:11px 14px;border-bottom:1px solid var(--line);font-family:var(--mono);font-size:12px;color:var(--dim);
-                 display:flex;gap:8px;align-items:center}
-  .pill{font-family:var(--mono);font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid var(--line-2);color:var(--muted)}
-  .pill.ok{color:var(--teal);border-color:rgba(94,234,212,.35);background:rgba(94,234,212,.08)}
-  .pill.err{color:#fca5a5;border-color:rgba(248,113,113,.35);background:rgba(248,113,113,.08)}
-  #out pre{font-size:12.5px;color:#cfe9e3}
-  /* ---------- example / get started ---------- */
-  .split{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:30px}
-  @media(max-width:860px){.split{grid-template-columns:1fr}}
-  .steps{counter-reset:s;margin:26px 0 0;padding:0;list-style:none}
-  .steps li{position:relative;padding-left:38px;margin-bottom:18px;color:var(--muted);font-size:14.5px}
-  .steps li:before{counter-increment:s;content:counter(s);position:absolute;left:0;top:-2px;width:24px;height:24px;
-      border-radius:50%;border:1px solid var(--line-2);display:grid;place-items:center;font-size:12px;color:var(--teal);font-family:var(--mono)}
-  .steps code,.inline{font-family:var(--mono);font-size:12.5px;background:rgba(255,255,255,.06);
-      border:1px solid var(--line);padding:1px 6px;border-radius:6px;color:#d7f4ee;white-space:nowrap}
-  /* limits */
-  .limits{margin-top:28px;display:grid;grid-template-columns:1fr 1fr;gap:10px 28px}
-  @media(max-width:760px){.limits{grid-template-columns:1fr}}
-  .limit{display:flex;gap:10px;font-size:14px;color:var(--muted);padding:9px 0;border-bottom:1px solid var(--line)}
-  .limit b{color:var(--text);font-weight:600}
-  .tick{color:var(--amber);font-family:var(--mono)}
-  /* footer */
-  footer{border-top:1px solid var(--line);padding:34px 0 46px;color:var(--dim);font-size:13px}
-  .foot{display:flex;gap:16px;flex-wrap:wrap;align-items:center}
-  .foot .right{margin-left:auto;font-family:var(--mono);font-size:12px}
-  /* reveal */
-  .reveal{opacity:0;transform:translateY(16px);transition:opacity .7s cubic-bezier(.2,.7,.2,1),transform .7s cubic-bezier(.2,.7,.2,1)}
-  .reveal.in{opacity:1;transform:none}
-  @media(prefers-reduced-motion:reduce){
-    .reveal{opacity:1;transform:none;transition:none}
-    .glow{animation:none}.caret{animation:none}.dot{animation:none}
-    html{scroll-behavior:auto}
-    *{animation-duration:.001ms !important;animation-iteration-count:1 !important;transition-duration:.001ms !important}
-  }
-  @media(max-width:640px){
-    pre{font-size:12px}
-    #src{font-size:12.5px}
-    section{padding:54px 0}
-    .hero{padding:44px 0 26px}
-    .lede{font-size:16px}
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.62 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  header.site { border-bottom: 1px solid var(--line); background: rgba(11,13,16,.92);
+    position: sticky; top: 0; z-index: 10; backdrop-filter: blur(8px); }
+  .nav { display: flex; align-items: center; gap: 18px; height: 58px; }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -.01em; }
+  .spacer { flex: 1; }
+  .nav a.link { color: var(--muted); font-size: 14px; }
+  .nav a.link:hover { color: var(--text); text-decoration: none; }
+  .hero { padding: 68px 0 40px; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px;
+    letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
+  h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.05; letter-spacing: -.03em; margin: 22px 0 18px; font-weight: 680; }
+  h1 .fade { color: #7f8a9b; }
+  .lede { font-size: 18px; color: #c2cad6; max-width: 660px; margin: 0 0 26px; }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 11px 18px; border-radius: 10px; font-size: 15px; font-weight: 600; border: 1px solid var(--line); }
+  .btn.primary { background: var(--accent); color: #07130d; border-color: var(--accent); }
+  .btn.primary:hover { text-decoration: none; filter: brightness(1.06); }
+  .btn.ghost { color: var(--text); }
+  .btn.ghost:hover { text-decoration: none; border-color: #37414f; }
+  .note { color: var(--muted); font-size: 13.5px; margin: 18px 0 0; }
+  section { padding: 40px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0 0 20px; }
+  h3 { font-size: 16.5px; margin: 0 0 8px; font-weight: 640; letter-spacing: -.01em; }
+  p { margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; min-width: 0; }
+  .card p { color: #b6bfcc; font-size: 14.5px; margin: 0; }
+  pre { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 18px; font-size: 13px; color: #d7dee8; margin: 0 0 14px;
+    min-width: 0; max-width: 100%; overflow-x: auto; white-space: pre; -webkit-overflow-scrolling: touch; }
+  .card pre { margin-bottom: 10px; }
+  .k { color: var(--accent); } .c { color: #6b7686; } .s { color: #a8c7ff; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 18px; align-items: start; }
+  .cols > * { min-width: 0; }
+  .grid > * { min-width: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: .07em; text-transform: uppercase; }
+  td.num { font-variant-numeric: tabular-nums; color: #dbe2ec; }
+  tr:last-child td { border-bottom: 0; }
+  .win { color: var(--accent); }
+  ul.limits { margin: 0; padding-left: 20px; color: #b6bfcc; font-size: 14.5px; }
+  ul.limits li { margin: 8px 0; }
+  ul.limits strong { color: var(--text); font-weight: 620; }
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 0 0 16px; }
+  .steps li { position: relative; padding-left: 34px; margin: 0 0 14px; color: #c2cad6; font-size: 14.5px; }
+  .steps li::before { counter-increment: s; content: counter(s); position: absolute; left: 0; top: 0;
+    width: 22px; height: 22px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line);
+    color: var(--accent); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+  .steps code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; font-size: 13px; }
+  .warn { background: #1a1408; border: 1px solid #3d2f12; color: #e8cf9a; border-radius: 12px; padding: 14px 16px; font-size: 14px; }
+  footer { border-top: 1px solid var(--line); padding: 26px 0 54px; color: var(--muted); font-size: 13.5px; }
+  footer .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  @media (max-width: 760px) {
+    .hero { padding: 44px 0 30px; }
+    .grid, .cols { grid-template-columns: 1fr; }
+    .nav a.link { display: none; }
+    .wrap { padding: 0 18px; }
+    pre { font-size: 12px; padding: 13px 14px; white-space: pre-wrap; word-break: break-word; overflow-x: visible; }
+    .card { padding: 16px; }
+    table { font-size: 13px; }
   }
 </style>
 </head>
 <body>
-
-<header>
+<header class="site">
   <div class="wrap nav">
-    <a class="brand" href="#top">
-      <svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#0d1117" stroke="rgba(255,255,255,.1)"/><path d="M9 22V10l7 7 7-7v12" stroke="#5eead4" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="brand">
+      <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="26" height="26" rx="7" stroke="#6ee7a8" stroke-width="1.6"/>
+        <path d="M7 18V10l4 5 4-5v8" stroke="#e7eaf0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M18 10l3 4-3 4" stroke="#6ee7a8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
       midad
-    </a>
-    <nav class="links">
-      <a href="#play">Playground</a>
-      <a href="#start">Get started</a>
-      <a href="#limits">Limits</a>
-      <a href="#what">What it is</a>
-    </nav>
+    </span>
+    <span class="spacer"></span>
+    <a class="link" href="#example">Example</a>
+    <a class="link" href="#measured">Measured</a>
+    <a class="link" href="#start">Install</a>
+    <a class="link" href="#limits">Limits</a>
   </div>
 </header>
 
-<main id="top">
+<main class="wrap">
   <div class="hero">
-    <div class="grid-bg"></div>
-    <div class="glow"></div>
-    <div class="wrap hero-inner">
-      <div>
-        <span class="badge"><span class="dot"></span> v0.1 preview</span>
-        <h1>Markdown files<br><span class="grad">that run.</span></h1>
-        <p class="lede">One <code class="inline">.md</code> file holds your prose, your functions, your HTTP routes and your CLI. midad type-checks it, runs it in an interpreter, or compiles the hot functions to machine code with Cranelift. No bundler, no runtime to install, no second language for the docs.</p>
-        <div class="cta">
-          <a class="btn btn-primary" href="#play">Try it in the browser <span aria-hidden="true">&rarr;</span></a>
-          <a class="btn btn-ghost" href="#limits">Read the honest limits</a>
-        </div>
-        <p class="hero-note">Source repository is private while this preview is running. The playground runs on this server, not in your browser.</p>
-      </div>
-      <div class="card reveal">
-        <div class="card-top"><span class="tl"></span><span class="tl"></span><span class="tl"></span><span class="name">fib.md</span></div>
-        <pre><code><span class="c">---</span>
-<span class="c">midad: "0.1"</span>
-<span class="c">module: fib</span>
-<span class="c">---</span>
-
-<span class="c"># Fibonacci, in one file</span>
-
-<span class="k">```fn</span>
-<span class="f">function</span> fib(n: number): number {
-  <span class="f">if</span> (n &lt; <span class="n">2</span>) { <span class="f">return</span> n; }
-  <span class="f">return</span> fib(n - <span class="n">1</span>) + fib(n - <span class="n">2</span>);
-}
-<span class="k">```</span>
-
-<span class="k">```exec</span>
-print(str(fib(<span class="n">20</span>)));<span id="typed"></span><span class="caret"></span>
-<span class="k">```</span></code></pre>
-      </div>
+    <span class="eyebrow"><span class="dot"></span> v0.1.1 &middot; early release</span>
+    <h1>Markdown files<br><span class="fade">that run.</span></h1>
+    <p class="lede">
+      One <code>.md</code> file holds the prose and the program. midad type-checks it, runs it in an
+      interpreter, or compiles it to a native executable through your C compiler (or a built-in
+      Cranelift backend). On the programs tested here, all three print the same output.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="#start">Install</a>
+      <a class="btn ghost" href="#limits">Read the limits first</a>
     </div>
+    <p class="note">MIT licensed, source at <a href="https://github.com/mdexec/midad">github.com/mdexec/midad</a>. No hosted service. There are no known users yet.</p>
   </div>
 
-  <section id="what">
-    <div class="wrap">
-      <p class="eyebrow">What it is</p>
-      <h2>Prose and code, one artifact</h2>
-      <p class="sub">A Markdown file with an <code class="inline">midad:</code> header is a program. A plain note without one never executes.</p>
-      <div class="cards">
-        <div class="feat reveal"><div class="ico">#</div><h3>The Markdown is the source</h3><p>Fenced blocks are the program: functions, routes, commands and state live next to the explanation of why they exist. No generated docs to drift.</p></div>
-        <div class="feat reveal"><div class="ico">!</div><h3>Checked before it runs</h3><p>The checker reads every block and reports errors with codes and spans. Conditions must be booleans; numbers and floats never mix implicitly.</p></div>
-        <div class="feat reveal"><div class="ico">&gt;_</div><h3>Interpreter or machine code</h3><p>The same file runs interpreted, or compiles chosen functions to a standalone binary through Cranelift. Both engines print identical output for everything in the native subset.</p></div>
-        <div class="feat reveal"><div class="ico">[]</div><h3>Batteries, with permissions</h3><p>Files, HTTP, JSON, options and results, lists and maps, an HTTP server with routes, and a CLI with run, check, build and fmt. Every capability is granted in the frontmatter.</p></div>
+  <section>
+    <h2>What it is</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Prose and code, one file</h3>
+        <p>Markdown is the source of truth. A <code>fn</code> block holds functions, an <code>exec</code> block is the entry point, and a file without valid frontmatter never executes.</p>
+      </div>
+      <div class="card">
+        <h3>Checked before it runs</h3>
+        <p><code>midad check</code> type-checks every block and reports errors with codes and spans. Conditions must be booleans; numbers and floats never mix implicitly.</p>
+      </div>
+      <div class="card">
+        <h3>Interpreter, C, or Cranelift</h3>
+        <p>Run it interpreted for a fast edit loop, or build a standalone binary. The C backend emits C and calls <code>cc -O2</code>; the built-in Cranelift backend needs no C compiler.</p>
+      </div>
+      <div class="card">
+        <h3>Refuses instead of guessing</h3>
+        <p>Integer overflow, division by zero and a number mixed with a float are errors on every path, never a wrong number. A native build that cannot compile something says so by name.</p>
       </div>
     </div>
   </section>
 
-  <section id="play">
-    <div class="wrap">
-      <p class="eyebrow">Playground</p>
-      <h2>Run a real midad program here</h2>
-      <p class="sub">This is the same engine the CLI runs, on this server, with no files, no network and a small step budget. Edit the code and press Run.</p>
-      <div class="play">
-        <div class="card">
-          <div class="tabs" role="tablist">
-            <button class="tab" role="tab" aria-selected="true" data-i="0">fib</button>
-            <button class="tab" role="tab" aria-selected="false" data-i="1">strings</button>
-            <button class="tab" role="tab" aria-selected="false" data-i="2">lists &amp; json</button>
-            <button class="tab" role="tab" aria-selected="false" data-i="3">result</button>
-          </div>
-          <textarea id="src" spellcheck="false" aria-label="midad source"></textarea>
-          <div class="run-bar">
-            <button class="btn btn-primary" id="run">Run <span aria-hidden="true">&#9654;</span></button>
-            <span class="hint">No file or network access. 0.8s budget, 200k steps.</span>
-          </div>
-        </div>
-        <div class="card" id="out">
-          <div class="out-head"><span>output</span><span class="pill" id="status">idle</span></div>
-          <pre id="stdout">Press Run to execute the program.</pre>
-        </div>
+  <section id="example">
+    <h2>A program is a document</h2>
+    <div class="cols">
+      <div>
+<pre>---
+midad: "0.1"
+module: report
+---
+
+# Order report
+
+Totals are a function. The program is the `exec` block.
+
+```fn
+function total(prices: list): number {
+  let sum = 0;
+  for p in prices {
+    sum = sum + int(p);
+  }
+  return sum;
+}
+
+function average(prices: list): float {
+  return float(total(prices)) / float(len(prices));
+}
+```
+
+```exec
+let prices = [120, 45, 300, 16];
+print("orders: " + str(len(prices)));
+print("total: " + str(total(prices)));
+print("average: " + str(average(prices)));
+let units = idiv(total(prices), len(prices));
+print("whole units per order: " + str(units));
+```
+</pre>
+      </div>
+      <div class="card">
+        <h3>And it runs</h3>
+        <pre>$ midad run report.md
+orders: 4
+total: 481
+average: 120.25
+whole units per order: 120
+
+$ midad build report.md \
+    --native-all -o report
+$ ./report
+(the same four lines)</pre>
+        <p>This exact file is <code>site/report.md</code> in the repository. The interpreter, the C backend and the Cranelift backend printed identical output for it. The C executable is 17&nbsp;KB, the Cranelift one 1.2&nbsp;MB (it carries its runtime).</p>
       </div>
     </div>
+  </section>
+
+  <section id="measured">
+    <h2>Measured, on one vCPU</h2>
+    <p style="color:#b6bfcc; font-size:14.5px; max-width:680px">
+      One run of <code>bench/suite.py</code> on one x86-64 Linux machine with one vCPU, whole process,
+      median of three runs, 2026-12-04. Every program printed the same output as its Go and Node
+      counterpart. No number here was produced on more than one core, and none is projected.
+    </p>
+    <table>
+      <thead><tr><th>workload</th><th>interpreter</th><th>Cranelift</th><th>C backend</th><th>Go</th><th>Node</th></tr></thead>
+      <tbody>
+        <tr><td><code>heavy</code>: 2 billion loop iterations</td><td class="num">not run</td><td class="num">3666 ms</td><td class="num win">1568 ms</td><td class="num">2616 ms</td><td class="num">3343 ms</td></tr>
+        <tr><td><code>json</code>: parse and walk a document</td><td class="num">15.8 ms</td><td class="num">9.9 ms</td><td class="num win">1.3 ms</td><td class="num">39.0 ms</td><td class="num">31.4 ms</td></tr>
+        <tr><td><code>strcat</code>: build a string in a loop</td><td class="num">6.8 ms</td><td class="num">1.4 ms</td><td class="num win">0.5 ms</td><td class="num">6.2 ms</td><td class="num">24.7 ms</td></tr>
+        <tr><td><code>fib</code>: recursive fib(27)</td><td class="num">141.3 ms</td><td class="num">1.8 ms</td><td class="num win">1.4 ms</td><td class="num">2.0 ms</td><td class="num">30.7 ms</td></tr>
+        <tr><td><code>lists</code>: push and sum 20k</td><td class="num">17.8 ms</td><td class="num">1.0 ms</td><td class="num">0.8 ms</td><td class="num">1.3 ms</td><td class="num">31.3 ms</td></tr>
+        <tr><td><code>splitjoin</code></td><td class="num">8.9 ms</td><td class="num">2.7 ms</td><td class="num">2.2 ms</td><td class="num">2.1 ms</td><td class="num">27.8 ms</td></tr>
+        <tr><td><code>loops</code>: 20M adds</td><td class="num">452.8 ms</td><td class="num">18.3 ms</td><td class="num">8.8 ms</td><td class="num win">7.2 ms</td><td class="num">54.9 ms</td></tr>
+        <tr><td><code>maps</code>: insert and look up</td><td class="num">18.8 ms</td><td class="num">6.8 ms</td><td class="num">9.4 ms</td><td class="num win">4.0 ms</td><td class="num">33.8 ms</td></tr>
+      </tbody>
+    </table>
+    <p class="note" style="margin-top:14px">
+      Read it plainly: the C backend beats Go on <code>heavy</code>, <code>json</code> and <code>strcat</code>,
+      is level with it on the small ones (anything under about 5 ms is near process startup), and is
+      <strong>slower than Go on <code>loops</code> and <code>maps</code></strong>. The Cranelift backend is
+      slower than C on every row here except <code>maps</code>, and it is the one that refuses integer overflow with a check that costs
+      time (about 4% on <code>heavy</code>). The interpreter is 50 to 100 times slower than compiled code on the
+      loop workloads. This machine is noisy: an earlier run of the same suite measured <code>heavy</code>
+      at 875 ms for C and 1589 ms for Go, so absolute times moved by about 1.7 times between sessions while the C to
+      Go ratio stayed near 1.7 to 1.8. Compare columns within one table, never numbers across sessions.
+    </p>
+    <p class="note">
+      <code>par</code> loops run independent iterations on threads. On one vCPU there is nothing to
+      win, and the parallel form cost 33% more than the serial loop when it was measured. No multi-core
+      speedup is claimed. The HTTP server runs in the interpreter only; compiled builds refuse routes.
+    </p>
   </section>
 
   <section id="start">
-    <div class="wrap">
-      <p class="eyebrow">Get started</p>
-      <h2>Four commands</h2>
-      <div class="split">
-        <div class="card">
-          <div class="card-top"><span class="name">shell</span></div>
-<pre><code><span class="c"># check, run, compile</span>
-midad check app.md
-midad run app.md
-midad build app.md --native fib -o app
-
-<span class="c"># a file with routes serves them</span>
-midad run site.md      <span class="c"># -> 127.0.0.1:8787</span></code></pre>
-        </div>
-        <div>
-          <ol class="steps">
-            <li>Write a Markdown file and give it a header: <code>midad: "0.1"</code> and a <code>module</code> name.</li>
-            <li>Put functions in <code>```fn</code> blocks, top-level code in <code>```exec</code>.</li>
-            <li>Run <code>midad check</code> for errors, then <code>midad run</code>.</li>
-            <li>Add a <code>```route:GET /</code> block and the same file becomes a server, if the frontmatter grants <code>listen</code>.</li>
-          </ol>
-        </div>
-      </div>
+    <h2>Install</h2>
+    <div class="card">
+      <p>Prebuilt archives for Linux (x86-64, arm64) and macOS (Apple silicon, Intel) are on the
+      <a href="https://github.com/mdexec/midad/releases/tag/v0.1.1">v0.1.1 release</a>, each with a <code>.sha256</code>.</p>
+      <pre>curl -sLO https://github.com/mdexec/midad/releases/download/v0.1.1/midad-x86_64-unknown-linux-gnu.tar.gz
+tar xzf midad-x86_64-unknown-linux-gnu.tar.gz
+./midad --version
+./midad new demo &amp;&amp; ./midad check demo/main.md</pre>
+      <p>With Homebrew: <code>brew install mdexec/tap/midad</code>. Or build from source with Rust:
+      <code>git clone https://github.com/mdexec/midad &amp;&amp; cd midad &amp;&amp; cargo build --release</code>.</p>
+      <p>The C backend needs a C compiler (<code>cc</code>); the interpreter and the Cranelift backend do not.</p>
     </div>
-  </section>
-
-  <section>
-    <div class="wrap">
-      <p class="eyebrow">Example</p>
-      <h2>Same file, two engines</h2>
-      <p class="sub">The interpreter runs everything. The native path compiles the scalar subset and produces identical output; that is a test, not a claim about speed.</p>
-      <div class="split">
-        <div class="card">
-          <div class="card-top"><span class="name">fib.md</span></div>
-<pre><code><span class="k">```fn</span>
-<span class="f">function</span> fib(n: number): number {
-  <span class="f">if</span> (n &lt; <span class="n">2</span>) {
-    <span class="f">return</span> n;
-  }
-  <span class="f">return</span> fib(n - <span class="n">1</span>) + fib(n - <span class="n">2</span>);
-}
-<span class="k">```</span>
-
-<span class="k">```exec</span>
-print(str(fib(<span class="n">20</span>)));
-<span class="k">```</span></code></pre>
-        </div>
-        <div class="card">
-          <div class="card-top"><span class="name">output</span></div>
-<pre><code><span class="c">$ midad run fib.md</span>
-<span class="n">6765</span>
-
-<span class="c">$ midad build fib.md --native fib -o fib</span>
-<span class="c">$ ./fib</span>
-<span class="n">6765</span></code></pre>
-        </div>
-      </div>
-    </div>
+    <p class="note"><strong>What was tested.</strong> The Linux x86-64 archive was downloaded fresh and run: version, <code>new</code>,
+      <code>check</code>, <code>run</code>, and a C build. The other three archives were built and smoke-run
+      (<code>--version</code>, <code>new</code>, <code>check</code>) by the release workflow, and not run by hand.
+      The Homebrew formula's four checksums match the release files; <code>brew</code> itself has not been run on it.</p>
   </section>
 
   <section id="limits">
-    <div class="wrap">
-      <p class="eyebrow">Status and limits</p>
-      <h2>What it does not do yet</h2>
-      <p class="sub">Version 0.1, a preview. These are the gaps we know about, not a complete list.</p>
-      <div class="limits">
-        <div class="limit"><span class="tick">&#9679;</span><span><b>No package registry.</b> Dependencies are not solved yet.</span></div>
-        <div class="limit"><span class="tick">&#9679;</span><span><b>No JavaScript interop.</b> There is no npm, no Bun and no JS runtime underneath.</span></div>
-        <div class="limit"><span class="tick">&#9679;</span><span><b>No published binaries.</b> You build midad from source with Cargo.</span></div>
-        <div class="limit"><span class="tick">&#9679;</span><span><b>Native is a subset.</b> Numbers, floats, booleans, strings, options, results, lists and maps; the rest stays interpreted.</span></div>
-        <div class="limit"><span class="tick">&#9679;</span><span><b>No date functions.</b> No <code class="inline">now()</code>, no parse, no format.</span></div>
-        <div class="limit"><span class="tick">&#9679;</span><span><b>Server is minimal.</b> No TLS, no request log, no static files, no timeouts.</span></div>
-        <div class="limit"><span class="tick">&#9679;</span><span><b>No benchmarks claimed here.</b> Numbers live in the repository, measured on one machine.</span></div>
-        <div class="limit"><span class="tick">&#9679;</span><span><b>One reviewer so far.</b> The code review in the repo was done by its authors, not an outside party.</span></div>
-      </div>
-    </div>
+    <h2>What does not work yet</h2>
+    <ul class="limits">
+      <li><strong>No package manager.</strong> Files can import each other, but there is no versioning, registry or dependency resolution.</li>
+      <li><strong>Lists and maps are untyped.</strong> Reading an element gives <code>any</code>, so it needs <code>int()</code> or <code>str()</code> before it is a number or a string.</li>
+      <li><strong>No types of your own, no generics, no closures.</strong> A map with string keys is the only record. A function name can be passed to a <code>fn</code> parameter and nothing else.</li>
+      <li><strong>Native builds cover a subset.</strong> The C backend refuses routes, commands and foreign calls by name; Cranelift also refuses <code>par</code>. Anything refused still runs in the interpreter.</li>
+      <li><strong>Map key order differs between the interpreter and the C backend.</strong> Do not depend on it.</li>
+      <li><strong><code>par</code> is the only concurrency</strong>, the interpreter runs it serially, and no multi-core speedup has been measured.</li>
+      <li><strong>The native runtime never frees.</strong> A native program that allocates in a long loop grows.</li>
+      <li><strong>The HTTP server serializes handlers</strong> behind one lock and runs only in the interpreter.</li>
+      <li><strong>Editor support is syntax highlighting only.</strong> There is no language server yet.</li>
+      <li><strong>No known users.</strong> It is a working language with tests, not a proven product.</li>
+    </ul>
+    <p class="note"><code>0.1.1</code> changed behaviour: <code>/</code> is real division (<code>idiv</code> for integers) and compiled programs refuse integer overflow. See the
+      <a href="https://github.com/mdexec/midad/blob/main/CHANGELOG.md">changelog</a> and
+      <a href="https://github.com/mdexec/midad/blob/main/docs/LIMITS.md">docs/LIMITS.md</a> for the full list.</p>
   </section>
 </main>
 
 <footer>
-  <div class="wrap foot">
-    <span>midad 0.1 preview</span>
+  <div class="wrap row">
+    <span class="dot"></span>
+    <span>midad v0.1.1</span>
     <span>&middot;</span>
-    <span>served by <code class="inline">midad run site.md</code></span>
-    <span class="right">{{served}} requests served</span>
+    <span><a href="https://github.com/mdexec/midad">Source</a></span>
+    <span>&middot;</span>
+    <span>MIT license</span>
   </div>
 </footer>
-
-<script>
-(function(){
-  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-  /* scroll reveals */
-  var items = document.querySelectorAll('.reveal');
-  if (reduce || !('IntersectionObserver' in window)) {
-    items.forEach(function(el){ el.classList.add('in'); });
-  } else {
-    var io = new IntersectionObserver(function(entries){
-      entries.forEach(function(e){
-        if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); }
-      });
-    }, {threshold: .12, rootMargin: '0px 0px -40px 0px'});
-    items.forEach(function(el, i){ el.style.transitionDelay = (i % 4) * 70 + 'ms'; io.observe(el); });
-  }
-
-  /* typed code in the hero */
-  var typed = document.getElementById('typed');
-  if (typed && !reduce) {
-    var text = '  // 6765';
-    typed.textContent = '';
-    var i = 0;
-    setTimeout(function step(){
-      if (i <= text.length) { typed.textContent = text.slice(0, i); i++; setTimeout(step, 45); }
-    }, 900);
-  } else if (typed) {
-    typed.textContent = '  // 6765';
-  }
-
-  /* playground */
-  var samples = [
-    '# Fibonacci: recursion, types, print\n```fn\nfunction fib(n: number): number {\n  if (n < 2) {\n    return n;\n  }\n  return fib(n - 1) + fib(n - 2);\n}\n```\n\n```exec\nlet i = 0;\nwhile (i <= 10) {\n  print(str(i) + " -> " + str(fib(i)));\n  i = i + 1;\n}\n```\n',
-    '# Strings are reference counted and immutable\n```exec\nconst name = "markdown";\nprint(upper(name));\nprint(replace(name, "down", "up"));\nprint(str(len(name)));\nprint(str(starts_with(name, "mark")));\nlet parts = split("a,b,c", ",");\nprint(str(len(parts)));\nprint(join(parts, " + "));\n```\n',
-    '# Lists and maps, then JSON\n```state\nitems: list = [1, 2, 3];\n```\n\n```exec\nitems = push(items, 4);\nprint(json.stringify(items));\nconst cfg = {"name": "midad", "version": 1};\nprint(json.stringify(put(cfg, "preview", true)));\nprint(unwrap_or(json_get("{\\"a\\": {\\"b\\": 7}}", "a.b"), "missing"));\n```\n',
-    '# Results instead of exceptions\n```fn\nfunction parse_int(text: string): result {\n  if (contains("0123456789", text)) {\n    return Ok(int(text));\n  }\n  return Err("not a number: " + text);\n}\n```\n\n```exec\nprint(str(unwrap_or(parse_int("42"), 0)));\nif let Err(msg) = parse_int("nope") {\n  print("error: " + msg);\n}\n```\n'
-  ];
-
-  var src = document.getElementById('src');
-  var out = document.getElementById('stdout');
-  var status = document.getElementById('status');
-  var runBtn = document.getElementById('run');
-  var tabs = document.querySelectorAll('.tab');
-
-  function selectSample(i){
-    src.value = samples[i];
-    tabs.forEach(function(t){ t.setAttribute('aria-selected', String(t.dataset.i === String(i))); });
-  }
-  tabs.forEach(function(t){
-    t.addEventListener('click', function(){ selectSample(t.dataset.i); });
-  });
-  selectSample(0);
-
-  function setStatus(text, cls){
-    status.textContent = text;
-    status.className = 'pill' + (cls ? ' ' + cls : '');
-  }
-
-  function run(){
-    var body = JSON.stringify({source: src.value});
-    runBtn.disabled = true;
-    setStatus('running', '');
-    out.textContent = '';
-    var t0 = performance.now();
-    fetch('/api/run', {method: 'POST', headers: {'content-type': 'application/json'}, body: body})
-      .then(function(r){ return r.json(); })
-      .then(function(res){
-        var ms = Math.round(performance.now() - t0);
-        var text = (res.output || '') + (res.error ? (res.output ? '\n' : '') + res.error : '');
-        out.textContent = text.length ? text : '(no output)';
-        setStatus((res.ok ? 'ok' : 'error') + ' in ' + ms + 'ms', res.ok ? 'ok' : 'err');
-      })
-      .catch(function(err){
-        out.textContent = 'request failed: ' + err;
-        setStatus('failed', 'err');
-      })
-      .then(function(){ runBtn.disabled = false; });
-  }
-  runBtn.addEventListener('click', run);
-  src.addEventListener('keydown', function(e){
-    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); run(); }
-    if (e.key === 'Tab') {
-      e.preventDefault();
-      var s = src.selectionStart, en = src.selectionEnd;
-      src.value = src.value.slice(0, s) + '  ' + src.value.slice(en);
-      src.selectionStart = src.selectionEnd = s + 2;
-    }
-  });
-})();
-</script>
 </body>
 </html>

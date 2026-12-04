@@ -10,13 +10,15 @@ permissions:
 
 # midad landing page
 
-The landing page for midad: `landing.html` is the template, this file serves it
-and fills in the request counter.
+The landing page for midad: `landing.html` is the page, and this file serves it
+and exports it. The page itself is static, so rendering is just a read; the
+request counter is visible at `/health`.
 
-Two ways to use it:
+Three ways to use it:
 
     midad run site.md            # serve it at http://127.0.0.1:8787
-    midad run site.md export     # write a static index.html (for Netlify etc.)
+    midad run site.md export     # write index.html, the file a static host serves
+    midad check site.md          # type-check, lint and audit the permissions
 
 ## State
 
@@ -28,8 +30,7 @@ served: number = 0;
 
 ```fn
 function render(): string {
-  const template = unwrap_or(read_file("landing.html"), "<h1>landing.html is missing</h1>");
-  return replace(template, "{{served}}", str(served));
+  return unwrap_or(read_file("landing.html"), "<h1>landing.html is missing</h1>");
 }
 ```
 
@@ -63,11 +64,10 @@ return respond_html(200, "User-agent: *\nDisallow:\n");
 ## Commands
 
 ```command:export
-const template = unwrap_or(read_file("landing.html"), "");
-if (len(template) == 0) {
+const page = unwrap_or(read_file("landing.html"), "");
+if (len(page) == 0) {
   print("landing.html not found");
 } else {
-  const ok = write_file("index.html", replace(template, "{{served}}", "0"));
-  print(str(ok));
+  print(str(write_file("index.html", page)));
 }
 ```

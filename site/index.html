@@ -1,0 +1,287 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>midad - Markdown files that run</title>
+<meta name="description" content="midad is a small language where one Markdown file holds prose and program: type-checked, interpreted, or compiled to a native binary through C. Measured numbers and honest limits.">
+<style>
+  :root {
+    --bg: #0b0d10; --panel: #12161c; --panel-2: #161b23; --line: #232a35;
+    --text: #e7eaf0; --muted: #98a2b3; --accent: #6ee7a8; --accent-dim: #2f7f5b;
+    --radius: 14px; --maxw: 940px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+    font: 16px/1.62 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 24px; }
+  code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; }
+  header.site { border-bottom: 1px solid var(--line); background: rgba(11,13,16,.92);
+    position: sticky; top: 0; z-index: 10; backdrop-filter: blur(8px); }
+  .nav { display: flex; align-items: center; gap: 18px; height: 58px; }
+  .brand { display: flex; align-items: center; gap: 9px; font-weight: 650; letter-spacing: -.01em; }
+  .spacer { flex: 1; }
+  .nav a.link { color: var(--muted); font-size: 14px; }
+  .nav a.link:hover { color: var(--text); text-decoration: none; }
+  .hero { padding: 68px 0 40px; }
+  .eyebrow { display: inline-flex; align-items: center; gap: 8px; font-size: 12.5px;
+    letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+    border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px; }
+  .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: inline-block; }
+  h1 { font-size: clamp(34px, 6vw, 56px); line-height: 1.05; letter-spacing: -.03em; margin: 22px 0 18px; font-weight: 680; }
+  h1 .fade { color: #7f8a9b; }
+  .lede { font-size: 18px; color: #c2cad6; max-width: 660px; margin: 0 0 26px; }
+  .cta { display: flex; gap: 12px; flex-wrap: wrap; }
+  .btn { display: inline-block; padding: 11px 18px; border-radius: 10px; font-size: 15px; font-weight: 600; border: 1px solid var(--line); }
+  .btn.primary { background: var(--accent); color: #07130d; border-color: var(--accent); }
+  .btn.primary:hover { text-decoration: none; filter: brightness(1.06); }
+  .btn.ghost { color: var(--text); }
+  .btn.ghost:hover { text-decoration: none; border-color: #37414f; }
+  .note { color: var(--muted); font-size: 13.5px; margin: 18px 0 0; }
+  section { padding: 40px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 13px; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); font-weight: 600; margin: 0 0 20px; }
+  h3 { font-size: 16.5px; margin: 0 0 8px; font-weight: 640; letter-spacing: -.01em; }
+  p { margin: 0 0 12px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; min-width: 0; }
+  .card p { color: #b6bfcc; font-size: 14.5px; margin: 0; }
+  pre { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px;
+    padding: 16px 18px; font-size: 13px; color: #d7dee8; margin: 0 0 14px;
+    min-width: 0; max-width: 100%; overflow-x: auto; white-space: pre; -webkit-overflow-scrolling: touch; }
+  .card pre { margin-bottom: 10px; }
+  .k { color: var(--accent); } .c { color: #6b7686; } .s { color: #a8c7ff; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, .85fr); gap: 18px; align-items: start; }
+  .cols > * { min-width: 0; }
+  .grid > * { min-width: 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 12px; letter-spacing: .07em; text-transform: uppercase; }
+  td.num { font-variant-numeric: tabular-nums; color: #dbe2ec; }
+  tr:last-child td { border-bottom: 0; }
+  .win { color: var(--accent); }
+  ul.limits { margin: 0; padding-left: 20px; color: #b6bfcc; font-size: 14.5px; }
+  ul.limits li { margin: 8px 0; }
+  ul.limits strong { color: var(--text); font-weight: 620; }
+  .steps { counter-reset: s; list-style: none; padding: 0; margin: 0 0 16px; }
+  .steps li { position: relative; padding-left: 34px; margin: 0 0 14px; color: #c2cad6; font-size: 14.5px; }
+  .steps li::before { counter-increment: s; content: counter(s); position: absolute; left: 0; top: 0;
+    width: 22px; height: 22px; border-radius: 50%; background: var(--panel-2); border: 1px solid var(--line);
+    color: var(--accent); font-size: 12px; font-weight: 700; display: grid; place-items: center; }
+  .steps code { background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 2px 6px; font-size: 13px; }
+  .warn { background: #1a1408; border: 1px solid #3d2f12; color: #e8cf9a; border-radius: 12px; padding: 14px 16px; font-size: 14px; }
+  footer { border-top: 1px solid var(--line); padding: 26px 0 54px; color: var(--muted); font-size: 13.5px; }
+  footer .row { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+  @media (max-width: 760px) {
+    .hero { padding: 44px 0 30px; }
+    .grid, .cols { grid-template-columns: 1fr; }
+    .nav a.link { display: none; }
+    .wrap { padding: 0 18px; }
+    pre { font-size: 12px; padding: 13px 14px; white-space: pre-wrap; word-break: break-word; overflow-x: visible; }
+    .card { padding: 16px; }
+    table { font-size: 13px; }
+  }
+</style>
+</head>
+<body>
+<header class="site">
+  <div class="wrap nav">
+    <span class="brand">
+      <svg width="26" height="26" viewBox="0 0 28 28" fill="none" aria-hidden="true">
+        <rect x="1" y="1" width="26" height="26" rx="7" stroke="#6ee7a8" stroke-width="1.6"/>
+        <path d="M7 18V10l4 5 4-5v8" stroke="#e7eaf0" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M18 10l3 4-3 4" stroke="#6ee7a8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      midad
+    </span>
+    <span class="spacer"></span>
+    <a class="link" href="#example">Example</a>
+    <a class="link" href="#measured">Measured</a>
+    <a class="link" href="#start">Install</a>
+    <a class="link" href="#limits">Limits</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <span class="eyebrow"><span class="dot"></span> v0.1.1 &middot; early release</span>
+    <h1>Markdown files<br><span class="fade">that run.</span></h1>
+    <p class="lede">
+      One <code>.md</code> file holds the prose and the program. midad type-checks it, runs it in an
+      interpreter, or compiles it to a native executable through your C compiler (or a built-in
+      Cranelift backend). On the programs tested here, all three print the same output.
+    </p>
+    <div class="cta">
+      <a class="btn primary" href="#start">Install</a>
+      <a class="btn ghost" href="#limits">Read the limits first</a>
+    </div>
+    <p class="note">MIT licensed, source at <a href="https://github.com/mdexec/midad">github.com/mdexec/midad</a>. No hosted service. There are no known users yet.</p>
+  </div>
+
+  <section>
+    <h2>What it is</h2>
+    <div class="grid">
+      <div class="card">
+        <h3>Prose and code, one file</h3>
+        <p>Markdown is the source of truth. A <code>fn</code> block holds functions, an <code>exec</code> block is the entry point, and a file without valid frontmatter never executes.</p>
+      </div>
+      <div class="card">
+        <h3>Checked before it runs</h3>
+        <p><code>midad check</code> type-checks every block and reports errors with codes and spans. Conditions must be booleans; numbers and floats never mix implicitly.</p>
+      </div>
+      <div class="card">
+        <h3>Interpreter, C, or Cranelift</h3>
+        <p>Run it interpreted for a fast edit loop, or build a standalone binary. The C backend emits C and calls <code>cc -O2</code>; the built-in Cranelift backend needs no C compiler.</p>
+      </div>
+      <div class="card">
+        <h3>Refuses instead of guessing</h3>
+        <p>Integer overflow, division by zero and a number mixed with a float are errors on every path, never a wrong number. A native build that cannot compile something says so by name.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="example">
+    <h2>A program is a document</h2>
+    <div class="cols">
+      <div>
+<pre>---
+midad: "0.1"
+module: report
+---
+
+# Order report
+
+Totals are a function. The program is the `exec` block.
+
+```fn
+function total(prices: list): number {
+  let sum = 0;
+  for p in prices {
+    sum = sum + int(p);
+  }
+  return sum;
+}
+
+function average(prices: list): float {
+  return float(total(prices)) / float(len(prices));
+}
+```
+
+```exec
+let prices = [120, 45, 300, 16];
+print("orders: " + str(len(prices)));
+print("total: " + str(total(prices)));
+print("average: " + str(average(prices)));
+let units = idiv(total(prices), len(prices));
+print("whole units per order: " + str(units));
+```
+</pre>
+      </div>
+      <div class="card">
+        <h3>And it runs</h3>
+        <pre>$ midad run report.md
+orders: 4
+total: 481
+average: 120.25
+whole units per order: 120
+
+$ midad build report.md \
+    --native-all -o report
+$ ./report
+(the same four lines)</pre>
+        <p>This exact file is <code>site/report.md</code> in the repository. The interpreter, the C backend and the Cranelift backend printed identical output for it. The C executable is 17&nbsp;KB, the Cranelift one 1.2&nbsp;MB (it carries its runtime).</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="measured">
+    <h2>Measured, on one vCPU</h2>
+    <p style="color:#b6bfcc; font-size:14.5px; max-width:680px">
+      One run of <code>bench/suite.py</code> on one x86-64 Linux machine with one vCPU, whole process,
+      median of three runs, 2026-12-04. Every program printed the same output as its Go and Node
+      counterpart. No number here was produced on more than one core, and none is projected.
+    </p>
+    <table>
+      <thead><tr><th>workload</th><th>interpreter</th><th>Cranelift</th><th>C backend</th><th>Go</th><th>Node</th></tr></thead>
+      <tbody>
+        <tr><td><code>heavy</code>: 2 billion loop iterations</td><td class="num">not run</td><td class="num">3666 ms</td><td class="num win">1568 ms</td><td class="num">2616 ms</td><td class="num">3343 ms</td></tr>
+        <tr><td><code>json</code>: parse and walk a document</td><td class="num">15.8 ms</td><td class="num">9.9 ms</td><td class="num win">1.3 ms</td><td class="num">39.0 ms</td><td class="num">31.4 ms</td></tr>
+        <tr><td><code>strcat</code>: build a string in a loop</td><td class="num">6.8 ms</td><td class="num">1.4 ms</td><td class="num win">0.5 ms</td><td class="num">6.2 ms</td><td class="num">24.7 ms</td></tr>
+        <tr><td><code>fib</code>: recursive fib(27)</td><td class="num">141.3 ms</td><td class="num">1.8 ms</td><td class="num win">1.4 ms</td><td class="num">2.0 ms</td><td class="num">30.7 ms</td></tr>
+        <tr><td><code>lists</code>: push and sum 20k</td><td class="num">17.8 ms</td><td class="num">1.0 ms</td><td class="num">0.8 ms</td><td class="num">1.3 ms</td><td class="num">31.3 ms</td></tr>
+        <tr><td><code>splitjoin</code></td><td class="num">8.9 ms</td><td class="num">2.7 ms</td><td class="num">2.2 ms</td><td class="num">2.1 ms</td><td class="num">27.8 ms</td></tr>
+        <tr><td><code>loops</code>: 20M adds</td><td class="num">452.8 ms</td><td class="num">18.3 ms</td><td class="num">8.8 ms</td><td class="num win">7.2 ms</td><td class="num">54.9 ms</td></tr>
+        <tr><td><code>maps</code>: insert and look up</td><td class="num">18.8 ms</td><td class="num">6.8 ms</td><td class="num">9.4 ms</td><td class="num win">4.0 ms</td><td class="num">33.8 ms</td></tr>
+      </tbody>
+    </table>
+    <p class="note" style="margin-top:14px">
+      Read it plainly: the C backend beats Go on <code>heavy</code>, <code>json</code> and <code>strcat</code>,
+      is level with it on the small ones (anything under about 5 ms is near process startup), and is
+      <strong>slower than Go on <code>loops</code> and <code>maps</code></strong>. The Cranelift backend is
+      slower than C on every row here except <code>maps</code>, and it is the one that refuses integer overflow with a check that costs
+      time (about 4% on <code>heavy</code>). The interpreter is 50 to 100 times slower than compiled code on the
+      loop workloads. This machine is noisy: an earlier run of the same suite measured <code>heavy</code>
+      at 875 ms for C and 1589 ms for Go, so absolute times moved by about 1.7 times between sessions while the C to
+      Go ratio stayed near 1.7 to 1.8. Compare columns within one table, never numbers across sessions.
+    </p>
+    <p class="note">
+      <code>par</code> loops run independent iterations on threads. On one vCPU there is nothing to
+      win, and the parallel form cost 33% more than the serial loop when it was measured. No multi-core
+      speedup is claimed. The HTTP server runs in the interpreter only; compiled builds refuse routes.
+    </p>
+  </section>
+
+  <section id="start">
+    <h2>Install</h2>
+    <div class="card">
+      <p>Prebuilt archives for Linux (x86-64, arm64) and macOS (Apple silicon, Intel) are on the
+      <a href="https://github.com/mdexec/midad/releases/tag/v0.1.1">v0.1.1 release</a>, each with a <code>.sha256</code>.</p>
+      <pre>curl -sLO https://github.com/mdexec/midad/releases/download/v0.1.1/midad-x86_64-unknown-linux-gnu.tar.gz
+tar xzf midad-x86_64-unknown-linux-gnu.tar.gz
+./midad --version
+./midad new demo &amp;&amp; ./midad check demo/main.md</pre>
+      <p>With Homebrew: <code>brew install mdexec/tap/midad</code>. Or build from source with Rust:
+      <code>git clone https://github.com/mdexec/midad &amp;&amp; cd midad &amp;&amp; cargo build --release</code>.</p>
+      <p>The C backend needs a C compiler (<code>cc</code>); the interpreter and the Cranelift backend do not.</p>
+    </div>
+    <p class="note"><strong>What was tested.</strong> The Linux x86-64 archive was downloaded fresh and run: version, <code>new</code>,
+      <code>check</code>, <code>run</code>, and a C build. The other three archives were built and smoke-run
+      (<code>--version</code>, <code>new</code>, <code>check</code>) by the release workflow, and not run by hand.
+      The Homebrew formula's four checksums match the release files; <code>brew</code> itself has not been run on it.</p>
+  </section>
+
+  <section id="limits">
+    <h2>What does not work yet</h2>
+    <ul class="limits">
+      <li><strong>No package manager.</strong> Files can import each other, but there is no versioning, registry or dependency resolution.</li>
+      <li><strong>Lists and maps are untyped.</strong> Reading an element gives <code>any</code>, so it needs <code>int()</code> or <code>str()</code> before it is a number or a string.</li>
+      <li><strong>No types of your own, no generics, no closures.</strong> A map with string keys is the only record. A function name can be passed to a <code>fn</code> parameter and nothing else.</li>
+      <li><strong>Native builds cover a subset.</strong> The C backend refuses routes, commands and foreign calls by name; Cranelift also refuses <code>par</code>. Anything refused still runs in the interpreter.</li>
+      <li><strong>Map key order differs between the interpreter and the C backend.</strong> Do not depend on it.</li>
+      <li><strong><code>par</code> is the only concurrency</strong>, the interpreter runs it serially, and no multi-core speedup has been measured.</li>
+      <li><strong>The native runtime never frees.</strong> A native program that allocates in a long loop grows.</li>
+      <li><strong>The HTTP server serializes handlers</strong> behind one lock and runs only in the interpreter.</li>
+      <li><strong>Editor support is syntax highlighting only.</strong> There is no language server yet.</li>
+      <li><strong>No known users.</strong> It is a working language with tests, not a proven product.</li>
+    </ul>
+    <p class="note"><code>0.1.1</code> changed behaviour: <code>/</code> is real division (<code>idiv</code> for integers) and compiled programs refuse integer overflow. See the
+      <a href="https://github.com/mdexec/midad/blob/main/CHANGELOG.md">changelog</a> and
+      <a href="https://github.com/mdexec/midad/blob/main/docs/LIMITS.md">docs/LIMITS.md</a> for the full list.</p>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap row">
+    <span class="dot"></span>
+    <span>midad v0.1.1</span>
+    <span>&middot;</span>
+    <span><a href="https://github.com/mdexec/midad">Source</a></span>
+    <span>&middot;</span>
+    <span>MIT license</span>
+  </div>
+</footer>
+</body>
+</html>

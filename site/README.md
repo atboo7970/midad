@@ -1,14 +1,19 @@
-# midad landing page
+# midad site
 
-The static landing page for midad. One file, `index.html`: no build step, no
-dependencies, no JavaScript, no external fonts or images. Open it in a browser
-and it works.
+The landing page, deployed by `.github/workflows/pages.yml` to
+https://mdexec.github.io/midad/ on every push to `main` that touches this folder.
 
-The language itself lives in `mdexec/midad` (private). Every number on the page
-comes from that repository's measured results: `BENCHMARKS.md` for the timings,
-`docs/LIMITS.md` for what does not work yet, `docs/macos.md` for the install
-steps. The page claims nothing that is not measured there, including the 33%
-cost of a `par` loop on one core whose cause is still an open question.
+- `landing.html` is the page. One file: no build step, no JavaScript, no external
+  fonts or images.
+- `site.md` is the same page as an midad program. `midad run site.md` serves it at
+  `127.0.0.1:8787`, and `midad run site.md export` writes `index.html`.
+- `index.html` is that export, committed because GitHub Pages serves files and
+  cannot run the midad binary. It is generated: edit `landing.html`, run the
+  export, commit both. The two files are identical.
+- `report.md` is the program the page shows. The interpreter, the C backend and
+  the Cranelift backend print the same output for it.
 
-Not deployed anywhere. `site/` in `mdexec/midad` is the working copy this was
-copied from.
+Every number on the page is measured in this repository: `BENCHMARKS.md` for the
+timings, `docs/LIMITS.md` for what does not work yet, and the release workflow for
+which archives were built and smoke-run. Nothing on the page is projected or
+copied from another machine.
