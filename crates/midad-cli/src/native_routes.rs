@@ -67,6 +67,18 @@ type Call = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> c_int;
 type ReqBegin = unsafe extern "C" fn(*const c_char, i64, *const c_char, i64) -> *mut c_void;
 type ReqStr = unsafe extern "C" fn(c_int, *const c_char, i64, *const c_char, i64);
 type ReqBody = unsafe extern "C" fn(*const Ffi);
+type FmtF64 = unsafe extern "C" fn(f64, *mut u8) -> c_int;
+type JsonFn = unsafe extern "C" fn(c_int, *mut c_void, FmtF64, *mut *const u8) -> i64;
+
+/// How the library writes a float into its JSON text: the way `serde_json`
+/// does, so the text equals what the slow path writes. `buf` holds 64 bytes.
+unsafe extern "C" fn fmt_f64(v: f64, buf: *mut u8) -> c_int {
+    // SAFETY: the library passes a buffer of at least 64 bytes; a float's text is under 32.
+    let dst = unsafe { std::slice::from_raw_parts_mut(buf, 64) };
+    let mut cur = std::io::Cursor::new(dst);
+    let _ = serde_json::to_writer(&mut cur, &v);
+    cur.position() as c_int
+}
 
 pub struct NativeRoutes {
     begin: Begin,
@@ -84,6 +96,7 @@ pub struct NativeRoutes {
     req_str: ReqStr,
     req_body: ReqBody,
     req_end: End,
+    json: JsonFn,
     calls: HashMap<String, Call>,
     // Keeps the code the function pointers above point into mapped.
     _lib: Library,
@@ -146,6 +159,7 @@ fn open(path: &std::path::Path, handlers: &[&str]) -> Result<NativeRoutes, Strin
         req_str: sym(&lib, "mx_ffi_req_str")?,
         req_body: sym(&lib, "mx_ffi_req_body")?,
         req_end: sym(&lib, "mx_ffi_req_end")?,
+        json: sym(&lib, "mx_ffi_json")?,
         calls,
         _lib: lib,
     })
@@ -400,6 +414,19 @@ impl NativeRoutes {
                 // text straight from the library's memory, with no `Value` built.
                 b"body" if e.tag == T_STR => reply.body = self.read_value(&e, 1)?,
                 b"body" => {
+                    if e.tag == T_LIST || e.tag == T_MAP {
+                        let mut p: *const u8 = std::ptr::null();
+                        // SAFETY: `h` is the live list or map of this reply; the text
+                        // is copied before the next call into the library.
+                        let n = unsafe { (self.json)(e.tag, e.h, fmt_f64, &mut p) };
+                        if n >= 0 && !p.is_null() {
+                            let bytes = unsafe { std::slice::from_raw_parts(p, n as usize) };
+                            if let Ok(t) = std::str::from_utf8(bytes) {
+                                reply.body_json = Some(t.to_string());
+                                continue;
+                            }
+                        }
+                    }
                     let mut out = Vec::with_capacity(256);
                     self.write_json(&e, 1, &mut out)?;
                     reply.body_json = Some(String::from_utf8(out).map_err(|_| "the response is not valid text".to_string())?);
