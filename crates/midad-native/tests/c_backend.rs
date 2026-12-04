@@ -276,6 +276,26 @@ while (j < len(ks)) {
 }
 
 #[test]
+fn str_of_a_list_is_refused_with_the_native_message() {
+    // Before this, the C backend emitted `mx_to_str(list)`, cc failed with a
+    // type mismatch, and the person compiling a program got a compiler error
+    // for a program the other two paths run happily.
+    let body = r#"```exec
+let xs = [1, 2, 3];
+print(str(xs));
+```"#;
+    let program = analyze(src_of(body));
+    let out = unique_dir("c-str-list").join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    let err = midad_native::c_backend::build_program_c(&program, &out_s).expect_err("must refuse");
+    let text = err.to_string();
+    assert!(
+        text.contains("native str() supports number, boolean and string for now"),
+        "refusal did not carry the native message: {text}"
+    );
+}
+
+#[test]
 fn json_get_and_arithmetic() {
     let body = r#"```exec
 const doc = "{\"a\": 1, \"b\": \"two\", \"c\": 3}";

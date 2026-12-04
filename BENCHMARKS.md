@@ -110,10 +110,33 @@ Measured the same way (3 runs, median, whole process):
 | strcat (200k appends) | 0.5 ms | 5.5 ms | 5.7 ms | 21.7 ms |
 | splitjoin (200k chars) | 2.9 ms | 6.4 ms | 1.7 ms | 21.1 ms |
 | lists (20k push) | 0.7 ms | 13.5 ms | 1.2 ms | 23.1 ms |
-| maps (20k puts) | 3.5 ms | 14.9 ms | 3.4 ms | 30.4 ms |
+| maps (20k puts) | 3.5 ms (see below) | 14.9 ms | 3.4 ms | 30.4 ms |
 | json (2k records) | 1.0 ms | 11.7 ms | 29.6 ms | 24.2 ms |
 | fib(27) | 1.1 ms | 108 ms | 1.7 ms | 26.4 ms |
 | heavy (2e9 iterations) | 878 ms | not run | 1558 ms | 2355 ms |
+
+### Map keys are ordered, and the old maps row was not like for like
+
+The C backend returned `keys(m)` in hash order while the interpreter and the
+Cranelift runtime return them sorted, so the same program printed `c a b` on
+one path and `a b c` on the other two. Nothing refused. Fixed in 927e8a7, and
+the differential test now prints the keys instead of only their count.
+
+That changes the maps row. Re-measured on 4 December 2026, one session, five
+interleaved runs each, whole process: interpreter 21.9 ms, Cranelift 7.3 ms, C
+9.5 ms, Go 5.0 ms, Node 44.3 ms. The C backend went from 5.4 ms to 9.5 ms in
+that session because it had been skipping the sort, and sorting 20,000 keys
+costs about 3 ms, which is what Cranelift was already paying.
+
+Isolating the parts: the same 20,000 puts with one constant key cost C 0.71 ms,
+Cranelift 0.85 ms, Go 1.09 ms, all at the startup floor, so the insert itself
+is not the gap. Distinct keys cost C 5.7 ms, Cranelift 3.8 ms, Go 4.0 ms. The
+Cranelift put path is therefore level with Go, and its remaining 2.9 ms is the
+sort that ordered keys require. The C put path is the one with slack, about
+1.9 ms of key allocation, and it has not been worked on.
+
+The Go column is not like for like on this row: a Go map iterates in no
+particular order and the Go program never sorts, so it is doing less work.
 
 All of it: one vCPU, whole process including startup, min of 3 runs, Go 1.26
 and Node 22 on the same machine, native backend built with the overflow checks

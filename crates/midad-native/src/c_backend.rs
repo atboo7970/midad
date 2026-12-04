@@ -402,6 +402,16 @@ impl<'a> Emitter<'a> {
                     Cty::Bool => format!("mx_of_bool({v})"),
                     Cty::Int => format!("mx_of_long({v})"),
                     Cty::Float => format!("mx_of_double({v})"),
+                    // A list or a map used to fall through to `mx_to_str(v)`,
+                    // which takes an MxVal while the expression is an MxList *,
+                    // so the program died inside cc with a type mismatch and no
+                    // explanation. Refuse here with the words the Cranelift
+                    // backend uses for the same program.
+                    Cty::List | Cty::Map => {
+                        return Err(NativeError::Unsupported(
+                            "native str() supports number, boolean and string for now".into(),
+                        ))
+                    }
                     _ => format!("mx_to_str({v})"),
                 }
             }

@@ -237,8 +237,11 @@ Read the two midad columns apart, because they are two different products. The
 interpreter column is what `midad run` does, which is what a server or a script
 uses. The compiled columns are what `midad build` produces, and they are at or
 ahead of Go on four of the seven rows: fib (1.6x), JSON (27x), string appends
-(12x) and lists (1.8x), level within noise on the addition loop, map puts and
-splits. The interpreter is the opposite story: faster than Go on string appends
+(12x) and lists (1.8x), level within noise on the addition loop, and behind on
+map puts and splits. Map puts are not like for like: `keys(m)` comes back in
+byte order here, because a midad map is ordered, and the Go program iterates an
+unordered map and never sorts, so that row is the price of a guarantee Go does
+not make rather than a slower map. The interpreter is the opposite story: faster than Go on string appends
 and JSON, and 55x to 122x behind on anything that runs a loop or a call, because
 every iteration is a tree walk. The worst of that is `fib`, which is call-shaped:
 loops closed from 238x to 122x this week, calls have not been touched yet.
@@ -258,12 +261,17 @@ tables and caveats: [BENCHMARKS.md](BENCHMARKS.md).
 | `fib(27)` | 138 ms | 2.4 ms | 1.6 ms | 2.5 ms | 32.1 ms |
 | 200,000 string appends | 6.6 ms | 1.6 ms | 0.6 ms | 7.4 ms | 26.0 ms |
 | 20,000 pushes into a list | 17.5 ms | 1.3 ms | 0.9 ms | 1.6 ms | 30.2 ms |
-| 20,000 puts into a map | 18.9 ms | 7.5 ms | 5.4 ms | 5.2 ms | 35.2 ms |
+| 20,000 puts into a map | 21.9 ms | 7.3 ms | 9.5 ms | 5.0 ms | 44.3 ms |
 | building 2,000 JSON records | 16.1 ms | 10.4 ms | 1.5 ms | 40.5 ms | 35.1 ms |
 | 200 splits and joins | 8.9 ms | 2.9 ms | 2.7 ms | 2.5 ms | 30.2 ms |
 
 | HTTP, 1 keep-alive connection | 81,422 req/s | (same server) | (same server) | 59,052 req/s | 43,237 req/s |
 | HTTP, 8 keep-alive connections | 90,803 req/s | (same server) | (same server) | 69,757 req/s | 46,758 req/s |
+
+The map row was re-measured on 4 December 2026 with the keys fix in 927e8a7,
+and its C column rose from 5.4 ms to 9.5 ms because the old number was produced
+by a backend that returned keys in hash order. Fast and wrong is not a
+benchmark result.
 
 What those numbers are and are not. One machine, one vCPU, one session, three
 runs per cell, median; the workloads ran in three batches to fit a time limit,
