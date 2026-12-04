@@ -6,6 +6,7 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- `midad run <file.md> --watch` re-runs the program when a `.md` file next to it (or `midad.toml`) changes. The program runs as a child process, so a program that exits or serves HTTP does not take the watcher with it, and a broken program keeps the watcher alive: the error is printed and the next edit re-runs it.
 - `midad fmt` takes a directory now: `midad fmt .` formats every `.md` file under it (the entry file, its imports, vendored libraries), skips `.git`, `target` and `node_modules`, and prints how many of how many changed. `--check` reports each file that would change and exits 1; `--stdout` stays one file. Formatting one file is unchanged.
 - A statement no longer ends at the end of its line: while a `(`, `[` or `{` is still open, the next line continues it. So a list, a map or an argument list can be written one item per line, and a trailing comma before the closing bracket is allowed. `let xs = [` … `];` used to be three parse errors; an unclosed bracket now says which bracket is open and what closes it (E0101) instead of "unexpected end of expression".
 - `if (c) { a(); } else { b(); }` on one line runs the else branch. It used to run the then-branch and then fail on the `else`; `else if (…) { … }` chains work the same way. A one-line `while` is unchanged.
