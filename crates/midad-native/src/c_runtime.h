@@ -874,6 +874,9 @@ static MxMap *mx_map_new(void) {
   return m;
 }
 
+/* FNV-1a. `map_slots` in `c_backend/expr.rs` repeats this function to lay a
+   literal map's slots out at compile time: change one and you must change
+   the other, or the template's keys stop being findable. */
 static unsigned long mx_hash(const char *s, long len) {
   unsigned long h = 1469598103934665603UL;
   for (long i = 0; i < len; i++) {
@@ -937,6 +940,28 @@ static MxVal mx_get(MxMap *m, MxStr *k) {
 static MxMap *mx_map_lit(long n, MxStr **keys, MxVal *vals) {
   MxMap *m = mx_map_new();
   for (long i = 0; i < n; i++) mx_put(m, keys[i], vals[i]);
+  return m;
+}
+
+/* A map literal whose layout was worked out at compile time. Its keys are
+   static strings with distinct slots, so nothing is hashed or probed here: the
+   i-th entry goes straight to `slots[i]`. The caller only uses this when the
+   map would have stayed at the 16 slots `mx_map_new` gives it (at most 11
+   entries, the point where `mx_put` would have grown it) and when no key
+   repeats, so the result is the layout the put loop would have built. */
+static MxMap *mx_map_tmpl(long n, const long *slots, MxStr **keys, MxVal *vals, long cap) {
+  MxMap *m = (MxMap *)mx_alloc(sizeof(MxMap));
+  mx_map_arrays(m, cap);
+  for (long i = 0; i < n; i++) {
+    long j = slots[i];
+    m->state[j] = 1;
+    m->keys[j] = mx_rs(keys[i]);
+    m->vals[j] = mx_rv(vals[i]);
+  }
+  m->len = n;
+  m->rc = 1;
+  MX_MADE();
+  mx_pool_push(m, MXK_MAP);
   return m;
 }
 
