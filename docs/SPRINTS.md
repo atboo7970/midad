@@ -733,3 +733,25 @@ Text output is byte-identical when `--json` is absent, so nothing that parses
 today's output breaks. Five tests in `crates/midad-cli/tests/cmd_json.rs` pin the
 four outcomes (check failure, built artifact, captured output, runtime failure)
 and the usage exit code of 2, which json mode keeps instead of flattening to 1.
+
+### The layout refuses what changes execution (Dec 6)
+
+The owner's acceptance test is that it should be extremely hard for an AI to get
+project structure or execution wrong. The layout lint was advice: `W004` for a
+module name that does not match its file, `W007` for an imported module outside
+the layout, and a comment in `lint` defending that choice, because a rule people
+route around is worse than advice.
+
+That defence holds for taste and not for three cases, which are now errors:
+a handler that mounts a `route:` block from anywhere but `routes/` is a route
+nobody can find; a file under `routes/` that answers nothing sends a reader
+looking for a handler that is not there; and two files claiming one module name
+make every import of it a guess that stays invisible until the wrong one runs.
+Each carries the move in its `fix`, naming the file to write or the file that
+already owns the name, because "wrong place" without "here instead" is the
+diagnostic people ignore.
+
+`W007` stays a warning: a module at the project root still checks and still
+runs. And the scaffolder's own output is one of the tests. If `midad new` wrote a
+project `midad check` refuses, the tool would be arguing with itself, and that is
+the fastest way to teach someone to ignore the checker.

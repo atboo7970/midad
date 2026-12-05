@@ -186,6 +186,9 @@ at the call site and carries its own advice.
 | `E0344` | error | `{}` takes {} arguments, this passes {} | the parameters are ({}) |
 | `E0345` | error | `{n}` is a `fn` parameter, so it cannot be assigned or reused as a variable name | pick another name for the variable |
 | `E0346` | error | `{n}` is both a variable here and the name of a function | a variable cannot be passed as a function; rename the variable so the name means the function |
+| `E0402` | error | `{}` mounts a route but is not under `routes/` | move it to `routes/{}.md`, or move its `route:` blocks into the entry file if it is meant to be the entry's own handler |
+| `E0403` | error | `{}` is under `routes/` but mounts no route | move it to `lib/` if it is code the handlers call, or add a `route:METHOD /path name` block if it is a handler |
+| `E0404` | error | two files declare the module `{}` | rename this one's `module:` to something else and update the imports that name it; `{}` already uses that name |
 | `W002` | warning | import `{imp}` reaches outside the project directory | keep a project's files inside its own directory; an import that climbs out is a dependency that will not travel with the project |
 | `W004` | warning | module `{}` does not match the file name `{stem}` | name the module `{want}` so a reader can find a file by its module name |
 | `W005` | warning | function `{shown}` is not snake_case | write `{}` |
