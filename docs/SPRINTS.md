@@ -709,3 +709,27 @@ table of its own. Gates: 47 suites green in both variants, clippy clean in both.
 ### Review of issue #8 and db transactions (Dec 6)
 
 The issue lists four things. (1) "no `unwrap_or`": refuted, `unwrap_or(opt, default)` exists (tests use it); what is missing is early-return narrowing after an `is_some` check, which stays open. (2) transactions: built, as `db.begin`/`db.commit`/`db.rollback` on the connection, test first (it failed with "unknown function"). (3) native handlers with directory grants, `db.*` and `state:`: known and documented; directory grants and `db.*` are still refused by name. (4) typed collections: on the roadmap. Not built: the `db.tx` handle from DATABASE.md, a transaction callback form, and any of this in the C backend.
+
+### `build` and `run` answer in the same object (Dec 6)
+
+`check --json` was the only command with a machine-readable answer, which made it
+the only command an editor, a linter or a model could read without parsing prose.
+`build` and `run` now print the same object, with `phase` naming the step that
+failed (`load`, `check`, `backend`, `execute`, `serving`) and the same eleven
+fields on every diagnostic.
+
+Two decisions worth writing down. A failure with no place in a file - an unknown
+flag, a missing C toolchain, a refused `--listen` - carries `code: null` rather
+than an invented code: it is the tool refusing, not the language, and a consumer
+that switches on codes should not have to special-case a fake one. And `run`
+captures the program's own `print` output into the object instead of letting it
+stream to stdout ahead of the JSON, because two streams on one descriptor means
+stdout is not one object. That capture is skipped for a program with routes: a
+server's output belongs to its requests, so the object is printed when the
+server starts, with `listen` and `workers`, and a later fatal error goes to
+stderr, which is the one case where the promise is weaker and the docs say so.
+
+Text output is byte-identical when `--json` is absent, so nothing that parses
+today's output breaks. Five tests in `crates/midad-cli/tests/cmd_json.rs` pin the
+four outcomes (check failure, built artifact, captured output, runtime failure)
+and the usage exit code of 2, which json mode keeps instead of flattening to 1.

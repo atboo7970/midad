@@ -53,6 +53,43 @@ Exit codes: `0` when there are no errors, `1` when there is at least one, and
 `2` when the command itself was wrong (a path that does not exist, an unknown
 flag). `--json` changes what is printed, not the exit code.
 
+## The same object from `build` and `run`
+
+`midad build --json` and `midad run --json` answer in the object above, so a
+caller reads one shape from every command:
+
+    midad run app.md --json
+
+```json
+{
+  "ok": true,
+  "command": "run",
+  "phase": "execute",
+  "files": 1,
+  "output": "hello\n",
+  "diagnostics": [],
+  "summary": { "errors": 0, "warnings": 0 }
+}
+```
+
+- `phase` says how far the command got: `load` (reading the project), `check`
+  (type-check and lint), `backend` (compiling), `execute` (running) or
+  `serving` (a server started). A failure leaves `phase` at the step that
+  failed.
+- `build` adds `out`, the artifact it wrote, and `backend`: `c`, `cranelift` or
+  `bundle`. `run` adds `output`, the program's own `print` output, and
+  `command_name` when a declared command ran.
+- In json mode nothing goes to stderr as free text. A failure with no place in
+  a file (an unknown flag, a missing toolchain, a refused `--listen`) becomes a
+  diagnostic with `code: null`, a `message`, and a `fix` where there is one.
+- A program with routes is not captured: its output belongs to the requests, so
+  it keeps streaming. The object is printed when the server starts, with
+  `phase: "serving"`, `listen` and `workers`. A later fatal error can only
+  reach stderr, because a second object on stdout would break "stdout is one
+  object".
+- `--json` with `--watch` is refused: watch streams a program, so there is no
+  single answer to report.
+
 ## The codes
 
 The table below is generated from the strings the compiler actually emits, so a
