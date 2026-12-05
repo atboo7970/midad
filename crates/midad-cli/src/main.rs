@@ -136,6 +136,167 @@ fn print_check_json(sources: &Sources, diags: &[Diagnostic], drift: &[String]) {
     }
 }
 
+/// `build --json` and `run --json` answer with the same object `check --json`
+/// does, so a caller reads one shape from every command. Text mode is
+/// untouched: without `--json` a command prints exactly what it always printed,
+/// so nothing that parses the old output breaks.
+struct CmdReport {
+    command: &'static str,
+    phase: &'static str,
+    files: usize,
+    items: Vec<serde_json::Value>,
+    fields: Vec<(&'static str, serde_json::Value)>,
+    errors: usize,
+    warnings: usize,
+}
+
+impl CmdReport {
+    fn new(command: &'static str, files: usize) -> Self {
+        Self { command, phase: "load", files, items: Vec::new(), fields: Vec::new(), errors: 0, warnings: 0 }
+    }
+
+    /// A diagnostic that points at source: the object `check --json` emits.
+    fn diag(&mut self, sources: &Sources, d: &Diagnostic) {
+        if d.is_warning() {
+            self.warnings += 1;
+        } else {
+            self.errors += 1;
+        }
+        self.items.push(diag_json(sources, d));
+    }
+
+    /// A failure with no span in the source: a flag, the toolchain, the OS.
+    fn fail(&mut self, code: Option<&str>, message: String, fix: Option<&str>) {
+        self.errors += 1;
+        self.items.push(plain(code, "error", message, fix));
+    }
+
+    /// Advice that is not a failure, such as a backend falling back.
+    fn note(&mut self, message: String) {
+        self.warnings += 1;
+        self.items.push(plain(None, "warning", message, None));
+    }
+
+    fn at(&mut self, phase: &'static str) {
+        self.phase = phase;
+    }
+
+    fn set(&mut self, key: &'static str, value: serde_json::Value) {
+        self.fields.push((key, value));
+    }
+
+    /// One object on stdout, then the exit code text mode would have returned.
+    fn finish(&mut self, exit: u8) -> ExitCode {
+        self.emit(exit == 0);
+        ExitCode::from(exit)
+    }
+
+    /// For a server the object goes out when the server starts, so a caller
+    /// knows it is up. A later fatal error can only reach stderr, because a
+    /// second object would break "stdout is one object".
+    fn emit(&mut self, ok: bool) {
+        let mut out = serde_json::Map::new();
+        out.insert("ok".into(), serde_json::Value::Bool(ok && self.errors == 0));
+        out.insert("command".into(), self.command.into());
+        out.insert("phase".into(), self.phase.into());
+        out.insert("files".into(), self.files.into());
+        for (k, v) in std::mem::take(&mut self.fields) {
+            out.insert(k.into(), v);
+        }
+        out.insert("diagnostics".into(), serde_json::Value::Array(std::mem::take(&mut self.items)));
+        out.insert("summary".into(), serde_json::json!({ "errors": self.errors, "warnings": self.warnings }));
+        match serde_json::to_string_pretty(&serde_json::Value::Object(out)) {
+            Ok(text) => println!("{text}"),
+            Err(_) => println!(
+                "{{\"ok\":false,\"command\":\"{}\",\"phase\":\"{}\",\"diagnostics\":[],\"summary\":{{\"errors\":1,\"warnings\":0}}}}",
+                self.command, self.phase
+            ),
+        }
+    }
+}
+
+/// A diagnostic with no source span, in the shape `diag_json` emits.
+fn plain(code: Option<&str>, severity: &str, message: String, fix: Option<&str>) -> serde_json::Value {
+    serde_json::json!({
+        "code": code,
+        "severity": severity,
+        "message": message,
+        "file": serde_json::Value::Null,
+        "line": serde_json::Value::Null,
+        "column": serde_json::Value::Null,
+        "end_line": serde_json::Value::Null,
+        "end_column": serde_json::Value::Null,
+        "expected": serde_json::Value::Null,
+        "actual": serde_json::Value::Null,
+        "fix": fix,
+    })
+}
+
+/// End a command on a failure that has no span: text mode prints the line it
+/// always printed, json mode adds it to the object and prints that instead.
+fn bail(rep: Option<CmdReport>, message: String, fix: Option<&str>, exit: u8) -> ExitCode {
+    match rep {
+        Some(mut r) => {
+            r.fail(None, message, fix);
+            r.finish(exit)
+        }
+        None => {
+            eprintln!("{message}");
+            ExitCode::from(exit)
+        }
+    }
+}
+
+/// The success that ends a command, in whichever form the caller asked for.
+fn done(
+    mut rep: Option<CmdReport>,
+    phase: &'static str,
+    fields: Vec<(&'static str, serde_json::Value)>,
+    text: Option<String>,
+    exit: u8,
+) -> ExitCode {
+    match rep.as_mut() {
+        Some(r) => {
+            r.at(phase);
+            for (k, v) in fields {
+                r.set(k, v);
+            }
+            r.finish(exit)
+        }
+        None => {
+            if let Some(t) = text {
+                println!("{t}");
+            }
+            ExitCode::from(exit)
+        }
+    }
+}
+
+/// A runtime failure: it has a span, so json mode carries the full diagnostic.
+fn rt_fail(rep: &mut Option<CmdReport>, sources: &Sources, rt: &mut Option<&mut Runtime>, e: midad_core::runtime::RuntimeError) -> ExitCode {
+    let d = Diagnostic::new("R0001", e.message, e.span.start, e.span.len);
+    match rep.as_mut() {
+        Some(r) => {
+            r.at("execute");
+            if let Some(o) = rt.as_mut().and_then(|rt| rt.capture.take()).filter(|o| !o.is_empty()) {
+                r.set("output", serde_json::json!(o));
+            }
+            r.diag(sources, &d);
+            r.finish(1)
+        }
+        None => {
+            report_diag(sources, &d);
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The program's own output, for a json caller: `print` filled the buffer
+/// instead of writing to stdout, so it travels inside the object.
+fn output_field(rt: &mut Runtime) -> Option<(&'static str, serde_json::Value)> {
+    rt.capture.take().filter(|o| !o.is_empty()).map(|o| ("output", serde_json::json!(o)))
+}
+
 /// `midad run .` reads `midad.toml`; a file path is used as given.
 ///
 /// A directory with exactly one `.md` file and no manifest is accepted with a
@@ -300,10 +461,11 @@ fn manifest_entry(text: &str) -> Option<String> {
 
 const USAGE: &str = "usage:
   midad check <file.md> [--json]        type-check, lint and audit permissions
-  midad run   <file.md> [--listen ADDR] [--watch] [command args...]
+  midad run   <file.md> [--listen ADDR] [--watch] [--json] [command args...]
                                         --watch re-runs the program when a
-                                        .md file next to it changes
-  midad build <file.md> [-o OUT]        bundle interpreter + source into one executable
+                                        .md file next to it changes; --json
+                                        prints one object, program output in it
+  midad build <file.md> [-o OUT] [--json]  bundle interpreter + source into one executable
   midad build <file.md> --native FN [-o OUT]   AOT-compile function FN to a native executable
   midad build <file.md> --native-all [-o OUT] [--backend auto|c|cranelift]
                                       AOT-compile the whole program (exec + functions);
@@ -396,7 +558,8 @@ fn main() -> ExitCode {
     }
     if let Some(sources) = embedded_source() {
         let sources: &'static Sources = Box::leak(Box::new(sources));
-        return run(sources, &args);
+        let rep = if args.iter().any(|f| f == "--json") { Some(CmdReport::new("run", sources.files.len())) } else { None };
+        return run(sources, &args, rep);
     }
     let (cmd, rest) = match args.split_first() {
         Some((c, r)) => (c.as_str(), r),
@@ -595,32 +758,60 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "run" => {
+            let json = flags.iter().any(|f| f == "--json");
             if flags.iter().any(|f| f == "--watch") {
+                if json {
+                    return bail(
+                        None,
+                        "--json does not apply to --watch: watch streams a running program".to_string(),
+                        Some("drop --json, or run without --watch for one object"),
+                        2,
+                    );
+                }
                 return watch(&entry);
             }
             let (sources, import_diags) = project::load(&entry);
+            let mut rep = if json { Some(CmdReport::new("run", sources.files.len())) } else { None };
             if !import_diags.is_empty() {
                 for d in &import_diags {
-                    report_diag(&sources, d);
+                    match rep.as_mut() {
+                        Some(r) => r.diag(&sources, d),
+                        None => report_diag(&sources, d),
+                    }
                 }
-                eprintln!("{} error(s); not running", import_diags.len());
-                return ExitCode::FAILURE;
+                return match rep {
+                    Some(mut r) => r.finish(1),
+                    None => {
+                        eprintln!("{} error(s); not running", import_diags.len());
+                        ExitCode::FAILURE
+                    }
+                };
             }
             // The program lives for the whole process; leaking gives it a
             // 'static lifetime so the HTTP server can share it across threads.
             let sources: &'static Sources = Box::leak(Box::new(sources));
-            run(sources, flags)
+            run(sources, flags, rep)
         }
         "build" => {
+            let json = flags.iter().any(|f| f == "--json");
             let (sources, import_diags) = project::load(&entry);
+            let mut rep = if json { Some(CmdReport::new("build", sources.files.len())) } else { None };
             if !import_diags.is_empty() {
                 for d in &import_diags {
-                    report_diag(&sources, d);
+                    match rep.as_mut() {
+                        Some(r) => r.diag(&sources, d),
+                        None => report_diag(&sources, d),
+                    }
                 }
-                eprintln!("{} error(s)", import_diags.len());
-                return ExitCode::FAILURE;
+                return match rep {
+                    Some(mut r) => r.finish(1),
+                    None => {
+                        eprintln!("{} error(s)", import_diags.len());
+                        ExitCode::FAILURE
+                    }
+                };
             }
-            build(&sources, path, flags)
+            build(&sources, path, flags, rep)
         }
         _ => {
             eprintln!("{USAGE}");
@@ -629,21 +820,29 @@ fn main() -> ExitCode {
     }
 }
 
-fn build(sources: &Sources, path: &str, flags: &[String]) -> ExitCode {
+fn build(sources: &Sources, path: &str, flags: &[String], mut rep: Option<CmdReport>) -> ExitCode {
     let (prog, diags) = project::analyze(sources);
     for d in &diags {
-        report_diag(sources, d);
+        match rep.as_mut() {
+            Some(r) => r.diag(sources, d),
+            None => report_diag(sources, d),
+        }
+    }
+    if let Some(r) = rep.as_mut() {
+        r.at("check");
     }
     // Warnings do not stop a build; they are advice, and a program that runs
     // with a lint in it still runs.
     if diags.iter().any(|d| !d.is_warning()) {
-        return ExitCode::FAILURE;
+        return match rep {
+            Some(mut r) => r.finish(1),
+            None => ExitCode::FAILURE,
+        };
     }
     let out = flags.iter().position(|f| f == "-o").and_then(|i| flags.get(i + 1)).cloned().unwrap_or_else(|| path.trim_end_matches(".md").to_string());
     if flags.iter().any(|f| f == "--native-all") {
         let Some(prog) = prog else {
-            eprintln!("parse failed");
-            return ExitCode::FAILURE;
+            return bail(rep, "parse failed".to_string(), None, 1);
         };
         let backend = flags
             .iter()
@@ -651,17 +850,20 @@ fn build(sources: &Sources, path: &str, flags: &[String]) -> ExitCode {
             .and_then(|i| flags.get(i + 1))
             .map(String::as_str)
             .unwrap_or("auto");
+        if let Some(r) = rep.as_mut() {
+            r.at("backend");
+        }
         match backend {
             "c" => {
                 return match midad_native::c_backend::build_program_c(&prog, &out) {
-                    Ok(()) => {
-                        println!("built {out} (native executable via C, whole program)");
-                        ExitCode::SUCCESS
-                    }
-                    Err(e) => {
-                        eprintln!("c backend failed: {e}");
-                        ExitCode::FAILURE
-                    }
+                    Ok(()) => done(
+                        rep,
+                        "done",
+                        vec![("out", serde_json::json!(out)), ("backend", serde_json::json!("c"))],
+                        Some(format!("built {out} (native executable via C, whole program)")),
+                        0,
+                    ),
+                    Err(e) => bail(rep, format!("c backend failed: {e}"), None, 1),
                 };
             }
             "cranelift" | "clif" => {}
@@ -671,52 +873,66 @@ fn build(sources: &Sources, path: &str, flags: &[String]) -> ExitCode {
                 // falls back to the Cranelift path, and the build says so.
                 match midad_native::c_backend::build_program_c(&prog, &out) {
                     Ok(()) => {
-                        println!("built {out} (native executable via C, whole program)");
-                        return ExitCode::SUCCESS;
+                        return done(
+                            rep,
+                            "done",
+                            vec![("out", serde_json::json!(out)), ("backend", serde_json::json!("c"))],
+                            Some(format!("built {out} (native executable via C, whole program)")),
+                            0,
+                        );
                     }
                     Err(midad_native::NativeError::Unsupported(why)) => {
-                        println!("c backend cannot build this program ({why}); using the Cranelift backend");
+                        let note = format!("c backend cannot build this program ({why}); using the Cranelift backend");
+                        match rep.as_mut() {
+                            Some(r) => r.note(note),
+                            None => println!("{note}"),
+                        }
                     }
                     Err(e) => {
-                        eprintln!("c backend failed: {e}");
-                        return ExitCode::FAILURE;
+                        return bail(rep, format!("c backend failed: {e}"), None, 1);
                     }
                 }
             }
             other => {
-                eprintln!("unknown --backend {other}: use auto, c or cranelift");
-                return ExitCode::from(2);
+                return bail(
+                    rep,
+                    format!("unknown --backend {other}: use auto, c or cranelift"),
+                    None,
+                    2,
+                );
             }
         }
         return match midad_native::build_program_executable(&prog, &out) {
-            Ok(()) => {
-                println!("built {out} (native executable, whole program)");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("native build failed: {e}");
-                ExitCode::FAILURE
-            }
+            Ok(()) => done(
+                rep,
+                "done",
+                vec![("out", serde_json::json!(out)), ("backend", serde_json::json!("cranelift"))],
+                Some(format!("built {out} (native executable, whole program)")),
+                0,
+            ),
+            Err(e) => bail(rep, format!("native build failed: {e}"), None, 1),
         };
     }
     if let Some(npos) = flags.iter().position(|f| f == "--native") {
         let Some(entry) = flags.get(npos + 1) else {
-            eprintln!("--native needs a function name");
-            return ExitCode::from(2);
+            return bail(rep, "--native needs a function name".to_string(), None, 2);
         };
         let Some(prog) = prog else {
-            eprintln!("parse failed");
-            return ExitCode::FAILURE;
+            return bail(rep, "parse failed".to_string(), None, 1);
         };
         return match midad_native::build_executable(&prog, entry, &out) {
-            Ok(()) => {
-                println!("built {out} (native executable)");
-                ExitCode::SUCCESS
-            }
-            Err(e) => {
-                eprintln!("native build failed: {e}");
-                ExitCode::FAILURE
-            }
+            Ok(()) => done(
+                rep,
+                "done",
+                vec![
+                    ("out", serde_json::json!(out)),
+                    ("backend", serde_json::json!("cranelift")),
+                    ("entry", serde_json::json!(entry)),
+                ],
+                Some(format!("built {out} (native executable)")),
+                0,
+            ),
+            Err(e) => bail(rep, format!("native build failed: {e}"), None, 1),
         };
     }
     let payload = encode_embedded(sources);
@@ -735,28 +951,39 @@ fn build(sources: &Sources, path: &str, flags: &[String]) -> ExitCode {
         Ok(())
     };
     match go() {
-        Ok(()) => {
-            println!("built {out} (interpreter + source bundle; not a native compile)");
-            ExitCode::SUCCESS
-        }
-        Err(e) => {
-            eprintln!("build failed: {e}");
-            ExitCode::FAILURE
-        }
+        Ok(()) => done(
+            rep,
+            "done",
+            vec![("out", serde_json::json!(out)), ("backend", serde_json::json!("bundle"))],
+            Some(format!("built {out} (interpreter + source bundle; not a native compile)")),
+            0,
+        ),
+        Err(e) => bail(rep, format!("build failed: {e}"), None, 1),
     }
 }
 
-fn run(sources: &'static Sources, flags: &[String]) -> ExitCode {
+fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) -> ExitCode {
     let (prog, diags) = project::analyze(sources);
     for d in &diags {
-        report_diag(sources, d);
+        match rep.as_mut() {
+            Some(r) => r.diag(sources, d),
+            None => report_diag(sources, d),
+        }
+    }
+    if let Some(r) = rep.as_mut() {
+        r.at("check");
     }
     let errors = diags.iter().filter(|d| !d.is_warning()).count();
     let prog = match (prog, errors) {
         (Some(p), 0) => Box::leak(Box::new(p)),
         _ => {
-            eprintln!("{errors} error(s); not running");
-            return ExitCode::FAILURE;
+            return match rep {
+                Some(mut r) => r.finish(1),
+                None => {
+                    eprintln!("{errors} error(s); not running");
+                    ExitCode::FAILURE
+                }
+            };
         }
     };
     let mut listen_override: Option<String> = None;
@@ -770,34 +997,52 @@ fn run(sources: &'static Sources, flags: &[String]) -> ExitCode {
         } else if flags[i] == "--native-handlers" {
             native_handlers = true;
             i += 1;
+        } else if flags[i] == "--json" {
+            i += 1;
         } else {
             positional.push(flags[i].clone());
             i += 1;
         }
     }
-    let rt_err = |e: midad_core::runtime::RuntimeError| {
-        report_diag(sources, &Diagnostic::new("R0001", e.message, e.span.start, e.span.len));
-        ExitCode::FAILURE
-    };
     let mut rt = match Runtime::new(prog) {
         Ok(r) => r,
-        Err(e) => return rt_err(e),
+        Err(e) => return rt_fail(&mut rep, sources, &mut None, e),
     };
+    // A json caller reads the program's output from the object, so `print`
+    // fills a buffer instead of writing to stdout. A server keeps streaming:
+    // its output belongs to the requests, not to one object.
+    if rep.is_some() && prog.routes.is_empty() {
+        rt.capture = Some(String::new());
+    }
     if let Some(cmd) = positional.first() {
         if prog.commands.iter().any(|c| c.name == cmd) {
             return match rt.run_command(cmd, positional[1..].to_vec()) {
-                Ok(_) => ExitCode::SUCCESS,
-                Err(e) => rt_err(e),
+                Ok(_) => {
+                    let mut fields = vec![("command_name", serde_json::json!(cmd))];
+                    if let Some(f) = output_field(&mut rt) {
+                        fields.push(f);
+                    }
+                    done(rep.take(), "execute", fields, None, 0)
+                }
+                Err(e) => rt_fail(&mut rep, sources, &mut Some(&mut rt), e),
             };
         }
-        eprintln!("unknown command `{cmd}`");
-        return ExitCode::from(2);
+        return bail(
+            rep,
+            format!("unknown command `{cmd}`"),
+            Some("run `midad check` to list the commands the program declares"),
+            2,
+        );
     }
     if let Err(e) = rt.run_main() {
-        return rt_err(e);
+        return rt_fail(&mut rep, sources, &mut Some(&mut rt), e);
     }
     if prog.routes.is_empty() {
-        return ExitCode::SUCCESS;
+        let mut fields = Vec::new();
+        if let Some(f) = output_field(&mut rt) {
+            fields.push(f);
+        }
+        return done(rep.take(), "execute", fields, None, 0);
     }
     if native_handlers {
         #[cfg(all(feature = "native-handlers", unix))]
@@ -807,22 +1052,29 @@ fn run(sources: &'static Sources, flags: &[String]) -> ExitCode {
                 rt.route_backend = Some(Box::new(n));
             }
             Err(e) => {
-                eprintln!("{e}");
-                return ExitCode::FAILURE;
+                return bail(rep, e.to_string(), None, 1);
             }
         }
         #[cfg(not(all(feature = "native-handlers", unix)))]
         {
-            eprintln!("--native-handlers: this build of midad does not include it (install with `cargo install midad --features native-handlers`; Unix only)");
-            return ExitCode::FAILURE;
+            return bail(
+                rep,
+                "--native-handlers: this build of midad does not include it (install with `cargo install midad --features native-handlers`; Unix only)".to_string(),
+                None,
+                1,
+            );
         }
     }
     let granted = &prog.front.permissions.listen;
     let addr = match listen_override {
         Some(a) if midad_core::check::has_perm(granted, &a) => a,
         Some(a) => {
-            eprintln!("--listen {a} is not granted by `permissions.listen` in the frontmatter");
-            return ExitCode::FAILURE;
+            return bail(
+                rep,
+                format!("--listen {a} is not granted by `permissions.listen` in the frontmatter"),
+                Some("add that address to `permissions.listen`, or listen on one that is granted"),
+                1,
+            );
         }
         None => granted.iter().find(|g| *g != "*").cloned().unwrap_or_else(|| "127.0.0.1:8080".to_string()),
     };
@@ -840,9 +1092,18 @@ fn run(sources: &'static Sources, flags: &[String]) -> ExitCode {
         for _ in 1..cores {
             match Runtime::new(prog) {
                 Ok(r) => extra.push(r),
-                Err(e) => return rt_err(e),
+                Err(e) => return rt_fail(&mut rep, sources, &mut None, e),
             }
         }
+    }
+    // The server object goes out now, while it is still true that the server
+    // starts: a caller that reads stdout learns the address before the first
+    // request, instead of waiting for a process that never exits.
+    if let Some(r) = rep.as_mut() {
+        r.at("serving");
+        r.set("listen", serde_json::json!(addr));
+        r.set("workers", serde_json::json!(extra.len() + 1));
+        r.emit(true);
     }
     match serve::serve(rt, extra, &addr, prog.front.static_dir.as_deref()) {
         Ok(()) => ExitCode::SUCCESS,
