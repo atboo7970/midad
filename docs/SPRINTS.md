@@ -1,5 +1,14 @@
 # Sprints
 
+## Checklist for every change
+
+Before a change is called done, in this order:
+
+1. `cargo test --workspace` and `cargo clippy --workspace --all-targets -- -D warnings`, then both again with `--features midad/native-handlers`.
+2. The health check, a local step with no account or service: `npm install unshit` once in a scratch directory, copy the tree there without `target/` and `.git/`, then `npx unshit score .` and `npx unshit scan . --no-cache`. Record the score and any new finding next to the change. unshit reads TypeScript best; on this Rust tree its useful output is the size and import-cycle findings (baseline Dec 5, unshit 0.11.1: 99/100, nine warnings: eight oversized files and one runtime/vm import cycle).
+3. A measured before and after for any speed claim, same session, with the table in BENCHMARKS.md updated.
+4. CHANGELOG and this log updated, then a push.
+
 Work is organised in sprints. A sprint starts from a round of feedback, and every
 item is reproduced before it is built: a claim that cannot be reproduced is
 recorded as such rather than fixed on faith. The `Source` column says where an
@@ -488,3 +497,7 @@ One-off manual workflow `bench-hosted` (no schedule, no release, no credentials)
 
 Profiled the compiled handler on the 500-map route with timers around each step: call 90 us, read-back to JSON 102 us, release 27 us. The read-back was the cost (a bridge call per value, a key vector per map). Moved the JSON writer into the library with a fallback to the old path for anything it does not write exactly. Compiled 254-270 -> 202-212 us/req (about 21%, same session, byte-identical body). Now level with interpreted (205-237), not ahead. Tests: 459 default, 462 with native handlers, clippy clean in both; `/rich2` added.
 Not done: constant literals and concat fast paths in the C code (the handler call is 90 us), large request bodies, Go/Node re-measure in this session, route selection (not needed: native is no longer slower).
+
+### unshit health check adopted (Dec 5)
+
+Installed unshit 0.11.1 from npm (local, nothing published) and ran it on the tree: score 99/100, 9 warnings. Eight are `react/god-file` on oversized Rust files (native lib.rs 5,101 lines, runtime.rs 2,317, c_backend.rs 2,104, parse.rs 1,527, rt lib.rs 1,278, check.rs 870, cli main.rs 778, project.rs 768); one is an import cycle between runtime.rs and vm.rs (vm uses `runtime::Value`, runtime uses `vm::Instr`). Both are real but cosmetic: the large files are the known cost of big match-heavy modules and the cycle is inside one crate. Not fixed in this sprint. `structure` says NOT ASSESSED (45 of 97 code files graphed). The check is now step 2 of the checklist above. Two unshit problems found while doing it were filed on its repo (elbayoumi/unshit issues 29 and 30).
