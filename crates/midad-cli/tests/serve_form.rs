@@ -129,11 +129,15 @@ fn responses_carry_security_headers_unless_the_route_sets_its_own() {
     let r = request(addr, "GET", "/plain", "text/plain", "").to_ascii_lowercase();
     assert!(r.contains("x-content-type-options: nosniff"), "{r}");
     assert!(r.contains("referrer-policy: no-referrer"), "{r}");
+    assert!(r.contains("content-security-policy: default-src 'self'"), "a page midad renders forbids inline script: {r}");
+    assert!(r.contains("frame-ancestors 'none'"), "{r}");
     let r = request(addr, "GET", "/own", "text/plain", "").to_ascii_lowercase();
     assert!(r.contains("referrer-policy: origin"), "{r}");
     assert!(!r.contains("referrer-policy: no-referrer"), "{r}");
+    assert!(r.contains("content-security-policy: default-src 'self'"), "a route's own header must not cost it the policy: {r}");
     let r = request(addr, "GET", "/missing", "text/plain", "").to_ascii_lowercase();
     assert!(r.contains("x-content-type-options: nosniff"), "a 404 is hardened too: {r}");
+    assert!(r.contains("content-security-policy:"), "a 404 is hardened too: {r}");
 }
 
 #[test]
@@ -200,4 +204,40 @@ fn a_malformed_form_body_is_a_400() {
     let (_g, addr, _log) = start("badf", false);
     let r = request(addr, "POST", "/plain", "application/x-www-form-urlencoded", "a=100%");
     assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+}
+
+/// A file handed over from the static directory is the site's own document. It
+/// gets `nosniff` like everything else, but not the page policy: a policy that
+/// forbids inline script could break a page midad did not write, and the marker
+/// that says "this came from disk" must not reach the client.
+#[test]
+fn a_static_file_is_served_without_the_page_policy() {
+    let port = free_port();
+    let d = tmp("static");
+    std::fs::create_dir_all(d.join("public")).expect("mkdir");
+    std::fs::write(d.join("public/index.html"), "<h1>hi</h1><script>alert(1)</script>").expect("write");
+    let file = d.join("main.md");
+    let pubdir = d.join("public").display().to_string();
+    let src = format!(
+        "---\nmidad: \"0.1\"\nmodule: t\nstatic: \"{pubdir}\"\npermissions:\n  listen: [\"127.0.0.1:{port}\"]\n---\n\n```route:GET /ping\nreturn respond(200, \"pong\");\n```\n"
+    );
+    std::fs::write(&file, src).expect("write");
+    let child = Command::new(bin())
+        .arg("run")
+        .arg(&file)
+        .arg("--listen")
+        .arg(format!("127.0.0.1:{port}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn");
+    let guard = Guard(child);
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().expect("addr");
+    assert!(wait_ready(addr, Duration::from_secs(15)), "the server never accepted a connection");
+    let r = request(addr, "GET", "/index.html", "text/html", "").to_ascii_lowercase();
+    assert!(r.starts_with("http/1.1 200"), "{r}");
+    assert!(r.contains("x-content-type-options: nosniff"), "{r}");
+    assert!(!r.contains("content-security-policy"), "a served file keeps its own policy: {r}");
+    assert!(!r.contains("x-midad-static"), "the marker must not reach a client: {r}");
+    drop(guard);
 }
