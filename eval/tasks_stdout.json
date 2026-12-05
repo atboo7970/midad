@@ -18,5 +18,20 @@
   "name": "count_words",
   "prompt": "Write a complete program that prints the number of words in this sentence: the quick brown fox jumps over the lazy dog",
   "expected_stdout": "9"
+ },
+ {
+  "name": "reverse_words",
+  "prompt": "Write a complete program that prints the words of this sentence in reverse order, separated by single spaces: the quick brown fox jumps over the lazy dog",
+  "expected_stdout": "dog lazy the over jumps fox brown quick the"
+ },
+ {
+  "name": "fib",
+  "prompt": "Write a complete program that prints the 20th Fibonacci number, counting 1, 1, 2, 3, 5 as the first five.",
+  "expected_stdout": "6765"
+ },
+ {
+  "name": "even_sum",
+  "prompt": "Write a complete program that prints the sum of the even numbers from 1 to 100 inclusive.",
+  "expected_stdout": "2550"
  }
 ]
