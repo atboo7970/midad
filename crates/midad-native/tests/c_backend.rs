@@ -947,3 +947,106 @@ fn replace_that_would_blow_up_is_refused_in_c() {
     assert_ne!(code, 0);
     assert!(err.contains("string would exceed"), "{err}");
 }
+
+/// `db.*` in a compiled program, against the same program interpreted: the
+/// same rows, the same numbers, the same rollback. The C runtime loads SQLite
+/// with dlopen at run time, so this also proves the loaded API is the one the
+/// interpreter binds.
+const DB_BODY: &str = r#"let c = db.open("{db}");
+let made = db.exec(c, "create table if not exists t (id integer, name text, score real)", []);
+print(made);
+db.exec(c, "delete from t", []);
+let empty = db.query(c, "select id from t", []);
+print(len(empty));
+let one = db.exec(c, "insert into t (id, name, score) values (?, ?, ?)", [1, "one", 1.5]);
+print(one);
+let two = db.exec(c, "insert into t (id, name, score) values (?, ?, ?)", [2, "two", null]);
+print(two);
+let rows = db.query(c, "select id, name, score from t order by id", []);
+print(len(rows));
+let first = at(rows, 0);
+print(get(first, "id"));
+print(get(first, "name"));
+print(get(first, "score"));
+let second = at(rows, 1);
+print(get(second, "score"));
+print(type_of(get(second, "score")));
+print(is_null(get(second, "score")));
+print(is_null(get(first, "score")));
+print(is_null(hex.decode("zz")));
+print(hex.decode("zz"));
+print(type_of(hex.decode("zz")));
+let nulls = db.query(c, "select id from t where score is null", []);
+print(len(nulls));
+let began = db.begin(c);
+print(is_null(began));
+print(began);
+let three = db.exec(c, "insert into t (id, name, score) values (?, ?, ?)", [3, "three", 3.5]);
+print(three);
+db.rollback(c);
+let after = db.query(c, "select id from t", []);
+print(len(after));
+db.close(c);
+print("done");
+"#;
+
+fn db_src(path: &str) -> &'static str {
+    Box::leak(
+        format!(
+            "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  db: [\"{path}\"]\n---\n```exec\n{body}\n```\n",
+            body = DB_BODY.replace("{db}", path)
+        )
+        .into_boxed_str(),
+    )
+}
+
+fn interp_out(src: &'static str) -> String {
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    let mut rt = midad_core::runtime::Runtime::new(&p).expect("runtime");
+    rt.capture = Some(String::new());
+    rt.vm_disabled = false;
+    rt.run_main().expect("interpreter run");
+    rt.capture.clone().unwrap_or_default()
+}
+
+fn run_c_src(src: &'static str) -> Option<String> {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return None;
+    }
+    let program = analyze(src);
+    let out = unique_dir("c-db").join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+    let run = Command::new(&out).output().expect("run built program");
+    assert!(run.status.success(), "program exited {:?}", run.status);
+    Some(String::from_utf8_lossy(&run.stdout).to_string())
+}
+
+#[test]
+fn db_matches_the_interpreter_in_a_c_binary() {
+    let dir = unique_dir("db");
+    let path = dir.join("t.db");
+    let path = path.to_str().expect("utf-8 path");
+    let src = db_src(path);
+    let want = interp_out(src);
+    let Some(got) = run_c_src(src) else { return };
+    assert_eq!(got, want, "C output differs from the interpreter");
+    assert!(want.contains("done"), "output: {want}");
+}
+
+/// A native build has no permission table of its own, so a `db` grant that
+/// covers more than one exact file cannot be enforced there. It refuses instead
+/// of compiling unbounded access.
+#[test]
+fn native_build_refuses_a_wildcard_db_grant() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  db: [\"*\"]\n---\n```fn\nfunction open_it(p: string): int {\n  return db.open(p);\n}\n```\n```exec\nprint(\"x\");\n```\n";
+    let program = analyze(Box::leak(src.to_string().into_boxed_str()));
+    let out = unique_dir("db-wild").join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    let err = midad_native::c_backend::build_program_c(&program, &out_s).expect_err("must refuse");
+    let msg = err.to_string();
+    assert!(msg.contains("db"), "message: {msg}");
+}
