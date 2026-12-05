@@ -54,7 +54,7 @@ Verified in the tree at the time of writing.
 | Random tokens (sessions, CSRF, reset links) | Built: `random.hex(n)` from the kernel, 32 bytes for a session id | Done |
 | Password hashing (argon2, bcrypt, pbkdf2) | Built: `crypto.pbkdf2_sha256` (published vectors) with `lib/midad-web/passwords.md` on top: salted, iteration count stored with the hash, 600,000 by default | Done, and rate limiting is still the app's job |
 | Sessions and cookies | Helpers exist (`session_id`, `session_fresh`) and headers are readable and settable, so `Set-Cookie` works. No cookie parser in the library yet | Small: one helper and the route |
-| A database | SQLite works in the interpreter: `db.open`/`db.query`/`db.exec`, parameters bound and never interpolated, a `db:` grant, a 10,000-row cap, and the injection tests in `crates/midad-core/tests/db.rs`. Not in a compiled handler (the C backend refuses those builtins by name), no transactions builtin, no migrations, no server backends yet ([DATABASE.md](DATABASE.md)) | Large, and now started |
+| A database | SQLite works in the interpreter: `db.open`/`db.query`/`db.exec`, parameters bound and never interpolated, a `db:` grant, a 10,000-row cap, and the injection tests in `crates/midad-core/tests/db.rs`. Not in a compiled handler (the C backend refuses those builtins by name), `db.begin`/`db.commit`/`db.rollback` in the interpreter, no migrations, no server backends yet ([DATABASE.md](DATABASE.md)) | Large, and now started |
 | Concurrent writers | Each worker holds its own copy of the document in memory, so two workers writing at once lose updates. Today: one writer, or `MIDAD_WORKERS=1` | Follows the database |
 | Records | No structs, records or enums; a map with string keys is the only record. Lists are untyped, so `at(list, i)` needs `int()`/`str()` before it is arithmetic | Friction, not a wall |
 | Templates | No partials, includes or layout inheritance: every page is one full template. No whitespace control | Friction |
@@ -86,11 +86,12 @@ sprint. The unit of work is the same one `time.*` and `json.*` used.
 
 | Work | Estimate | Why |
 | --- | --- | --- |
-| `random.hex(n)`, `crypto.sha256`, `crypto.hmac_sha256`, `crypto.pbkdf2_sha256` | **Shipped** | Landed in interpreter, C backend, and `lib/midad-web/passwords.md` |
+| `random.bytes(n)`, `crypto.sha256`, `crypto.hmac_sha256`, `hex.encode`/`decode` | 2-4 days | Four builtins, each in the interpreter and the C backend, plus parity tests. This is the piece that unblocks sessions |
 | Cookie and session helpers in `lib/midad-web` | 1-2 days | Parse `Cookie`, set `Set-Cookie`, sign and verify a session id, expiry through `time.now()` |
+| Password hashing | 1-3 days | PBKDF2-HMAC-SHA256 written over the new builtins is correct and slow; a dedicated builtin is faster to use and faster to run |
 | Request logging and request ids | 1 day | One middleware point in the server, one env var for the format |
 | `http_post` for a mail provider | 1-2 days | Same shape as `http_get`, with a body and a content type |
-| SQLite | **Shipped (interpreter)** | `db.open`/`db.query`/`db.exec` landed with `db:` grant and injection tests; compiled-handler support & transactions remain |
+| SQLite | 1-3 weeks | Either buffer support in `native:` FFI plus a connection pool that is safe across workers, or a dedicated builtin API. Transactions, WAL, migrations, and a decision the owner has to make first ([SQLITE.md](SQLITE.md)) |
 
 So: the two rows that were blocking for accounts are built, and SQLite answers
 queries in the interpreter. What is left before a real first project is the

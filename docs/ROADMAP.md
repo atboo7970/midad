@@ -39,6 +39,11 @@ project owner sent after it.
   whole-heap budget, a cap on `read_file` size, a `replace` cap in Cranelift,
   header and connection limits and a slow-read timeout in the server, timeouts
   on blocking builtins.
+- **Option narrowing** (issue #8): after `if (not is_some(x)) { return ...; }` the
+  rest of the block still needs `if let`, so validating several lookups nests.
+  A way to narrow by early return is open. `unwrap_or` exists.
+- **`db` transactions** are `db.begin`/`db.commit`/`db.rollback` in the
+  interpreter; not in a compiled build, and no `db.tx` handle.
 - **HTTP client**: the interpreter's `http_get` is in-process now. Open: return
   status, headers and a typed error instead of `None`; the native runtime still
   shells out to `curl`.

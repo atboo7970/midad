@@ -1,8 +1,8 @@
 # The database layer: design
 
 Status: SQLite is built in the interpreter (`db.open`, `db.query`, `db.exec`,
-`db.close`, the `db:` grant, the row cap and the injection tests). Everything
-else here is design: the C backend, transactions as a language call, PostgreSQL,
+`db.close`, `db.begin`/`db.commit`/`db.rollback`, the `db:` grant, the row cap
+and the injection tests). Everything else here is design: the C backend, PostgreSQL,
 MySQL and the ODBC route. SQLite is first, then PostgreSQL and MySQL, then
 others by feasibility. This note says what the surface is, what each
 backend really costs, and what "secure" can and cannot mean, so the decisions are
@@ -33,8 +33,12 @@ One shape, every backend:
 - `params` is a list of strings, numbers, floats, booleans and null. Nothing else
   is accepted: a list or a map in `params` is an error naming the position, not a
   stringified value.
-- `db.tx(conn)` opens a transaction and `db.commit(tx)` / `db.rollback(tx)` end
-  it. A transaction that is still open when the request ends is rolled back.
+- `db.begin(conn)` opens a transaction (`begin immediate`) and `db.commit(conn)` /
+  `db.rollback(conn)` end it. That is what is built: the transaction belongs to the
+  connection, there is no separate handle, and a second `begin` or a `commit` with
+  none open is SQLite's own error. A transaction still open when the connection
+  closes is rolled back by SQLite. The `db.tx(conn)` handle form described
+  originally is not built.
 - A connection is a capability. The frontmatter grants it by name:
 
       permissions:
