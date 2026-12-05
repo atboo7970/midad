@@ -365,3 +365,44 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n\
         }
     }
 }
+
+/// The string helpers the Cranelift backend emits calls for: a prefix test, a
+/// substring test, trim, the two case mappings (Unicode, not ASCII), replace,
+/// substr counted in characters, and chars as a list of one-character strings.
+/// Every vector here is pinned: the interpreter's answer is the expected one.
+///
+/// The C backend refuses `starts_with`, `substr`, `upper` and `lower` by name
+/// today (`trim`, `contains`, `replace` and `chars` it builds), so this uses
+/// `agree_where_supported`: a refusal is not a wrong answer, and the C side of
+/// that gap is its own work item.
+#[test]
+fn string_helpers_agree_on_every_path() {
+    agree_where_supported(
+        "starts_with",
+        "print(str(starts_with(\"hello\", \"he\")));\nprint(str(starts_with(\"hello\", \"lo\")));\nprint(str(starts_with(\"\", \"\")));",
+    );
+    agree_where_supported(
+        "contains",
+        "print(str(contains(\"hello\", \"ell\")));\nprint(str(contains(\"hello\", \"\")));\nprint(str(contains(\"\", \"x\")));",
+    );
+    agree_where_supported(
+        "trim",
+        "print(trim(\"  hi there  \") + \"|\");\nprint(trim(\"   \") + \"|\");\nprint(trim(\"x\") + \"|\");",
+    );
+    agree_where_supported(
+        "case",
+        "print(upper(\"Ünïcode ok\"));\nprint(lower(\"Ünïcode OK\"));\nprint(upper(\"ß\"));\nprint(lower(\"İ\"));",
+    );
+    agree_where_supported(
+        "replace",
+        "print(replace(\"a-b-c\", \"-\", \"+\"));\nprint(replace(\"aaa\", \"aa\", \"b\"));\nprint(replace(\"x\", \"x\", \"\") + \"|\");",
+    );
+    agree_where_supported(
+        "substr",
+        "print(substr(\"héllo\", 1, 3));\nprint(substr(\"abc\", 1, 99));\nprint(substr(\"abc\", 5, 2) + \"|\");\nprint(substr(\"\", 0, 0) + \"|\");",
+    );
+    agree_where_supported(
+        "chars",
+        "print(join(chars(\"héllo\"), \".\"));\nprint(str(len(chars(\"\"))));\nprint(join(chars(\"a\"), \",\"));",
+    );
+}
