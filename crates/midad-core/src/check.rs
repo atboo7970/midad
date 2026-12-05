@@ -128,7 +128,97 @@ pub fn perm_ok(cap: &str, list: &[String], target: &str) -> bool {
     if cap == "net" {
         return net_ok(list, target);
     }
+    if cap == "fs_read" || cap == "fs_write" {
+        return fs_ok_lexical(list, target);
+    }
     has_perm(list, target)
+}
+
+/// A file grant that ends in `/` or `/**` names a directory: every path under it
+/// is allowed, nothing outside it.
+pub fn is_dir_grant(grant: &str) -> bool {
+    grant.ends_with('/') || grant.ends_with("/**")
+}
+
+fn dir_of_grant(grant: &str) -> &str {
+    let g = grant.strip_suffix("/**").unwrap_or(grant);
+    if g.is_empty() { "/" } else { g }
+}
+
+/// Path components with `.` dropped; `None` when a `..` appears (a target that
+/// climbs is never matched by text, the runtime decides with real paths).
+fn plain_components(p: &str) -> Option<Vec<&str>> {
+    let mut out = Vec::new();
+    for c in p.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => return None,
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// The text-level check the checker applies to a literal path: an exact grant,
+/// `*`, or a directory grant the path sits under. It never allows a path with a
+/// `..` through a directory grant. The runtime repeats the decision on the real,
+/// canonical paths, so symlinks cannot widen it.
+pub fn fs_ok_lexical(list: &[String], target: &str) -> bool {
+    if has_perm(list, target) {
+        return true;
+    }
+    if target.contains('\0') {
+        return false;
+    }
+    let Some(t) = plain_components(target) else { return false };
+    list.iter().filter(|g| is_dir_grant(g)).any(|g| {
+        let dir = dir_of_grant(g);
+        if dir.starts_with('/') != target.starts_with('/') {
+            return false;
+        }
+        match plain_components(dir) {
+            Some(d) => t.len() > d.len() && t[..d.len()] == d[..],
+            None => false,
+        }
+    })
+}
+
+/// The decision the runtime makes before touching a file. An exact grant or `*`
+/// is the old behaviour. A directory grant is checked on canonical paths: the
+/// target (for a write that does not exist yet, its parent directory) must
+/// resolve to somewhere inside the canonical grant directory, so `..` and
+/// symlinks that leave the directory are refused, and a target that cannot be
+/// resolved is refused.
+pub fn fs_ok_runtime(list: &[String], target: &str) -> bool {
+    if has_perm(list, target) {
+        return true;
+    }
+    if target.contains('\0') || !fs_ok_lexical_dir_shape(list) {
+        return false;
+    }
+    let path = std::path::Path::new(target);
+    let resolved = match std::fs::canonicalize(path) {
+        Ok(p) => p,
+        Err(_) => {
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return false };
+            let parent = if parent.as_os_str().is_empty() { std::path::Path::new(".") } else { parent };
+            match std::fs::canonicalize(parent) {
+                Ok(p) => p.join(name),
+                Err(_) => return false,
+            }
+        }
+    };
+    if resolved.file_name().is_some_and(|n| n == "..") {
+        return false;
+    }
+    list.iter().filter(|g| is_dir_grant(g)).any(|g| match std::fs::canonicalize(dir_of_grant(g)) {
+        Ok(d) => resolved.starts_with(&d) && resolved != d,
+        Err(_) => false,
+    })
+}
+
+fn fs_ok_lexical_dir_shape(list: &[String]) -> bool {
+    list.iter().any(|g| is_dir_grant(g))
 }
 
 fn compat(want: Type, got: Type) -> bool {
@@ -813,10 +903,13 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     }
                 }
                 _ => {
-                    if !list.iter().any(|p| p == "*") {
+                    // a directory grant covers a computed file path: the runtime
+                    // checks the real path against it before touching the file
+                    let dir_ok = matches!(cap, "fs_read" | "fs_write") && list.iter().any(|p| is_dir_grant(p));
+                    if !dir_ok && !list.iter().any(|p| p == "*") {
                         self.diags.push(
-                            Diagnostic::new("E0300", format!("`{name}` with a computed target needs `{cap}: [\"*\"]`"), e.span.start, e.span.len)
-                                .help("either use a literal target or grant the wildcard explicitly"),
+                            Diagnostic::new("E0300", format!("`{name}` with a computed target needs `{cap}: [\"*\"]` or a directory grant such as `{cap}: [\"data/\"]`"), e.span.start, e.span.len)
+                                .help("either use a literal target, grant a directory, or grant the wildcard explicitly"),
                         );
                     }
                 }

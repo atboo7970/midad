@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 use crate::ast::*;
-use crate::check::{has_perm, perm_ok};
+use crate::check::{fs_ok_runtime, has_perm, perm_ok};
 use std::collections::{BTreeMap, HashMap};
 
 pub use crate::value::{Key, Value};
@@ -1411,7 +1411,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 need(1)?;
                 match &a[0] {
                     Value::Str(p) => {
-                        if !perm_ok("fs_read", &perms.fs_read, p) {
+                        if !fs_ok_runtime(&perms.fs_read, p) {
                             return rt(span, format!("`read_file` on \"{p}\" denied: missing `fs_read` permission"));
                         }
                         Ok(match std::fs::read_to_string(p.as_str()) {
@@ -1426,7 +1426,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 need(2)?;
                 match (&a[0], &a[1]) {
                     (Value::Str(p), Value::Str(c)) => {
-                        if !perm_ok("fs_write", &perms.fs_write, p) {
+                        if !fs_ok_runtime(&perms.fs_write, p) {
                             return rt(span, format!("`write_file` on \"{p}\" denied: missing `fs_write` permission"));
                         }
                         Ok(Value::Bool(std::fs::write(p.as_str(), c.as_str()).is_ok()))
@@ -2011,7 +2011,11 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     _ => (&perms.env, "env"),
                 };
                 let Some(Value::Str(target)) = a.first().cloned() else { return bad("first argument must be a string") };
-                if !has_perm(list, &target) {
+                let allowed = match name {
+                    "fs.read" | "fs.write" => fs_ok_runtime(list, &target),
+                    _ => has_perm(list, &target),
+                };
+                if !allowed {
                     return rt(span, format!("`{name}` on \"{target}\" denied: missing `{what}` permission"));
                 }
                 match name {
