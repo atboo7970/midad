@@ -142,3 +142,56 @@ print("no error");
         Ok(out) => panic!("a handle that was never opened answered: {out:?}"),
     }
 }
+
+/// Review issue #8: a multi-step change (a task and its audit row) must land
+/// together or not at all.
+#[test]
+fn a_rolled_back_transaction_leaves_nothing_and_a_committed_one_stays() {
+    let p = dir("tx").join("app.db");
+    let body = r#"
+let conn = db.open(PATH);
+db.exec(conn, "create table t (id integer primary key, s text)", []);
+db.begin(conn);
+db.exec(conn, "insert into t (s) values (?)", ["gone"]);
+db.exec(conn, "insert into t (s) values (?)", ["gone too"]);
+db.rollback(conn);
+print(str(get(at(db.query(conn, "select count(*) as n from t", []), 0), "n")));
+db.begin(conn);
+db.exec(conn, "insert into t (s) values (?)", ["kept"]);
+db.commit(conn);
+print(str(get(at(db.query(conn, "select count(*) as n from t", []), 0), "n")));
+db.close(conn);
+"#
+    .replace("PATH", &format!("\"{}\"", p.display()));
+    match run(&program(&p, &body)) {
+        Ok(out) => assert_eq!(out, "0\n1\n"),
+        Err(e) if e.contains("cannot load SQLite") => eprintln!("skipped: {e}"),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+#[test]
+fn a_second_begin_and_a_commit_with_none_open_are_errors_not_silence() {
+    let p = dir("txerr").join("app.db");
+    let body = r#"
+let conn = db.open(PATH);
+db.begin(conn);
+db.begin(conn);
+"#
+    .replace("PATH", &format!("\"{}\"", p.display()));
+    match run(&program(&p, &body)) {
+        Ok(out) => panic!("a nested begin must fail, got {out:?}"),
+        Err(e) if e.contains("cannot load SQLite") => eprintln!("skipped: {e}"),
+        Err(e) => assert!(e.contains("db.begin") && e.contains("transaction"), "{e}"),
+    }
+    let body = r#"
+let conn = db.open(PATH);
+db.commit(conn);
+"#
+    .replace("PATH", &format!("\"{}\"", p.display()));
+    match run(&program(&p, &body)) {
+        Ok(out) => panic!("a commit with no transaction must fail, got {out:?}"),
+        Err(e) if e.contains("cannot load SQLite") => eprintln!("skipped: {e}"),
+        Err(e) => assert!(e.contains("db.commit") && e.contains("transaction"), "{e}"),
+    }
+}
