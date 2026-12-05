@@ -6,6 +6,16 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- The Cranelift backend's builtin coverage is a measurement now instead of a
+  sentence. `eval/coverage_cranelift.py` walks every builtin `midad spec --json`
+  reports, gives each three argument profiles and three call shapes, and asks
+  the Cranelift backend to build a one-line program that calls it. Of 72
+  builtins, 23 build, 39 are refused by name, 9 cannot be measured from a bare
+  program (they need a `permissions:` grant or an `html:` template) and
+  `time.now` would not type. `docs/NATIVE.md` carries the table with the names.
+  `docs/LIMITS.md` no longer claims Cranelift refuses `state` blocks and `ai`
+  intents: it builds both, and refuses `par`.
+
 - `midad spec --json` describes the language from the tables the checker uses: the types, every builtin with the types it accepts and the one it returns (72 of them, from the checker match), the operators that differ from other languages (`/` is a float, `idiv` floors, `//` is a comment, `1 == 1.0` is a compile error), the canonical layout, and how many diagnostic codes exist. `midad spec` prints the same thing as text. `check::BUILTIN_NAMES` is the enumerable list and `crates/midad-core/tests/builtins.rs` reads the match out of the source, so a builtin added to one and not the other fails the suite instead of quietly missing from the spec. Tests: `crates/midad-cli/tests/spec.rs`.
 
 - Every response midad renders now carries `content-security-policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'` unless the route set its own policy, so a page built from templates and user data cannot run an inline script that came from either. A file served from the `static:` directory is exempt: it is the site's own document, and a policy midad wrote could break a page midad did not write. It still gets `nosniff`, and the internal marker that tells the two apart is removed before the response leaves. Tests in `crates/midad-cli/tests/serve_form.rs`, including a served HTML file with an inline script that keeps its own policy.
