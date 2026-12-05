@@ -552,3 +552,9 @@ Next: the arena is off by default and only for a shared library with no `par`. T
 The compiled path takes the body's raw bytes (`RouteRequest::body_raw`) and `mx_ffi_req_body_json` parses them once in the C runtime, with the old value-by-value walk as the fallback for text it does not accept. 300 KB POST body, 5000 objects, 500 requests, three runs, one vCPU: compiled 9.24 ms -> 5.37 ms, but the box was ~1.5x faster in the second session (interpreter 5.51 -> 3.50), so the like-for-like gain is ~9%. Same session: Go 3.06 ms, Node 1.22 ms, midad interpreted 3.50 ms.
 Found on the way: releasing the parsed value after `mx_put` is a double free, because the pool owns the first reference; it aborted without the arena and corrupted silently with it. ASAN harnesses now live in the bench scratch (`jb.c` bridge rounds, `jt.c` parse timing).
 Next: the server's `serde` parse is the cost both paths pay, so a route answered by a compiled handler should not parse the body in Rust at all. Then the readiness assessment and the demo.
+
+### Body parsed once for compiled routes (Dec 5)
+
+The route table now records which routes a compiled handler answers, and for those the server hands the body's bytes to the runtime unparsed; `handle_raw` parses them only if the compiled path declines, and a body that will not parse still answers 400. 300 KB POST, 500 requests, three runs, one session: compiled 5.37 ms -> 2.41 ms (about 2.8x like-for-like once the box's 1.25x slowdown is taken out), against Go 3.84 ms, Node 1.59 ms and midad interpreted 4.68 ms. First route where a compiled handler beats Go by a clear margin.
+Caught before pushing: marking routes as compiled-served from the program alone made an interpreted server skip the body parse, so `req["body"]` was empty; the parity suite failed and named it. 459 / 462 tests, clippy clean both variants, unshit 99/100.
+Next: the readiness assessment and the demo, then the response path for large answers.
