@@ -783,3 +783,9 @@ program.
 The exception is a file served from the `static:` directory. That document is the site's own, and a policy midad wrote could break a page midad had no part in, so static replies carry a marker that `harden` reads and removes before the response leaves. That is a small piece of state passing through a header, and it is worth naming as such: the alternative was threading a came-from-disk flag through the request path, which costs more than one header removed in the same function that adds the policy.
 
 Two mistakes on the way, both from guessing instead of reading: the frontmatter key is `static:`, not `static_dir:` (the field is renamed in `ast.rs`), and a relative `static:` path resolves against the process working directory, not the program's file, so the test passes an absolute path.
+
+### The language in one object (Dec 6)
+
+A model that wants to write midad had 583 lines of prose (SPEC.md, LLM-BRIEF.md) or nothing. `midad spec --json` gives it the tables instead: the types, every builtin with the parameter sets it accepts and the type it returns, the operators that behave unlike other languages, the layout the tool enforces, and the code count.
+
+Two choices worth naming. The builtin list is not derived from the VM dispatch list, which is smaller and would have silently omitted `fs.read`, `http_get`, `sort` and others; it comes from the checker, and a test reads the checker match out of the source so the two cannot drift. And the operator block is hand-written prose rather than generated, because the four traps it names (float `/`, `idiv` that floors, `//` that is a comment, `1 == 1.0` refused) are the ones that broke two eval references and would break a model the same way. A generated table would not know which lines matter.
