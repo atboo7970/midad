@@ -666,6 +666,7 @@ pub extern "C" fn midad_rt_http_get(url: i64) -> i64 {
     // redirect hop cannot be re-checked and redirects are not followed at all.
     let out = std::process::Command::new("curl")
         .args([
+            "-q",
             "-fsS",
             "--proto",
             "=http,https",
