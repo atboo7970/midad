@@ -40,9 +40,11 @@ test that shows it.
 
 ## Not checked, or not built
 
-- **No fuzzing harness runs anywhere.** The parser, the JSON reader, the HTML
-  template reader, the HTTP request parser and the C runtime have no coverage
-  fuzzer and no corpus. They are tested by hand-written suites only.
+- **No coverage-guided fuzzing.** `fuzz_lite.rs`, `fuzz_mutate.rs` and
+  `fuzz_structured.rs` run a deterministic, seeded pass over the parser, checker
+  and interpreter on every test run, and a panic fails the test. There is no
+  libFuzzer or AFL target, no corpus, and nothing aimed at the JSON reader, the
+  HTML template reader, the HTTP request parser or the C runtime.
 - **No dependency audit has been run.** No `cargo-audit`, no advisory database
   check, and the dependency set has not been reviewed for known issues.
 - **No TLS in the server.** `midad run` speaks plain HTTP; TLS is the proxy's job,

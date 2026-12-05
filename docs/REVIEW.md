@@ -7,6 +7,11 @@ This is not an audit and not a security guarantee. It is one pass by the people
 who wrote the code, on the code as of commit `36f9e7c` plus the fixes below.
 Nothing here has been reviewed by an outside party.
 
+**Status note (as of commit `3a45e02`, Dec 5, 2026).** Several items below were
+fixed after this text was written, and an external read of that commit found the
+text out of date. The sections for H2, M2, M3 and L5 now say what the code does;
+the list of what changed since is in [Resolved since this review](#resolved-since-this-review).
+
 ## What was reviewed
 
 - `crates/midad-core/src/{parse,check,runtime,expr,ast,fmt}.rs` — parser, checker,
@@ -121,7 +126,9 @@ request. The builtins can block for a long time: `http_get` up to 30 s,
 process dies). While that request holds the lock, every other request waits.
 There is no per-request timeout and no concurrency.
 
-Fixed in part. The shared runtime is now a `tokio::sync::Mutex`, each request
+Fixed in part. (Later, `MIDAD_WORKERS` made the runtime a pool of instances,
+each behind its own mutex, with 503 when all are busy; `serve_pool.rs` tests
+it.) The shared runtime was first a `tokio::sync::Mutex`, each request
 gets a 2 second budget (`Runtime::deadline`, checked every 512 steps) and a
 request that waits more than 5 seconds for the runtime is answered with `503
 {"error":"server busy"}` instead of queueing forever. Verified with five
@@ -173,16 +180,15 @@ engines and is documented here rather than hidden.
 `read_file` reads the whole file into a `String` with no size limit, and a route
 can return a body of any size. A single request can exhaust memory.
 
-### M2. `json_get` parses the document on every call
+### M2. `json_get` parses the document on every call (resolved)
 
-Every call re-runs `serde_json::from_str` on the full text, in both engines.
-Eight fields is eight parses. See `docs/friction-log.md` #2.
+`json_get` still re-parses on every call. `json.parse` plus `json.at` parse once
+and read many; see `docs/friction-log.md` #2.
 
-### M3. Error messages reach the HTTP client
+### M3. Error messages reach the HTTP client (resolved)
 
-`err_response` puts the runtime error message in the JSON body, and those
-messages contain file paths and internal state. Fine for a development server,
-not for a public one.
+This was true when written. `error_response` in `serve.rs` now sends only
+`route failed` or `server busy`; the message stays on the server.
 
 ### M4. No request log
 
@@ -228,11 +234,14 @@ overwrite (last wins), and there is no length limit on keys or values.
   itself is unsafe to call on `None`.
 - **L4. Unreachable match patterns** in the native codegen produce warnings
   (10 patterns), which hides a real unreachable arm if one appears later.
-- **L5. Test gaps.** No test exercises `serve.rs` (the HTTP handler, status
-  codes, the body cap, the content-type path), there is no property or fuzz
-  test for the parser, and there is no cross-engine parity test that runs the
-  same program through the interpreter and the native compiler and compares
-  output. The two stdlib implementations are separate code and can drift.
+- **L5. Test gaps (mostly resolved).** When written: no test exercised
+  `serve.rs`, there was no fuzz test for the parser, and no cross-engine parity
+  test. Now `serve_pool.rs` and `serve_form.rs` exercise the server, and
+  `fuzz_lite.rs`, `fuzz_mutate.rs` and `fuzz_structured.rs` are deterministic
+  in-process fuzz passes (not coverage-guided). `four_paths.rs` and
+  `differential.rs` compare the interpreter against the native paths. The
+  stdlib is still implemented separately in each engine and can drift; the
+  parity suites are what catches it.
 - **L6. `write_file` is not atomic.** A failed write leaves a partial file;
   `persist` does it right (write to `.tmp`, then rename).
 - **L7. `midad build` writes `<out>.o` and `<out>.main.c` next to the output** and
@@ -270,3 +279,17 @@ overwrite (last wins), and there is no length limit on keys or values.
 `cargo test --workspace`: 21 analyze, 25 runtime, 7 sandbox, 60 native, 2 + 4
 runtime-sys tests, all passing. `cargo clippy --workspace --all-targets`: no
 warnings, no errors.
+
+## Resolved since this review
+
+- Parser nesting: 16,000 `(`, `[`, `{`, calls or unary minus aborted the process
+  with a stack overflow (reproduced with `midad check` on `3a45e02`). Expressions
+  and blocks now have depth caps and report `E0100` / `E0102`. Tests:
+  `crates/midad-core/tests/nesting.rs`, run on a 2 MiB stack.
+- Memory growth: forty `s = s + s` steps got the process killed by the OS
+  (reproduced under `ulimit -v`). String concatenation, `replace` and `push` now
+  have per-operation caps. Tests: `crates/midad-core/tests/limits_memory.rs`.
+  This is not a whole-heap budget; see [LIMITS.md](LIMITS.md).
+- `http_get`: connects only to public addresses unless the host is named
+  explicitly in `net`, pins the checked address, and ignores `~/.curlrc`. Tests:
+  `crates/midad-core/tests/netguard.rs`.

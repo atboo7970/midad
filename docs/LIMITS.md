@@ -63,8 +63,13 @@ blocks and `ai` intents, which the C backend already covers.
 - **`par` is the only parallel construct.** No threads you can create, no
   channels, no atomics, no locks, no `async`/`await` in the language.
 - **The interpreter runs `par` serially.** Same answer, no speedup.
-- **The HTTP server serializes handlers**: one mutex around the interpreter, so
-  a CPU-bound route uses one core and blocks the others.
+- **The HTTP server runs one interpreter instance per core** (override with
+  `MIDAD_WORKERS`, 1 turns the pool off), each behind its own mutex, so a
+  CPU-bound route holds one instance and the others keep answering. A request
+  that finds every instance busy gets 503. A program with a `state:` block, or
+  one served by native handlers, runs a single instance. See
+  [READINESS.md](READINESS.md) for what several workers do to a program that
+  writes a shared document.
 - **No speedup has been measured on more than one core.** On one vCPU the `par`
   form costs 33% more than the serial loop; the cause is an open question in
   [../BENCHMARKS.md](../BENCHMARKS.md).
@@ -82,7 +87,33 @@ blocks and `ai` intents, which the C backend already covers.
   ([../BENCHMARKS.md](../BENCHMARKS.md) has the table).
 - **A value the program keeps still holds memory**, which is the point: a list of
   200,000 renders costs what a list of 200,000 strings costs.
-- **No region or arena yet**, so there is no bounded-memory mode.
+- **The interpreter caps what one operation can build, not the whole heap.** A
+  string may not pass 64 MiB (`a + b`, and `replace` when it would), and a list
+  built with `push` may not pass 4,194,304 elements; either is a runtime error
+  the program sees, not a process killed by the OS. Before this, forty
+  `s = s + s` steps ran out of memory. This is a per-operation cap, not a
+  budget: many values under the cap still add up, `read_file` has no size limit,
+  and the native backends do not apply these caps.
+- **No whole-heap budget**, so there is no bounded-memory mode.
+- **Source nesting is capped.** An expression nested more than 256 levels (each
+  parenthesis or list costs about two) and blocks nested more than 64 deep are a
+  diagnostic (`E0100`, `E0102`). Before this a few thousand `(` overflowed the
+  stack and aborted the process.
+
+## Network
+
+- **`http_get` refuses private and local addresses.** The `net` grant names a
+  host as text; the address it resolves to is checked too, and loopback,
+  private, link-local (including `169.254.169.254`), carrier-grade NAT,
+  multicast and reserved ranges are refused, for IPv4, IPv6 and v4-mapped IPv6.
+  `"*"` never allows one. A program that needs a local service names it in
+  `net` as an IP literal or `localhost` (`"http://127.0.0.1:8080"`). The checked
+  address is pinned for the request, so DNS cannot answer differently between
+  the check and the connection. curl runs with `-q`, so `~/.curlrc` is ignored.
+- **It still runs `curl`.** curl must be installed, proxy environment variables
+  still apply, and every failure answers `None`. An in-process client is not
+  built. The native runtime's `http_get` has the `-q` fix but not the address
+  check.
 
 ## Native builds and `persist:`
 
