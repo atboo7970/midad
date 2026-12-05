@@ -21,6 +21,20 @@ def strip_fences(code, lang):
 def jval(v):
     return json.dumps(v, separators=(",", ":"))
 
+
+def ref_dir(lang):
+    """Where a language's reference solutions live.
+
+    The midad references predate the rename from mdx to midad and the directory
+    kept its old name: twenty files moved for a label is churn, and the harness
+    only needs one place to look.
+    """
+    for name in ((lang, "mdx") if lang == "midad" else (lang,)):
+        d = os.path.join(HERE, "ref", name)
+        if os.path.isdir(d):
+            return d
+    return os.path.join(HERE, "ref", lang)
+
 def program(lang, code, args):
     a = ", ".join(jval(x) for x in args)
     if lang == "midad":
@@ -67,6 +81,7 @@ def main():
     ap.add_argument("--out", default="eval/results.json")
     a = ap.parse_args()
     results = {}
+    empty = False
     for lang in a.lang:
         ok_tasks = 0; total = 0; detail = []
         for t in tasks:
@@ -74,7 +89,7 @@ def main():
                 total += 1
                 if a.refs:
                     ext = {"midad": "md", "python": "py", "js": "js"}[lang]
-                    p = os.path.join(HERE, "ref", {"midad": "midad", "python": "python", "js": "js"}[lang], f"{t['name']}.{ext}")
+                    p = os.path.join(ref_dir(lang), f"{t['name']}.{ext}")
                     if not os.path.exists(p):
                         total -= 1; continue
                     code = open(p).read()
@@ -87,9 +102,17 @@ def main():
                 detail.append({"task": t["name"], "passed": passed, "failures": [r[1] for r in results_t if not r[0]][:1]})
         results[lang] = {"passed": ok_tasks, "total": total, "detail": detail}
         print(f"{lang}: {ok_tasks}/{total} tasks fully passing")
+        # A language with no reference solutions checks nothing, and printing
+        # `0/0 tasks passing` next to a real `20/20` reads like a pass. It is
+        # not: it means the harness could not find the files.
+        if total == 0:
+            print(f"   no reference solutions for {lang} under {ref_dir(lang)}: a run that checks nothing is not a pass")
+            empty = True
         for d in detail:
             if not d["passed"]:
                 print("   FAIL", d["task"], d["failures"])
     json.dump(results, open(a.out, "w"), indent=1)
+    if empty:
+        sys.exit(1)
 
 main()
