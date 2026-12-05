@@ -1095,6 +1095,14 @@ struct Helpers {
     list_at: FuncId,
     split: FuncId,
     join: FuncId,
+    starts_with: FuncId,
+    contains: FuncId,
+    trim: FuncId,
+    upper: FuncId,
+    lower: FuncId,
+    replace: FuncId,
+    substr: FuncId,
+    chars: FuncId,
     str_list_decref: FuncId,
     map_keys: FuncId,
     map_new: FuncId,
@@ -1683,6 +1691,14 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_list_at", midad_rt::midad_rt_list_at as *const u8);
     jb.symbol("midad_rt_split", midad_rt::midad_rt_split as *const u8);
     jb.symbol("midad_rt_join", midad_rt::midad_rt_join as *const u8);
+    jb.symbol("midad_rt_starts_with", midad_rt::midad_rt_starts_with as *const u8);
+    jb.symbol("midad_rt_contains", midad_rt::midad_rt_contains as *const u8);
+    jb.symbol("midad_rt_trim", midad_rt::midad_rt_trim as *const u8);
+    jb.symbol("midad_rt_upper", midad_rt::midad_rt_upper as *const u8);
+    jb.symbol("midad_rt_lower", midad_rt::midad_rt_lower as *const u8);
+    jb.symbol("midad_rt_replace", midad_rt::midad_rt_replace as *const u8);
+    jb.symbol("midad_rt_substr", midad_rt::midad_rt_substr as *const u8);
+    jb.symbol("midad_rt_chars", midad_rt::midad_rt_chars as *const u8);
     jb.symbol("midad_rt_str_list_decref", midad_rt::midad_rt_str_list_decref as *const u8);
     jb.symbol("midad_rt_map_keys", midad_rt::midad_rt_map_keys as *const u8);
     jb.symbol("midad_rt_map_new", midad_rt::midad_rt_map_new as *const u8);
@@ -1920,6 +1936,30 @@ fn compile_into<M: Module>(
         let join = module
             .declare_function("midad_rt_join", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let starts_with = module
+            .declare_function("midad_rt_starts_with", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let contains = module
+            .declare_function("midad_rt_contains", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let trim = module
+            .declare_function("midad_rt_trim", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let upper = module
+            .declare_function("midad_rt_upper", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let lower = module
+            .declare_function("midad_rt_lower", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let replace = module
+            .declare_function("midad_rt_replace", Linkage::Import, &three)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let substr = module
+            .declare_function("midad_rt_substr", Linkage::Import, &three)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let chars = module
+            .declare_function("midad_rt_chars", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let str_list_decref = module
             .declare_function("midad_rt_str_list_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -2004,7 +2044,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
@@ -4225,6 +4265,123 @@ fn build_expr<'s, M: Module>(
             match cx.builder.inst_results(call).first() {
                 Some(r) => V { val: *r, ty: Ty::Str, owned: true },
                 None => return Err(NativeError::Backend("join produced no value".into())),
+            }
+        }
+        // starts_with(a, b): byte prefix test, the interpreter's str::starts_with.
+        ExprKind::Call("starts_with", args) if args.len() == 2 => {
+            let a = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let b = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if a.ty != Ty::Str || b.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native starts_with() needs (string, string)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.starts_with, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[a.val, b.val]);
+            drop_temp(cx, a, helpers, module);
+            drop_temp(cx, b, helpers, module);
+            let raw = match cx.builder.inst_results(call).first() {
+                Some(r) => *r,
+                None => return Err(NativeError::Backend("starts_with produced no value".into())),
+            };
+            let z = cx.builder.ins().iconst(types::I64, 0);
+            V::plain(cx.builder.ins().icmp(IntCC::NotEqual, raw, z), Ty::Bool)
+        }
+        // contains(a, b) on strings. The interpreter also accepts (list, any),
+        // which compares whole values; a native list slot holds one scalar, so
+        // that form is refused by name rather than compared wrongly.
+        ExprKind::Call("contains", args) if args.len() == 2 => {
+            let a = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let b = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if a.ty != Ty::Str || b.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native contains() needs (string, string); the list form is not in the subset".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.contains, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[a.val, b.val]);
+            drop_temp(cx, a, helpers, module);
+            drop_temp(cx, b, helpers, module);
+            let raw = match cx.builder.inst_results(call).first() {
+                Some(r) => *r,
+                None => return Err(NativeError::Backend("contains produced no value".into())),
+            };
+            let z = cx.builder.ins().iconst(types::I64, 0);
+            V::plain(cx.builder.ins().icmp(IntCC::NotEqual, raw, z), Ty::Bool)
+        }
+        // trim/upper/lower: one string in, one new string out, from the same
+        // std methods the interpreter calls.
+        ExprKind::Call(name @ ("trim" | "upper" | "lower"), args) if args.len() == 1 => {
+            let s = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if s.ty != Ty::Str {
+                return Err(NativeError::Unsupported(format!(
+                    "native {name}() needs a string"
+                )));
+            }
+            let id = match *name {
+                "trim" => helpers.trim,
+                "upper" => helpers.upper,
+                _ => helpers.lower,
+            };
+            let callee = module.declare_func_in_func(id, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[s.val]);
+            drop_temp(cx, s, helpers, module);
+            match cx.builder.inst_results(call).first() {
+                Some(r) => V { val: *r, ty: Ty::Str, owned: true },
+                None => return Err(NativeError::Backend(format!("{name} produced no value"))),
+            }
+        }
+        // chars(s): a list of one-character strings, each owned by the list.
+        ExprKind::Call("chars", args) if args.len() == 1 => {
+            let s = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if s.ty != Ty::Str {
+                return Err(NativeError::Unsupported("native chars() needs a string".into()));
+            }
+            let callee = module.declare_func_in_func(helpers.chars, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[s.val]);
+            drop_temp(cx, s, helpers, module);
+            match cx.builder.inst_results(call).first() {
+                Some(r) => V { val: *r, ty: Ty::ListS, owned: true },
+                None => return Err(NativeError::Backend("chars produced no value".into())),
+            }
+        }
+        // replace(s, from, to): one new string; an empty `from` fails in the
+        // runtime with the interpreter's message.
+        ExprKind::Call("replace", args) if args.len() == 3 => {
+            let s = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let f = build_expr(cx, &args[1], funcs, helpers, module)?;
+            let t = build_expr(cx, &args[2], funcs, helpers, module)?;
+            if s.ty != Ty::Str || f.ty != Ty::Str || t.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native replace() needs (string, string, string)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.replace, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[s.val, f.val, t.val]);
+            drop_temp(cx, s, helpers, module);
+            drop_temp(cx, f, helpers, module);
+            drop_temp(cx, t, helpers, module);
+            match cx.builder.inst_results(call).first() {
+                Some(r) => V { val: *r, ty: Ty::Str, owned: true },
+                None => return Err(NativeError::Backend("replace produced no value".into())),
+            }
+        }
+        // substr(s, start, count): characters, clamped, as the interpreter does.
+        ExprKind::Call("substr", args) if args.len() == 3 => {
+            let s = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let start = build_expr(cx, &args[1], funcs, helpers, module)?;
+            let count = build_expr(cx, &args[2], funcs, helpers, module)?;
+            if s.ty != Ty::Str || start.ty != Ty::Int || count.ty != Ty::Int {
+                return Err(NativeError::Unsupported(
+                    "native substr() needs (string, number, number)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.substr, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[s.val, start.val, count.val]);
+            drop_temp(cx, s, helpers, module);
+            match cx.builder.inst_results(call).first() {
+                Some(r) => V { val: *r, ty: Ty::Str, owned: true },
+                None => return Err(NativeError::Backend("substr produced no value".into())),
             }
         }
         // keys(map): the map's keys as a list of strings, each owned by the list.
