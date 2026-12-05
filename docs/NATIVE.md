@@ -86,11 +86,25 @@ $ python3 eval/coverage_cranelift.py --midad target/release/midad
 # 72 builtins: 39 refused, 23 built, 9 blocked, 1 unknown
 ```
 
-| verdict | count | names |
+| verdict | cranelift | C |
 |---|---|---|
-| builds | 23 | `len` `at` `push` `put` `set_at` `get` `has` `keys` `split` `join` `str` `int` `float` `idiv` `print` `json_get` `Some` `Ok` `is_some` `is_none` `unwrap_or` `is_ok` `is_err` |
-| refused by name | 39 | `int.parse` `float.parse` `int_or` `float_or` `remove_at` `del` `Err` `json.parse` `json.at` `json.stringify` `respond` `respond_html` `trim` `contains` `is_null` `type_of` `chars` `upper` `lower` `replace` `substr` `sort` `starts_with` `db.close` `db.query` `db.exec` `db.begin` `db.commit` `db.rollback` `crypto.sha256` `crypto.hmac_sha256` `crypto.pbkdf2_sha256` `hex.encode` `hex.decode` `random.hex` `time.iso` `time.date` `time.parse` `time.add_days` |
-| not measured | 10 | blocked by a missing `permissions:` grant or by an `html:` template the bare program does not have: `read_file` `write_file` `fs.read` `fs.write` `http_get` `env.get` `db.open` `eval_source` `html`; and `time.now`, whose shape the script could not type |
+| builds | 31 | 46 |
+| refused by name | 31 | 16 |
+| not measured (needs a `permissions:` grant or an `html:` template) | 10 | 10 |
+
+Pass `--backend c` to the script to measure the other one. What Cranelift
+still refuses, by family: the number parsers (`int.parse` `float.parse`
+`int_or` `float_or`), the list edits (`remove_at` `del` `sort`), `type_of` and
+`is_null`, all of `json.*` except `json_get`, the HTTP responders (`respond`
+`respond_html`), `db.*`, `crypto.*` with `hex.*` and `random.hex`, and
+`time.*`.
+
+The C backend refuses a different and smaller set: `set_at` `remove_at` `del`
+`sort` `starts_with` `substr` `upper` `lower` `json.parse` `json.at`
+`json.stringify` `crypto.pbkdf2_sha256` and `time.iso` `time.date` `time.parse`
+`time.add_days`. Two of those are principled rather than missing: `upper` and
+`lower` need a Unicode case table the C runtime does not carry, and a refusal
+is better than a wrong answer. The rest are gaps to close.
 
 `Err` on that list is a shape, not a gap: the script builds a program that
 returns nothing, and `Err` needs a function returning a result. The C backend

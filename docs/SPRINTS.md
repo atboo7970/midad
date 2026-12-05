@@ -816,3 +816,21 @@ the HTTP responders. `Err` appears there for a shape reason only: it needs a
 function that returns a result, and the script's programs return nothing.
 
 Next: the mechanical group first, in the order NATIVE.md already sets out.
+
+#### The first eight closed (Dec 6)
+
+`starts_with`, `contains`, `trim`, `upper`, `lower`, `replace`, `substr` and
+`chars` are in the Cranelift subset now: a function in `midad-rt`, a field in
+`Helpers`, a declaration in `compile_into`, a JIT symbol in `compile`, and an
+arm in `build_expr` that refuses a wrong type by name. Measured again with the
+same script: 31 of 72 build, 31 refused, up from 23.
+
+Two things that measurement taught. The archive is a separate artifact:
+`cargo build -p midad` leaves `libmidad_rt.a` alone, so the first build of a
+program using a new helper fails at link with undefined references, which reads
+like a codegen bug and is not one. And the C backend, which the docs describe
+as the complete one, refuses `starts_with`, `substr`, `upper` and `lower` by
+name: the C backend builds 46 of the 72 and Cranelift now builds 31, and the
+two sets are not nested. `upper` and `lower` are the honest refusals there,
+since a byte-identical Unicode mapping needs a table the C runtime does not
+have; `starts_with` and `substr` are gaps to close next.
