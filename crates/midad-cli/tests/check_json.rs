@@ -57,3 +57,22 @@ fn json_says_ok_for_a_clean_program() {
     assert_eq!(v["diagnostics"], serde_json::json!([]));
     assert_eq!(v["summary"]["errors"], serde_json::json!(0));
 }
+
+#[test]
+fn a_permission_error_says_what_is_granted_and_what_is_needed() {
+    let f = write(
+        "perm",
+        "---\nmidad: \"0.1\"\nmodule: app\npermissions:\n  db: [\"other.db\"]\n---\n```exec\nlet c = db.open(\"app.db\");\nprint(1);\n```\n",
+    );
+    let (code, out, err) = run(&["check", &f, "--json"]);
+    assert_eq!(code, 1, "stderr: {err}");
+    let v: serde_json::Value = serde_json::from_str(&out).expect("json");
+    let d = v["diagnostics"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .find(|d| d["code"] == "E0300")
+        .expect("an E0300 for the ungranted path");
+    assert_eq!(d["actual"], serde_json::json!("app.db"));
+    assert_eq!(d["expected"], serde_json::json!("db: [\"other.db\"]"));
+}
