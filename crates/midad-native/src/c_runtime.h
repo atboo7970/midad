@@ -149,9 +149,9 @@ static MxMap *mx_map_new(void);
    call ends. Each allocation carries its size in the sixteen bytes before it,
    because a buffer that grows (`mx_realloc`) has to copy the old bytes and the
    arena has no other way to know how many there are.
-   Only a shared library that has no `par` gets this, and only when the backend
-   was asked for it: a `par` program allocates on other threads, and a program
-   built into an executable has no call to reset at. */
+   Every shared library that has no `par` gets this: a `par` program allocates
+   on other threads, and a program built into an executable has no call to
+   reset at. `MIDAD_ARENA=0` at build time keeps malloc, for measuring. */
 /* Set while something that outlives one call is being allocated: the request
    maps the bridge keeps between calls, which a reset would take away. */
 static __thread int mx_arena_off;
