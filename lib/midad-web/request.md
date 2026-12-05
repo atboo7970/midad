@@ -43,6 +43,17 @@ function field(req: map, name: string): option {
   return Some(get(b, name));
 }
 
+// The body's size in bytes, as it arrived. A route that only measures or
+// forwards a body reads this and never parses one: on a compiled handler no
+// parse happens at all unless the program also names `body`.
+function body_size(req: map): number {
+  let n = get(req, "body_len");
+  if (type_of(n) != "int") {
+    return 0;
+  }
+  return n;
+}
+
 function text(req: map, name: string): string {
   let v = field(req, name);
   if let Some(x) = v {
