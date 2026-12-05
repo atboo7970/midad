@@ -67,3 +67,84 @@ project owner sent after it.
   error-code feedback loops, published method and limits) is not built.
 - **CI on macOS** runs the suite (advisory); Windows is unsupported and the README
   should say so.
+
+## From the owner's technical review (Arabic, Dec 5)
+
+Recorded as written down, not as commitments. Items already listed above are not
+repeated.
+
+**Type system.** Generic `List<T>` and `Map<K,V>`; type inference to cut
+annotations and conversions; interfaces or traits; algebraic data types and
+pattern matching; better `option` and `result` to reduce run-time errors.
+
+**One execution architecture.** A single intermediate representation that every
+backend consumes; the same semantic rules for all paths; automatic parity tests
+per feature and backend; the support limits of each backend documented; an
+optimizer independent of the backend; a WebAssembly backend. Today the
+interpreter, the C backend and Cranelift each implement the semantics; the
+parity suites are the only thing holding them together.
+
+**Security architecture.** Compile-time and run-time permissions separated; a
+capability-based API; tests over every file, network and process operation; a
+real sandbox for untrusted programs; FFI treated as its own security boundary;
+limits on memory, CPU, time and operation count; no permission bypass through
+libraries and dependencies; security regression tests and continuous fuzzing.
+Static permission checking is not a substitute for isolating execution.
+
+**AI-native layer.** An official interface through which a model creates programs,
+reads type and function definitions, learns a program's permissions, calls the
+execution tools, receives structured errors, and repairs and retries. Structured
+diagnostics with code, location, expected type, actual type, suggested fix and
+related context. A machine-readable language specification (grammar, types,
+standard functions, limits, permissions). An independent AI evaluation framework
+comparing models writing midad against Python, Go and TypeScript: first-attempt
+success, repair attempts, type errors, solution quality, time, tokens, tool
+calls, and success editing existing projects; with models that did not take part
+in building the language and tasks and prompts frozen before the run.
+
+**Memory and resources.** Evaluate reference counting, garbage collection and
+ownership; fewer temporary allocations; faster string and collection operations;
+memory profiling; clear memory measurements; no leaks in long-running programs;
+tested in real applications and not only microbenchmarks.
+
+**Concurrency.** A clear model before large applications: async/await, structured
+concurrency, thread-safe shared state, message passing, cancellation, timeouts,
+determinism where possible, kept simple enough for a person or a model to follow.
+Today `par` is the only construct and the interpreter runs it serially.
+
+**Developer ecosystem.** Priority high: language server (paused for now by the
+project owner), VS Code extension, debugger, package manager with source, version
+and hash verification, dependency lockfile, testing framework, AI coding
+integration. Priority medium: profiler, interactive playground, documentation
+generator.
+
+**Reference applications**, each built, tested and compared with other languages
+on speed, RAM, binary size, compile time, development time, maintainability and
+stability: a REST API with a database, a CLI, a web application, a data pipeline,
+a concurrent processing application, a small AI tool or agent, and a long-running
+program handling files and many requests.
+
+**Markdown identity.** Documentation tied to functions and types, executable
+examples in the docs that are tested, generated API documentation, a check that
+examples match the implementation, ordinary Markdown left alone (not every
+Markdown file is a program), an editing experience that moves between prose, code
+and errors.
+
+**Phases proposed:** (1) language foundation: types, unified semantics, parity
+tests, native coverage, errors and memory; (2) security and reliability: fuzzing,
+independent security testing, sandbox, limits, stress and long-running tests; (3)
+AI-native tooling: machine-readable spec, structured diagnostics, AI API, LSP,
+evaluation benchmarks, coding-agent integration; (4) ecosystem: package manager,
+lockfile, debugger, test framework, profiler, standard library; (5)
+general-purpose validation: reference projects, independent comparisons, tests
+with new developers, documented cases where midad has a real advantage.
+
+**Questions the review asks to settle:** whether Markdown is always the primary
+representation or an AST/IR format exists with Markdown as the source interface;
+the final memory model; whether all backends become functionally equivalent;
+whether AI-generated programs can run in a sandbox with no undeclared permission;
+what makes a professional choose midad over Go, Rust or TypeScript; whether lower
+development and maintenance cost with midad and AI can be shown against other
+languages. The review's own advice: do not compete with every language at once;
+build the advantage where general-purpose programming, secure execution and
+AI-assisted development meet, and prove it with independent experiments.
