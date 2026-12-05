@@ -6,6 +6,18 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- A single file read or write is capped at 16 MiB, the ceiling `http_get`
+  already puts on a body. The cap is checked with `metadata().len()` before the
+  read and again on what came back, so a file that grows mid-read is still
+  refused, and going over it is a named runtime error
+  ("`read_file` refused \"...\": N bytes is over the 16 MiB (16777216 byte)
+  limit") rather than an allocation the OS has to kill. `write_file` and
+  `fs.write` refuse contents over the same cap before touching the file, and
+  `midad-rt`'s read and the C backend's `mx_read_file` carry the same message.
+  Tests: `reading_a_file_over_the_cap_is_a_named_error`,
+  `a_file_under_the_cap_still_reads` and `writing_more_than_the_cap_is_a_named_error`
+  in `crates/midad-core/tests/limits_memory.rs`.
+
 - An exact `fs_read`/`fs_write` grant is decided on canonical paths now, the way
   a directory grant already was. The runtime compared the target as text and
   returned early, so replacing a granted file with a symlink made `read_file`
