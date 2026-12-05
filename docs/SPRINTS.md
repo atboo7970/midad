@@ -653,8 +653,11 @@ already, and a code is a stable identifier. What was missing was `expected` and
 prose) and a stable output shape. Both are in: `midad check --json` prints one
 object, every diagnostic carries the same eleven fields, and a field that does
 not apply is `null` rather than absent so a reader can rely on the shape.
-`expected`/`actual` are filled at `E0230` and `E0121` today and are `null`
-elsewhere; the message still says it in prose, so nothing regressed.
+`expected`/`actual` are filled at `E0230`, `E0121` and `E0300` today and are
+`null` elsewhere; the message still says it in prose, so nothing regressed. The
+permission one is the most useful of the three for a model: it carries the grant
+list it has and the target it needs, so the fix does not have to be inferred from
+prose.
 
 Two sizes bit back, both from the same cause: a `Diagnostic` is built on the
 recursive paths of the parser and the checker, so its size is paid per level of

@@ -39,7 +39,9 @@ reads that as the text report `midad check` prints. A program reads it as JSON:
   the `.md` file the user wrote, not at a module name inside the compiler.
 - `expected` and `actual` are short names (a type, a target), never a sentence.
   They are filled where the checker knows both sides; today that is `E0230`
-  (type mismatch) and `E0121` (unknown type). The rest carry `null`, and the
+  (type mismatch: the wanted type and the found one), `E0121` (unknown type: the
+  accepted type names and the one written) and `E0300` (permission: what is
+  granted today and the target the call needs). The rest carry `null`, and the
   message says the same thing in prose.
 - `fix` is the same line the text report prints after `help:`: the shortest
   change that makes the program correct, or the alternative the checker would
