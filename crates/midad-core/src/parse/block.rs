@@ -5,6 +5,14 @@ use super::*;
 mod decl;
 mod stmt;
 
+/// The deepest nesting of `if`/`while`/`for` blocks accepted. Statement parsing
+/// recurses once per level, so unbounded input overflowed the stack.
+const MAX_BLOCK_DEPTH: usize = 64;
+
+thread_local! {
+    static BLOCK_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Block parser: walks the trimmed lines of one fenced block. One statement
 /// per line; `{` opens a nested statement list, a line starting with `}`
 /// closes it.
@@ -76,6 +84,26 @@ impl<'x, 'a> BP<'x, 'a> {
 
     /// Parse statements until a line starting with `}` (not consumed) or EOF.
     pub(super) fn stmts(&mut self) -> Vec<Stmt<'a>> {
+        let depth = BLOCK_DEPTH.with(|d| {
+            d.set(d.get() + 1);
+            d.get()
+        });
+        let out = if depth > MAX_BLOCK_DEPTH {
+            let (o, l) = self.lines.get(self.cur).copied().unwrap_or((0, ""));
+            self.diags.push(
+                err("E0102", "blocks are nested too deeply", o, l.len().max(1))
+                    .help("move the inner part into its own function"),
+            );
+            self.cur = self.lines.len();
+            Vec::new()
+        } else {
+            self.stmts_at_depth()
+        };
+        BLOCK_DEPTH.with(|d| d.set(d.get() - 1));
+        out
+    }
+
+    fn stmts_at_depth(&mut self) -> Vec<Stmt<'a>> {
         let mut out = Vec::new();
         while self.cur < self.lines.len() {
             let Some((o, t)) = self.logical() else {
