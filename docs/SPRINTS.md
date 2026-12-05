@@ -527,3 +527,9 @@ Not done: the remaining 133 us of the control route (map construction and the re
 
 `mx_fmt_long` replaces `snprintf("%ld")` in `str(i)` and in `mx_concat_of`. Probe routes, compiled handler, 5000 requests, five interleaved rounds, one vCPU: plain maps 135.0 us/req (median), maps + `"item-" + str(i)` 163.0 (was 175.6), maps + that + `tags: ["a","b"]` 200.1 (was 221.8). Against the control that is 1.21x and 1.48x, from 1.32x and 1.67x. Bodies are byte-identical to the interpreter's (cmp on a 33,781-byte response). Tests 459 / 462, clippy clean in both variants.
 Next: the map literal's per-entry cost and the remaining 135 us of the control route, then large request bodies. Go is 128-135 on these routes in this session.
+
+### Map literal slots at compile time (Dec 5)
+
+`map_slots` (c_backend/expr.rs) repeats the runtime's FNV-1a and probe order, so a literal map is emitted as `mx_map_tmpl(n, slots, keys, vals, 16)` and the run-time put loop is skipped. Falls back to `mx_map_lit` for a repeated key, a non-literal key, or more than 11 entries.
+Measured, compiled handler, 5000 requests, five interleaved rounds, one vCPU: 1-key maps 68.8 us/req (was 69.7), 4-key 105.7 (was 109.5), the full route 192.6 (was 200.1). About 4%: the per-key cost is value copies and the JSON writer, not hashing. First attempt emitted a truncated slots array when any key was not a literal and the parity test caught it (two keys silently missing from the body); fixed before anything was pushed.
+Next lever, from the same probe set: the JSON writer sorts each map's keys with qsort at run time, 500 of those per request on this route. Then large request bodies.
