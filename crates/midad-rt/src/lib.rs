@@ -1111,6 +1111,100 @@ pub extern "C" fn midad_rt_join(l: i64, sep: i64) -> i64 {
     alloc_block(&buf)
 }
 
+// --- strings the Cranelift backend needs in emitted code ---------------------
+// Each one calls the same std method the interpreter calls, so the bytes match
+// on every path; `four_paths.rs` pins the vectors.
+
+/// 1 when `a` starts with the bytes of `b`, else 0.
+#[no_mangle]
+pub extern "C" fn midad_rt_starts_with(a: i64, b: i64) -> i64 {
+    let hay = unsafe { block_bytes(a) };
+    let pre = unsafe { block_bytes(b) };
+    i64::from(hay.starts_with(pre))
+}
+
+/// 1 when `a` holds `b` as a byte substring, else 0. An empty `b` is present
+/// in every string, which is what `str::contains` answers too.
+#[no_mangle]
+pub extern "C" fn midad_rt_contains(a: i64, b: i64) -> i64 {
+    let hay = unsafe { block_bytes(a) };
+    let needle = unsafe { block_bytes(b) };
+    if needle.is_empty() {
+        return 1;
+    }
+    i64::from(find_sub(hay, needle, 0).is_some())
+}
+
+/// `s.trim()`: leading and trailing whitespace removed, in a new block.
+#[no_mangle]
+pub extern "C" fn midad_rt_trim(s: i64) -> i64 {
+    alloc_block(block_to_string(s).trim().as_bytes())
+}
+
+/// Unicode upper case, the mapping the interpreter's `to_uppercase` uses.
+#[no_mangle]
+pub extern "C" fn midad_rt_upper(s: i64) -> i64 {
+    alloc_block(block_to_string(s).to_uppercase().as_bytes())
+}
+
+/// Unicode lower case, the mapping the interpreter's `to_lowercase` uses.
+#[no_mangle]
+pub extern "C" fn midad_rt_lower(s: i64) -> i64 {
+    alloc_block(block_to_string(s).to_lowercase().as_bytes())
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_bad_replace() -> ! {
+    runtime_fail("`replace`: expected (string, non-empty string, string)")
+}
+
+/// `s.replace(from, to)`, with the interpreter's 64 MiB cap on the result.
+#[no_mangle]
+pub extern "C" fn midad_rt_replace(s: i64, from: i64, to: i64) -> i64 {
+    let hay = block_to_string(s);
+    let f = block_to_string(from);
+    if f.is_empty() {
+        midad_rt_bad_replace();
+    }
+    let t = block_to_string(to);
+    if t.len() > f.len() && (hay.len() / f.len()).saturating_mul(t.len()) > 64 * 1024 * 1024 {
+        runtime_fail("string would exceed the 64 MiB limit");
+    }
+    alloc_block(hay.replace(&f, &t).as_bytes())
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_bad_substr() -> ! {
+    runtime_fail("`substr`: expected (string, non-negative int, non-negative int)")
+}
+
+/// `substr(s, start, count)` counted in characters, out-of-range clamped.
+#[no_mangle]
+pub extern "C" fn midad_rt_substr(s: i64, start: i64, count: i64) -> i64 {
+    if start < 0 || count < 0 {
+        midad_rt_bad_substr();
+    }
+    let text = block_to_string(s);
+    let out: String = text
+        .chars()
+        .skip(start as usize)
+        .take(count as usize)
+        .collect();
+    alloc_block(out.as_bytes())
+}
+
+/// `chars(s)`: one single-character string per character, owned by the list.
+#[no_mangle]
+pub extern "C" fn midad_rt_chars(s: i64) -> i64 {
+    let text = block_to_string(s);
+    let mut items = Vec::with_capacity(text.chars().count());
+    for c in text.chars() {
+        let mut buf = [0u8; 4];
+        items.push(alloc_block(c.encode_utf8(&mut buf).as_bytes()));
+    }
+    list_from_owned(items)
+}
+
 /// Every key of a map, in order, as a list the caller owns.
 #[no_mangle]
 pub extern "C" fn midad_rt_map_keys(m: i64) -> i64 {
