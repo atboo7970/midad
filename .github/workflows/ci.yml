@@ -52,3 +52,36 @@ jobs:
         run: |
           (cd site && ../target/release/midad run site.md export)
           git diff --exit-code -- site/index.html
+
+  # The release workflow ships macOS builds and the Linux job never ran on one.
+  # `continue-on-error` is on until the first runs show whether the suite is
+  # clean there: a macOS-only failure is reported, not hidden, and the flag is
+  # removed once it passes.
+  test-macos:
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: runtime archive
+        run: cargo build --release
+      - name: test
+        run: cargo test --workspace
+
+  # Known-vulnerability check on the dependency set. Advisory only for now: an
+  # advisory in a transitive crate should be read, not block an unrelated change.
+  audit:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: cargo audit
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
