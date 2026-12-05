@@ -1045,6 +1045,10 @@ static MxVal mx_read_file(MxStr *p) {
   if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return mx_none(); }
   long n = ftell(f);
   if (n < 0) { fclose(f); return mx_none(); }
+  if ((unsigned long)n > 16777216UL) {
+    fclose(f);
+    mx_trap("`read_file` refused: the file is over the 16 MiB (16777216 byte) limit");
+  }
   rewind(f);
   char *buf = (char *)mx_alloc_raw((size_t)n + 1);
   size_t got = fread(buf, 1, (size_t)n, f);
