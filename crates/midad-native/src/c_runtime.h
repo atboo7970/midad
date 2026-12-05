@@ -464,6 +464,156 @@ static MxStr *mx_str_new(const char *src, long len) {
   return s;
 }
 
+
+/* ---- SHA-256, HMAC-SHA-256, hex and OS randomness ----
+   The interpreter answers these from `sha256.rs`; this is the same four
+   answers in C, so a compiled program needs no crypto library and the two
+   paths can be compared byte for byte. Both sides are checked against the
+   published vectors: FIPS 180-4 for SHA-256, RFC 4231 for HMAC. */
+#define MX_ROTR(x, n) (((x) >> (n)) | ((x) << (32 - (n))))
+
+static const unsigned int mx_sha_k[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u,
+};
+
+static void mx_sha_block(unsigned int *h, const unsigned char *b) {
+  unsigned int w[64];
+  int i;
+  for (i = 0; i < 16; i++) {
+    w[i] = ((unsigned int)b[i * 4] << 24) | ((unsigned int)b[i * 4 + 1] << 16) |
+           ((unsigned int)b[i * 4 + 2] << 8) | (unsigned int)b[i * 4 + 3];
+  }
+  for (i = 16; i < 64; i++) {
+    unsigned int s0 = MX_ROTR(w[i - 15], 7) ^ MX_ROTR(w[i - 15], 18) ^ (w[i - 15] >> 3);
+    unsigned int s1 = MX_ROTR(w[i - 2], 17) ^ MX_ROTR(w[i - 2], 19) ^ (w[i - 2] >> 10);
+    w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+  }
+  unsigned int a = h[0], bb = h[1], c = h[2], d = h[3];
+  unsigned int e = h[4], f = h[5], g = h[6], hh = h[7];
+  for (i = 0; i < 64; i++) {
+    unsigned int s1 = MX_ROTR(e, 6) ^ MX_ROTR(e, 11) ^ MX_ROTR(e, 25);
+    unsigned int ch = (e & f) ^ ((~e) & g);
+    unsigned int t1 = hh + s1 + ch + mx_sha_k[i] + w[i];
+    unsigned int s0 = MX_ROTR(a, 2) ^ MX_ROTR(a, 13) ^ MX_ROTR(a, 22);
+    unsigned int maj = (a & bb) ^ (a & c) ^ (bb & c);
+    unsigned int t2 = s0 + maj;
+    hh = g; g = f; f = e; e = d + t1;
+    d = c; c = bb; bb = a; a = t1 + t2;
+  }
+  h[0] += a; h[1] += bb; h[2] += c; h[3] += d;
+  h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+}
+
+static void mx_sha256(const unsigned char *msg, long len, unsigned char out[32]) {
+  unsigned int h[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                       0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+  unsigned char block[64];
+  unsigned long long bits = (unsigned long long)len * 8ull;
+  long i = 0;
+  int k;
+  while (len - i >= 64) { mx_sha_block(h, msg + i); i += 64; }
+  long rem = len - i;
+  memset(block, 0, sizeof block);
+  if (rem > 0) memcpy(block, msg + i, (size_t)rem);
+  block[rem] = 0x80;
+  if (rem >= 56) { mx_sha_block(h, block); memset(block, 0, sizeof block); }
+  for (k = 0; k < 8; k++) block[63 - k] = (unsigned char)(bits >> (8 * k));
+  mx_sha_block(h, block);
+  for (k = 0; k < 8; k++) {
+    out[k * 4] = (unsigned char)(h[k] >> 24);
+    out[k * 4 + 1] = (unsigned char)(h[k] >> 16);
+    out[k * 4 + 2] = (unsigned char)(h[k] >> 8);
+    out[k * 4 + 3] = (unsigned char)h[k];
+  }
+}
+
+static void mx_hmac_sha256(const unsigned char *key, long klen,
+                           const unsigned char *msg, long mlen, unsigned char out[32]) {
+  unsigned char k[64];
+  unsigned char pad[64];
+  unsigned char inner[32];
+  unsigned char tail[64 + 32];
+  int i;
+  memset(k, 0, sizeof k);
+  if (klen > 64) {
+    mx_sha256(key, klen, k);
+  } else if (klen > 0) {
+    memcpy(k, key, (size_t)klen);
+  }
+  for (i = 0; i < 64; i++) pad[i] = (unsigned char)(k[i] ^ 0x36);
+  /* The inner hash is over pad || msg; a 64-byte pad plus the message is
+     built in one buffer so the message is hashed once. */
+  unsigned char *buf = (unsigned char *)mx_alloc_raw((size_t)(64 + mlen));
+  memcpy(buf, pad, 64);
+  if (mlen > 0) memcpy(buf + 64, msg, (size_t)mlen);
+  mx_sha256(buf, 64 + mlen, inner);
+  mx_free(buf);
+  for (i = 0; i < 64; i++) pad[i] = (unsigned char)(k[i] ^ 0x5c);
+  memcpy(tail, pad, 64);
+  memcpy(tail + 64, inner, 32);
+  mx_sha256(tail, 96, out);
+}
+
+/* Lowercase hex of `n` bytes, two characters per byte. */
+static MxStr *mx_hex_of(const unsigned char *bytes, long n) {
+  static const char *D = "0123456789abcdef";
+  MxStr *s = mx_str_alloc(n * 2);
+  long i;
+  for (i = 0; i < n; i++) {
+    s->p[i * 2] = D[bytes[i] >> 4];
+    s->p[i * 2 + 1] = D[bytes[i] & 0x0f];
+  }
+  s->len = n * 2;
+  s->p[s->len] = 0;
+  return s;
+}
+
+static MxStr *mx_sha256_hex(MxStr *s) {
+  unsigned char d[32];
+  mx_sha256((const unsigned char *)s->p, s->len, d);
+  return mx_hex_of(d, 32);
+}
+
+static MxStr *mx_hmac_sha256_hex(MxStr *key, MxStr *msg) {
+  unsigned char d[32];
+  mx_hmac_sha256((const unsigned char *)key->p, key->len, (const unsigned char *)msg->p, msg->len, d);
+  return mx_hex_of(d, 32);
+}
+
+static MxStr *mx_hex_encode(MxStr *s) {
+  return mx_hex_of((const unsigned char *)s->p, s->len);
+}
+
+/* random.hex(n): n bytes from the kernel's generator, hex encoded. There is no
+   fallback: a program that cannot read /dev/urandom stops rather than handing
+   out a token that looks random. */
+static MxStr *mx_random_hex(long n) {
+  if (n < 0) n = 0;
+  if (n > 1024) n = 1024;
+  unsigned char *buf = (unsigned char *)mx_alloc_raw((size_t)(n ? n : 1));
+  FILE *f = fopen("/dev/urandom", "rb");
+  size_t got = 0;
+  if (f) {
+    got = fread(buf, 1, (size_t)n, f);
+    fclose(f);
+  }
+  if (got != (size_t)n) {
+    mx_free(buf);
+    fprintf(stderr, "midad runtime error: random.hex cannot read /dev/urandom\n");
+    exit(1);
+  }
+  MxStr *s = mx_hex_of(buf, n);
+  mx_free(buf);
+  return s;
+}
+
 static MxStr *mx_concat(MxStr *a, MxStr *b) {
   long n = a->len + b->len;
   /* spare capacity, so a loop that appends to this string can grow in place */
@@ -808,10 +958,63 @@ static MxVal mx_err_payload(MxVal v) {
 }
 
 static MxVal mx_none(void) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_NONE; return v; }
+static MxVal mx_str(MxStr *s) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_STR; v.s = s; return v; }
+/* hex.decode(s): Some(text) when the bytes are valid UTF-8, None when they are
+   not hex or not text. A byte string has no string to be, so this refuses
+   instead of replacing bytes. */
+static int mx_hex_digit(unsigned char c) {
+  if (c >= '0' && c <= '9') return (int)(c - '0');
+  if (c >= 'a' && c <= 'f') return (int)(c - 'a' + 10);
+  if (c >= 'A' && c <= 'F') return (int)(c - 'A' + 10);
+  return -1;
+}
+
+static int mx_utf8_valid(const char *p, long n) {
+  long i = 0;
+  while (i < n) {
+    unsigned char c = (unsigned char)p[i];
+    long need;
+    unsigned int cp;
+    if (c < 0x80) { i++; continue; }
+    if ((c & 0xE0) == 0xC0) { need = 1; cp = (unsigned int)(c & 0x1F); }
+    else if ((c & 0xF0) == 0xE0) { need = 2; cp = (unsigned int)(c & 0x0F); }
+    else if ((c & 0xF8) == 0xF0) { need = 3; cp = (unsigned int)(c & 0x07); }
+    else return 0;
+    if (i + need >= n) return 0;
+    for (long k = 1; k <= need; k++) {
+      unsigned char b = (unsigned char)p[i + k];
+      if ((b & 0xC0) != 0x80) return 0;
+      cp = (cp << 6) | (unsigned int)(b & 0x3F);
+    }
+    if (need == 1 && cp < 0x80) return 0;
+    if (need == 2 && cp < 0x800) return 0;
+    if (need == 3 && (cp < 0x10000 || cp > 0x10FFFF)) return 0;
+    if (cp >= 0xD800 && cp <= 0xDFFF) return 0;
+    i += need + 1;
+  }
+  return 1;
+}
+
+static MxVal mx_hex_decode(MxStr *s) {
+  if (s->len % 2 != 0) return mx_none();
+  long n = s->len / 2;
+  char *buf = (char *)mx_alloc_raw((size_t)(n ? n : 1));
+  for (long i = 0; i < n; i++) {
+    int hi = mx_hex_digit((unsigned char)s->p[i * 2]);
+    int lo = mx_hex_digit((unsigned char)s->p[i * 2 + 1]);
+    if (hi < 0 || lo < 0) { mx_free(buf); return mx_none(); }
+    buf[i] = (char)((hi << 4) | lo);
+  }
+  if (!mx_utf8_valid(buf, n)) { mx_free(buf); return mx_none(); }
+  MxStr *out = mx_str_new(buf, n);
+  mx_free(buf);
+  return mx_some(mx_str(out));
+}
+
 static MxVal mx_int(long i) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_INT; v.i = i; return v; }
 static MxVal mx_float(double f) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_FLOAT; v.f = f; return v; }
 static MxVal mx_bool(long b) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_BOOL; v.i = b; return v; }
-static MxVal mx_str(MxStr *s) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_STR; v.s = s; return v; }
+
 
 /* read_file(path): Some(contents), or None when the file cannot be read. The
    permission check happens before the call is emitted, not here. */

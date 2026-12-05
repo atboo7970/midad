@@ -34,6 +34,9 @@ impl<'a> Emitter<'a> {
             ("contains", 2) => Cty::Bool,
             ("chars", 1) => Cty::List,
             ("trim", 1) => Cty::Str,
+            ("crypto.sha256", 1) | ("hex.encode", 1) | ("random.hex", 1) => Cty::Str,
+            ("crypto.hmac_sha256", 2) => Cty::Str,
+            ("hex.decode", 1) => Cty::Val,
             ("unwrap_or", 2) => self.ty(&args[1])?,
             _ => return Ok(None),
         };
@@ -292,6 +295,27 @@ impl<'a> Emitter<'a> {
             "trim" => {
                 self.require(args, 0, Cty::Str, "trim")?;
                 format!("mx_trim({})", self.expr(&args[0])?)
+            }
+            "crypto.sha256" => {
+                self.require(args, 0, Cty::Str, "crypto.sha256")?;
+                format!("mx_sha256_hex({})", self.expr(&args[0])?)
+            }
+            "crypto.hmac_sha256" => {
+                self.require(args, 0, Cty::Str, "crypto.hmac_sha256")?;
+                self.require(args, 1, Cty::Str, "crypto.hmac_sha256")?;
+                format!("mx_hmac_sha256_hex({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "hex.encode" => {
+                self.require(args, 0, Cty::Str, "hex.encode")?;
+                format!("mx_hex_encode({})", self.expr(&args[0])?)
+            }
+            "hex.decode" => {
+                self.require(args, 0, Cty::Str, "hex.decode")?;
+                format!("mx_hex_decode({})", self.expr(&args[0])?)
+            }
+            "random.hex" => {
+                self.require(args, 0, Cty::Int, "random.hex")?;
+                format!("mx_random_hex({})", self.expr(&args[0])?)
             }
             "json_get" => {
                 self.require(args, 0, Cty::Str, "json_get")?;
