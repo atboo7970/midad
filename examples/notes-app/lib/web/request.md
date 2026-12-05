@@ -63,6 +63,18 @@ function text(req: map, name: string): string {
   }
   return "";
 }
+
+// Read an integer body field from either a JSON number or a form-encoded string.
+function int_field(req: map, name: string, fallback: number): number {
+  let v = field(req, name);
+  if let Some(x) = v {
+    if (type_of(x) == "int") {
+      return x;
+    }
+    return int_or(str(x), fallback);
+  }
+  return fallback;
+}
 function query(req: map, name: string): string {
   let q = get(req, "query");
   if (type_of(q) != "map") {
