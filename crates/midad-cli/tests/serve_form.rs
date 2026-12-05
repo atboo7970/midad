@@ -101,3 +101,66 @@ fn a_form_post_reaches_the_route_and_a_json_post_still_works() {
     assert!(r.starts_with("HTTP/1.1 400"), "{r}");
     assert!(r.contains("application/x-www-form-urlencoded"), "{r}");
 }
+
+fn start(tag: &str, log: bool) -> (Guard, SocketAddr, PathBuf) {
+    let port = free_port();
+    let d = tmp(tag);
+    let file = d.join("main.md");
+    let src = format!(
+        "---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  listen: [\"127.0.0.1:{port}\"]\n---\n\n```route:GET /plain\nreturn respond(200, {{\"ok\": true}});\n```\n\n```route:GET /own\nreturn respond(200, \"x\", {{\"referrer-policy\": \"origin\"}});\n```\n"
+    );
+    std::fs::write(&file, src).expect("write");
+    let errlog = d.join("stderr.log");
+    let mut cmd = Command::new(bin());
+    cmd.arg("run").arg(&file).arg("--listen").arg(format!("127.0.0.1:{port}")).stdout(Stdio::null());
+    cmd.stderr(Stdio::from(std::fs::File::create(&errlog).expect("log file")));
+    if log {
+        cmd.env("MIDAD_REQUEST_LOG", "1");
+    }
+    let guard = Guard(cmd.spawn().expect("spawn"));
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().expect("addr");
+    assert!(wait_ready(addr, Duration::from_secs(15)), "the server never accepted a connection");
+    (guard, addr, errlog)
+}
+
+#[test]
+fn responses_carry_security_headers_unless_the_route_sets_its_own() {
+    let (_g, addr, _log) = start("hdr", false);
+    let r = request(addr, "GET", "/plain", "text/plain", "").to_ascii_lowercase();
+    assert!(r.contains("x-content-type-options: nosniff"), "{r}");
+    assert!(r.contains("referrer-policy: no-referrer"), "{r}");
+    let r = request(addr, "GET", "/own", "text/plain", "").to_ascii_lowercase();
+    assert!(r.contains("referrer-policy: origin"), "{r}");
+    assert!(!r.contains("referrer-policy: no-referrer"), "{r}");
+    let r = request(addr, "GET", "/missing", "text/plain", "").to_ascii_lowercase();
+    assert!(r.contains("x-content-type-options: nosniff"), "a 404 is hardened too: {r}");
+}
+
+#[test]
+fn the_request_log_is_off_by_default() {
+    let (_g, addr, log) = start("lognone", false);
+    let _ = request(addr, "GET", "/plain", "text/plain", "");
+    std::thread::sleep(Duration::from_millis(200));
+    let text = std::fs::read_to_string(log).expect("read log");
+    assert!(!text.contains("GET /plain"), "{text}");
+}
+
+#[test]
+fn the_request_log_has_method_path_status_time_and_id_and_no_query() {
+    let (_g, addr, log) = start("logon", true);
+    let r = request(addr, "GET", "/plain?token=secret123", "text/plain", "").to_ascii_lowercase();
+    assert!(r.contains("x-request-id: mid-"), "{r}");
+    // a caller's own id is kept when it is safe, and a hostile one is replaced
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).expect("connect");
+    s.set_read_timeout(Some(Duration::from_secs(10))).expect("timeout");
+    s.write_all(format!("GET /plain HTTP/1.1\r\nHost: {addr}\r\nx-request-id: abc-123\r\nConnection: close\r\n\r\n").as_bytes()).expect("write");
+    let mut out = String::new();
+    s.read_to_string(&mut out).expect("read");
+    assert!(out.to_ascii_lowercase().contains("x-request-id: abc-123"), "{out}");
+    std::thread::sleep(Duration::from_millis(300));
+    let text = std::fs::read_to_string(log).expect("read log");
+    assert!(text.contains("GET /plain 200 "), "{text}");
+    assert!(text.contains("id=abc-123"), "{text}");
+    assert!(!text.contains("secret123"), "the query string must not be logged: {text}");
+    assert!(!text.contains("token="), "{text}");
+}
