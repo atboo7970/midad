@@ -627,3 +627,7 @@ Review item 9. Headers are always on (a route's own value wins); the log is opt-
 ### Query limits and HEAD (Dec 5)
 
 Review item 9, the parsing half. Caps are 8 KiB query, 128 fields (1,024 in a form), 256-byte names, 4 KiB query values; a bad `%` and non-UTF-8 escapes are a 400. That reverses an earlier choice (a broken escape stayed literal, with a test saying so); the test was replaced, because two layers reading one request two ways is the worse failure. `HEAD` runs the GET route and hyper drops the body. I did not write the HEAD test first, so there is no failing-first record for it. Not measured on /big: the query path is empty there. Not done: CSP, header limits, connection cap, slow-read timeout.
+
+### In-process HTTP client (Dec 5)
+
+Review item 2. crates.io was reachable this time, so `ureq` 2 (rustls) replaced the curl subprocess in the interpreter. Redirects are manual because the `net` check and the address pin both have to run per hop; curl used to resolve a relative `location` for us, so a root-relative form is now joined by hand and other relative forms end the chain. Cost: +2,182,552 bytes of release binary (+23%) and 25 more packages in Cargo.lock; that is a real trade against removing a runtime dependency and the proxy/curlrc surface. Not measured: request latency against curl, and /big (the server path did not change). Not tested: the hostname pin. The native runtime still uses curl.

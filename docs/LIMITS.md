@@ -110,10 +110,18 @@ blocks and `ai` intents, which the C backend already covers.
   `net` as an IP literal or `localhost` (`"http://127.0.0.1:8080"`). The checked
   address is pinned for the request, so DNS cannot answer differently between
   the check and the connection. curl runs with `-q`, so `~/.curlrc` is ignored.
-- **It still runs `curl`.** curl must be installed, proxy environment variables
-  still apply, and every failure answers `None`. An in-process client is not
-  built. The native runtime's `http_get` has the `-q` fix but not the address
-  check.
+- **`http_get` is an in-process client** (`ureq` with rustls). There is no `curl`
+  to install, proxy environment variables and `~/.curlrc` are not read, and the
+  checked address is pinned through the client's resolver. Redirects are followed
+  by hand (3 hops, absolute or root-relative `location` only), each hop checked
+  against `net`. A body over 16 MiB, a 4xx/5xx, or any failure answers `None`.
+  The user agent is `midad`. Cost, measured: the release binary grew from
+  9,429,984 to 11,612,536 bytes (+23%) and Cargo.lock from 152 to 177 packages.
+  The hostname pin has no offline test (it needs a name that resolves to a local
+  address); the literal, redirect, status and refusal paths are tested against a
+  local server in `tests/http_client.rs`.
+- **The native runtime's `http_get` still shells out to `curl`.** It has `-q` and
+  no address check, and a native program has no permission table (see below).
 
 ## Request parsing
 

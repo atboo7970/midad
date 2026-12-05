@@ -39,9 +39,9 @@ project owner sent after it.
   whole-heap budget, a cap on `read_file` size, caps in the native backends,
   header and connection limits and a slow-read timeout in the server, timeouts
   on blocking builtins.
-- **In-process HTTP client** with a custom resolver, replacing `curl`, returning
-  status, headers and a typed error. `http_get` still shells out; the address
-  check and `-q` are in.
+- **HTTP client**: the interpreter's `http_get` is in-process now. Open: return
+  status, headers and a typed error instead of `None`; the native runtime still
+  shells out to `curl`.
 - **Native permission table**: a read-only table emitted at build time and checked
   in the native runtime, so native programs can enforce exact paths at run time
   and, later, directory grants.

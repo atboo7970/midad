@@ -293,3 +293,5 @@ warnings, no errors.
 - `http_get`: connects only to public addresses unless the host is named
   explicitly in `net`, pins the checked address, and ignores `~/.curlrc`. Tests:
   `crates/midad-core/tests/netguard.rs`.
+
+Update (Dec 5): the interpreter's `http_get` no longer runs curl; see LIMITS.md, Network. The C2 and M-series notes above describe the curl version as reviewed.
