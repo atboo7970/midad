@@ -43,7 +43,8 @@ project owner sent after it.
   rest of the block still needs `if let`, so validating several lookups nests.
   A way to narrow by early return is open. `unwrap_or` exists.
 - **`db` transactions** are `db.begin`/`db.commit`/`db.rollback` in the
-  interpreter; not in a compiled build, and no `db.tx` handle.
+  interpreter and in the C backend; Cranelift and `midad-rt` still refuse `db.*`
+  by name, and there is no `db.tx` handle.
 - **HTTP client**: the interpreter's `http_get` is in-process now. Open: return
   status, headers and a typed error instead of `None`; the native runtime still
   shells out to `curl`.

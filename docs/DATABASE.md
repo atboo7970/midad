@@ -33,6 +33,11 @@ One shape, every backend:
 - `params` is a list of strings, numbers, floats, booleans and null. Nothing else
   is accepted: a list or a map in `params` is an error naming the position, not a
   stringified value.
+- A column that is SQL `NULL` comes back as the language's `null`: it prints
+  `null`, `type_of` answers `null`, and `is_null` is true. That is not an empty
+  option: an empty option (a key `get` did not find, a JSON null, a failed
+  `hex.decode`) prints `None` and reports `option`. `db.close`, `db.begin`,
+  `db.commit` and `db.rollback` answer `null` as well.
 - `db.begin(conn)` opens a transaction (`begin immediate`) and `db.commit(conn)` /
   `db.rollback(conn)` end it. That is what is built: the transaction belongs to the
   connection, there is no separate handle, and a second `begin` or a `commit` with
@@ -88,18 +93,36 @@ bundled" is possible.
 
 ## 5. How it fits the backends of the language
 
-The interpreter calls the driver in Rust. A compiled handler has to call the same
-driver, so the driver sits behind a C ABI function table the generated code calls,
-exactly as the JSON and request bridges do now: `mx_db_query(conn, sql, params)`
-returning a value the runtime already owns. A compiled program that uses the
-database links the driver; a program that does not, does not. That keeps the
-"one static binary" property for programs that do not use a database and makes it
-a per-project choice for the ones that do.
+The interpreter binds the fifteen `sqlite3_*` functions it needs through
+`libloading`. A compiled program gets the same fifteen, loaded at run time with
+`dlopen` from the system's SQLite (`libsqlite3.so.0`, `libsqlite3.so`,
+`libsqlite3.dylib`, `sqlite3.dll`). Nothing links a database library, so a
+program that never opens one is still a single static binary, and a machine
+without the library gets a refusal that names it instead of a link error. The C
+runtime's half is `mx_db_open`, `mx_db_close`, `mx_db_exec`, `mx_db_query`,
+`mx_db_begin`, `mx_db_commit` and `mx_db_rollback` in
+`crates/midad-native/src/c_runtime.h`, with the interpreter's error text and the
+same 10,000-row ceiling.
+
+Which backend answers `db.*` today:
+
+| backend | `db.*` |
+| --- | --- |
+| interpreter | yes |
+| C (`--backend c`, `--native-handlers`) | yes, one build flag `-ldl` on Linux |
+| Cranelift | refuses by name: `builtin `db.open`` |
+| `midad-rt` (a Cranelift binary) | refuses by name |
+
+A program that uses `db.*` under Cranelift has to run interpreted or be built
+with the C backend; the refusal names the builtin, so it cannot silently do
+nothing.
 
 ## 6. Bounded memory
 
-- A query streams rows and stops at a cap the caller sets (`db.query(conn, sql,
-  params, limit)`); past the cap it is an error, not a silently truncated list.
+- `db.query` stops at 10,000 rows and refuses with an error that names the cap
+  and says to add a `limit` or aggregate in SQL. Not built: the caller-set cap
+  (`db.query(conn, sql, params, limit)`), streaming, a prepared-statement cache
+  and a per-connection timeout.
 - Parameters are copied into the driver's own buffers and released when the
   statement ends.
 - Prepared statements are cached per connection, bounded by a count, because an
@@ -146,8 +169,8 @@ about itself or its dependencies, and the security track in
 ## 10. Order of work
 
 1. SQLite: open, parameterized query and exec, transactions, the capability
-   grant, the C ABI, parity and injection tests. This is the piece that makes a
-   real project possible.
+   grant, the C ABI, parity and injection tests. Built for the interpreter and
+   the C backend; Cranelift and `midad-rt` still refuse `db.*` by name.
 2. Sessions and password hashing on top of the crypto builtins, so the demo can
    become an app with accounts.
 3. PostgreSQL through `libpq`, same surface, same tests.

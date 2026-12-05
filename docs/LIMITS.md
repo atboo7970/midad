@@ -54,6 +54,9 @@ model to call; an intent with no fallback is refused by name. A function named
 `exec` block and then the entry function (`entry:` or `main`), like the
 interpreter.
 
+`db.*` is not on that list: the C backend covers it, loading the system's
+SQLite at run time. Cranelift and `midad-rt` refuse it by name.
+
 Anything on that list runs in the interpreter and needs `--backend cranelift`
 or plain `midad run`. Cranelift in turn refuses `par`, and for now `state`
 blocks and `ai` intents, which the C backend already covers.
@@ -222,6 +225,20 @@ instead of only where its data happens to be in scope. What they do not have:
 - **`float` arithmetic is unchecked.** `f64` overflow becomes `inf`, not an
   error, and there is no integer type wider than i64.
 
+## The database layer
+
+- SQLite only. PostgreSQL and MySQL are designed in `docs/DATABASE.md` and not
+  built.
+- `db.query` answers at most 10,000 rows, then refuses with an error that says
+  to add a `limit` or aggregate in SQL. The cap is the same number in the
+  interpreter and in a compiled build.
+- A parameter can be a string, a number, a float, a boolean or null. A list or a
+  map in `params` is an error naming the position, not a stringified value.
+- Identifiers cannot be bound in any SQL dialect, so a table or column name built
+  from input is still a name built from input. `docs/DATABASE.md` says so.
+- Not built: a caller-set row cap, a prepared-statement cache, a per-connection
+  timeout, and a `db.tx` callback form.
+
 ## Not built at all
 
 - WebAssembly target, JS target, mobile targets.
@@ -248,10 +265,12 @@ handling and is not built.
 
 ## Wildcard permissions do not compile
 
-`fs_read: ["*"]` (and the same for `fs_write`, `net`, `env`) is honoured by the
-interpreter, which checks each call at runtime, and refused by the native
+`fs_read: ["*"]` (and the same for `fs_write`, `net`, `env`, `db`) is honoured
+by the interpreter, which checks each call at runtime, and refused by the native
 backends, which bake the allowed paths into the binary and cannot enforce a set
-that has no members. The message is "a native build cannot enforce
+that has no members. A `db` grant names exact files only (the checker does not
+accept a directory grant in `db` for a computed target), so `db: ["*"]` is the
+one that matters, and a native build refuses it. The message is "a native build cannot enforce
 `fs_read: ["*"]`: grant exact paths or hosts, or run the program interpreted".
 
 The same rule reaches one level up: a computed target such as

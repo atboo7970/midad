@@ -640,6 +640,35 @@ Review item 3, native half. Reproduced first: the doubling program ended `out of
 
 Same session, same box, alternating, 20,000 requests each: midad 451.2 / 461.5 / 458.0 us against Go net/http 182.2 / 179.4 / 179.9 us on `GET /big` (500 objects, 33,781 bytes). Midad is 2.5x slower than Go on this route. The box is about twice as slow as it was this morning (Go measured 85 us then), so only the ratio carries over; it was 2.7x at 232 vs 85 earlier. The float-cache build and the current build (in-process client, caps, query limits) measured 434.9 / 439.7 and 440.6 / 441.1 us: no regression from the review work, within 1.3%. No structural change to the writer was made this step: the map-literal path already skips hashing and the arena removed the allocator cost, and the earlier micro-experiments (memcpy, buffer size, escape fast path) were negative. Without `perf` on this box I have only the build/write split from `bigb.c` to go on, and it was taken on the faster box. Still true: Go wins `GET /big`.
 
+### `db.*` in the C backend, and one value model for null (Dec 6)
+
+The C backend refused `db.*` by name, so a program with a database had to run
+interpreted. Ported it: the same fifteen `sqlite3_*` calls the interpreter binds,
+loaded with `dlopen` at run time instead of `libloading`, in `c_runtime.h`
+(`mx_db_*`), wired through `builtin_ty`/`builtin_expr`, with `-ldl` added to the
+two `cc` invocations on Linux. A program that never opens a database links
+nothing new; a machine without SQLite gets a refusal that names the library.
+
+Test first, as usual: one program (open, create, delete, insert int/text/float/
+null, query, a rolled-back transaction, close) run on the interpreter and as a C
+binary, compared line for line. It failed on the first run, and not only on the
+missing builtin: the C path printed `None` for a SQL null where the interpreter
+prints `null`, and `type_of` of an empty option answered `null` where the
+interpreter answers `option`. One tag (`MX_NONE`) was doing the work of two
+values. So `MX_NULL` is its own tag now, `is_null` is covered by the C backend,
+and the same test pins `null`/`option`/`is_null`/`unwrap_or` on both paths.
+
+That change then broke `native_handlers`, three suites away: the value-tag
+numbers are a wire protocol with the host (`T_*` in `native_routes.rs`), and a
+tag inserted in the middle shifted `MX_LIST`/`MX_MAP`/`MX_ERR`/`MX_SOME`, so
+every compiled handler answered 500 "the response holds an option or error inside
+another". Moved `MX_NULL` to the end of the enum, added `T_NULL` to the host, and
+the enum now says in a comment that the numbers are a protocol.
+
+Safety: a native build now refuses `db: ["*"]` and a directory grant in `db`,
+like `fs_read` and `fs_write`, because a compiled program has no permission
+table of its own. Gates: 47 suites green in both variants, clippy clean in both.
+
 ### Review of issue #8 and db transactions (Dec 6)
 
 The issue lists four things. (1) "no `unwrap_or`": refuted, `unwrap_or(opt, default)` exists (tests use it); what is missing is early-return narrowing after an `is_some` check, which stays open. (2) transactions: built, as `db.begin`/`db.commit`/`db.rollback` on the connection, test first (it failed with "unknown function"). (3) native handlers with directory grants, `db.*` and `state:`: known and documented; directory grants and `db.*` are still refused by name. (4) typed collections: on the roadmap. Not built: the `db.tx` handle from DATABASE.md, a transaction callback form, and any of this in the C backend.

@@ -76,7 +76,9 @@ the `auto` fallback, and it is the honest answer to "no cc on this machine".
 
 The gap is the builtin surface. Anything implemented in the C runtime rather
 than in emitted code is refused by name today: `crypto.*`, `db.*`, HTTP
-routes, and the string and number helpers that lean on libc. Closing that
+routes, and the string and number helpers that lean on libc. The C backend
+covers `crypto.*` and, as of the database sprint, `db.*` as well; Cranelift
+covers neither. Closing that
 means writing those pieces as emitted code (or as a small runtime library
 compiled once and cached), in this order of difficulty:
 
