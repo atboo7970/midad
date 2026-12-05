@@ -1922,6 +1922,55 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     _ => bad("expected a source string"),
                 }
             }
+            "db.open" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(path) => {
+                        if !has_perm(&perms.db, path) {
+                            return rt(span, format!("`db.open` on \"{path}\" denied: missing `db` permission"));
+                        }
+                        match crate::db::open(path) {
+                            Ok(h) => Ok(Value::Int(h)),
+                            Err(e) => rt(span, e),
+                        }
+                    }
+                    _ => bad("expected (path string)"),
+                }
+            }
+            "db.close" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Int(h) => match crate::db::close(*h) {
+                        Ok(()) => Ok(Value::Null),
+                        Err(e) => rt(span, e),
+                    },
+                    _ => bad("expected (connection)"),
+                }
+            }
+            "db.query" => {
+                need(3)?;
+                match (&a[0], &a[1], &a[2]) {
+                    (Value::Int(h), Value::Str(sql), Value::List(params)) => {
+                        match crate::db::query(*h, sql, params) {
+                            Ok(v) => Ok(v),
+                            Err(e) => rt(span, e),
+                        }
+                    }
+                    _ => bad("expected (connection, sql string, list of parameters)"),
+                }
+            }
+            "db.exec" => {
+                need(3)?;
+                match (&a[0], &a[1], &a[2]) {
+                    (Value::Int(h), Value::Str(sql), Value::List(params)) => {
+                        match crate::db::exec(*h, sql, params) {
+                            Ok(n) => Ok(Value::Int(n)),
+                            Err(e) => rt(span, e),
+                        }
+                    }
+                    _ => bad("expected (connection, sql string, list of parameters)"),
+                }
+            }
             "fs.read" | "fs.write" | "env.get" => {
                 let (list, what) = match name {
                     "fs.read" => (&perms.fs_read, "fs_read"),

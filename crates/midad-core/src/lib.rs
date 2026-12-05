@@ -4,6 +4,7 @@
 
 pub mod ast;
 pub mod check;
+pub mod db;
 pub mod diag;
 pub mod expr;
 pub mod hof;

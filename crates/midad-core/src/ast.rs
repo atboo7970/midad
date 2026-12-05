@@ -132,6 +132,8 @@ pub struct Permissions {
     pub env: Vec<String>,
     pub ffi: Vec<String>,
     pub listen: Vec<String>,
+    /// Connections a program may open: a SQLite path or a DSN.
+    pub db: Vec<String>,
     pub ai: bool,
     /// Allow `eval_source`: run another midad program in a sandbox with no
     /// permissions of its own.

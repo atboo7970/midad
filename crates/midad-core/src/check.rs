@@ -76,6 +76,10 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "substr" => (vec![&[Str], &[Int], &[Int]], Str),
         "sort" => (vec![&[List]], List),
         "starts_with" => (vec![&[Str], &[Str]], Bool),
+        "db.open" => (vec![&[Str]], Int),
+        "db.close" => (vec![&[Int]], Any),
+        "db.query" => (vec![&[Int], &[Str], &[List]], List),
+        "db.exec" => (vec![&[Int], &[Str], &[List]], Int),
         "crypto.sha256" => (vec![&[Str]], Str),
         "crypto.hmac_sha256" => (vec![&[Str], &[Str]], Str),
         "hex.encode" => (vec![&[Str]], Str),
@@ -97,6 +101,7 @@ fn capability(name: &str) -> Option<&'static str> {    Some(match name {
         "fs.read" | "read_file" => "fs_read",
         "fs.write" | "write_file" => "fs_write",
         "env.get" => "env",
+        "db.open" => "db",
         "http_get" => "net",
         _ => return None,
     })
@@ -794,6 +799,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 "fs_read" => &perms.fs_read,
                 "fs_write" => &perms.fs_write,
                 "net" => &perms.net,
+                "db" => &perms.db,
                 _ => &perms.env,
             };
             match args.first().map(|a| &a.kind) {
