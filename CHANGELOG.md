@@ -6,6 +6,7 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- `db.begin(conn)`, `db.commit(conn)`, `db.rollback(conn)` (issue #8, item 2): a multi-step change lands together or not at all. Interpreter only; the native backends refuse `db.*` by name as before. Tests in `tests/db.rs`.
 - Merged after review (#9, #10, #11): the VM now pushes the value of a short-circuiting `and`/`or` (the new differential case fails without the fix), `W002` no longer fires on an aliased import inside the project, and `request.int_field` reads an integer from JSON or a form. Added `tests/request_int.rs` and a README line for `int_field`.
 - Native backends apply the interpreter's string (64 MiB) and list (4,194,304) caps on `+` and `push`, with the same error text, so doubling a string ends in a runtime error, not an OS kill (reproduced on the C backend: out of memory; on Cranelift: SIGKILL). C backend `replace` is capped too. Four-path tests `string-cap`, `list-cap`.
 - `http_get` runs in-process (`ureq`, rustls) instead of shelling out to `curl`: no curl needed, no proxy variables, no `~/.curlrc`, address pinned through the resolver, manual redirects checked against `net`, 16 MiB cap. Release binary +2.2 MB (9.43 to 11.61 MB). New `tests/http_client.rs`. The native runtime still uses curl.
