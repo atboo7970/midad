@@ -1414,9 +1414,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         if !fs_ok_runtime(&perms.fs_read, p) {
                             return rt(span, format!("`read_file` on \"{p}\" denied: missing `fs_read` permission"));
                         }
-                        Ok(match std::fs::read_to_string(p.as_str()) {
-                            Ok(s) => Value::Option(Some(Box::new(Value::Str(s)))),
-                            Err(_) => Value::Option(None),
+                        Ok(match read_text_capped(p.as_str()) {
+                            Ok(Some(s)) => Value::Option(Some(Box::new(Value::Str(s)))),
+                            Ok(None) => Value::Option(None),
+                            Err(e) => return rt(span, e),
                         })
                     }
                     _ => bad("expected string path"),
@@ -1428,6 +1429,9 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     (Value::Str(p), Value::Str(c)) => {
                         if !fs_ok_runtime(&perms.fs_write, p) {
                             return rt(span, format!("`write_file` on \"{p}\" denied: missing `fs_write` permission"));
+                        }
+                        if c.len() as u64 > MAX_FILE_BYTES {
+                            return rt(span, format!("`write_file` refused \"{p}\": {} bytes of contents is over the 16 MiB (16777216 byte) limit", c.len()));
                         }
                         Ok(Value::Bool(std::fs::write(p.as_str(), c.as_str()).is_ok()))
                     }
@@ -2036,10 +2040,19 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     return rt(span, format!("`{name}` on \"{target}\" denied: missing `{what}` permission"));
                 }
                 match name {
-                    "fs.read" => std::fs::read_to_string(&target).map(Value::Str).or_else(|e| rt(span, format!("cannot read `{target}`: {e}"))),
+                    "fs.read" => match read_text_capped(&target) {
+                        Ok(Some(s)) => Ok(Value::Str(s)),
+                        Ok(None) => rt(span, format!("cannot read `{target}`")),
+                        Err(e) => rt(span, e),
+                    },
                     "env.get" => Ok(Value::Str(std::env::var(&target).unwrap_or_default())),
                     _ => match a.get(1) {
-                        Some(Value::Str(c)) => Ok(Value::Bool(std::fs::write(&target, c).is_ok())),
+                        Some(Value::Str(c)) => {
+                            if c.len() as u64 > MAX_FILE_BYTES {
+                                return rt(span, format!("`fs.write` refused \"{target}\": {} bytes of contents is over the 16 MiB (16777216 byte) limit", c.len()));
+                            }
+                            Ok(Value::Bool(std::fs::write(&target, c).is_ok()))
+                        }
                         _ => bad("second argument must be a string"),
                     },
                 }
@@ -2099,6 +2112,39 @@ fn absolute_location(base: &str, loc: &str) -> Option<String> {
 
 /// The largest body `http_get` returns.
 const MAX_HTTP_BODY: u64 = 16 * 1024 * 1024;
+
+/// The most a single file read or write may move, the same 16 MiB a fetched
+/// body is capped at. A request that reads a path it did not choose must not be
+/// able to take the process down by finding a big file there.
+pub const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn over_file_cap(path: &str, len: u64) -> String {
+    format!("`read_file` refused \"{path}\": {len} bytes is over the 16 MiB (16777216 byte) limit")
+}
+
+/// Read a file as text with the cap applied before the read and again on what
+/// came back, so a file that grows between the two is still refused. A file
+/// over the cap is a named error; every other failure is `None`, as before.
+fn read_text_capped(path: &str) -> Result<Option<String>, String> {
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.len() > MAX_FILE_BYTES {
+            return Err(over_file_cap(path, meta.len()));
+        }
+    }
+    let mut f = match std::fs::File::open(path) {
+        Ok(f) => f,
+        Err(_) => return Ok(None),
+    };
+    let mut buf = Vec::new();
+    let mut limited = std::io::Read::take(&mut f, MAX_FILE_BYTES + 1);
+    if std::io::Read::read_to_end(&mut limited, &mut buf).is_err() {
+        return Ok(None);
+    }
+    if buf.len() as u64 > MAX_FILE_BYTES {
+        return Err(over_file_cap(path, buf.len() as u64));
+    }
+    Ok(String::from_utf8(buf).ok())
+}
 
 /// Answers every lookup for the checked host with the address `netguard` already
 /// validated, so DNS cannot answer differently between the check and the
