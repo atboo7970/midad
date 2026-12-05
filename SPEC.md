@@ -217,7 +217,7 @@ Frontmatter `permissions:` (all default to empty/false):
 
 ```yaml
 permissions:
-  fs_read:  ["config.txt"]     # literal paths, or "*"
+  fs_read:  ["config.txt"]     # literal paths, a directory ("data/" or "data/**"), or "*"
   fs_write: []
   net:      []                    # reserved; no network builtins exist yet
   env:      ["HOME"]
