@@ -60,7 +60,7 @@ fn run_bin(path: &std::path::Path) -> Result<String, String> {
         Ok(String::from_utf8_lossy(&o.stdout).to_string())
     } else {
         assert!(o.stdout.is_empty(), "a refusal must not print a partial answer first: {:?}", String::from_utf8_lossy(&o.stdout));
-        assert_eq!(o.status.code(), Some(1), "a refusal exits with status 1");
+        assert_eq!(o.status.code(), Some(1), "a refusal exits with status 1 ({}, {:?})", path.display(), o.status);
         let err = String::from_utf8_lossy(&o.stderr).to_string();
         let msg = err.trim_end().strip_prefix("midad runtime error: ").unwrap_or_else(|| panic!("refusal text must start with `midad runtime error: `, got {err:?}"));
         assert!(!msg.contains('\n'), "one line: {err:?}");
@@ -214,6 +214,8 @@ fn lists_agree() {
 fn maps_agree() {
     agree_where_supported("put-get", "let m = {};\nm = put(m, \"a\", 1);\nm = put(m, \"b\", 2);\nm = put(m, \"a\", 5);\nprint(str(len(m)));\nprint(str(int(unwrap_or(get(m, \"a\"), 0))));\nprint(str(int(unwrap_or(get(m, \"z\"), 7))));");
     agree_where_supported("keys-sorted", "let m = {\"zebra\": 1, \"alpha\": 2, \"mike\": 3, \"al\": 4, \"Zed\": 5};\nprint(join(keys(m), \",\"));");
+    agree_where_supported("string-cap", "let s = \"xxxxxxxxxxxxxxxx\";\nlet i = 0;\nwhile i < 40 {\n  s = s + s;\n  i = i + 1;\n}\nprint(str(len(s)));");
+    agree_where_supported("list-cap", "let xs = [];\nlet i = 0;\nwhile i < 5000000 {\n  xs = push(xs, i);\n  i = i + 1;\n}\nprint(str(len(xs)));");
     agree_where_supported("has-keys", "let m = {\"x\": 1, \"y\": 2};\nprint(str(has(m, \"x\")));\nprint(str(has(m, \"q\")));\nprint(join(keys(m), \",\"));");
 }
 

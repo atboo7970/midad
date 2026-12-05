@@ -926,3 +926,24 @@ int main(void) {
     assert_eq!(got, want, "the compiled handler and the interpreter disagree");
     assert_eq!(got, "200\n42|x|5\n");
 }
+
+#[test]
+fn doubling_a_string_stops_at_the_limit_like_the_interpreter() {
+    let Some((code, _out, err)) = run_c_raw("```exec\nlet s = \"xxxxxxxxxxxxxxxx\";\nlet i = 0;\nwhile i < 40 {\n  s = s + s;\n  i = i + 1;\n}\nprint(str(len(s)));\n```") else { return };
+    assert_ne!(code, 0, "must fail, not allocate until the OS kills it");
+    assert!(err.contains("string would exceed"), "{err}");
+}
+
+#[test]
+fn a_list_stops_growing_at_the_limit_like_the_interpreter() {
+    let Some((code, _out, err)) = run_c_raw("```exec\nlet xs = [];\nlet i = 0;\nwhile i < 5000000 {\n  xs = push(xs, i);\n  i = i + 1;\n}\nprint(str(len(xs)));\n```") else { return };
+    assert_ne!(code, 0);
+    assert!(err.contains("list would exceed"), "{err}");
+}
+
+#[test]
+fn replace_that_would_blow_up_is_refused_in_c() {
+    let Some((code, _out, err)) = run_c_raw("```exec\nlet s = \"aaaaaaaaaaaaaaaa\";\nlet i = 0;\nwhile i < 20 {\n  s = s + s;\n  i = i + 1;\n}\nlet t = replace(s, \"a\", \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\");\nprint(str(len(t)));\n```") else { return };
+    assert_ne!(code, 0);
+    assert!(err.contains("string would exceed"), "{err}");
+}
