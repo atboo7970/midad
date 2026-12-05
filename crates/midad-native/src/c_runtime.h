@@ -614,8 +614,18 @@ static MxStr *mx_random_hex(long n) {
   return s;
 }
 
+/* The same per-operation caps as the interpreter (MAX_STRING_BYTES and
+   MAX_LIST_LEN in runtime.rs): a program that doubles a string or grows a list
+   without end stops with an error instead of being killed by the OS. */
+#define MX_MAX_STR (64L * 1024 * 1024)
+#define MX_MAX_LIST (4L * 1024 * 1024)
+static void mx_check_str(long n) {
+  if (n > MX_MAX_STR || n < 0) mx_trap("string would exceed the 64 MiB limit");
+}
+
 static MxStr *mx_concat(MxStr *a, MxStr *b) {
   long n = a->len + b->len;
+  mx_check_str(n);
   /* spare capacity, so a loop that appends to this string can grow in place */
   long cap = n + n / 2 + 16;
   MxStr *s = mx_str_alloc(cap);
@@ -641,6 +651,7 @@ static void mx_concat_own(MxStr **slot, MxStr *b) {
     return;
   }
   long need = a->len + b->len;
+  mx_check_str(need);
   if (a->cap < need) {
     long cap = a->cap * 2;
     if (cap < need) cap = need;
@@ -1091,6 +1102,7 @@ static MxStr *mx_concat_of(MxStr *a, MxVal v) {
     default: return mx_concat(a, mx_to_str(v));
   }
   long n = a->len + tn;
+  mx_check_str(n);
   long cap = n + n / 2 + 16;
   MxStr *s = mx_str_alloc(cap);
   s->len = n;
@@ -1132,6 +1144,7 @@ static MxList *mx_list_lit(long n, MxVal *items) {
 }
 
 static MxList *mx_push(MxList *l, MxVal v) {
+  if (l->len >= MX_MAX_LIST) mx_trap("list would exceed the 4194304 element limit");
   if (l->len == l->cap) {
     long cap = l->cap * 2;
     if (cap < 4) cap = 4;
@@ -1505,6 +1518,8 @@ static MxStr *mx_replace(MxStr *s, MxStr *from, MxStr *to) {
     if (memcmp(s->p + i, from->p, (size_t)from->len) == 0) { hits++; i += from->len; } else i++;
   }
   long n = s->len + hits * (to->len - from->len);
+  if (to->len > from->len && hits > (MX_MAX_STR + 1) / (to->len - from->len)) mx_trap("string would exceed the 64 MiB limit");
+  mx_check_str(n);
   MxStr *out = mx_str_alloc(n);
   long at = 0;
   for (long i = 0; i < s->len;) {
