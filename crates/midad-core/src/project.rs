@@ -402,9 +402,21 @@ fn merge_into<'a>(into: &mut Program<'a>, from: Program<'a>, diags: &mut Vec<Dia
 pub fn lint(sources: &Sources, root: &Path) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    // Two files claiming one module name make every import of it a guess, and
+    // the guess is invisible until the wrong one runs.
+    let mut modules: BTreeMap<String, PathBuf> = BTreeMap::new();
     for (i, f) in sources.files.iter().enumerate() {
         let text = sources.text(i);
         let Some(front) = frontmatter_of(text) else { continue };
+        if let Some(first) = modules.get(&front.module) {
+            let first = first.display().to_string();
+            out.push(
+                Diagnostic::new("E0404", format!("two files declare the module `{}`", front.module), f.start, 1)
+                    .help(format!("rename this one's `module:` to something else and update the imports that name it; `{first}` already uses that name")),
+            );
+        } else {
+            modules.insert(front.module.clone(), f.path.clone());
+        }
         // Only imported files: the entry file's module name is the program's
         // name and may legitimately differ from its file name (`main.md` for
         // module `ledger`). For a library, the module name is how a reader
@@ -442,6 +454,27 @@ pub fn lint(sources: &Sources, root: &Path) -> Vec<Diagnostic> {
                             1,
                         )
                         .help("put your own modules in `lib/`, handlers in `routes/`, and copies of other people's libraries in `vendor/`"),
+                    );
+                }
+                // Refused, not advised: a handler outside `routes/` is a route
+                // nobody can find, and a file under `routes/` that answers
+                // nothing sends a reader looking for a handler that is not
+                // there. Both are structure mistakes whose symptom (a 404, or a
+                // route that runs from a surprising file) is far from the cause.
+                let mounts = text.contains("```route:");
+                if mounts && first != "routes" {
+                    let shown = rel.display().to_string();
+                    let name = f.path.file_stem().and_then(|s| s.to_str()).unwrap_or("handler");
+                    out.push(
+                        Diagnostic::new("E0402", format!("`{shown}` mounts a route but is not under `routes/`"), f.start, 1)
+                            .help(format!("move it to `routes/{name}.md`, or move its `route:` blocks into the entry file if it is meant to be the entry's own handler")),
+                    );
+                }
+                if !mounts && first == "routes" {
+                    let shown = rel.display().to_string();
+                    out.push(
+                        Diagnostic::new("E0403", format!("`{shown}` is under `routes/` but mounts no route"), f.start, 1)
+                            .help("move it to `lib/` if it is code the handlers call, or add a `route:METHOD /path name` block if it is a handler"),
                     );
                 }
             }
