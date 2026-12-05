@@ -337,6 +337,81 @@ fn print_lossy(text: &str) {
     let _ = std::io::stdout().write_all(text.as_bytes());
 }
 
+/// `midad spec [--json]`: the language in one object, built from the tables the
+/// checker itself uses.
+///
+/// The point is that a model can read one object instead of 583 lines of prose:
+/// which types exist, every builtin with the types it accepts and the one it
+/// returns, the handful of operators that differ from other languages (the `/`
+/// that is a float and the `idiv` that is not is the trap that broke two eval
+/// references), the layout the tool enforces, and how many codes there are.
+fn spec(args: &[String]) -> ExitCode {
+    let json = args.iter().any(|a| a == "--json");
+    let mut builtins = Vec::new();
+    let mut text = String::new();
+    for name in midad_core::check::BUILTIN_NAMES {
+        let Some((params, ret)) = midad_core::check::builtin(name) else { continue };
+        let sets: Vec<Vec<&'static str>> = params.iter().map(|set| set.iter().map(|t| t.name()).collect()).collect();
+        text.push_str(&format!(
+            "  {name}({}) -> {}\n",
+            sets.iter().map(|s| s.join("|")).collect::<Vec<_>>().join(", "),
+            ret.name()
+        ));
+        builtins.push(serde_json::json!({ "name": name, "params": sets, "returns": ret.name() }));
+    }
+    // The names a type annotation accepts, filtered through the parser so the
+    // list cannot name a type the language does not have.
+    let types: Vec<&'static str> = ["number", "float", "string", "boolean", "list", "map", "option", "result", "any"]
+        .into_iter()
+        .filter(|t| midad_core::ast::Type::parse(t).is_some())
+        .collect();
+    let operators = serde_json::json!([
+        { "op": "/", "result": "float", "note": "always a float; write idiv(a, b) for integer division" },
+        { "op": "idiv(a, b)", "result": "number", "note": "integer division, floors: idiv(-7, 2) is -4" },
+        { "op": "%", "result": "number", "note": "integer remainder" },
+        { "op": "//", "result": "comment", "note": "`//` starts a comment; it is not integer division" },
+        { "op": "==", "result": "boolean", "note": "1 == 1.0 is a compile error: numbers and floats never mix implicitly" },
+        { "op": "+", "result": "string", "note": "\"a\" + 1 is a compile error (E0230); write str(1)" },
+    ]);
+    let layout = serde_json::json!({
+        "manifest": "midad.toml",
+        "entry": "main.md",
+        "code": "lib/",
+        "handlers": "routes/",
+        "third_party": "vendor/",
+        "rules": [
+            "a file that mounts a `route:` block lives in routes/ or is the entry (E0402)",
+            "a file under routes/ mounts a route (E0403)",
+            "one `module:` per file, unique across the project (E0404)",
+        ],
+    });
+    let codes = code_rows().len();
+    if json {
+        let out = serde_json::json!({
+            "language": "midad",
+            "version": "0.1",
+            "types": types,
+            "builtins": builtins,
+            "operators": operators,
+            "layout": layout,
+            "diagnostics": codes,
+        });
+        let rendered = serde_json::to_string_pretty(&out).unwrap_or_else(|_| "{}".to_string());
+        print_lossy(&rendered);
+    } else {
+        let head = format!(
+            "midad 0.1\n\ntypes: {}\n\nbuiltins ({}):\n",
+            types.join(" "),
+            builtins.len()
+        );
+        print_lossy(&head);
+        print_lossy(&text);
+        print_lossy("\noperators:\n  / is a float; idiv(a, b) is integer division and floors\n  `//` starts a comment\n  1 == 1.0 is a compile error; numbers and floats never mix\n  \"a\" + 1 is a compile error (E0230); write str(1)\n\nlayout: midad.toml + main.md at the root, code in lib/, handlers in routes/, copies in vendor/\n");
+        print_lossy(&format!("\ndiagnostics: {codes} codes; `midad explain CODE` for one, `midad explain` for all\n"));
+    }
+    ExitCode::SUCCESS
+}
+
 /// `midad explain [CODE] [--json]`: what one refusal means and what to do
 /// instead, or the whole table. A model that got `E0402` should not have to read
 /// a document to learn which file to move.
@@ -549,6 +624,8 @@ const USAGE: &str = "usage:
   midad fmt   <path> [--check|--stdout]  a file, or a directory (every .md under it)
   midad explain [CODE] [--json]         what a diagnostic code means and the fix,
                                         or every code when none is named
+  midad spec [--json]                   the language: types, every builtin with
+                                        its types, the operators, the layout
   midad ast   <file.md>                 dump the AST
   midad vendor <dir> [--into DIR]       copy a library's .md files into a project
                                         and record what was copied (default lib/<name>)
@@ -663,6 +740,10 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    // `spec` describes the language, not a program.
+    if cmd == "spec" {
+        return spec(rest);
     }
     // `explain` reads the diagnostic table, not a program: it runs before the
     // entry file is resolved.
