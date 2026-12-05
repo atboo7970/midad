@@ -1184,3 +1184,16 @@ Same route as the section above (300 KB JSON body, 5000 objects, 500 requests, t
 | midad, compiled, arena on | 5278, 5373, 5552 | 5373 |
 
 The compiled path went from 9.24 ms to 5.37 ms across the two sessions, and the box got about 1.5x faster in between, so the like-for-like gain is about 9%: as a fraction of the interpreter on the same route the compiled path went from 1.68x to 1.53x. Parsing the body in the runtime removed the FFI walk but not the reason the route is slow, which is that the server parses the body with `serde` before routing, and the compiled handler does not need that parse at all. midad is still behind both Go and Node on this route.
+
+### The body is parsed once, not twice (Dec 5)
+
+Same route again (300 KB JSON body, 5000 objects, 500 requests, three runs, one vCPU), all four servers in one session. Go read 3.06 ms in the session before this one and 3.84 ms here, so this box is about 1.25x slower and only the ratios in this table are comparable:
+
+| server | us/req, three runs | median |
+|---|---|---|
+| node | 1609, 1582, 1588 | 1588 |
+| midad, compiled, arena on | 2432, 2409, 2402 | 2409 |
+| go | 3774, 3843, 3848 | 3843 |
+| midad, interpreted | 4677, 5240, 4567 | 4677 |
+
+The compiled handler now skips the server's `serde` parse, which was the cost both paths paid, and the route went from 5.37 ms to 2.41 ms: about 2.8x like-for-like once the box's speed is taken out. It is the first route where a compiled handler beats Go by a clear margin (1.59x) and the first large-body route where it is within 1.5x of Node. Node is still fastest here, and the remaining gap is the response path and the C parse itself, not the request plumbing.
