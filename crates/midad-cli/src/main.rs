@@ -73,6 +73,69 @@ fn report_diag(sources: &Sources, d: &Diagnostic) {
     report(&path, sources.text(i), &local);
 }
 
+/// `midad check --json`: the same diagnostics the text report prints, in one
+/// object with stable field names, so an editor, a linter or a model reads
+/// exactly what a person reads. Every diagnostic carries `code`, `severity`,
+/// `message`, `file`, `line`, `column`, `end_line`, `end_column`, `expected`,
+/// `actual` and `fix`; a field that does not apply is `null`, never absent, so a
+/// consumer can rely on the shape instead of guessing.
+fn diag_json(sources: &Sources, d: &Diagnostic) -> serde_json::Value {
+    let (i, mut local) = sources.localize(d);
+    local.message = sources.display(&local.message);
+    local.label = sources.display(&local.label);
+    local.help = local.help.map(|h| sources.display(&h));
+    let file = sources.files.get(i).map(|f| f.path.display().to_string());
+    let text = sources.text(i);
+    let (line, column) = local.line_col(text);
+    let end = Diagnostic { start: local.start + local.len, len: 1, ..local.clone() };
+    let (end_line, end_column) = end.line_col(text);
+    serde_json::json!({
+        "code": local.code,
+        "severity": if d.is_warning() { "warning" } else { "error" },
+        "message": local.message,
+        "file": file,
+        "line": line,
+        "column": column,
+        "end_line": end_line,
+        "end_column": end_column,
+        "expected": local.expected(),
+        "actual": local.actual(),
+        "fix": local.help,
+    })
+}
+
+fn print_check_json(sources: &Sources, diags: &[Diagnostic], drift: &[String]) {
+    let mut items: Vec<serde_json::Value> = diags.iter().map(|d| diag_json(sources, d)).collect();
+    for msg in drift {
+        items.push(serde_json::json!({
+            "code": "W003",
+            "severity": "warning",
+            "message": msg,
+            "file": serde_json::Value::Null,
+            "line": serde_json::Value::Null,
+            "column": serde_json::Value::Null,
+            "end_line": serde_json::Value::Null,
+            "end_column": serde_json::Value::Null,
+            "expected": serde_json::Value::Null,
+            "actual": serde_json::Value::Null,
+            "fix": "run `midad vendor` to copy the current files, or change the program to match the vendored ones",
+        }));
+    }
+    let errors = items.iter().filter(|d| d["severity"] == "error").count();
+    let warnings = items.len() - errors;
+    let out = serde_json::json!({
+        "ok": errors == 0,
+        "command": "check",
+        "files": sources.files.len(),
+        "diagnostics": items,
+        "summary": { "errors": errors, "warnings": warnings },
+    });
+    match serde_json::to_string_pretty(&out) {
+        Ok(text) => println!("{text}"),
+        Err(_) => println!("{{\"ok\":false,\"diagnostics\":[],\"summary\":{{\"errors\":1,\"warnings\":0}}}}"),
+    }
+}
+
 /// `midad run .` reads `midad.toml`; a file path is used as given.
 ///
 /// A directory with exactly one `.md` file and no manifest is accepted with a
@@ -236,7 +299,7 @@ fn manifest_entry(text: &str) -> Option<String> {
 }
 
 const USAGE: &str = "usage:
-  midad check <file.md>                 type-check, lint and audit permissions
+  midad check <file.md> [--json]        type-check, lint and audit permissions
   midad run   <file.md> [--listen ADDR] [--watch] [command args...]
                                         --watch re-runs the program when a
                                         .md file next to it changes
@@ -401,12 +464,17 @@ fn main() -> ExitCode {
     let flags = &flags_owned[..];
     match cmd {
         "check" | "ast" => {
+            let as_json = cmd == "check" && flags.iter().any(|f| f == "--json");
             let (sources, import_diags) = project::load(&entry);
             if !import_diags.is_empty() {
-                for d in &import_diags {
-                    report_diag(&sources, d);
+                if as_json {
+                    print_check_json(&sources, &import_diags, &[]);
+                } else {
+                    for d in &import_diags {
+                        report_diag(&sources, d);
+                    }
+                    eprintln!("{} error(s)", import_diags.len());
                 }
-                eprintln!("{} error(s)", import_diags.len());
                 return ExitCode::FAILURE;
             }
             let (prog, diags) = project::analyze(&sources);
@@ -414,20 +482,29 @@ fn main() -> ExitCode {
             let mut all = diags;
             all.extend(project::lint(&sources, root));
             let errors = all.iter().filter(|d| !d.is_warning()).count();
-            let mut warnings = all.len() - errors;
-            for d in &all {
-                report_diag(&sources, d);
-            }
             // A vendored copy that no longer matches what was vendored is the
             // one thing a project with no package manager cannot see for
             // itself, so `check` says it.
-            for msg in vendor::drift(root) {
-                eprintln!("W003: {msg}");
-                warnings += 1;
+            let drift = vendor::drift(root);
+            let warnings = all.len() - errors + drift.len();
+            if as_json {
+                print_check_json(&sources, &all, &drift);
+            } else {
+                for d in &all {
+                    report_diag(&sources, d);
+                }
+                for msg in &drift {
+                    eprintln!("W003: {msg}");
+                }
             }
             if errors > 0 {
-                eprintln!("{errors} error(s), {warnings} warning(s)");
+                if !as_json {
+                    eprintln!("{errors} error(s), {warnings} warning(s)");
+                }
                 return ExitCode::FAILURE;
+            }
+            if as_json {
+                return ExitCode::SUCCESS;
             }
             if warnings > 0 {
                 eprintln!("{warnings} warning(s)");
