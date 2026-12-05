@@ -75,8 +75,25 @@ Compiles the same subset directly to machine code. It is already wired in as
 the `auto` fallback, and it is the honest answer to "no cc on this machine".
 
 The gap is the builtin surface. Anything implemented in the C runtime rather
-than in emitted code is refused by name today: `crypto.*`, `db.*`, HTTP
-routes, and the string and number helpers that lean on libc. The C backend
+than in emitted code is refused by name today. That is measurable, so it is
+measured rather than remembered: `eval/coverage_cranelift.py` walks every
+builtin in `midad spec --json`, gives each one three argument profiles and
+three call shapes, and asks this backend to build it.
+
+```
+$ cargo build --release -p midad
+$ python3 eval/coverage_cranelift.py --midad target/release/midad
+# 72 builtins: 39 refused, 23 built, 9 blocked, 1 unknown
+```
+
+| verdict | count | names |
+|---|---|---|
+| builds | 23 | `len` `at` `push` `put` `set_at` `get` `has` `keys` `split` `join` `str` `int` `float` `idiv` `print` `json_get` `Some` `Ok` `is_some` `is_none` `unwrap_or` `is_ok` `is_err` |
+| refused by name | 39 | `int.parse` `float.parse` `int_or` `float_or` `remove_at` `del` `Err` `json.parse` `json.at` `json.stringify` `respond` `respond_html` `trim` `contains` `is_null` `type_of` `chars` `upper` `lower` `replace` `substr` `sort` `starts_with` `db.close` `db.query` `db.exec` `db.begin` `db.commit` `db.rollback` `crypto.sha256` `crypto.hmac_sha256` `crypto.pbkdf2_sha256` `hex.encode` `hex.decode` `random.hex` `time.iso` `time.date` `time.parse` `time.add_days` |
+| not measured | 10 | blocked by a missing `permissions:` grant or by an `html:` template the bare program does not have: `read_file` `write_file` `fs.read` `fs.write` `http_get` `env.get` `db.open` `eval_source` `html`; and `time.now`, whose shape the script could not type |
+
+`Err` on that list is a shape, not a gap: the script builds a program that
+returns nothing, and `Err` needs a function returning a result. The C backend
 covers `crypto.*` and, as of the database sprint, `db.*` as well; Cranelift
 covers neither. Closing that
 means writing those pieces as emitted code (or as a small runtime library

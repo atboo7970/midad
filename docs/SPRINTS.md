@@ -789,3 +789,30 @@ Two mistakes on the way, both from guessing instead of reading: the frontmatter 
 A model that wants to write midad had 583 lines of prose (SPEC.md, LLM-BRIEF.md) or nothing. `midad spec --json` gives it the tables instead: the types, every builtin with the parameter sets it accepts and the type it returns, the operators that behave unlike other languages, the layout the tool enforces, and the code count.
 
 Two choices worth naming. The builtin list is not derived from the VM dispatch list, which is smaller and would have silently omitted `fs.read`, `http_get`, `sort` and others; it comes from the checker, and a test reads the checker match out of the source so the two cannot drift. And the operator block is hand-written prose rather than generated, because the four traps it names (float `/`, `idiv` that floors, `//` that is a comment, `1 == 1.0` refused) are the ones that broke two eval references and would break a model the same way. A generated table would not know which lines matter.
+
+### Counting the Cranelift gap (Dec 6)
+
+NATIVE.md said the Cranelift gap was "the builtin surface" and named a few
+families. That is the kind of claim that quietly goes stale, and it did: the
+same page and LIMITS.md both said Cranelift refuses `state` blocks and `ai`
+intents, and it builds both today (`state` prints `1` from a compiled binary,
+an intent with a `fallback:` prints the fallback). So the gap is counted now.
+
+`eval/coverage_cranelift.py` reads `midad spec --json`, writes one small
+program per builtin, and builds each one with `--backend cranelift`. Three
+argument profiles (numbers, strings, a mixed map) and three call shapes (`let
+r = f(...)`, `print(f(...))`, `f(...)` as a statement) per builtin, because a
+signature's alternative types and a statement-only builtin both look like a
+refusal otherwise. The numbers on this machine: 72 builtins, 23 build, 39
+refused by name, 9 blocked by a permission grant or a missing template,
+`time.now` not typed by the script.
+
+The 39 split into what NATIVE.md's own order predicts: the string helpers
+(`trim` `contains` `chars` `upper` `lower` `replace` `substr` `starts_with`),
+the number parsers (`int.parse` `float.parse` `int_or` `float_or`), `type_of`
+and `is_null`, `sort` and the list edits (`remove_at` `del`), all of `json.*`
+except `json_get`, `time.*`, `crypto.*` and `hex.*`/`random.hex`, `db.*`, and
+the HTTP responders. `Err` appears there for a shape reason only: it needs a
+function that returns a result, and the script's programs return nothing.
+
+Next: the mechanical group first, in the order NATIVE.md already sets out.

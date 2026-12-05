@@ -58,8 +58,11 @@ interpreter.
 SQLite at run time. Cranelift and `midad-rt` refuse it by name.
 
 Anything on that list runs in the interpreter and needs `--backend cranelift`
-or plain `midad run`. Cranelift in turn refuses `par`, and for now `state`
-blocks and `ai` intents, which the C backend already covers.
+or plain `midad run`. Cranelift in turn refuses `par` ("`par` is only supported
+by the C backend"); it builds `state` blocks and an `ai:intent` that has a
+`fallback:`, which earlier revisions of this page said it did not. Its builtin
+coverage is counted in [NATIVE.md](NATIVE.md): 23 of 72 build, 39 are refused
+by name.
 
 ## Concurrency
 
