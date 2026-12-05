@@ -98,11 +98,14 @@ by name.
   built with `push` may not pass 4,194,304 elements; either is a runtime error
   the program sees, not a process killed by the OS. Before this, forty
   `s = s + s` steps ran out of memory. This is a per-operation cap, not a
-  budget: many values under the cap still add up and `read_file` has no size limit.
-  The C backend and Cranelift apply the same caps to `+` and `push` (same error
-  text, pinned by `string-cap` and `list-cap` in `four_paths.rs`), and the C
-  backend to `replace` too. Cranelift's `replace` is not capped. Not measured:
-  what the extra compare costs on a hot append loop.
+  budget: many values under the cap still add up. A single file read or write is
+  capped at 16 MiB, the same ceiling `http_get` puts on a body, checked before
+  the read and again on what came back; over the cap is a named runtime error, so
+  a route that reads a path it did not choose cannot take the process down. The C
+  backend and Cranelift apply the same caps to `+`, `push` and `replace` (same
+  error text, pinned by `string-cap`, `list-cap` and `replace` in
+  `four_paths.rs`), and a native `read_file` over the cap traps with the same
+  message. Not measured: what the extra compare costs on a hot append loop.
 - **No whole-heap budget**, so there is no bounded-memory mode.
 - **Source nesting is capped.** An expression nested more than 256 levels (each
   parenthesis or list costs about two) and blocks nested more than 64 deep are a
