@@ -640,6 +640,40 @@ Review item 3, native half. Reproduced first: the doubling program ended `out of
 
 Same session, same box, alternating, 20,000 requests each: midad 451.2 / 461.5 / 458.0 us against Go net/http 182.2 / 179.4 / 179.9 us on `GET /big` (500 objects, 33,781 bytes). Midad is 2.5x slower than Go on this route. The box is about twice as slow as it was this morning (Go measured 85 us then), so only the ratio carries over; it was 2.7x at 232 vs 85 earlier. The float-cache build and the current build (in-process client, caps, query limits) measured 434.9 / 439.7 and 440.6 / 441.1 us: no regression from the review work, within 1.3%. No structural change to the writer was made this step: the map-literal path already skips hashing and the arena removed the allocator cost, and the earlier micro-experiments (memcpy, buffer size, escape fast path) were negative. Without `perf` on this box I have only the build/write split from `bigb.c` to go on, and it was taken on the faster box. Still true: Go wins `GET /big`.
 
+### Machine-readable diagnostics (Dec 6)
+
+Direction from the owner: midad has to be understandable to a model, not only to
+a person, and it has to be hard for a model to get project structure and
+execution wrong. The first step is the one both goals need: the diagnostics the
+checker already produces, in a shape a program can read.
+
+`Diagnostic` carries `code`, `severity`, `message`, `label`, `span` and `help`
+already, and a code is a stable identifier. What was missing was `expected` and
+`actual` (the two sides of a mismatch, which the message had been spelling out in
+prose) and a stable output shape. Both are in: `midad check --json` prints one
+object, every diagnostic carries the same eleven fields, and a field that does
+not apply is `null` rather than absent so a reader can rely on the shape.
+`expected`/`actual` are filled at `E0230` and `E0121` today and are `null`
+elsewhere; the message still says it in prose, so nothing regressed.
+
+Two sizes bit back, both from the same cause: a `Diagnostic` is built on the
+recursive paths of the parser and the checker, so its size is paid per level of
+nesting. Two `Option<String>` fields took it from about 105 to about 137 bytes,
+and the depth-cap test (16,000 nested unary operators on a 2 MiB stack) went from
+green to a stack overflow, then clippy's `result_large_err` fired on the same
+growth. The two sides live in one boxed pair now, which is 16 bytes and passes
+both.
+
+`docs/DIAGNOSTICS.md` lists all 93 codes with the message template and the fix
+the checker attaches, generated from the source rather than written by hand.
+`tests/codes.rs` fails in both directions: a code emitted and not documented, or
+documented and no longer emitted. That is the seed of the machine-readable spec,
+and the reason it cannot drift.
+
+Not done, in order: `--json` on `build` and `run`; the canonical project layout
+and an E-code with a fix for each deviation; `midad explain CODE`; the code table
+as a data file rather than a Markdown table; the AI-eval harness.
+
 ### `db.*` in the C backend, and one value model for null (Dec 6)
 
 The C backend refused `db.*` by name, so a program with a database had to run

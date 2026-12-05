@@ -152,3 +152,37 @@ development and maintenance cost with midad and AI can be shown against other
 languages. The review's own advice: do not compete with every language at once;
 build the advantage where general-purpose programming, secure execution and
 AI-assisted development meet, and prove it with independent experiments.
+
+## Understandable to a model, not only to a person (Dec 6)
+
+The owner's direction: midad has to be better, faster and more understandable to
+an AI, and it has to be **extremely hard for a model to get project structure and
+execution wrong**. That second half is the acceptance test for everything below:
+a task that a model completes on the first try in Python and fails in midad is a
+defect in midad, not in the model.
+
+What that means concretely, in the order the work goes:
+
+1. **Structured diagnostics.** Every refusal carries a stable code, a place, the
+   two sides of the mismatch and the fix, in a shape a program reads.
+   *Built:* `midad check --json`, `docs/DIAGNOSTICS.md` for all 93 codes, and a
+   test that fails if a code is emitted and not documented. *Next:* the same for
+   `build` and `run`, and `expected`/`actual` filled at the rest of the
+   type-level codes.
+2. **One canonical project layout, enforced.** `midad new` produces it, `midad
+   check` refuses a deviation with a code and the exact fix rather than a
+   plausible-but-wrong run. One way to do each thing: one place for routes, one
+   for functions, one import form, one entry point. Where the language has two
+   spellings today, the checker warns and names the one to keep.
+3. **A machine-readable language spec**, generated from the parser and checker
+   tables, so it cannot drift from the implementation. The code table in
+   `docs/DIAGNOSTICS.md` is the first slice of it.
+4. **An AI-eval harness.** A frozen set of small tasks (a route that reads JSON,
+   a file that sums a column, a CLI with two commands), each with a pass test,
+   run by a model against midad and against Python, Go and TypeScript. The number
+   that matters is first-try success, then attempts-to-green, then the size of
+   the diff a model needs. Measured, on the same day, with the prompts and the
+   transcripts kept so a later run compares like with like.
+
+Speed stays in the same queue, not behind this: the /big route is still 2.5x
+slower than Go on this box, and the structural writer change is the open item.
