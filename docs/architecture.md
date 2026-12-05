@@ -11,7 +11,8 @@ Every entry point runs the same four steps:
 
     source (.md) -> parse -> analyze -> a backend
 
-1. **Parse** (`crates/midad-core/src/parse.rs`). The file is split into
+1. **Parse** (`crates/midad-core/src/parse.rs`, with the block parser in
+   `parse/block.rs`). The file is split into
    frontmatter and fenced blocks. Each fence has a language tag that decides how
    its body is parsed: `exec`, `fn`, `state`, `route:METHOD /path`,
    `command:NAME`, `html:NAME`, `types`, `native:NAME`, `ai:intent`. Prose outside

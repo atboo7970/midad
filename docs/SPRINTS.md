@@ -506,3 +506,8 @@ Installed unshit 0.11.1 from npm (local, nothing published) and ran it on the tr
 
 `Value` and `Key` moved out of runtime.rs into `value.rs` (re-exported from `runtime`, so the public paths are unchanged); vm.rs and html.rs import from `value`. The runtime/vm cycle is gone. runtime.rs 2,317 -> 2,146 lines. Tests 459 / 462 (native handlers) pass, clippy -D warnings clean in both. unshit 0.11.1 after: 99/100, 8 warnings (all oversized files, no cycle).
 Oversized files are not split yet: each split must keep the four parity suites green and is done one at a time (next: parse.rs, then c_backend.rs).
+
+### parse.rs split (Dec 5)
+
+`parse.rs` (1,527 lines) is now `parse.rs` 565 plus `parse/block.rs` 297, `parse/block/stmt.rs` 513 and `parse/block/decl.rs` 172. Structural only: `BP`'s fields and methods are `pub(super)`, the two methods the parent module calls (`functions`, `type_decls`) are `pub(in crate::parse)`, and `block.rs` declares `mod decl; mod stmt;`. Kept `parse.rs` rather than `parse/mod.rs` so the change is one updated file plus three new ones and nothing has to be deleted on the remote (the upload route cannot delete). Tests 459 / 462 (native handlers), clippy -D warnings clean in both variants. unshit 0.11.1 after: 99/100, 8 -> 7 warnings, the parser is out of the list.
+Next oversized file: c_backend.rs (2,105 lines), then the C handler path (constant literals and concat in the C code, large request bodies).
