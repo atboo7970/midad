@@ -433,7 +433,7 @@ blocks, routes, commands and FFI. A dynamic value (an option payload, `at`,
 arithmetic.
 
 The in-place append is decided by a small dataflow pass over each function
-(`analyze_block` in `c_backend.rs`): a variable is a proved sole owner when it
+(`analyze_block` in `c_backend/analyze.rs`): a variable is a proved sole owner when it
 came from a concatenation and has not been read since, with loops analysed to a
 fixpoint. Any read clears the proof, so `let t = s; s = s + "x";` still leaves
 `t` holding the old value, and there is a test for exactly that. A string we did
