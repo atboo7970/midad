@@ -115,6 +115,15 @@ blocks and `ai` intents, which the C backend already covers.
   built. The native runtime's `http_get` has the `-q` fix but not the address
   check.
 
+## Request parsing
+
+- A query string over 8,192 bytes, more than 128 fields (1,024 in a form body),
+  a field name over 256 bytes or a query value over 4,096 bytes is a 400. A `%`
+  not followed by two hex digits, or escapes that decode to non-UTF-8, is a 400
+  (it used to stay literal). A repeated name keeps the last value.
+- `HEAD` runs the matching `GET` route and sends no body, unless the program
+  declares its own `HEAD` route. Header size and count are hyper's defaults.
+
 ## Native builds and `persist:`
 
 A native build refuses a program with `persist:` by name. The interpreter loads

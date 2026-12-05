@@ -46,9 +46,9 @@ project owner sent after it.
   in the native runtime, so native programs can enforce exact paths at run time
   and, later, directory grants.
 - **Server hardening**: done: `nosniff` and `no-referrer` headers by default,
-  opt-in request log with ids. Not done: `Content-Security-Policy`, query
-  parsing limits (duplicate keys, key and value length, malformed `%`), `HEAD`
-  on routes, header size and count limits, a connection cap, a slow-read timeout.
+  opt-in request log with ids, query and form limits with a 400 on a malformed
+  `%`, `HEAD` answered from a GET route. Not done: `Content-Security-Policy`,
+  header size and count limits, a connection cap, a slow-read timeout.
 - **Supply chain**: `cargo audit` runs in CI (advisory); a pinned toolchain and
   MSRV, release checksums and signatures, and a plan for `serde_yaml` (archived
   upstream) are not done.

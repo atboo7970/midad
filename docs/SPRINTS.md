@@ -623,3 +623,7 @@ Review item 1. The checker used to demand `"*"` for any computed path, so the on
 ### Security headers and an opt-in request log (Dec 5)
 
 Review item 9. Headers are always on (a route's own value wins); the log is opt-in so the benchmarks do not pay a stderr write per request. Measured before/after on /big and it is noise: 250/237/239 vs 236/255/236 us. I did not measure with the log on. Not done: CSP, query parsing limits, HEAD on routes, header/connection limits, slow-read timeout.
+
+### Query limits and HEAD (Dec 5)
+
+Review item 9, the parsing half. Caps are 8 KiB query, 128 fields (1,024 in a form), 256-byte names, 4 KiB query values; a bad `%` and non-UTF-8 escapes are a 400. That reverses an earlier choice (a broken escape stayed literal, with a test saying so); the test was replaced, because two layers reading one request two ways is the worse failure. `HEAD` runs the GET route and hyper drops the body. I did not write the HEAD test first, so there is no failing-first record for it. Not measured on /big: the query path is empty there. Not done: CSP, header limits, connection cap, slow-read timeout.
