@@ -1158,3 +1158,16 @@ Without the arena the same route read 234.7 us/req in this session, so the arena
 Memory: peak RSS 7.4 to 7.7 MB across eight consecutive rounds of 3,000 requests with the arena on, so nothing accumulates per request. Two bugs were found getting there. The reset first sat in `mx_ffi_end`, which the server's fast path never calls (it calls `mx_ffi_req_end`), and the server then grew 230 KB per request: per-request time went from 41 us at 100 requests to 4,700 us at 2,000. And the request maps the bridge keeps between calls, plus the request-string block cache, must bypass the arena, because a reset would leave them pointing at reused memory.
 
 Limits: one vCPU, one client, one connection, compiled handlers only (the interpreter does not use this runtime), and no run on a Mac or across cores. Node is one process. The arena also means a call's peak memory is what it allocates in total rather than what it holds at once, which a route that allocates far more than it returns would feel.
+
+## Large request bodies: where the compiled path loses (Dec 5)
+
+POST with a 300 KB JSON body (5,000 objects, five fields each) to a handler that reads `req["body"]["items"]` and answers `{"k":1,"n":5000}`. 500 requests per run, three runs per server, one keep-alive connection, one vCPU, same session, servers restarted between runs.
+
+| server | us/req, three runs | median |
+|---|---|---|
+| node (`JSON.parse`, same answer) | 2627, 2345, 2627 | 2627 |
+| midad, interpreted | 5510, 5339, 5554 | 5510 |
+| go (`encoding/json` into a struct, same answer) | 5475, 5391, 5425 | 5425 |
+| midad, compiled handler, arena on | 8819, 9237, 9584 | 9237 |
+
+This is the first route measured where Node wins, and the compiled handler is 1.7x slower than midad's own interpreter on it. The cause is structural: the server parses the body in Rust, then the bridge walks that value and rebuilds it in the C runtime one map put and one list push per element through the FFI, so the compiled path pays for two copies of the tree (about 25,000 FFI calls for this body). The interpreter pays for one. Not fixed yet: the plan is to parse the body inside the C runtime from the raw bytes in one pass, into arena-allocated values, which removes the FFI walk and the second copy. Until that lands, a compiled handler is the wrong choice for a route with a large JSON body, and `BENCHMARKS.md` should not be read as claiming otherwise.
