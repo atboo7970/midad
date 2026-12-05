@@ -213,6 +213,7 @@ fn lists_agree() {
 #[test]
 fn maps_agree() {
     agree_where_supported("put-get", "let m = {};\nm = put(m, \"a\", 1);\nm = put(m, \"b\", 2);\nm = put(m, \"a\", 5);\nprint(str(len(m)));\nprint(str(int(unwrap_or(get(m, \"a\"), 0))));\nprint(str(int(unwrap_or(get(m, \"z\"), 7))));");
+    agree_where_supported("keys-sorted", "let m = {\"zebra\": 1, \"alpha\": 2, \"mike\": 3, \"al\": 4, \"Zed\": 5};\nprint(join(keys(m), \",\"));");
     agree_where_supported("has-keys", "let m = {\"x\": 1, \"y\": 2};\nprint(str(has(m, \"x\")));\nprint(str(has(m, \"q\")));\nprint(join(keys(m), \",\"));");
 }
 
