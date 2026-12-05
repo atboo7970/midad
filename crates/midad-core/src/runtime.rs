@@ -366,7 +366,7 @@ impl<'a> Runtime<'a> {
     /// The same, with the body's own bytes. A compiled handler parses those
     /// itself, which is what keeps a large body from being rebuilt value by
     /// value; the interpreter reads `body` and ignores them.
-    pub fn handle_raw(&mut self, method: &str, path: &str, query: BTreeMap<Key, Value>, headers: BTreeMap<Key, Value>, body: Value, body_raw: &[u8]) -> Response {
+    pub fn handle_raw(&mut self, method: &str, path: &str, query: BTreeMap<Key, Value>, headers: BTreeMap<Key, Value>, mut body: Value, body_raw: &[u8]) -> Response {
         let prog = self.prog;
         let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         let mut path_matched = false;
@@ -408,7 +408,16 @@ impl<'a> Runtime<'a> {
                     match backend.call_request(h, &rr) {
                         Some(Ok(rep)) => return self.reply(rep),
                         Some(Err(msg)) => return err_response(500, &msg),
-                        None => {}
+                        // The compiled path declined: the interpreter answers,
+                        // and it needs the body the server left unparsed.
+                        None => {
+                            if matches!(body, Value::Null) && !body_raw.is_empty() {
+                                match serde_json::from_slice::<serde_json::Value>(body_raw) {
+                                    Ok(j) => body = Value::from_json(&j),
+                                    Err(_) => return err_response(400, "invalid JSON body"),
+                                }
+                            }
+                        }
                     }
                 }
             }
