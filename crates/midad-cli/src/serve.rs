@@ -145,10 +145,15 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
             }
         }
     }
+    let timing = std::env::var_os("MX_TIMING").is_some();
+    let t_read = Instant::now();
     let bytes = match Limited::new(req.into_body(), 1 << 20).collect().await {
         Ok(c) => c.to_bytes(),
         Err(_) => return error_response(413),
     };
+    if timing {
+        eprintln!("mx-timing: read {} bytes in {:?}", bytes.len(), t_read.elapsed());
+    }
     // A compiled handler reads the body's bytes itself, so the parse here is
     // skipped for it. If the compiled path declines, `handle_raw` parses the
     // bytes before the interpreter sees the request, so nothing is lost.
@@ -193,6 +198,7 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     //           the whole server on a one-core box: a static file took 433 ms
     //           behind a 481 ms route, because the only worker thread was
     //           inside the interpreter.
+    let t_disp = Instant::now();
     let resp = if state.slow.load(Ordering::Relaxed) == 0 {
         match rt.try_lock() {
             Some(mut guard) => {
@@ -218,6 +224,9 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
             Err(code) => return error_response(code),
         }
     };
+    if timing {
+        eprintln!("mx-timing: dispatch {:?}", t_disp.elapsed());
+    }
     // a route can ask for a non-JSON body (respond_html sets this);
     // everything else stays JSON
     let extra_headers = resp.headers.clone();
