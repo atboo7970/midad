@@ -745,10 +745,40 @@ static MxStr *mx_to_str(MxVal v) {
   }
 }
 
+/* `a + str(v)` in one allocation: the value is formatted into the room the
+   result has after `a`, so the intermediate `str(v)` string is never built.
+   The text is exactly what `mx_concat(a, mx_to_str(v))` produced. */
+static MxStr *mx_concat_of(MxStr *a, MxVal v) {
+  char tmp[400];
+  long tn;
+  switch (v.tag) {
+    case MX_STR: return mx_concat(a, v.s);
+    case MX_INT: tn = (long)snprintf(tmp, sizeof tmp, "%ld", v.i); break;
+    case MX_BOOL: tn = v.i ? 4 : 5; memcpy(tmp, v.i ? "true" : "false", (size_t)tn); break;
+    case MX_FLOAT: tn = (long)mx_fmt_f64_into(v.f, tmp); break;
+    default: return mx_concat(a, mx_to_str(v));
+  }
+  long n = a->len + tn;
+  long cap = n + n / 2 + 16;
+  MxStr *s = mx_str_alloc(cap);
+  s->len = n;
+  if (a->len > 0) memcpy(s->p, a->p, (size_t)a->len);
+  if (tn > 0) memcpy(s->p + a->len, tmp, (size_t)tn);
+  s->p[n] = 0;
+  return s;
+}
+
+/* The header and the items share one allocation, the way a string and its
+   characters do: a list cost two allocations and two frees, which is what a
+   map or list literal spends most of its time on. `inblk` already means "the
+   items are not a block of their own" (split sets it): the free path leaves
+   them alone and `mx_push` copies them out before it grows. */
 static MxList *mx_list_new(void) {
-  MxList *l = (MxList *)mx_alloc(sizeof(MxList));
+  MxList *l = (MxList *)mx_alloc_raw(sizeof(MxList) + sizeof(MxVal) * 4);
+  l->len = 0;
   l->cap = 4;
-  l->items = (MxVal *)mx_alloc(sizeof(MxVal) * 4);
+  l->items = (MxVal *)(l + 1);
+  l->inblk = 1;
   l->rc = 1;
   MX_MADE();
   mx_pool_push(l, MXK_LIST);
@@ -756,10 +786,12 @@ static MxList *mx_list_new(void) {
 }
 
 static MxList *mx_list_lit(long n, MxVal *items) {
-  MxList *l = (MxList *)mx_alloc(sizeof(MxList));
+  long cap = n > 4 ? n : 4;
+  MxList *l = (MxList *)mx_alloc_raw(sizeof(MxList) + sizeof(MxVal) * (size_t)cap);
   l->len = n;
-  l->cap = n > 4 ? n : 4;
-  l->items = (MxVal *)mx_alloc(sizeof(MxVal) * (size_t)l->cap);
+  l->cap = cap;
+  l->items = (MxVal *)(l + 1);
+  l->inblk = 1;
   for (long i = 0; i < n; i++) l->items[i] = mx_rv(items[i]);
   l->rc = 1;
   MX_MADE();
