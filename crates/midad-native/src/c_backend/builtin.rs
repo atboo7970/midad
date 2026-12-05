@@ -1,0 +1,481 @@
+//! Builtin calls: their result types, their C lowering, and the `html` ops.
+use super::*;
+
+impl<'a> Emitter<'a> {
+    /// Result type of a builtin, or `None` when `name` is not a builtin we cover.
+    pub(super) fn builtin_ty(&self, name: &str, args: &[Expr<'a>]) -> Result<Option<Cty>, NativeError> {
+        let t = match (name, args.len()) {
+            ("Some", 1) | ("Ok", 1) | ("Err", 1) => Cty::Val,
+            ("is_some", 1) | ("is_none", 1) | ("is_ok", 1) | ("is_err", 1) => Cty::Bool,
+            ("print", _) => return Ok(None),
+            ("len", 1) => Cty::Int,
+            ("str", 1) => Cty::Str,
+            ("int", 1) => Cty::Int,
+            ("int.parse", 1) | ("float.parse", 1) => Cty::Val,
+            ("read_file", 1) => Cty::Val,
+            ("int_or", 2) => Cty::Int,
+            ("idiv", 2) => Cty::Int,
+            ("float_or", 2) => Cty::Float,
+            ("float", 1) => Cty::Float,
+            ("html", 1) | ("html", 2) => Cty::Str,
+            ("split", 2) => Cty::List,
+            ("join", 2) => Cty::Str,
+            ("push", 2) => Cty::List,
+            ("at", 2) => Cty::Val,
+            ("put", 3) => Cty::Map,
+            ("get", 2) => Cty::Val,
+            ("keys", 1) => Cty::List,
+            ("json_get", 2) => Cty::Val,
+            ("has", 2) => Cty::Bool,
+            ("respond", 2) | ("respond", 3) | ("respond_html", 2) => Cty::Map,
+            ("type_of", 1) => Cty::Str,
+            ("upper", 1) | ("lower", 1) => Cty::Str,
+            ("replace", 3) => Cty::Str,
+            ("contains", 2) => Cty::Bool,
+            ("chars", 1) => Cty::List,
+            ("trim", 1) => Cty::Str,
+            ("unwrap_or", 2) => self.ty(&args[1])?,
+            _ => return Ok(None),
+        };
+        Ok(Some(t))
+    }
+
+    pub(super) fn builtin_expr(&mut self, name: &str, args: &[Expr<'a>], result: Cty) -> Result<String, NativeError> {
+        let _ = result;
+        Ok(match name {
+            "len" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str | Cty::List | Cty::Map => format!("({v}->len)"),
+                    Cty::Val => format!("mx_len_val({v})"),
+                    _ => return Err(refuse("len() of a number")),
+                }
+            }
+            "str" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str => v,
+                    Cty::Bool => format!("mx_of_bool({v})"),
+                    Cty::Int => format!("mx_of_long({v})"),
+                    Cty::Float => format!("mx_of_double({v})"),
+                    // A list or a map used to fall through to `mx_to_str(v)`,
+                    // which takes an MxVal while the expression is an MxList *,
+                    // so the program died inside cc with a type mismatch and no
+                    // explanation. Refuse here with the words the Cranelift
+                    // backend uses for the same program.
+                    Cty::List | Cty::Map => {
+                        return Err(NativeError::Unsupported(
+                            "native str() supports number, boolean and string for now".into(),
+                        ))
+                    }
+                    _ => format!("mx_to_str({v})"),
+                }
+            }
+            "int.parse" | "int_or" | "float.parse" | "float_or" => {
+                let want_str = self.ty(&args[0])?;
+                if want_str != Cty::Str {
+                    return Err(refuse(&format!("{name}() needs a string first")));
+                }
+                let v = self.expr(&args[0])?;
+                match name {
+                    "int.parse" => format!("mx_parse_long_opt({v})"),
+                    "float.parse" => format!("mx_parse_double_opt({v})"),
+                    "int_or" => {
+                        let f = self.expr(&args[1])?;
+                        format!("mx_parse_long_or({v}, {f})")
+                    }
+                    _ => {
+                        let f = self.expr(&args[1])?;
+                        format!("mx_parse_double_or({v}, {f})")
+                    }
+                }
+            }
+            "int" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str => format!("mx_parse_long({v})"),
+                    Cty::Int | Cty::Bool => v,
+                    Cty::Float => format!("mx_double_to_long({v})"),
+                    _ => format!("mx_as_long({v})"),
+                }
+            }
+            "float" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str => format!("mx_parse_double({v})"),
+                    Cty::Float => v,
+                    Cty::Int | Cty::Bool => format!("((double)({v}))"),
+                    _ => format!("mx_as_double({v})"),
+                }
+            }
+            // html("NAME"): render an `html:NAME` template as one concat chain
+            // over its escaped literal text and escaped hole values. The plan
+            // comes from crate::html, the same traversal the interpreter and
+            // the Cranelift backend use, so all three render the same bytes.
+            "html" => {
+                let tname = match args.first().map(|a| &a.kind) {
+                    Some(ExprKind::Str(t)) => t.to_string(),
+                    _ => {
+                        return Err(refuse(
+                            "`html` with something other than a template name literal, e.g. html(\"page\")",
+                        ))
+                    }
+                };
+                let tpl = match self.html.iter().find(|t| t.name == tname) {
+                    Some(t) => t,
+                    None => return Err(refuse(&format!("`html:{tname}` (no such template block)"))),
+                };
+                // A native build reads a template's holes from variables of
+                // the same name, so the map form is accepted only when every
+                // key maps the variable of that name. Anything else would read
+                // a different variable, or none, and silently render the wrong
+                // thing: refused by name instead.
+                if let Some(m) = args.get(1) {
+                    let ExprKind::Map(pairs) = &m.kind else {
+                        return Err(refuse(
+                            "`html` with a map held in a variable: a native build binds a template's holes by name, so write the map out at the call as {\"name\": name}",
+                        ));
+                    };
+                    for (k, v) in pairs {
+                        let ExprKind::Str(key) = &k.kind else {
+                            return Err(refuse("`html` with a computed hole name"));
+                        };
+                        if !matches!(&v.kind, ExprKind::Ident(n) if *n == key.as_str()) {
+                            return Err(refuse(&format!(
+                                "`html` mapping `{key}` to something other than the variable `{key}`: a native build reads a template's holes by name"
+                            )));
+                        }
+                    }
+                }
+                // Every template goes out as its instruction list, flat or
+                // not: one growable buffer takes the literals and the holes,
+                // so a render allocates one string and nothing per piece.
+                let (ops, sites) = midad_core::html::program(&tpl.nodes);
+                return self.html_ops(&tname, &ops, &sites);
+            }
+            "split" => {
+                self.require(args, 0, Cty::Str, "split")?;
+                self.require(args, 1, Cty::Str, "split")?;
+                format!("mx_split({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "idiv" => {
+                self.require(args, 0, Cty::Int, "idiv")?;
+                self.require(args, 1, Cty::Int, "idiv")?;
+                format!("mx_idiv({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "read_file" => {
+                self.require(args, 0, Cty::Str, "read_file")?;
+                format!("mx_read_file({})", self.expr(&args[0])?)
+            }
+            "join" => {
+                self.require(args, 0, Cty::List, "join")?;
+                self.require(args, 1, Cty::Str, "join")?;
+                format!("mx_join({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "push" => {
+                self.require(args, 0, Cty::List, "push")?;
+                let vt = self.ty(&args[1])?;
+                let v = self.expr(&args[1])?;
+                format!("mx_push({}, {})", self.expr(&args[0])?, to_val(vt, &v))
+            }
+            "at" => {
+                self.require(args, 0, Cty::List, "at")?;
+                format!("mx_at({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "put" => {
+                self.require(args, 0, Cty::Map, "put")?;
+                self.require(args, 1, Cty::Str, "put")?;
+                let vt = self.ty(&args[2])?;
+                let v = self.expr(&args[2])?;
+                format!("mx_put({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
+            }
+            "get" => {
+                self.require(args, 1, Cty::Str, "get")?;
+                // A map taken out of another map or a list is a dynamic value,
+                // and the interpreter indexes it when it holds a map (a route
+                // handler reads `req["params"]` that way). `mx_as_map` is the
+                // same runtime check the interpreter makes.
+                let t = self.ty(&args[0])?;
+                let m = self.expr(&args[0])?;
+                let m = match t {
+                    Cty::Map => m,
+                    Cty::Val => format!("mx_as_map({m})"),
+                    _ => return Err(refuse("get() of something that is not a map")),
+                };
+                format!("mx_get({m}, {})", self.expr(&args[1])?)
+            }
+            "keys" => {
+                let t = self.ty(&args[0])?;
+                let m = self.expr(&args[0])?;
+                let m = match t {
+                    Cty::Map => m,
+                    Cty::Val => format!("mx_as_map({m})"),
+                    _ => return Err(refuse("keys() of something that is not a map")),
+                };
+                format!("mx_keys({m})")
+            }
+            // The interpreter maps the whole of Unicode here (Rust's
+            // to_uppercase and to_lowercase). The C runtime carries no case
+            // tables, so this refuses instead of mapping ASCII and quietly
+            // disagreeing on every other script.
+            "upper" | "lower" => {
+                return Err(NativeError::Unsupported(format!(
+                    "native {name}() is not supported yet: Unicode case mapping needs tables the C runtime does not carry; the interpreter has it"
+                )))
+            }
+            "replace" => {
+                self.require(args, 0, Cty::Str, "replace")?;
+                self.require(args, 1, Cty::Str, "replace")?;
+                self.require(args, 2, Cty::Str, "replace")?;
+                format!(
+                    "mx_replace({}, {}, {})",
+                    self.expr(&args[0])?,
+                    self.expr(&args[1])?,
+                    self.expr(&args[2])?
+                )
+            }
+            "contains" => {
+                self.require(args, 0, Cty::Str, "contains")?;
+                self.require(args, 1, Cty::Str, "contains")?;
+                format!("mx_contains({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            // `respond(status, body)`: the map a route answers with, the same
+            // shape the interpreter builds ({"status": n, "body": v}).
+            "respond" => {
+                self.require(args, 0, Cty::Int, "respond")?;
+                let st = self.expr(&args[0])?;
+                let bt = self.ty(&args[1])?;
+                let b = self.expr(&args[1])?;
+                if args.len() == 3 {
+                    self.require(args, 2, Cty::Map, "respond")?;
+                    let hs = self.expr(&args[2])?;
+                    format!("mx_respond3({st}, {}, {hs})", to_val(bt, &b))
+                } else {
+                    format!("mx_respond({st}, {})", to_val(bt, &b))
+                }
+            }
+            // like `respond`, with the body sent as HTML: the interpreter's map
+            // is {"status", "body", "content_type"}. Only a string body is
+            // covered; the interpreter's display of any other value is not.
+            "respond_html" => {
+                self.require(args, 0, Cty::Int, "respond_html")?;
+                self.require(args, 1, Cty::Str, "respond_html")?;
+                let st = self.expr(&args[0])?;
+                let b = self.expr(&args[1])?;
+                format!("mx_respond_html({st}, {b})")
+            }
+            "type_of" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                let as_val = to_val(t, &v);
+                format!("mx_type_of({as_val})")
+            }
+            "has" => {
+                self.require(args, 1, Cty::Str, "has")?;
+                let t = self.ty(&args[0])?;
+                let m = self.expr(&args[0])?;
+                let m = match t {
+                    Cty::Map => m,
+                    Cty::Val => format!("mx_as_map({m})"),
+                    _ => return Err(refuse("has() of something that is not a map")),
+                };
+                format!("mx_has({m}, {})", self.expr(&args[1])?)
+            }
+            "chars" => {
+                self.require(args, 0, Cty::Str, "chars")?;
+                format!("mx_chars({})", self.expr(&args[0])?)
+            }
+            "trim" => {
+                self.require(args, 0, Cty::Str, "trim")?;
+                format!("mx_trim({})", self.expr(&args[0])?)
+            }
+            "json_get" => {
+                self.require(args, 0, Cty::Str, "json_get")?;
+                self.require(args, 1, Cty::Str, "json_get")?;
+                format!("mx_json_get({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "Some" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                format!("mx_some({})", to_val(t, &v))
+            }
+            "Ok" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                to_val(t, &v)
+            }
+            "Err" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                format!("mx_err({})", to_val(t, &v))
+            }
+            "is_some" => {
+                self.require(args, 0, Cty::Val, "is_some")?;
+                format!("({}.tag == MX_SOME)", self.expr(&args[0])?)
+            }
+            "is_none" => {
+                self.require(args, 0, Cty::Val, "is_none")?;
+                format!("({}.tag != MX_SOME)", self.expr(&args[0])?)
+            }
+            "is_ok" => {
+                self.require(args, 0, Cty::Val, "is_ok")?;
+                format!("({}.tag != MX_ERR)", self.expr(&args[0])?)
+            }
+            "is_err" => {
+                self.require(args, 0, Cty::Val, "is_err")?;
+                format!("({}.tag == MX_ERR)", self.expr(&args[0])?)
+            }
+            "unwrap_or" => {
+                let t = self.ty(&args[1])?;
+                let (a, b) = (self.expr(&args[0])?, self.expr(&args[1])?);
+                match t {
+                    Cty::Str => format!("mx_unwrap_str({a}, {b})"),
+                    Cty::Int | Cty::Bool => format!("mx_unwrap_long({a}, {b})"),
+                    Cty::Float => format!("mx_unwrap_double({a}, {b})"),
+                    _ => return Err(refuse("unwrap_or with a collection default")),
+                }
+            }
+            other => return Err(refuse(&format!("builtin `{other}`"))),
+        })
+    }
+
+    pub(super) fn require(&self, args: &[Expr<'a>], idx: usize, want: Cty, what: &str) -> Result<(), NativeError> {
+        let got = self.ty(&args[idx])?;
+        if got != want {
+            return Err(refuse(&format!("argument {} of `{what}` has the wrong type", idx + 1)));
+        }
+        Ok(())
+    }
+
+    /// Emit a template's instruction list as C statements.
+    ///
+    /// One buffer holds the output and is appended in place (`mx_concat_own`
+    /// checks the refcount, and only this local holds it), a branch is a real
+    /// `if`, and a loop is a `for` over the list's items with the loop variable
+    /// declared in a block of its own, so two loops may bind the same name.
+    /// Jump targets are C labels, which keeps the emission a flat walk over the
+    /// ops instead of a recursive tree walk that could drift from the list.
+    pub(super) fn html_ops(
+        &mut self,
+        tname: &str,
+        ops: &[midad_core::html::Op<'a>],
+        sites: &[midad_core::html::Site<'a, 'a>],
+    ) -> Result<String, NativeError> {
+        self.temps += 1;
+        // Labels are function-scoped in C, so the id is part of every one of
+        // them: two calls to the same template in one function would otherwise
+        // emit the same labels twice.
+        let id = self.temps;
+        let buf = format!("mx_h{id}");
+        // Pre-sized from the template's static text: a render of a page this
+        // shape then never grows the buffer, and every literal and hole is
+        // copied straight into it instead of allocating a string per piece.
+        let hint: usize = ops
+            .iter()
+            .map(|op| match op {
+                midad_core::html::Op::Lit(t) => t.len(),
+                _ => 8,
+            })
+            .sum();
+        let _ = writeln!(self.out, "  MxBuf {buf}; mx_buf_init(&{buf}, {hint});");
+        // One frame per open loop: its C list, its C index, and the type the
+        // name had before the loop bound it, so shadowing can be undone.
+        let mut open: Vec<(&'a str, String, String, Option<Cty>)> = Vec::new();
+        // A loop binds its variable where the body starts, not where the list is
+        // checked: the back edge jumps to the body's first label, so the
+        // assignment is written just after that label.
+        let mut pending: Option<String> = None;
+        for (i, op) in ops.iter().enumerate() {
+            let _ = writeln!(self.out, "  mx_l{id}_{i}:;");
+            if let Some(assign) = pending.take() {
+                let _ = writeln!(self.out, "  {assign}");
+            }
+            match op {
+                midad_core::html::Op::Lit(text) => {
+                    let idx = self.lits.get(text.as_str()).ok_or_else(|| {
+                        NativeError::Backend(format!("`html:{tname}`: a literal missing from the table"))
+                    })?;
+                    let _ = writeln!(
+                        self.out,
+                        "  mx_buf_put(&{buf}, mx_lit_{idx}.p, mx_lit_{idx}.len);"
+                    );
+                }
+                midad_core::html::Op::Hole { site } => {
+                    let s = sites.get(*site).ok_or_else(|| {
+                        NativeError::Backend(format!("`html:{tname}`: a hole site out of range"))
+                    })?;
+                    let put = self.hole_put(&buf, s.expr, s.raw)?;
+                    let _ = writeln!(self.out, "  {put}");
+                }
+                midad_core::html::Op::JumpIfFalse { site, target } => {
+                    let s = sites.get(*site).ok_or_else(|| {
+                        NativeError::Backend(format!("`html:{tname}`: a condition site out of range"))
+                    })?;
+                    let c = self.expr(s.expr)?;
+                    let _ = writeln!(self.out, "  if (!({c})) goto mx_l{id}_{target};");
+                }
+                midad_core::html::Op::Jump(target) => {
+                    let _ = writeln!(self.out, "  goto mx_l{id}_{target};");
+                }
+                midad_core::html::Op::Iter { site, var, end } => {
+                    let s = sites.get(*site).ok_or_else(|| {
+                        NativeError::Backend(format!("`html:{tname}`: a loop site out of range"))
+                    })?;
+                    let t = self.ty(s.expr)?;
+                    let v = self.expr(s.expr)?;
+                    let list = if t == Cty::List { v } else { format!("mx_as_list({})", to_val(t, &v)) };
+                    self.temps += 1;
+                    let k = self.temps;
+                    let (it, ix) = (format!("mx_it{k}"), format!("mx_ix{k}"));
+                    let _ = writeln!(self.out, "  {{ MxList *{it} = {list}; long {ix} = 0; MxVal {var};");
+                    let _ = writeln!(self.out, "  if ({it}->len == 0) goto mx_l{id}_{end};");
+                    let prev = self.vars.insert(var, Cty::Val);
+                    pending = Some(format!("{var} = {it}->items[{ix}];"));
+                    open.push((var, it, ix, prev));
+                }
+                midad_core::html::Op::Next { var, start } => {
+                    let (_, it, ix, prev) = match open.pop() {
+                        Some(f) if f.0 == *var => f,
+                        _ => {
+                            return Err(NativeError::Backend(format!(
+                                "`html:{tname}`: a `for` ended without starting"
+                            )))
+                        }
+                    };
+                    let _ = writeln!(self.out, "  {ix} += 1; if ({ix} < {it}->len) goto mx_l{id}_{start}; }}");
+                    match prev {
+                        Some(t) => {
+                            self.vars.insert(var, t);
+                        }
+                        None => {
+                            self.vars.remove(var);
+                        }
+                    }
+                }
+            }
+        }
+        let _ = writeln!(self.out, "  mx_l{id}_{}:;", ops.len());
+        if !open.is_empty() {
+            return Err(NativeError::Backend(format!("`html:{tname}`: a `for` never ended")));
+        }
+        let _ = writeln!(self.out, "  MxStr *mx_out{id} = mx_buf_finish(&{buf});");
+        Ok(format!("mx_out{id}"))
+    }
+
+    /// The statement that appends a hole to the render buffer: the value goes
+    /// in place, escaped unless the hole is raw, with no string in between.
+    pub(super) fn hole_put(&mut self, buf: &str, expr: &'a Expr<'a>, raw: bool) -> Result<String, NativeError> {
+        let t = self.ty(expr)?;
+        let v = self.expr(expr)?;
+        Ok(match (t, raw) {
+            (Cty::Str, true) => format!("mx_buf_put_str(&{buf}, {v});"),
+            (Cty::Str, false) => format!("mx_buf_put_escaped(&{buf}, {v});"),
+            (other, true) => format!("mx_buf_put_val(&{buf}, {});", to_val(other, &v)),
+            (other, false) => format!("mx_buf_put_val_escaped(&{buf}, {});", to_val(other, &v)),
+        })
+    }
+}
