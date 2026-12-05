@@ -96,6 +96,12 @@ function boom(req: map): map {
 function echo(req: map): map {
   return respond(200, get(req, "body"));
 }
+// The body's size without parsing it: the same number on both paths, and on
+// the compiled path no parse happens at all because this program never names
+// `body`.
+function lenof(req: map): map {
+  return respond(200, {"n": get(req, "body_len")});
+}
 function headers(req: map): map {
   return respond(200, "hi", {"x-made-by": "native", "content-type": "text/plain"});
 }
@@ -131,6 +137,8 @@ function mutate(req: map): map {
 ```
 ```route:POST /echo echo
 ```
+```route:POST /len lenof
+```
 ```route:GET /headers headers
 ```
 ```route:GET /rich rich
@@ -158,6 +166,7 @@ fn compiled_handlers_answer_a_real_server_like_the_interpreter() {
         "GET /boom HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "POST /echo HTTP/1.1\r\nhost: t\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: 41\r\n\r\n{\"a\":[1,2.5,true,null,\"s\"],\"b\":{\"c\":\"d\"}}  ",
         "POST /echo HTTP/1.1\r\nhost: t\r\nconnection: close\r\ncontent-type: application/x-www-form-urlencoded\r\ncontent-length: 7\r\n\r\na=1&b=2",
+        "POST /len HTTP/1.1\r\nhost: t\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: 41\r\n\r\n{\"a\":[1,2.5,true,null,\"s\"],\"b\":{\"c\":\"d\"}}  ",
         "GET /headers HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "GET /files/a/b.txt HTTP/1.1\r\nhost: t\r\nx-agent: probe\r\nconnection: close\r\n\r\n",
         "GET /rich HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
