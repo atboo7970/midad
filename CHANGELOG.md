@@ -6,6 +6,18 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- The Cranelift backend builds eight more builtins: `starts_with`, `contains`,
+  `trim`, `upper`, `lower`, `replace`, `substr` and `chars`, each a call into
+  `midad-rt` that runs the same std method the interpreter runs. The measured
+  count goes from 23 of 72 to 31. Byte-identical on every pinned vector in
+  `string_helpers_agree_on_every_path`, including Unicode case mapping
+  (`upper("ß")` is `SS`) and `substr` counted in characters rather than bytes.
+  `eval/coverage_cranelift.py` takes `--backend c` now: the C backend builds 46
+  of the 72 and refuses `starts_with`, `substr`, `upper` and `lower` by name,
+  which is the next work item. Building the archive matters: `cargo build -p
+  midad` does not rebuild `libmidad_rt.a`, so a new runtime symbol is an
+  undefined reference until `cargo build -p midad-rt` runs too.
+
 - The Cranelift backend's builtin coverage is a measurement now instead of a
   sentence. `eval/coverage_cranelift.py` walks every builtin `midad spec --json`
   reports, gives each three argument profiles and three call shapes, and asks
