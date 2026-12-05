@@ -174,7 +174,13 @@ static void mx_jb_val(MxJb *b, MxVal v, int depth) {
     case MX_FLOAT: {
       mx_jb_need(b, 64);
       if (b->fail) return;
-      b->n += (size_t)b->fmt(v.f, b->p + b->n);
+      {
+        static __thread double lf; static __thread char lt[64]; static __thread int ll = -1;
+        if (ll >= 0 && memcmp(&lf, &v.f, sizeof lf) == 0) { memcpy(b->p + b->n, lt, (size_t)ll); b->n += (size_t)ll; return; }
+        int k = b->fmt(v.f, b->p + b->n);
+        if (k > 0 && k < 64) { memcpy(lt, b->p + b->n, (size_t)k); lf = v.f; ll = k; }
+        b->n += (size_t)k;
+      }
       return;
     }
     case MX_BOOL:
