@@ -525,6 +525,28 @@ fn request_id(incoming: Option<&header::HeaderValue>, seq: u64) -> String {
     format!("mid-{:x}-{seq:x}", std::process::id())
 }
 
+/// A connection that has not finished sending its request headers within this
+/// long is closed. A client that sends one byte a second holds a socket, a task
+/// and a file descriptor; this is the ceiling on that. `MIDAD_HEADER_TIMEOUT_MS`
+/// overrides it, which the tests use.
+fn header_timeout() -> Duration {
+    match std::env::var("MIDAD_HEADER_TIMEOUT_MS").ok().and_then(|v| v.parse::<u64>().ok()) {
+        Some(ms) if ms > 0 => Duration::from_millis(ms),
+        _ => Duration::from_secs(10),
+    }
+}
+
+/// The most connections served at once. Past this a connection is answered 503
+/// and closed immediately rather than queued, so the 503 path is the ceiling
+/// and not a slow path to the same unbounded state. `MIDAD_MAX_CONNECTIONS`
+/// overrides it.
+fn max_connections() -> usize {
+    match std::env::var("MIDAD_MAX_CONNECTIONS").ok().and_then(|v| v.parse::<usize>().ok()) {
+        Some(n) if n > 0 => n,
+        _ => 4096,
+    }
+}
+
 pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, static_dir: Option<&str>) -> Result<(), String> {
     let static_root = match static_dir {
         Some(d) => {
@@ -552,10 +574,26 @@ pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, sta
             log: std::env::var_os("MIDAD_REQUEST_LOG").is_some_and(|v| v != "0" && !v.is_empty()),
         };
         let seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let conns = Arc::new(tokio::sync::Semaphore::new(max_connections()));
+        let read_headers = header_timeout();
         loop {
-            let (stream, _) = match listener.accept().await {
+            let (mut stream, _) = match listener.accept().await {
                 Ok(s) => s,
                 Err(_) => continue,
+            };
+            // One permit per connection, held for the life of the connection.
+            // Past the ceiling the client is told 503 and the socket is closed,
+            // which is the only answer that does not add work.
+            let permit = match conns.clone().try_acquire_owned() {
+                Ok(p) => p,
+                Err(_) => {
+                    use tokio::io::AsyncWriteExt;
+                    let _ = stream
+                        .write_all(b"HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                        .await;
+                    let _ = stream.shutdown().await;
+                    continue;
+                }
             };
             // Responses are small and keep-alive is the common case, so a
             // request's bytes should leave as soon as the handler returns.
@@ -563,6 +601,7 @@ pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, sta
             let state = state.clone();
             let seq = seq.clone();
             tokio::spawn(async move {
+                let _permit = permit;
                 let io = TokioIo::new(stream);
                 let svc = service_fn(move |req: Request<Incoming>| {
                     let state = state.clone();
@@ -585,7 +624,11 @@ pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, sta
                         Ok::<Reply, Infallible>(reply)
                     }
                 });
-                let _ = hyper::server::conn::http1::Builder::new().serve_connection(io, svc).await;
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .timer(hyper_util::rt::TokioTimer::new())
+                    .header_read_timeout(read_headers)
+                    .serve_connection(io, svc)
+                    .await;
             });
         }
         #[allow(unreachable_code)]
