@@ -1744,7 +1744,14 @@ static void mx_print_val(MxVal v) {
    object is a map, an array is a list, a number with no fraction and no
    exponent is an int and anything else is a float, `null` is none. `ok` is 0
    for text this does not accept and the caller takes the old path. */
-typedef struct MxJ { const char *p; long n, i; int ok; } MxJ;
+/* A body repeats the same few keys in every object, and each one used to be
+   decoded into its own string. The parser keeps the keys it has already built
+   for the current body, so a repeated key is a compare and a pointer. The
+   cached string holds one reference for the whole parse; maps that use it take
+   their own, and everything goes back when the pool drains. */
+typedef struct MxJKey { unsigned long h; MxStr *s; } MxJKey;
+#define MX_JKEY_SLOTS 64
+typedef struct MxJ { const char *p; long n, i; int ok; int kcn; MxJKey kc[MX_JKEY_SLOTS]; } MxJ;
 
 static int mx_j_hex4(const char *p, unsigned *out) {
   unsigned v = 0;
@@ -1853,6 +1860,44 @@ static MxStr *mx_j_str(MxJ *j) {
   return s;
 }
 
+/* The object-key path: same scan as mx_j_str, but a key already seen in this
+   body is returned from the parse's own table instead of being decoded again.
+   Anything with an escape, or a table with no free slot, falls back to the
+   general string path. */
+static MxStr *mx_j_key(MxJ *j) {
+  if (j->i >= j->n || j->p[j->i] != '"') { j->ok = 0; return NULL; }
+  long start = ++j->i, e = start;
+  unsigned long h = 1469598103934665603UL;
+  while (e < j->n) {
+    unsigned char c = (unsigned char)j->p[e];
+    if (c == '\\' || c == '"') break;
+    if (c < 0x20) { j->ok = 0; return NULL; }
+    h ^= c;
+    h *= 1099511628211UL;
+    e++;
+  }
+  if (e < j->n && j->p[e] == '"' && j->kcn < MX_JKEY_SLOTS) {
+    unsigned long mask = MX_JKEY_SLOTS - 1;
+    for (int k = 0; k < MX_JKEY_SLOTS; k++) {
+      MxJKey *slot = &j->kc[(h + (unsigned long)k) & mask];
+      if (!slot->s) {
+        MxStr *ns = mx_str_new(j->p + start, e - start);
+        slot->h = h;
+        slot->s = ns;
+        j->kcn++;
+        j->i = e + 1;
+        return ns;
+      }
+      if (slot->h == h && slot->s->len == e - start && memcmp(slot->s->p, j->p + start, (size_t)(e - start)) == 0) {
+        j->i = e + 1;
+        return slot->s;
+      }
+    }
+  }
+  j->i = start - 1;
+  return mx_j_str(j);
+}
+
 static MxVal mx_j_num(MxJ *j) {
   long st = j->i;
   int frac = 0;
@@ -1906,7 +1951,7 @@ static MxVal mx_j_val(MxJ *j, int depth) {
     if (j->i < j->n && j->p[j->i] == '}') { j->i++; return mx_map_val(m); }
     for (;;) {
       mx_j_ws(j);
-      MxStr *k = mx_j_str(j);
+      MxStr *k = mx_j_key(j);
       if (!j->ok) return mx_none();
       mx_j_ws(j);
       if (j->i >= j->n || j->p[j->i] != ':') { j->ok = 0; return mx_none(); }
@@ -1954,6 +1999,8 @@ static MxVal mx_json_parse(const char *p, long n, int *ok) {
   j.n = n;
   j.i = 0;
   j.ok = 1;
+  j.kcn = 0;
+  memset(j.kc, 0, sizeof j.kc);
   MxVal v = mx_j_val(&j, 0);
   mx_j_ws(&j);
   if (j.ok && j.i == j.n) { *ok = 1; return v; }
