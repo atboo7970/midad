@@ -6,6 +6,18 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- An exact `fs_read`/`fs_write` grant is decided on canonical paths now, the way
+  a directory grant already was. The runtime compared the target as text and
+  returned early, so replacing a granted file with a symlink made `read_file`
+  return what the link pointed at. The grant now names a slot: its parent
+  resolved, its own name kept. A symlink standing at that name is refused, a
+  grant under a symlinked directory still works, a granted file that does not
+  exist yet can still be written, and a granted path that does not exist answers
+  `None` on read rather than "denied". Tests:
+  `a_symlink_at_the_granted_path_is_refused` and
+  `an_exact_grant_writes_a_file_that_does_not_exist_yet` in
+  `crates/midad-core/tests/fs_grants.rs`.
+
 - The Cranelift backend builds eight more builtins: `starts_with`, `contains`,
   `trim`, `upper`, `lower`, `replace`, `substr` and `chars`, each a call into
   `midad-rt` that runs the same std method the interpreter runs. The measured
