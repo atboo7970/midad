@@ -1992,6 +1992,23 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     _ => bad("expected (connection, sql string, list of parameters)"),
                 }
             }
+            "db.begin" | "db.commit" | "db.rollback" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Int(h) => {
+                        let r = match name {
+                            "db.begin" => crate::db::begin(*h),
+                            "db.commit" => crate::db::commit(*h),
+                            _ => crate::db::rollback(*h),
+                        };
+                        match r {
+                            Ok(()) => Ok(Value::Null),
+                            Err(e) => rt(span, e),
+                        }
+                    }
+                    _ => bad("expected (connection)"),
+                }
+            }
             "db.exec" => {
                 need(3)?;
                 match (&a[0], &a[1], &a[2]) {

@@ -406,6 +406,22 @@ pub fn exec(handle: i64, sql: &str, params: &[Value]) -> Result<i64, String> {
     }
 }
 
+/// `db.begin`, `db.commit`, `db.rollback`: the same three statements SQLite
+/// documents, under the connection's own name in the error. A second `begin`
+/// and a `commit` with none open are SQLite's errors, passed on, not hidden.
+/// A transaction still open when the connection closes is rolled back by SQLite.
+pub fn begin(handle: i64) -> Result<(), String> {
+    exec(handle, "begin immediate", &[]).map(|_| ()).map_err(|e| e.replacen("`db.exec`", "`db.begin`", 1))
+}
+
+pub fn commit(handle: i64) -> Result<(), String> {
+    exec(handle, "commit", &[]).map(|_| ()).map_err(|e| e.replacen("`db.exec`", "`db.commit`", 1))
+}
+
+pub fn rollback(handle: i64) -> Result<(), String> {
+    exec(handle, "rollback", &[]).map(|_| ()).map_err(|e| e.replacen("`db.exec`", "`db.rollback`", 1))
+}
+
 /// Run `f` inside a transaction: commit when it answers `Ok`, roll back when it
 /// answers `Err`. The lock is held for the whole body, so nothing else in this
 /// process can use another connection while a transaction is open, which is the

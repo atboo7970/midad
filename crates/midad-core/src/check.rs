@@ -80,6 +80,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "db.close" => (vec![&[Int]], Any),
         "db.query" => (vec![&[Int], &[Str], &[List]], List),
         "db.exec" => (vec![&[Int], &[Str], &[List]], Int),
+        "db.begin" | "db.commit" | "db.rollback" => (vec![&[Int]], Any),
         "crypto.sha256" => (vec![&[Str]], Str),
         "crypto.hmac_sha256" => (vec![&[Str], &[Str]], Str),
         "crypto.pbkdf2_sha256" => (vec![&[Str], &[Str], &[Int], &[Int]], Str),
