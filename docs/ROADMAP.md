@@ -60,8 +60,6 @@ project owner sent after it.
   built: a single stdlib table (name, arity, types, permission, backends) that
   the checker, the backends and the tests all read, and edge-case inputs (empty
   string, non-UTF-8, `i64::MIN`, NUL, negative index) in every parity suite.
-- **Key order** is sorted in the interpreter and in hash order in the C backend
-  for `keys()`; specifying and fixing it is open (see [LIMITS.md](LIMITS.md)).
 - **AI evaluation benchmark.** [LLM-EVAL.md](LLM-EVAL.md) describes a first
   evaluation; a repeatable benchmark (fixed tasks, several models, pass rate and
   error-code feedback loops, published method and limits) is not built.

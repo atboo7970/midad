@@ -29,10 +29,10 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
   no big integers, no unsigned.
 - **`option` and `result` carry no payload type.** `number?` parses as sugar for
   `option`; the payload is checked when used, not when declared.
-- **Map key order is not specified, and the backends disagree.** `keys()` comes
-  back sorted in the interpreter and in hash order from the C backend (measured:
-  `alpha,mike,zebra` against `mike,zebra,alpha`). Do not build output that
-  depends on key order.
+- **Map key order is byte order of the key, not insertion order.** `keys()` returns
+  sorted keys in the interpreter and in the C backend (pinned by `keys-sorted` in
+  `four_paths.rs`, with mixed case and a prefix key). Iteration over a map is not
+  separately pinned: use `keys()` when order matters.
 - **No string formatting control.** `print` adds the newline; there is no
   padding, precision or alignment.
 
