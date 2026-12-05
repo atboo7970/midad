@@ -1791,13 +1791,23 @@ static void mx_j_ws(MxJ *j) {
 static MxStr *mx_j_str(MxJ *j) {
   if (j->i >= j->n || j->p[j->i] != '"') { j->ok = 0; return NULL; }
   long start = ++j->i, e = start;
+  /* One pass that remembers whether anything needs decoding. A string with no
+     backslash and no control byte is the common case in a request body, and it
+     is a memcpy: the second loop used to walk it a byte at a time even then. */
+  int plain = 1;
   while (e < j->n) {
-    char c = j->p[e];
-    if (c == '\\') { e += 2; continue; }
+    unsigned char c = (unsigned char)j->p[e];
+    if (c == '\\') { plain = 0; e += 2; continue; }
     if (c == '"') break;
+    if (c < 0x20) { j->ok = 0; return NULL; }
     e++;
   }
   if (e >= j->n) { j->ok = 0; return NULL; }
+  if (plain && e - start >= 0) {
+    MxStr *fast = mx_str_new(j->p + start, e - start);
+    j->i = e + 1;
+    return fast;
+  }
   MxStr *s = mx_str_alloc(e - start);
   long k = 0;
   while (j->i < e) {
@@ -1854,14 +1864,30 @@ static MxVal mx_j_num(MxJ *j) {
   }
   long len = j->i - st;
   if (len <= 0 || len >= 64) { j->ok = 0; return mx_none(); }
+  /* A whole number is the common case, and it needs neither a copy nor
+     strtoll: the digits are already in memory and the accumulation is one
+     multiply-add per digit. Anything with a fraction or an exponent still goes
+     to strtod, which is where the hard rounding lives. */
+  if (!frac) {
+    long k = st;
+    int neg = 0;
+    if (j->p[k] == '-') { neg = 1; k++; }
+    if (k < j->i && j->i - k <= 18) {
+      unsigned long long acc = 0;
+      long d = k;
+      while (d < j->i && j->p[d] >= '0' && j->p[d] <= '9') {
+        acc = acc * 10ull + (unsigned long long)(j->p[d] - '0');
+        d++;
+      }
+      if (d == j->i) {
+        long long v = (long long)acc;
+        return mx_int(neg ? -v : v);
+      }
+    }
+  }
   char buf[64];
   memcpy(buf, j->p + st, (size_t)len);
   buf[len] = 0;
-  if (!frac && len <= 18) {
-    char *end = NULL;
-    long long v = strtoll(buf, &end, 10);
-    if (end && *end == 0) return mx_int((long)v);
-  }
   char *end = NULL;
   double d = strtod(buf, &end);
   if (!end || *end != 0) { j->ok = 0; return mx_none(); }
