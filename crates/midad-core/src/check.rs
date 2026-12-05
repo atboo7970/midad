@@ -464,6 +464,9 @@ impl<'p, 'a> Ctx<'p, 'a> {
     }
     fn mismatch(&mut self, want: Type, got: Type, e: &Expr) {
         let mut d = Diagnostic::new("E0230", format!("type mismatch: expected {}, found {}", want.name(), got.name()), e.span.start, e.span.len);
+        // Set in place: this is called once per expression node in a recursive
+        // check, so a builder chain here is frame size times the depth.
+        d.set_sides(want.name(), got.name());
         if want == Float && got == Int {
             d = d.help("write the literal with a decimal point, e.g. `1.0`");
         }

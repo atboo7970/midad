@@ -192,7 +192,13 @@ fn parse_ty(s: &str, o: usize, diags: &mut Vec<Diagnostic>) -> Option<Type> {
     match Type::parse(t) {
         Some(ty) => Some(ty),
         None => {
-            diags.push(err("E0121", format!("unknown type `{t}`"), o, t.len().max(1)).help("types: number, float, string, boolean, list, map, any"));
+            // Fields are set in place rather than through the builder chain:
+            // this runs once per type in a recursive parse, and two extra
+            // by-value frames per level is what the depth-cap test measures.
+            let mut d = err("E0121", format!("unknown type `{t}`"), o, t.len().max(1))
+                .help("types: number, float, string, boolean, list, map, any");
+            d.set_sides("one of: number, float, string, boolean, list, map, any", t);
+            diags.push(d);
             None
         }
     }
