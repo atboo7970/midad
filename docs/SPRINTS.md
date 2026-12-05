@@ -547,6 +547,11 @@ With `MIDAD_ARENA=1` at library build time the handler's objects come from a per
 Two bugs found on the way: the reset was first put in `mx_ffi_end`, which the server's fast path never calls (it calls `mx_ffi_req_end`), so memory grew 230 KB per request and the route went from 41 to 4,700 us/req by 2000 requests; and the bridge's long-lived request maps plus the request-string block cache must bypass the arena, or a reset leaves them pointing at reused memory.
 Next: the arena is off by default and only for a shared library with no `par`. Then large request bodies, and the same measurement against Go and Node on the identical routes.
 
+### Request arena on by default (Dec 5)
+
+The arena was gated behind `MIDAD_ARENA=1` because it was first measured on the 300 KB POST route, where it loses about 6%. It is worth much more on the response-heavy route, which is the one midad still loses to Go, so the default is flipped: a shared library with no `par` uses the arena, and `MIDAD_ARENA=0` keeps `malloc` for measuring. Same session, three interleaved rounds, one vCPU, 1000 requests per round, servers restarted between rounds: GET /big 186.0 / 188.3 / 186.0 us/req with `malloc`, 136.0 / 136.5 / 137.3 with the arena (about 27%); the 300 KB POST route 1388.6 / 1411.9 without, 1476.5 / 1495.6 with (about 6% the other way). Same-session four-way on /big: Go 84.9 / 85.5 / 86.7, Node 182.3 / 211.6 / 224.5, Rust axum 325.3 / 325.4 / 328.2, so midad is ahead of Node and Rust there and still 1.6x behind Go. Bodies byte-identical, 40 suites green in both variants, clippy clean in both.
+Next: the response writer, which is now the larger half of /big (about 75 of the 137 us; building the 500 maps is about 61 including dispatch).
+
 ### Request body parsed in the runtime (Dec 5)
 
 The compiled path takes the body's raw bytes (`RouteRequest::body_raw`) and `mx_ffi_req_body_json` parses them once in the C runtime, with the old value-by-value walk as the fallback for text it does not accept. 300 KB POST body, 5000 objects, 500 requests, three runs, one vCPU: compiled 9.24 ms -> 5.37 ms, but the box was ~1.5x faster in the second session (interpreter 5.51 -> 3.50), so the like-for-like gain is ~9%. Same session: Go 3.06 ms, Node 1.22 ms, midad interpreted 3.50 ms.
