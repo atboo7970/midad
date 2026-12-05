@@ -383,6 +383,8 @@ Next:
 - `try`/`catch` or a `result` channel for the remaining fallible builtins
 - String interpolation
 - A real `ai:intent` provider, behind the same permission model
+- Typed collections, records, `test` blocks, structured diagnostics, a sandbox,
+  whole-heap limits, an in-process HTTP client: [docs/ROADMAP.md](docs/ROADMAP.md)
 
 ## Documentation
 

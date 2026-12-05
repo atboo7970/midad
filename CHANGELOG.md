@@ -6,6 +6,8 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- `docs/ROADMAP.md` records what is planned and not built, each item next to what exists today: typed collections, records, `test` blocks, closures, payload-typed results, package versioning, structured diagnostics, an OS sandbox, whole-heap limits, an in-process HTTP client, a native permission table, server hardening, a single stdlib table for parity, and a repeatable AI evaluation. It is a list, not a schedule.
+
 - Directory file grants: `fs_read: ["data/"]` and `fs_write: ["data/"]` (or `"data/**"`) allow everything under a directory, decided at run time on canonical paths, so `..` and symlinks that leave the directory are refused; a write to a new file is decided on its canonical parent. A computed path (`read_file(p)`) is now accepted by the checker under a directory grant, where before only `"*"` allowed it, so a program that needs a computed path no longer has to hand out the whole filesystem. Exact paths and `"*"` behave as before. The native backends refuse a directory grant by name, for the same reason they refuse `"*"`. Eight tests in `crates/midad-core/tests/fs_grants.rs` (inside, deep, `**`, `../`, a same-prefix sibling `data2/`, a symlink to a file and to a directory outside, a missing file under the grant, new-file writes inside and refused outside, checker on literals, old grants unchanged) and one native refusal test. Not covered: a swap-to-symlink race between the check and the open.
 
 - CI gets two advisory jobs: the test suite on `macos-latest` (the release workflow ships macOS builds, the Linux job never ran on one) and `cargo audit`. Both are `continue-on-error` until a first run shows what they say; neither has run yet, so this entry makes no claim about their result.
