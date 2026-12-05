@@ -650,6 +650,11 @@ fn block_to_string(p: i64) -> String {
 #[no_mangle]
 pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
     let p = block_to_string(path);
+    if let Ok(meta) = std::fs::metadata(&p) {
+        if meta.len() > 16 * 1024 * 1024 {
+            runtime_fail("`read_file` refused: the file is over the 16 MiB (16777216 byte) limit");
+        }
+    }
     match std::fs::read(&p) {
         Ok(bytes) => alloc_block(&bytes),
         Err(_) => midad_rt_opt_none(),
