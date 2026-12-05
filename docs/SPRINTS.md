@@ -775,3 +775,11 @@ One small fix came with it: `println!` panics on a closed pipe, so `midad
 explain | head` used to end in a panic message. The command now writes once and
 ignores a broken pipe, because a reader that stops reading is not an error in the
 program.
+
+### A page policy, and the one place it does not belong (Dec 6)
+
+`nosniff` and `no-referrer` were already on every response. The missing one was a content policy: a midad page is built from templates and from data that came in over the wire, and a browser will run an inline script from either unless the page forbids it. The default now forbids it, allows the page's own origin for scripts and styles, and keeps `frame-ancestors none` and `object-src none`. A route that needs more sets its own `content-security-policy` and gets it.
+
+The exception is a file served from the `static:` directory. That document is the site's own, and a policy midad wrote could break a page midad had no part in, so static replies carry a marker that `harden` reads and removes before the response leaves. That is a small piece of state passing through a header, and it is worth naming as such: the alternative was threading a came-from-disk flag through the request path, which costs more than one header removed in the same function that adds the policy.
+
+Two mistakes on the way, both from guessing instead of reading: the frontmatter key is `static:`, not `static_dir:` (the field is renamed in `ast.rs`), and a relative `static:` path resolves against the process working directory, not the program's file, so the test passes an absolute path.
