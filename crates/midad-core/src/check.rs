@@ -201,42 +201,66 @@ pub fn fs_ok_lexical(list: &[String], target: &str) -> bool {
     })
 }
 
-/// The decision the runtime makes before touching a file. An exact grant or `*`
-/// is the old behaviour. A directory grant is checked on canonical paths: the
-/// target (for a write that does not exist yet, its parent directory) must
-/// resolve to somewhere inside the canonical grant directory, so `..` and
-/// symlinks that leave the directory are refused, and a target that cannot be
-/// resolved is refused.
+/// The decision the runtime makes before touching a file. A `*` grant covers
+/// everything. Every other grant is compared on canonical paths: the target is
+/// resolved (for a write that does not exist yet, its parent is resolved and
+/// the name appended), and the grant must name that same file as a slot, which
+/// is its parent resolved and its own name kept. A symlink at the granted path
+/// therefore refuses instead of reading what it points at, while a grant under
+/// a symlinked directory still works because the parent is resolved on both
+/// sides. A target that cannot be resolved is refused.
 pub fn fs_ok_runtime(list: &[String], target: &str) -> bool {
-    if has_perm(list, target) {
+    if list.iter().any(|g| g == "*") {
         return true;
     }
-    if target.contains('\0') || !fs_ok_lexical_dir_shape(list) {
+    if target.contains('\0') {
         return false;
     }
-    let path = std::path::Path::new(target);
-    let resolved = match std::fs::canonicalize(path) {
-        Ok(p) => p,
-        Err(_) => {
-            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else { return false };
-            let parent = if parent.as_os_str().is_empty() { std::path::Path::new(".") } else { parent };
-            match std::fs::canonicalize(parent) {
-                Ok(p) => p.join(name),
-                Err(_) => return false,
+    let resolved = resolve_for_grant(target);
+    if resolved.as_ref().is_some_and(|p| p.file_name().is_some_and(|n| n == "..")) {
+        return false;
+    }
+    list.iter().any(|g| {
+        if is_dir_grant(g) {
+            match (resolved.as_ref(), std::fs::canonicalize(dir_of_grant(g))) {
+                (Some(r), Ok(d)) => r.starts_with(&d) && r != &d,
+                _ => false,
+            }
+        } else {
+            match (resolved.as_ref(), grant_slot(g)) {
+                (Some(r), Some(slot)) => slot == *r,
+                // Neither side resolves, so there is no file there to read or
+                // write: the text the checker already compared is all there is,
+                // and a read of a missing granted file answers None.
+                _ => match (plain_components(g), plain_components(target)) {
+                    (Some(a), Some(b)) => a == b,
+                    _ => false,
+                },
             }
         }
-    };
-    if resolved.file_name().is_some_and(|n| n == "..") {
-        return false;
-    }
-    list.iter().filter(|g| is_dir_grant(g)).any(|g| match std::fs::canonicalize(dir_of_grant(g)) {
-        Ok(d) => resolved.starts_with(&d) && resolved != d,
-        Err(_) => false,
     })
 }
 
-fn fs_ok_lexical_dir_shape(list: &[String]) -> bool {
-    list.iter().any(|g| is_dir_grant(g))
+/// The canonical form of a path: symlinks followed, and for a path that does
+/// not exist yet the parent resolved with the name appended.
+fn resolve_for_grant(target: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(target);
+    if let Ok(p) = std::fs::canonicalize(path) {
+        return Some(p);
+    }
+    let (parent, name) = (path.parent()?, path.file_name()?);
+    let parent = if parent.as_os_str().is_empty() { std::path::Path::new(".") } else { parent };
+    Some(std::fs::canonicalize(parent).ok()?.join(name))
+}
+
+/// The path a grant names, as a slot: the parent resolved, the last component
+/// kept as written, so a symlink standing at that name is not followed.
+fn grant_slot(grant: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(grant);
+    let name = path.file_name()?;
+    let parent = path.parent()?;
+    let parent = if parent.as_os_str().is_empty() { std::path::Path::new(".") } else { parent };
+    Some(std::fs::canonicalize(parent).ok()?.join(name))
 }
 
 fn compat(want: Type, got: Type) -> bool {
