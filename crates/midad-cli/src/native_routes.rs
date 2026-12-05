@@ -29,6 +29,9 @@ const T_LIST: c_int = 5;
 const T_MAP: c_int = 6;
 const T_ERR: c_int = 7;
 const T_SOME: c_int = 8;
+/// The SQL null a `db.query` row carries: `MX_NULL` in the C runtime, which
+/// prints and reports as `null` rather than as an empty option.
+const T_NULL: c_int = 9;
 
 /// The C side's `MxFfi`.
 #[repr(C)]
@@ -259,6 +262,7 @@ impl NativeRoutes {
                 Value::Str(String::from_utf8_lossy(bytes).into_owned())
             }
             T_NONE => Value::Option(None),
+            T_NULL => Value::Null,
             T_LIST => {
                 // SAFETY: `h` is a live runtime list; indices are in range.
                 let n = unsafe { (self.list_len)(f.h) };
@@ -307,7 +311,7 @@ impl NativeRoutes {
                 let bytes = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(f.p, n) } };
                 let _ = serde_json::to_writer(&mut *out, &*String::from_utf8_lossy(bytes));
             }
-            T_NONE => out.extend_from_slice(b"null"),
+            T_NONE | T_NULL => out.extend_from_slice(b"null"),
             T_LIST => {
                 // SAFETY: `h` is a live runtime list; indices are in range.
                 let n = unsafe { (self.list_len)(f.h) };
