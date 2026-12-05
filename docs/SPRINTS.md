@@ -501,3 +501,8 @@ Not done: constant literals and concat fast paths in the C code (the handler cal
 ### unshit health check adopted (Dec 5)
 
 Installed unshit 0.11.1 from npm (local, nothing published) and ran it on the tree: score 99/100, 9 warnings. Eight are `react/god-file` on oversized Rust files (native lib.rs 5,101 lines, runtime.rs 2,317, c_backend.rs 2,104, parse.rs 1,527, rt lib.rs 1,278, check.rs 870, cli main.rs 778, project.rs 768); one is an import cycle between runtime.rs and vm.rs (vm uses `runtime::Value`, runtime uses `vm::Instr`). Both are real but cosmetic: the large files are the known cost of big match-heavy modules and the cycle is inside one crate. Not fixed in this sprint. `structure` says NOT ASSESSED (45 of 97 code files graphed). The check is now step 2 of the checklist above. Two unshit problems found while doing it were filed on its repo (elbayoumi/unshit issues 29 and 30).
+
+### Import cycle fixed, unshit re-run (Dec 5)
+
+`Value` and `Key` moved out of runtime.rs into `value.rs` (re-exported from `runtime`, so the public paths are unchanged); vm.rs and html.rs import from `value`. The runtime/vm cycle is gone. runtime.rs 2,317 -> 2,146 lines. Tests 459 / 462 (native handlers) pass, clippy -D warnings clean in both. unshit 0.11.1 after: 99/100, 8 warnings (all oversized files, no cycle).
+Oversized files are not split yet: each split must keep the four parity suites green and is done one at a time (next: parse.rs, then c_backend.rs).
