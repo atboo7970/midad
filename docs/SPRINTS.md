@@ -20,6 +20,11 @@ found here while reproducing the list: the friction the tester would hit next.
 
 Status values: `shipped`, `building`, `planned`, `not reproducible`.
 
+### Cookies and sessions in the framework (Dec 5)
+
+`lib/midad-web/session.md` adds the piece issue #3 asked for next: `cookie(req, name)` parses the `Cookie` header (a value may contain `=`, so only the first one splits name from value), `set_cookie(...)` builds a `set-cookie` header with `HttpOnly` and `SameSite=Lax` always on and `Max-Age`/`Secure` when asked, `sign(secret, sid)` answers `sid.<hmac>` over `crypto.hmac_sha256`, `verify(secret, value)` answers the id or none, and `fresh(created, max_age)` checks the age through `time.now()`. The signature compare walks the whole string, and a malformed or wrongly signed cookie answers none rather than failing the request. Five tests in `crates/midad-core/tests/session.rs`, which read the module file itself.
+Next: a request id and a request log line in the server, which is the other open item in that issue.
+
 ## Sprint 1
 
 Goal: clear the first feedback round, macOS first, without breaking any path.
