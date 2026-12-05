@@ -7,7 +7,7 @@ to build a one-line program that calls it, so the coverage numbers in
 docs/NATIVE.md can be re-measured instead of remembered.
 
     cargo build --release -p midad
-    python3 eval/coverage_cranelift.py --midad target/release/midad
+    python3 eval/coverage_cranelift.py --midad target/release/midad [--backend c]
 
 Each builtin gets a few argument profiles (numbers, strings, a list of strings)
 and a few call shapes (`let r = f(...)`, `print(f(...))`, `f(...)` as a
@@ -50,7 +50,7 @@ def run(cmd):
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
-def measure(midad, workdir, name, psets):
+def measure(midad, workdir, name, psets, backend):
     combos = list(itertools.islice(itertools.product(*psets), 4)) if psets else [()]
     verdict, detail = "unknown", ""
     for pi, profile in enumerate(PROFILES):
@@ -71,7 +71,7 @@ def measure(midad, workdir, name, psets):
                         except (ValueError, KeyError, IndexError):
                             detail = (check.stdout or check.stderr).strip().replace("\n", " ")[:90]
                     continue
-                build = run([midad, "build", path, "--native-all", "--backend", "cranelift",
+                build = run([midad, "build", path, "--native-all", "--backend", backend,
                              "-o", "{}/bin_{}_{}_{}".format(workdir, name.replace(".", "_"), pi, si)])
                 out = (build.stdout + build.stderr).strip().replace("\n", " ")
                 if build.returncode == 0:
@@ -87,6 +87,7 @@ def measure(midad, workdir, name, psets):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--midad", default="target/release/midad")
+    ap.add_argument("--backend", default="cranelift", choices=("cranelift", "c"))
     ap.add_argument("--workdir", default="/tmp/midad-coverage")
     args = ap.parse_args()
 
@@ -96,7 +97,9 @@ def main():
     spec = json.loads(run([args.midad, "spec", "--json"]).stdout)
     rows = []
     for builtin in spec["builtins"]:
-        verdict, detail = measure(args.midad, args.workdir, builtin["name"], builtin["params"] or [[]])
+        verdict, detail = measure(
+            args.midad, args.workdir, builtin["name"], builtin["params"] or [[]], args.backend
+        )
         rows.append((builtin["name"], verdict, detail))
 
     for name, verdict, detail in rows:
@@ -105,9 +108,11 @@ def main():
     for _, verdict, _ in rows:
         counts[verdict] = counts.get(verdict, 0) + 1
     total = len(rows)
-    print("# {} builtins: {}".format(
-        total, ", ".join("{} {}".format(v, counts[k]) for k, v in
-                         sorted(counts.items(), key=lambda kv: -kv[1]))), file=sys.stderr)
+    print("# {} builtins on the {} backend: {}".format(
+        total, args.backend, 
+        ", ".join("{} {}".format(v, counts[k]) for k, v in
+                         sorted(counts.items(), key=lambda kv: -kv[1])),
+    ), file=sys.stderr)
     return 0
 
 
