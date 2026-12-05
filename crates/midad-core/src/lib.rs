@@ -8,6 +8,7 @@ pub mod db;
 pub mod diag;
 pub mod expr;
 pub mod hof;
+pub mod netguard;
 pub mod html;
 pub mod parse;
 pub mod project;

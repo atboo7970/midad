@@ -168,12 +168,21 @@ struct P<'a> {
     toks: Vec<Lexed<'a>>,
     pos: usize,
     end: usize,
+    /// How many `expr`/`unary` calls are open. The parser recurses once per
+    /// nesting level, so without a cap a few thousand `(` overflow the stack and
+    /// abort the process instead of producing a diagnostic.
+    depth: usize,
 }
+
+/// The deepest nesting of one expression the parser accepts. Every later pass
+/// (checker, formatter, interpreter, drop) recurses over the same tree, so this
+/// cap protects all of them. Real programs stay in single digits.
+pub const MAX_EXPR_DEPTH: usize = 256;
 
 /// Parse one full expression from `text` (located at byte offset `base`).
 pub fn parse_expr<'a>(text: &'a str, base: usize) -> Result<Expr<'a>, Diagnostic> {
     let toks = lex(text, base)?;
-    let mut p = P { toks, pos: 0, end: base + text.len() };
+    let mut p = P { toks, pos: 0, end: base + text.len(), depth: 0 };
     if p.toks.is_empty() {
         return Err(bad(base, 1, "expected an expression"));
     }
@@ -237,7 +246,28 @@ impl<'a> P<'a> {
         })
     }
 
+    fn enter(&mut self) -> Result<(), Diagnostic> {
+        self.depth += 1;
+        if self.depth > MAX_EXPR_DEPTH {
+            let (st, ln) = self.here();
+            return Err(bad_help(
+                st,
+                ln,
+                "expression is nested too deeply",
+                "split it into several `let` statements",
+            ));
+        }
+        Ok(())
+    }
+
     fn expr(&mut self, min: u8) -> Result<Expr<'a>, Diagnostic> {
+        self.enter()?;
+        let r = self.expr_inner(min);
+        self.depth -= 1;
+        r
+    }
+
+    fn expr_inner(&mut self, min: u8) -> Result<Expr<'a>, Diagnostic> {
         let mut lhs = self.unary()?;
         while let Some((op, prec)) = self.binop() {
             if prec < min.max(1) {
@@ -252,6 +282,13 @@ impl<'a> P<'a> {
     }
 
     fn unary(&mut self) -> Result<Expr<'a>, Diagnostic> {
+        self.enter()?;
+        let r = self.unary_inner();
+        self.depth -= 1;
+        r
+    }
+
+    fn unary_inner(&mut self) -> Result<Expr<'a>, Diagnostic> {
         let (st, ln) = self.here();
         if self.is_op("-") || self.is_kw("not") || self.is_op("!") {
             let op = if self.is_op("-") { UnOp::Neg } else { UnOp::Not };

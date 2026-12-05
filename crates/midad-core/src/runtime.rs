@@ -770,6 +770,9 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     let v = stack.pop().unwrap_or(Value::Null);
                     let taken = std::mem::replace(&mut slots[slot as usize], Value::Null);
                     if let Value::List(mut l) = taken {
+                        if l.len() >= MAX_LIST_LEN {
+                            return rt(span, format!("list would exceed the {MAX_LIST_LEN} element limit"));
+                        }
                         Arc::make_mut(&mut l).push(v);
                         slots[slot as usize] = Value::List(Arc::clone(&l));
                         stack.push(Value::List(l));
@@ -1581,6 +1584,9 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 let v = a.pop().unwrap_or(Value::Null);
                 match a.pop() {
                     Some(Value::List(mut l)) => {
+                        if l.len() >= MAX_LIST_LEN {
+                            return bad(&format!("list would exceed the {MAX_LIST_LEN} element limit"));
+                        }
                         Arc::make_mut(&mut l).push(v);
                         Ok(Value::List(l))
                     }
@@ -1783,7 +1789,12 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 _ => bad("expected (string)"),
             },
             "replace" => match a.as_slice() {
-                [Value::Str(s), Value::Str(f), Value::Str(t)] if !f.is_empty() => Ok(Value::Str(s.replace(f.as_str(), t))),
+                [Value::Str(s), Value::Str(f), Value::Str(t)] if !f.is_empty() => {
+                    if t.len() > f.len() && (s.len() / f.len()).saturating_mul(t.len()) > MAX_STRING_BYTES {
+                        return bad(&format!("string would exceed the {} MiB limit", MAX_STRING_BYTES >> 20));
+                    }
+                    Ok(Value::Str(s.replace(f.as_str(), t)))
+                }
                 _ => bad("expected (string, non-empty string, string)"),
             },
             "substr" => match a.as_slice() {
@@ -2031,7 +2042,19 @@ fn http_get_follow(url: &str, net: &[String], span: Span) -> R<Option<String>> {
         // `--` ends option parsing: a URL that starts with `-` must never reach
         // curl as a flag. The last output line carries the status and any
         // redirect target.
-        let out = std::process::Command::new("curl")
+        let pin = match crate::netguard::plan(&current, net) {
+            Ok(p) => p,
+            Err(crate::netguard::Refusal::NoHost) => return Ok(None),
+            Err(crate::netguard::Refusal::Denied(why)) => return rt(span, format!("`http_get` on \"{current}\" denied: {why}")),
+        };
+        let mut cmd = std::process::Command::new("curl");
+        // `-q` must be the first argument: it stops curl reading `~/.curlrc`,
+        // which could otherwise change the proxy, headers or output file.
+        cmd.arg("-q");
+        if let Some(r) = &pin {
+            cmd.args(["--resolve", r]);
+        }
+        let out = cmd
             .args([
                 "-sS",
                 "--proto",
@@ -2200,6 +2223,15 @@ fn type_ok(t: Type, v: &Value) -> bool {
     )
 }
 
+/// The longest string a program may build, in bytes. Fuel and the deadline bound
+/// CPU, not memory: `s = s + s` forty times is forty steps and a terabyte, so the
+/// process was killed by the OS instead of failing with an error. This caps the
+/// operations that can grow one value by a large factor in one step.
+pub const MAX_STRING_BYTES: usize = 64 * 1024 * 1024;
+
+/// The longest list a program may build with `push`.
+pub const MAX_LIST_LEN: usize = 4 * 1024 * 1024;
+
 fn binop(op: &BinOp, a: Value, b: Value, span: Span) -> R<Value> {
     use BinOp::*;
     use Value::*;
@@ -2219,7 +2251,12 @@ fn binop(op: &BinOp, a: Value, b: Value, span: Span) -> R<Value> {
         (Mul, Float(x), Float(y)) => Float(x * y),
         (Div, Float(x), Float(y)) => Float(x / y),
         (Rem, Float(x), Float(y)) => Float(x % y),
-        (Add, Str(x), Str(y)) => Str(x + &y),
+        (Add, Str(x), Str(y)) => {
+            if x.len().saturating_add(y.len()) > MAX_STRING_BYTES {
+                return rt(span, format!("string would exceed the {} MiB limit", MAX_STRING_BYTES >> 20));
+            }
+            Str(x + &y)
+        }
         (Eq, x, y) => Bool(x == y),
         (Ne, x, y) => Bool(x != y),
         (Lt, Int(x), Int(y)) => Bool(x < y),
