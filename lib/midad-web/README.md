@@ -1,11 +1,13 @@
 # midad-web
 
-A small web framework written in midad, for midad. It is four modules and a
+A small web framework written in midad, for midad. It is six modules and a
 demo, and it exists to answer one question: what does an app look like when the
 language is the framework?
 
-    responses.md   what a response looks like, in one place
+    passwords.md   password hashing and the session-id format
     request.md     reading a request without get(get(req, "params"), "id")
+    responses.md   what a response looks like, in one place
+    session.md     cookies, a signed session id, and its age
     validate.md    one sentence per bad field, in the framework's words
     view.md        escaping, a page layout, a list
     demo.md        four routes on top of them (midad run .)
