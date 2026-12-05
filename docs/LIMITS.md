@@ -259,8 +259,15 @@ so `..` and a symlink that leaves the directory are refused, and so is a path
 that cannot be resolved or that contains a NUL. A relative grant is relative to
 the directory the program runs in. A computed target (`read_file(p)`) is
 accepted by the checker when a directory grant exists, and checked at run time.
-The grant directory itself is not a file and is not matched. Exact paths and `*`
-mean what they always meant, and `midad check` does not warn about `*` yet.
+The grant directory itself is not a file and is not matched.
+
+An exact grant (`fs_read: ["/srv/app/config.json"]`) names one file and is
+decided the same way at run time: the grant's parent directory is canonicalized
+and its own name kept, and the target must resolve to exactly that. A symlink
+standing at the granted name is therefore refused instead of followed, a grant
+under a symlinked directory still works, a granted file that does not exist yet
+can still be written, and one that does not exist answers `None` on read. `*`
+means what it always meant, and `midad check` does not warn about `*` yet.
 Native builds refuse a directory grant by name, like `*`, because the native
 runtime has no path check of its own. Not covered: a file that is replaced by a
 symlink between the check and the open (a race), which needs `openat`-style
