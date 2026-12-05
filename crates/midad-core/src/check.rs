@@ -24,6 +24,23 @@ use Type::*;
 const ALL: &[Type] = &[Int, Float, Str, Bool, List, Map, Opt, Res, Any];
 
 /// (parameter type sets, return type). `None` if `name` is not a builtin.
+/// Every name `builtin` answers for, so a tool can list them.
+///
+/// The match in `builtin` is the authority for what a name means; this list is
+/// the authority for what exists. `tests/builtins.rs` reads the match out of the
+/// source and fails if the two disagree in either direction, because a spec that
+/// silently omits `fs.read` teaches a model that `fs.read` is not a function.
+pub const BUILTIN_NAMES: &[&str] = &[
+    "len", "read_file", "write_file", "http_get", "json_get", "html", "str", "int", "int.parse", "float.parse",
+    "int_or", "float_or", "float", "print", "push", "at", "idiv", "set_at", "remove_at", "get", "has", "put",
+    "del", "keys", "Some", "Ok", "Err", "is_some", "is_none", "unwrap_or", "is_ok", "is_err", "json.parse",
+    "json.at", "json.stringify", "respond", "respond_html", "eval_source", "split", "trim", "contains", "is_null",
+    "type_of", "chars", "join", "upper", "lower", "replace", "substr", "sort", "starts_with", "db.open",
+    "db.close", "db.query", "db.exec", "db.begin", "db.commit", "db.rollback", "crypto.sha256",
+    "crypto.hmac_sha256", "crypto.pbkdf2_sha256", "hex.encode", "hex.decode", "random.hex", "time.now", "time.iso",
+    "time.date", "time.parse", "time.add_days", "fs.read", "fs.write", "env.get",
+];
+
 pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
     Some(match name {
         "len" => (vec![&[List, Str, Map]], Int),
