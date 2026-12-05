@@ -1039,3 +1039,97 @@ print(str(m.twice(4)));
     let (_prog, diags) = project::analyze(&sources);
     assert!(!codes(&diags).contains(&"W002"), "unexpected W002 warning: {diags:?}");
 }
+
+/// A handler that mounts a route from `lib/` is a route nobody can find: the
+/// entry says what the program answers, and a file under `lib/` is code the
+/// handlers call. Refused, with the file to write named in the fix.
+#[test]
+fn a_handler_outside_routes_is_refused_with_the_move() {
+    let t = temp("e0402");
+    write(
+        &t.0,
+        "lib/handler.md",
+        "---\nmidad: \"0.1\"\nmodule: handler\n---\n\n```fn\nfunction home(req: any): any {\n  return respond(200, \"ok\", []);\n}\n```\n\n```route:GET / handler.home\n```\n",
+    );
+    write(
+        &t.0,
+        "main.md",
+        "---\nmidad: \"0.1\"\nmodule: main\nimports:\n  - ./lib/handler.md\n---\n\n```exec\nprint(\"x\");\n```\n",
+    );
+    let (sources, _) = project::load(&t.0.join("main.md"));
+    let diags = project::lint(&sources, &t.0);
+    let d = diags.iter().find(|d| d.code == "E0402").unwrap_or_else(|| panic!("no E0402: {diags:?}"));
+    assert!(!d.is_warning(), "a misplaced handler is refused, not advised");
+    let help = d.help.clone().unwrap_or_default();
+    assert!(help.contains("routes/handler.md"), "the fix must name the file: {help}");
+}
+
+/// A file under `routes/` that answers nothing sends a reader looking for a
+/// handler that is not there.
+#[test]
+fn a_file_under_routes_that_mounts_nothing_is_refused() {
+    let t = temp("e0403");
+    write(
+        &t.0,
+        "routes/util.md",
+        "---\nmidad: \"0.1\"\nmodule: util\n---\n\n```fn\nfunction twice(n: number): number {\n  return n * 2;\n}\n```\n",
+    );
+    write(
+        &t.0,
+        "main.md",
+        "---\nmidad: \"0.1\"\nmodule: main\nimports:\n  - ./routes/util.md\n---\n\n```exec\nprint(str(util.twice(2)));\n```\n",
+    );
+    let (sources, _) = project::load(&t.0.join("main.md"));
+    let diags = project::lint(&sources, &t.0);
+    let d = diags.iter().find(|d| d.code == "E0403").unwrap_or_else(|| panic!("no E0403: {diags:?}"));
+    assert!(!d.is_warning());
+    let help = d.help.clone().unwrap_or_default();
+    assert!(help.contains("lib/"), "the fix must say where the file belongs: {help}");
+}
+
+/// Two files claiming one module name: every import of it is a guess, and the
+/// guess is invisible until the wrong one runs.
+#[test]
+fn two_files_with_one_module_name_are_refused() {
+    let t = temp("e0404");
+    write(&t.0, "lib/a.md", "---\nmidad: \"0.1\"\nmodule: store\n---\n\n```fn\nfunction twice(n: number): number {\n  return n * 2;\n}\n```\n");
+    write(&t.0, "lib/b.md", "---\nmidad: \"0.1\"\nmodule: store\n---\n\n```fn\nfunction thrice(n: number): number {\n  return n * 3;\n}\n```\n");
+    write(
+        &t.0,
+        "main.md",
+        "---\nmidad: \"0.1\"\nmodule: main\nimports:\n  - ./lib/a.md\n  - ./lib/b.md\n---\n\n```exec\nprint(str(store.twice(2)));\n```\n",
+    );
+    let (sources, _) = project::load(&t.0.join("main.md"));
+    let diags = project::lint(&sources, &t.0);
+    let d = diags.iter().find(|d| d.code == "E0404").unwrap_or_else(|| panic!("no E0404: {diags:?}"));
+    assert!(!d.is_warning());
+    let help = d.help.clone().unwrap_or_default();
+    assert!(help.contains("lib/a.md"), "the fix must name the file that already uses the name: {help}");
+}
+
+/// The shape `midad new` writes has to pass the layout rules, or the scaffolder
+/// hands people a project their own tool refuses.
+#[test]
+fn the_canonical_project_passes_the_layout_rules() {
+    let t = temp("layout-canonical");
+    write(
+        &t.0,
+        "routes/health.md",
+        "---\nmidad: \"0.1\"\nmodule: health\n---\n\n```fn\nfunction check(req: any): any {\n  return respond(200, \"ok\", []);\n}\n```\n\n```route:GET /health health.check\n```\n",
+    );
+    write(
+        &t.0,
+        "lib/greeting.md",
+        "---\nmidad: \"0.1\"\nmodule: greeting\n---\n\n```fn\nfunction hello(name: string): string {\n  return \"hello \" + name;\n}\n```\n",
+    );
+    write(
+        &t.0,
+        "main.md",
+        "---\nmidad: \"0.1\"\nmodule: app\nimports:\n  - ./routes/health.md\n  - ./lib/greeting.md\n---\n\n```exec\nprint(greeting.hello(\"world\"));\n```\n\n```route:GET / health.check\n```\n",
+    );
+    let (sources, import_diags) = project::load(&t.0.join("main.md"));
+    assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
+    let diags = project::lint(&sources, &t.0);
+    let layout: Vec<&str> = diags.iter().map(|d| d.code).filter(|c| c.starts_with("E04")).collect();
+    assert!(layout.is_empty(), "the canonical layout must be clean: {diags:?}");
+}
