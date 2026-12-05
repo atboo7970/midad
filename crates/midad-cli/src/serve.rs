@@ -427,6 +427,35 @@ struct AppState {
     routes: Routes,
     /// requests left to route through the blocking pool after a slow handler
     slow: Arc<AtomicU32>,
+    /// `MIDAD_REQUEST_LOG` was set at startup: one stderr line per request.
+    /// Read once here, not per request, and off by default because a write per
+    /// request costs throughput on a small box.
+    log: bool,
+}
+
+/// Headers every response carries unless the route set its own. A browser given
+/// no `content-type` guess can sniff a JSON or text body into HTML, and a link
+/// followed from a midad page would send the full URL as the referrer.
+fn harden(r: &mut Reply) {
+    let h = r.headers_mut();
+    if !h.contains_key("x-content-type-options") {
+        h.insert("x-content-type-options", header::HeaderValue::from_static("nosniff"));
+    }
+    if !h.contains_key(header::REFERRER_POLICY) {
+        h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
+    }
+}
+
+/// An id for one request: the caller's `x-request-id` when it is short and made
+/// of safe characters (so a log line cannot be forged with a newline), else a
+/// fresh one from a counter.
+fn request_id(incoming: Option<&header::HeaderValue>, seq: u64) -> String {
+    if let Some(v) = incoming.and_then(|v| v.to_str().ok()) {
+        if !v.is_empty() && v.len() <= 64 && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') {
+            return v.to_string();
+        }
+    }
+    format!("mid-{:x}-{seq:x}", std::process::id())
 }
 
 pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, static_dir: Option<&str>) -> Result<(), String> {
@@ -453,7 +482,9 @@ pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, sta
             static_root,
             routes,
             slow: Arc::new(AtomicU32::new(0)),
+            log: std::env::var_os("MIDAD_REQUEST_LOG").is_some_and(|v| v != "0" && !v.is_empty()),
         };
+        let seq = Arc::new(std::sync::atomic::AtomicU64::new(0));
         loop {
             let (stream, _) = match listener.accept().await {
                 Ok(s) => s,
@@ -463,11 +494,29 @@ pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, sta
             // request's bytes should leave as soon as the handler returns.
             let _ = stream.set_nodelay(true);
             let state = state.clone();
+            let seq = seq.clone();
             tokio::spawn(async move {
                 let io = TokioIo::new(stream);
                 let svc = service_fn(move |req: Request<Incoming>| {
                     let state = state.clone();
-                    async move { Ok::<Reply, Infallible>(handler(state, req).await) }
+                    let seq = seq.clone();
+                    async move {
+                        // The path is logged without its query string: a query
+                        // often carries tokens or personal data.
+                        let meta = state.log.then(|| {
+                            let id = request_id(req.headers().get("x-request-id"), seq.fetch_add(1, Ordering::Relaxed) + 1);
+                            (req.method().as_str().to_string(), req.uri().path().to_string(), id, Instant::now())
+                        });
+                        let mut reply = handler(state, req).await;
+                        harden(&mut reply);
+                        if let Some((method, path, id, started)) = meta {
+                            if let Ok(v) = header::HeaderValue::from_str(&id) {
+                                reply.headers_mut().insert("x-request-id", v);
+                            }
+                            eprintln!("midad: {method} {path} {} {}ms id={id}", reply.status().as_u16(), started.elapsed().as_millis());
+                        }
+                        Ok::<Reply, Infallible>(reply)
+                    }
                 });
                 let _ = hyper::server::conn::http1::Builder::new().serve_connection(io, svc).await;
             });
