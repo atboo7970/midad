@@ -37,8 +37,14 @@ pub fn build_program_c_flags(
     let source = emit_program_c(program, checks)?;
     let c_path = format!("{out}.c");
     std::fs::write(&c_path, &source).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
+    // `db.*` loads SQLite with dlopen, which is its own library before glibc
+    // 2.34. macOS and the BSDs keep dlopen in libc and have no `-ldl`.
+    let mut cc_args: Vec<&str> = vec!["-O2", "-fno-math-errno", "-pthread"];
+    if cfg!(target_os = "linux") {
+        cc_args.push("-ldl");
+    }
     let status = std::process::Command::new("cc")
-        .args(["-O2", "-fno-math-errno", "-pthread"])
+        .args(&cc_args)
         .args(flags)
         .args([&c_path, "-o", out])
         .status();
@@ -68,8 +74,12 @@ pub fn build_library_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
     let source = emit_library_c(program, checks)?;
     let c_path = format!("{out}.c");
     std::fs::write(&c_path, &source).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
+    let mut lib_args: Vec<&str> = vec!["-O2", "-fno-math-errno", "-pthread", "-shared", "-fPIC"];
+    if cfg!(target_os = "linux") {
+        lib_args.push("-ldl");
+    }
     let status = std::process::Command::new("cc")
-        .args(["-O2", "-fno-math-errno", "-pthread", "-shared", "-fPIC"])
+        .args(&lib_args)
         .args(extra_cflags())
         .args([&c_path, "-o", out])
         .status();

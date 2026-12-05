@@ -6,13 +6,16 @@ impl<'a> Emitter<'a> {
     pub(super) fn builtin_ty(&self, name: &str, args: &[Expr<'a>]) -> Result<Option<Cty>, NativeError> {
         let t = match (name, args.len()) {
             ("Some", 1) | ("Ok", 1) | ("Err", 1) => Cty::Val,
-            ("is_some", 1) | ("is_none", 1) | ("is_ok", 1) | ("is_err", 1) => Cty::Bool,
+            ("is_some", 1) | ("is_none", 1) | ("is_ok", 1) | ("is_err", 1) | ("is_null", 1) => Cty::Bool,
             ("print", _) => return Ok(None),
             ("len", 1) => Cty::Int,
             ("str", 1) => Cty::Str,
             ("int", 1) => Cty::Int,
             ("int.parse", 1) | ("float.parse", 1) => Cty::Val,
             ("read_file", 1) => Cty::Val,
+            ("db.open", 1) | ("db.exec", 3) => Cty::Int,
+            ("db.query", 3) => Cty::List,
+            ("db.close", 1) | ("db.begin", 1) | ("db.commit", 1) | ("db.rollback", 1) => Cty::Val,
             ("int_or", 2) => Cty::Int,
             ("idiv", 2) => Cty::Int,
             ("float_or", 2) => Cty::Float,
@@ -173,6 +176,38 @@ impl<'a> Emitter<'a> {
             "read_file" => {
                 self.require(args, 0, Cty::Str, "read_file")?;
                 format!("mx_read_file({})", self.expr(&args[0])?)
+            }
+            // `db.*` is the same fifteen SQLite calls the interpreter binds,
+            // loaded with dlopen at run time (see c_runtime.h). Values are only
+            // ever bound, so a parameter cannot become SQL.
+            "db.open" => {
+                self.require(args, 0, Cty::Str, "db.open")?;
+                format!("mx_db_open({})", self.expr(&args[0])?)
+            }
+            "db.close" => {
+                self.require(args, 0, Cty::Int, "db.close")?;
+                format!("mx_db_close({})", self.expr(&args[0])?)
+            }
+            "db.query" => {
+                self.require(args, 0, Cty::Int, "db.query")?;
+                self.require(args, 1, Cty::Str, "db.query")?;
+                self.require(args, 2, Cty::List, "db.query")?;
+                format!("mx_db_query({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, self.expr(&args[2])?)
+            }
+            "db.exec" => {
+                self.require(args, 0, Cty::Int, "db.exec")?;
+                self.require(args, 1, Cty::Str, "db.exec")?;
+                self.require(args, 2, Cty::List, "db.exec")?;
+                format!("mx_db_exec({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, self.expr(&args[2])?)
+            }
+            "db.begin" | "db.commit" | "db.rollback" => {
+                self.require(args, 0, Cty::Int, name)?;
+                let f = match name {
+                    "db.begin" => "mx_db_begin",
+                    "db.commit" => "mx_db_commit",
+                    _ => "mx_db_rollback",
+                };
+                format!("{f}({})", self.expr(&args[0])?)
             }
             "join" => {
                 self.require(args, 0, Cty::List, "join")?;
@@ -336,6 +371,13 @@ impl<'a> Emitter<'a> {
                 let t = self.ty(&args[0])?;
                 let v = self.expr(&args[0])?;
                 format!("mx_err({})", to_val(t, &v))
+            }
+            // `is_null` asks about the one value that is not an option: a SQL
+            // null out of `db.query`. The interpreter answers `a[0] == Value::Null`.
+            "is_null" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                format!("mx_is_null({})", to_val(t, &v))
             }
             "is_some" => {
                 self.require(args, 0, Cty::Val, "is_some")?;
