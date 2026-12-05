@@ -44,28 +44,66 @@ const SLOW_HANDLER: Duration = Duration::from_millis(1);
 /// How many requests keep using the pool after a slow handler was seen.
 const SLOW_COOLDOWN: u32 = 1000;
 
-fn pct_decode(s: &str) -> String {
+/// Limits on a query string and on a form body. A request over them is a 400,
+/// not a slow parse: the names and values end up as map keys and strings.
+const MAX_QUERY_BYTES: usize = 8192;
+const MAX_QUERY_PAIRS: usize = 128;
+const MAX_FORM_PAIRS: usize = 1024;
+const MAX_FIELD_NAME: usize = 256;
+const MAX_QUERY_VALUE: usize = 4096;
+
+/// Decodes `+` and `%XX`. A `%` that is not followed by two hex digits, or a
+/// result that is not UTF-8, is an error: guessing what the client meant is how
+/// two layers end up reading one request two ways.
+fn pct_decode(s: &str) -> Result<String, &'static str> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
     while i < b.len() {
         match b[i] {
             b'+' => out.push(b' '),
-            b'%' if i + 2 < b.len() => {
-                let h = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok());
-                match h {
+            b'%' => {
+                let h = b.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()));
+                match h.and_then(|h| u8::from_str_radix(h, 16).ok()) {
                     Some(v) => {
                         out.push(v);
                         i += 2;
                     }
-                    None => out.push(b'%'),
+                    None => return Err("malformed percent escape"),
                 }
             }
             c => out.push(c),
         }
         i += 1;
     }
-    String::from_utf8_lossy(&out).into_owned()
+    String::from_utf8(out).map_err(|_| "percent escapes are not valid UTF-8")
+}
+
+/// `a=1&b=2` as a map. A repeated name keeps the last value, a name with no
+/// `=` is an empty string.
+fn parse_pairs(text: &str, max_pairs: usize, max_value: usize) -> Result<BTreeMap<Key, Value>, &'static str> {
+    let mut m = BTreeMap::new();
+    let mut n = 0;
+    for kv in text.split('&').filter(|s| !s.is_empty()) {
+        n += 1;
+        if n > max_pairs {
+            return Err("too many fields");
+        }
+        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
+        if k.len() > MAX_FIELD_NAME * 3 || v.len() > max_value * 3 {
+            return Err("field too long");
+        }
+        let (k, v) = (pct_decode(k)?, pct_decode(v)?);
+        if k.len() > MAX_FIELD_NAME || v.len() > max_value {
+            return Err("field too long");
+        }
+        m.insert(Key::from(k), Value::Str(v));
+    }
+    Ok(m)
+}
+
+fn bad_request(why: &str) -> Reply {
+    json_response(400, &Value::Map(Arc::new(BTreeMap::from([("error".into(), Value::Str(format!("bad request: {why}")))]))))
 }
 
 fn json_response(status: u16, body: &Value) -> Reply {
@@ -98,14 +136,9 @@ fn text_response(status: u16, body: Bytes, content_type: &'static str) -> Reply 
 /// parsed as JSON, so a plain `<form method="post">` answered 400 "invalid JSON
 /// body". A repeated name keeps the last value, the same rule the query string
 /// uses, and a name with no `=` is an empty string, as in the query string.
-fn form_body(bytes: &[u8]) -> Value {
-    let text = String::from_utf8_lossy(bytes);
-    let mut m = BTreeMap::new();
-    for kv in text.split('&').filter(|s| !s.is_empty()) {
-        let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-        m.insert(Key::from(pct_decode(k)), Value::Str(pct_decode(v)));
-    }
-    Value::Map(Arc::new(m))
+fn form_body(bytes: &[u8]) -> Result<Value, &'static str> {
+    let text = std::str::from_utf8(bytes).map_err(|_| "form body is not valid UTF-8")?;
+    Ok(Value::Map(Arc::new(parse_pairs(text, MAX_FORM_PAIRS, 1 << 20)?)))
 }
 
 /// The media type of a `content-type` header, lowercased and without its
@@ -121,13 +154,17 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     let rt: Shared = state.rt.clone();
     let method = req.method().as_str().to_string();
     let path = req.uri().path().to_string();
-    let mut query = BTreeMap::new();
-    if let Some(q) = req.uri().query() {
-        for kv in q.split('&').filter(|s| !s.is_empty()) {
-            let (k, v) = kv.split_once('=').unwrap_or((kv, ""));
-            query.insert(Key::from(pct_decode(k)), Value::Str(pct_decode(v)));
-        }
-    }
+    // HEAD runs a GET route (hyper drops the body of the reply) unless the
+    // program declares its own HEAD route.
+    let method = if method == "HEAD" && !state.routes.matches("HEAD", &path) && state.routes.matches("GET", &path) { "GET".to_string() } else { method };
+    let query = match req.uri().query() {
+        None => BTreeMap::new(),
+        Some(q) if q.len() > MAX_QUERY_BYTES => return bad_request("query string too long"),
+        Some(q) => match parse_pairs(q, MAX_QUERY_PAIRS, MAX_QUERY_VALUE) {
+            Ok(m) => m,
+            Err(why) => return bad_request(why),
+        },
+    };
     let mut headers = BTreeMap::new();
     for (k, v) in req.headers().iter() {
         if let Ok(v) = v.to_str() {
@@ -164,7 +201,10 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
         Value::Null
     } else if media_type(&headers) == "application/x-www-form-urlencoded" {
         // An HTML form posts this, with no JavaScript involved.
-        form_body(&bytes)
+        match form_body(&bytes) {
+            Ok(v) => v,
+            Err(why) => return bad_request(why),
+        }
     } else {
         match serde_json::from_slice::<serde_json::Value>(&bytes) {
             Ok(j) => Value::from_json(&j),
@@ -531,7 +571,7 @@ mod form_tests {
     use super::*;
 
     fn as_json(bytes: &str) -> String {
-        form_body(bytes.as_bytes()).to_json().to_string()
+        form_body(bytes.as_bytes()).map(|v| v.to_json().to_string()).unwrap_or_else(|e| format!("ERR {e}"))
     }
 
     #[test]
@@ -560,8 +600,30 @@ mod form_tests {
     }
 
     #[test]
-    fn a_broken_escape_stays_literal_instead_of_dropping_the_field() {
-        assert_eq!(as_json("a=100%"), "{\"a\":\"100%\"}");
+    fn a_broken_escape_is_refused() {
+        assert_eq!(as_json("a=100%"), "ERR malformed percent escape");
+        assert_eq!(as_json("a=%zz"), "ERR malformed percent escape");
+        assert_eq!(as_json("a=%4"), "ERR malformed percent escape");
+        assert_eq!(as_json("a=%41"), "{\"a\":\"A\"}");
+    }
+
+    #[test]
+    fn escapes_that_are_not_utf8_are_refused() {
+        assert_eq!(as_json("a=%ff%fe"), "ERR percent escapes are not valid UTF-8");
+    }
+
+    #[test]
+    fn field_count_and_length_are_capped() {
+        let many: String = (0..=MAX_QUERY_PAIRS).map(|i| format!("k{i}=1")).collect::<Vec<_>>().join("&");
+        assert_eq!(parse_pairs(&many, MAX_QUERY_PAIRS, 10).err(), Some("too many fields"));
+        let ok: String = (0..MAX_QUERY_PAIRS).map(|i| format!("k{i}=1")).collect::<Vec<_>>().join("&");
+        assert!(parse_pairs(&ok, MAX_QUERY_PAIRS, 10).is_ok());
+        let long = format!("{}=1", "k".repeat(MAX_FIELD_NAME + 1));
+        assert_eq!(parse_pairs(&long, 10, 10).err(), Some("field too long"));
+        let longv = format!("k={}", "v".repeat(MAX_QUERY_VALUE + 1));
+        assert_eq!(parse_pairs(&longv, 10, MAX_QUERY_VALUE).err(), Some("field too long"));
+        let enc = format!("k={}", "%41".repeat(MAX_QUERY_VALUE + 1));
+        assert_eq!(parse_pairs(&enc, 10, MAX_QUERY_VALUE).err(), Some("field too long"));
     }
 
     #[test]
