@@ -900,10 +900,12 @@ impl<'p, 'a> Ctx<'p, 'a> {
             match args.first().map(|a| &a.kind) {
                 Some(ExprKind::Str(t)) => {
                     if !perm_ok(cap, list, t) {
-                        self.diags.push(
-                            Diagnostic::new("E0300", format!("`{name}` on \"{t}\" is not permitted: missing `{cap}` permission"), e.span.start, e.span.len)
-                                .help(format!("add `{cap}: [\"{t}\"]` under `permissions:` in the frontmatter")),
-                        );
+                        let mut d = Diagnostic::new("E0300", format!("`{name}` on \"{t}\" is not permitted: missing `{cap}` permission"), e.span.start, e.span.len)
+                            .help(format!("add `{cap}: [\"{t}\"]` under `permissions:` in the frontmatter"));
+                        // The two sides for a reader that is not a person: what
+                        // is granted today, and the target the call needs.
+                        d.set_sides(&format!("{cap}: {list:?}"), t);
+                        self.diags.push(d);
                     }
                 }
                 _ => {
