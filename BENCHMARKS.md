@@ -1197,3 +1197,44 @@ Same route again (300 KB JSON body, 5000 objects, 500 requests, three runs, one 
 | midad, interpreted | 4677, 5240, 4567 | 4677 |
 
 The compiled handler now skips the server's `serde` parse, which was the cost both paths paid, and the route went from 5.37 ms to 2.41 ms: about 2.8x like-for-like once the box's speed is taken out. It is the first route where a compiled handler beats Go by a clear margin (1.59x) and the first large-body route where it is within 1.5x of Node. Node is still fastest here, and the remaining gap is the response path and the C parse itself, not the request plumbing.
+
+### The repeated key is decoded once (Dec 5)
+
+Same route as the sections above (300 KB JSON body, 5,000 objects, five fields each, handler answers `{"n":5000,"k":1}`), 300 requests per run, three interleaved runs per server, one keep-alive connection, one vCPU, one session, Rust added as a fourth server. Box speed varies between sessions, so compare within this table.
+
+| server | us/req, three runs | median |
+|---|---|---|
+| midad, compiled, native handler | 1387, 1380, 1385 | 1385 |
+| rust (axum 0.7, serde into typed structs) | 1587, 1599, 1631 | 1599 |
+| node (`JSON.parse`) | 1776, 1604, 1644 | 1644 |
+| go (`encoding/json` into a struct) | 3762, 3773, 3855 | 3773 |
+
+This is the first route where midad is the fastest server measured, 1.15x ahead of Rust and 1.19x ahead of Node. The change that did it: a body repeats the same few keys in every object (20,000 key occurrences, four distinct keys in this body), and every occurrence used to be decoded into its own string. The parser now keeps the keys it has already built for the current body in a 64-slot table, so a repeated key is a hash, a compare and a pointer. A body with more than 64 distinct keys, or a key with escapes, takes the old path.
+
+Warm parse of this body, measured in a harness that drains the pool between parses the way the server does: 1562 us before, 856 us after. Two earlier guesses were measured and rejected: turning on the runtime's arena allocator (it exists in the header but nothing defines `MX_ARENA`, so it was never compiled in) made this parse slower, 2152 us against 1562, even after fixing its allocator to remember the current block instead of rescanning the block list; and the allocator volume itself is small, about 14 ns per map for the two allocations a map costs.
+
+### The response path, and a route where midad is far last (Dec 5)
+
+Two more routes, four servers, same session, interleaved, one vCPU.
+
+GET `/big`: build 500 objects (`{"id":i,"name":"item-i","price":1.5,"tags":["a","b"],"ok":true}`) and serialize them, 1,000 requests per run.
+
+| server | us/req, three runs | median |
+|---|---|---|
+| go | 88, 88, 90 | 88 |
+| midad, compiled | 184, 187, 185 | 185 |
+| node | 216, 195, 217 | 216 |
+| rust (axum, `json!` per object) | 325, 324, 327 | 325 |
+
+Go wins this one. midad is second, 1.17x ahead of Node and 1.76x ahead of Rust.
+
+POST `/links/:id` with the same 300 KB body, where the handler answers `"<id>|<q>|<body length>"`, 300 requests per run.
+
+| server | us/req, three runs | median |
+|---|---|---|
+| rust | 29, 28, 29 | 29 |
+| go | 130, 130, 128 | 130 |
+| node | 281, 282, 208 | 281 |
+| midad, compiled | 4182, 4180, 4188 | 4182 |
+
+midad is last by a wide margin and the cause is structural, not a hot loop: midad hands the handler a parsed body, so it parses 300 KB of JSON before the handler runs even when the handler only measures the body. The other three read the body as bytes and never parse it. The interpreter does not have this problem (it parses the body lazily from `body_raw` on first use), so the compiled path is the one that needs the fix. Until it lands, a compiled handler that only measures or forwards a large body is the wrong tool, and this file should not be read as claiming otherwise.
