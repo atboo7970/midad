@@ -19,7 +19,16 @@ fn archive_ready() -> bool {
     if std::env::var("MIDAD_RT_A").is_ok() {
         return true;
     }
-    let a = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/release/libmidad_rt.a");
+    // A build with CARGO_TARGET_DIR set puts the archive somewhere else, and a
+    // stale archive left in the default `target/` links every compiled program
+    // against an old runtime: a cap that exists in the source then does not
+    // exist in the binary, and the test fails for a reason that is not the
+    // code. Follow the target directory the build actually used.
+    let target = match std::env::var("CARGO_TARGET_DIR") {
+        Ok(dir) => PathBuf::from(dir),
+        Err(_) => std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"),
+    };
+    let a = target.join("release/libmidad_rt.a");
     if !a.exists() {
         return false;
     }
