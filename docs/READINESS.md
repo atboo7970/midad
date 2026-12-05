@@ -51,10 +51,10 @@ Verified in the tree at the time of writing.
 
 | Need | Today | Gap |
 | --- | --- | --- |
-| Random tokens (sessions, CSRF, reset links) | Nothing. No random, uuid or crypto builtin, and `native:` FFI takes at most three scalar arguments with no buffers, so libsodium or getrandom cannot be called either | **Blocking** |
-| Password hashing (argon2, bcrypt, pbkdf2) | Nothing, same reason: no hash builtin and no way to pass a buffer through FFI | **Blocking** |
-| Sessions and cookies | Plumbing only: headers are readable on the request and settable through `respond(status, body, headers)`, so `Set-Cookie` works. No helper, and it needs the two rows above first | Small once the two above exist |
-| A database | `persist:` is a single JSON document, rewritten whole after every request. No tables, indexes, queries, transactions or migrations. SQLite is design only ([SQLITE.md](SQLITE.md)) and needs an owner decision | **Large** |
+| Random tokens (sessions, CSRF, reset links) | Built: `random.hex(n)` from the kernel, 32 bytes for a session id | Done |
+| Password hashing (argon2, bcrypt, pbkdf2) | Built: `crypto.pbkdf2_sha256` (published vectors) with `lib/midad-web/passwords.md` on top: salted, iteration count stored with the hash, 600,000 by default | Done, and rate limiting is still the app's job |
+| Sessions and cookies | Helpers exist (`session_id`, `session_fresh`) and headers are readable and settable, so `Set-Cookie` works. No cookie parser in the library yet | Small: one helper and the route |
+| A database | SQLite works in the interpreter: `db.open`/`db.query`/`db.exec`, parameters bound and never interpolated, a `db:` grant, a 10,000-row cap, and the injection tests in `crates/midad-core/tests/db.rs`. Not in a compiled handler (the C backend refuses those builtins by name), no transactions builtin, no migrations, no server backends yet ([DATABASE.md](DATABASE.md)) | Large, and now started |
 | Concurrent writers | Each worker holds its own copy of the document in memory, so two workers writing at once lose updates. Today: one writer, or `MIDAD_WORKERS=1` | Follows the database |
 | Records | No structs, records or enums; a map with string keys is the only record. Lists are untyped, so `at(list, i)` needs `int()`/`str()` before it is arithmetic | Friction, not a wall |
 | Templates | No partials, includes or layout inheritance: every page is one full template. No whitespace control | Friction |
@@ -93,9 +93,11 @@ sprint. The unit of work is the same one `time.*` and `json.*` used.
 | `http_post` for a mail provider | 1-2 days | Same shape as `http_get`, with a body and a content type |
 | SQLite | 1-3 weeks | Either buffer support in `native:` FFI plus a connection pool that is safe across workers, or a dedicated builtin API. Transactions, WAL, migrations, and a decision the owner has to make first ([SQLITE.md](SQLITE.md)) |
 
-So: **a site with real accounts over a JSON document is about one week of work**
-(rows 1-4 above, roughly 5-10 working days). **A site with a real database is
-two to four more weeks on top**, and starts with a decision, not code.
+So: the two rows that were blocking for accounts are built, and SQLite answers
+queries in the interpreter. What is left before a real first project is the
+route that signs someone in, cookies read back, and the database available to a
+compiled handler: days, not weeks. The server backends (PostgreSQL, MySQL, ODBC)
+are still weeks and still start with a decision.
 
 The uncertainty is real and it is mostly in two places: every builtin is written
 twice and checked against a parity suite, so a builtin that looks like half a day
