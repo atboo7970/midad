@@ -1,3 +1,4 @@
+#include <dlfcn.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -116,7 +117,10 @@ typedef struct MxBlk MxBlk;
 /* `blk` is set on a piece of `split`: the pieces of one split share a block
    with the source string, and a piece's reference count is the block's. */
 typedef struct MxStr { long len, cap; char *p; int heap; unsigned rc; MxBlk *blk; } MxStr;
-typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP, MX_ERR, MX_SOME } MxTag;
+/* The numbers are a wire protocol: a compiled handler's value tag is read by
+   the host, whose T_* constants in crates/midad-cli/src/native_routes.rs are
+   the same numbers. A new tag goes at the end. */
+typedef enum { MX_INT, MX_FLOAT, MX_BOOL, MX_STR, MX_NONE, MX_LIST, MX_MAP, MX_ERR, MX_SOME, MX_NULL } MxTag;
 typedef struct MxVal MxVal;
 typedef struct MxList { long len, cap; MxVal *items; unsigned rc; int inblk; } MxList;
 typedef struct MxMap { long len, cap; MxStr **keys; MxVal *vals; unsigned char *state; unsigned rc; } MxMap;
@@ -969,6 +973,12 @@ static MxVal mx_err_payload(MxVal v) {
 }
 
 static MxVal mx_none(void) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_NONE; return v; }
+/* The SQL null a `db.query` row carries, and the one `is_null` asks about.
+   It is not `MX_NONE`: an empty option prints `None` and reports `option`,
+   while this prints `null` and reports `null`, exactly as the interpreter's
+   `Value::Null` does. */
+static MxVal mx_null(void) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_NULL; return v; }
+static int mx_is_null(MxVal v) { return v.tag == MX_NULL; }
 static MxVal mx_str(MxStr *s) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_STR; v.s = s; return v; }
 /* hex.decode(s): Some(text) when the bytes are valid UTF-8, None when they are
    not hex or not text. A byte string has no string to be, so this refuses
@@ -1084,6 +1094,7 @@ static MxStr *mx_to_str(MxVal v) {
     case MX_BOOL: return mx_of_bool(v.i);
     case MX_INT: return mx_of_long(v.i);
     case MX_NONE: return mx_str_new("None", 4);
+    case MX_NULL: return mx_str_new("null", 4);
     default: return mx_str_new("[value]", 7);
   }
 }
@@ -1701,7 +1712,8 @@ static MxStr *mx_type_of(MxVal v) {
     case MX_MAP: name = "map"; break;
     case MX_SOME: name = "option"; break;
     case MX_ERR: name = "result"; break;
-    case MX_NONE: name = "null"; break;
+    case MX_NONE: name = "option"; break;
+    case MX_NULL: name = "null"; break;
   }
   return mx_str_new(name, (long)strlen(name));
 }
@@ -1717,6 +1729,7 @@ static void mx_print_val(MxVal v) {
     case MX_FLOAT: printf("%s", mx_fmt_f64(v.f)); break;
     case MX_STR: mx_print_str(v.s); break;
     case MX_NONE: printf("None"); break;
+    case MX_NULL: printf("null"); break;
     case MX_SOME:
       printf("Some(");
       mx_print_val(mx_some_payload(v));
@@ -2024,3 +2037,359 @@ static MxVal mx_json_parse(const char *p, long n, int *ok) {
   *ok = 0;
   return mx_none();
 }
+
+
+/* ---- db.*: SQLite loaded at run time ----
+   The interpreter binds the same fifteen `sqlite3_*` functions through
+   `libloading` (crates/midad-core/src/db.rs); a compiled program has no Rust
+   crate behind it, so this loads the system's SQLite with dlopen and calls the
+   published C API. A program that never opens a database therefore carries no
+   database dependency, and a machine without the library gets a refusal that
+   names it instead of a link error.
+
+   Values are only ever bound, never interpolated, so a value cannot become SQL.
+   A connection is a number in a table this runtime owns, exactly as in the
+   interpreter, and a handle that was never opened (or was closed) is an error
+   naming it rather than a crash. The table is not locked: the generated program
+   is single-threaded, and a `par` body must not call `db.*`. */
+#define MX_DB_ROW_CAP 10000
+
+typedef struct MxDb {
+  void *lib;
+  int (*open_v2)(const char *name, void **db, int flags, const char *vfs);
+  int (*close)(void *db);
+  int (*prepare)(void *db, const char *sql, int n, void **stmt, const char **tail);
+  int (*step)(void *stmt);
+  int (*finalize)(void *stmt);
+  int (*bind_text)(void *stmt, int i, const char *p, int n, void (*del)(void *));
+  int (*bind_int)(void *stmt, int i, long long v);
+  int (*bind_double)(void *stmt, int i, double v);
+  int (*bind_null)(void *stmt, int i);
+  int (*col_count)(void *stmt);
+  const char *(*col_name)(void *stmt, int c);
+  int (*col_type)(void *stmt, int c);
+  long long (*col_int)(void *stmt, int c);
+  double (*col_double)(void *stmt, int c);
+  const unsigned char *(*col_text)(void *stmt, int c);
+  int (*col_bytes)(void *stmt, int c);
+  const char *(*errmsg)(void *db);
+  int (*changes)(void *db);
+} MxDb;
+
+static MxDb mx_db_state;
+static int mx_db_ready; /* 0 untried, 1 loaded, -1 unavailable */
+static char mx_db_load_err[512];
+
+#define MX_DB_SYM(field, sym) (*(void **)(&db->field) = dlsym(lib, sym))
+
+/* Every symbol this layer uses, or none of them: a library that answers only
+   part of the API is treated as absent rather than called half-blind. */
+static int mx_db_resolve(void *lib, MxDb *db) {
+  memset(db, 0, sizeof *db);
+  db->lib = lib;
+  MX_DB_SYM(open_v2, "sqlite3_open_v2");
+  MX_DB_SYM(close, "sqlite3_close");
+  MX_DB_SYM(prepare, "sqlite3_prepare_v2");
+  MX_DB_SYM(step, "sqlite3_step");
+  MX_DB_SYM(finalize, "sqlite3_finalize");
+  MX_DB_SYM(bind_text, "sqlite3_bind_text");
+  MX_DB_SYM(bind_int, "sqlite3_bind_int64");
+  MX_DB_SYM(bind_double, "sqlite3_bind_double");
+  MX_DB_SYM(bind_null, "sqlite3_bind_null");
+  MX_DB_SYM(col_count, "sqlite3_column_count");
+  MX_DB_SYM(col_name, "sqlite3_column_name");
+  MX_DB_SYM(col_type, "sqlite3_column_type");
+  MX_DB_SYM(col_int, "sqlite3_column_int64");
+  MX_DB_SYM(col_double, "sqlite3_column_double");
+  MX_DB_SYM(col_text, "sqlite3_column_text");
+  MX_DB_SYM(col_bytes, "sqlite3_column_bytes");
+  MX_DB_SYM(errmsg, "sqlite3_errmsg");
+  MX_DB_SYM(changes, "sqlite3_changes");
+  return db->open_v2 && db->close && db->prepare && db->step && db->finalize && db->bind_text &&
+         db->bind_int && db->bind_double && db->bind_null && db->col_count && db->col_name &&
+         db->col_type && db->col_int && db->col_double && db->col_text && db->col_bytes &&
+         db->errmsg && db->changes;
+}
+
+static MxDb *mx_db_lib(void) {
+  static const char *names[] = {"libsqlite3.so.0", "libsqlite3.so", "libsqlite3.dylib", "sqlite3.dll"};
+  if (mx_db_ready > 0) return &mx_db_state;
+  if (mx_db_ready < 0) mx_trap(mx_db_load_err);
+  for (int i = 0; i < 4; i++) {
+    void *lib = dlopen(names[i], RTLD_NOW | RTLD_LOCAL);
+    if (!lib) continue;
+    if (mx_db_resolve(lib, &mx_db_state)) {
+      mx_db_ready = 1;
+      return &mx_db_state;
+    }
+    dlclose(lib);
+  }
+  snprintf(mx_db_load_err, sizeof mx_db_load_err,
+           "`db.open` cannot load SQLite: tried libsqlite3.so.0, libsqlite3.so, libsqlite3.dylib and "
+           "sqlite3.dll. Install the SQLite library or run this program where it is present");
+  mx_db_ready = -1;
+  mx_trap(mx_db_load_err);
+  return NULL;
+}
+
+static void **mx_db_conns;
+static long mx_db_conns_len, mx_db_conns_cap;
+
+static void mx_db_slot_set(long i, void *conn) {
+  if (i >= mx_db_conns_cap) {
+    long cap = mx_db_conns_cap ? mx_db_conns_cap : 8;
+    while (cap <= i) cap *= 2;
+    void **next = (void **)mx_alloc_raw(sizeof(void *) * (size_t)cap);
+    memset(next, 0, sizeof(void *) * (size_t)cap);
+    if (mx_db_conns) {
+      memcpy(next, mx_db_conns, sizeof(void *) * (size_t)mx_db_conns_len);
+      mx_free(mx_db_conns);
+    }
+    mx_db_conns = next;
+    mx_db_conns_cap = cap;
+  }
+  mx_db_conns[i] = conn;
+  if (i >= mx_db_conns_len) mx_db_conns_len = i + 1;
+}
+
+/* A handle the table has a live connection for, or a runtime error naming what
+   went wrong with it. */
+static void *mx_db_conn(long handle, const char *what) {
+  char msg[128];
+  if (handle < 1 || handle > mx_db_conns_len) {
+    snprintf(msg, sizeof msg, "`db`: %ld is not a connection handle", handle);
+    mx_trap(msg);
+  }
+  void *conn = mx_db_conns[handle - 1];
+  if (!conn) {
+    snprintf(msg, sizeof msg, "`%s`: connection %ld is not open", what, handle);
+    mx_trap(msg);
+  }
+  return conn;
+}
+
+static void *mx_db_prepare(MxDb *l, void *conn, MxStr *sql, const char *what) {
+  char msg[512];
+  if (memchr(sql->p, 0, (size_t)sql->len)) {
+    snprintf(msg, sizeof msg, "`%s`: the SQL text contains a NUL byte", what);
+    mx_trap(msg);
+  }
+  void *stmt = NULL;
+  if (l->prepare(conn, sql->p, -1, &stmt, NULL) != 0) {
+    snprintf(msg, sizeof msg, "`%s`: %s", what, l->errmsg(conn));
+    mx_trap(msg);
+  }
+  return stmt;
+}
+
+static void mx_db_bind_all(MxDb *l, void *stmt, MxList *params) {
+  char msg[256];
+  for (long i = 0; i < params->len; i++) {
+    MxVal v = params->items[i];
+    int n = (int)(i + 1);
+    int rc;
+    switch (v.tag) {
+      case MX_STR:
+        if (memchr(v.s->p, 0, (size_t)v.s->len)) {
+          snprintf(msg, sizeof msg, "`db`: parameter %d contains a NUL byte", n);
+          mx_trap(msg);
+        }
+        if (v.s->len > 2147483647L) {
+          snprintf(msg, sizeof msg, "`db`: parameter %d is too long", n);
+          mx_trap(msg);
+        }
+        /* SQLITE_TRANSIENT: SQLite copies the text, so the string may go back
+           to the pool with the statement that made it. */
+        rc = l->bind_text(stmt, n, v.s->p, (int)v.s->len, (void (*)(void *))-1);
+        break;
+      case MX_INT: rc = l->bind_int(stmt, n, (long long)v.i); break;
+      case MX_FLOAT: rc = l->bind_double(stmt, n, v.f); break;
+      case MX_BOOL: rc = l->bind_int(stmt, n, v.i ? 1 : 0); break;
+      case MX_NONE: rc = l->bind_null(stmt, n); break;
+      default:
+        snprintf(msg, sizeof msg,
+                 "`db`: parameter %d is a %s; a parameter can be a string, a number, a float, a "
+                 "boolean or null",
+                 n, mx_type_of(v)->p);
+        mx_trap(msg);
+    }
+    if (rc != 0) {
+      snprintf(msg, sizeof msg, "`db`: parameter %d could not be bound (code %d)", n, rc);
+      mx_trap(msg);
+    }
+  }
+}
+
+/* db.open(path): the handle, or a runtime error. SQLITE_OPEN_READWRITE |
+   SQLITE_OPEN_CREATE, as the interpreter opens it. */
+static long mx_db_open(MxStr *path) {
+  MxDb *l = mx_db_lib();
+  char msg[512];
+  if (memchr(path->p, 0, (size_t)path->len)) mx_trap("`db.open`: the path contains a NUL byte");
+  void *conn = NULL;
+  if (l->open_v2(path->p, &conn, 0x2 | 0x4, NULL) != 0) {
+    if (conn) {
+      snprintf(msg, sizeof msg, "`db.open` failed: %s", l->errmsg(conn));
+      l->close(conn);
+      mx_trap(msg);
+    }
+    mx_trap("`db.open` failed and SQLite returned no connection");
+  }
+  long slot = -1;
+  for (long i = 0; i < mx_db_conns_len; i++) {
+    if (!mx_db_conns[i]) {
+      slot = i;
+      break;
+    }
+  }
+  if (slot < 0) slot = mx_db_conns_len;
+  mx_db_slot_set(slot, conn);
+  return slot + 1;
+}
+
+static MxVal mx_db_close(long handle) {
+  MxDb *l = mx_db_lib();
+  char msg[256];
+  if (handle < 1) {
+    snprintf(msg, sizeof msg, "`db`: %ld is not a connection handle", handle);
+    mx_trap(msg);
+  }
+  if (handle > mx_db_conns_len) {
+    snprintf(msg, sizeof msg, "`db.close`: no open connection has handle %ld", handle);
+    mx_trap(msg);
+  }
+  void *conn = mx_db_conns[handle - 1];
+  if (!conn) {
+    snprintf(msg, sizeof msg, "`db.close`: connection %ld is already closed", handle);
+    mx_trap(msg);
+  }
+  mx_db_conns[handle - 1] = NULL;
+  int rc = l->close(conn);
+  if (rc != 0) {
+    snprintf(msg, sizeof msg, "`db.close` failed for connection %ld (code %d)", handle, rc);
+    mx_trap(msg);
+  }
+  return mx_null();
+}
+
+/* db.query(conn, sql, params): a list of maps, one per row, keyed by column
+   name. Text that is not valid UTF-8 and a blob both refuse: this language has
+   no byte string for them to become. */
+static MxList *mx_db_query(long handle, MxStr *sql, MxList *params) {
+  MxDb *l = mx_db_lib();
+  char msg[512];
+  void *conn = mx_db_conn(handle, "db.query");
+  void *stmt = mx_db_prepare(l, conn, sql, "db.query");
+  mx_db_bind_all(l, stmt, params);
+  MxList *rows = mx_list_new();
+  for (;;) {
+    int step = l->step(stmt);
+    if (step == 101) break;
+    if (step != 100) {
+      snprintf(msg, sizeof msg, "`db.query`: %s", l->errmsg(conn));
+      l->finalize(stmt);
+      mx_trap(msg);
+    }
+    if (rows->len == MX_DB_ROW_CAP) {
+      l->finalize(stmt);
+      mx_trap("`db.query` answered more than 10000 rows; add a `limit` to the query or aggregate in SQL");
+    }
+    int cols = l->col_count(stmt);
+    MxMap *row = mx_map_new();
+    for (int c = 0; c < cols; c++) {
+      const char *name = l->col_name(stmt, c);
+      if (!name) {
+        l->finalize(stmt);
+        mx_trap("`db.query`: a column has no name");
+      }
+      MxVal val;
+      switch (l->col_type(stmt, c)) {
+        case 1: val = mx_int((long)l->col_int(stmt, c)); break;
+        case 2: val = mx_float(l->col_double(stmt, c)); break;
+        case 3: {
+          const unsigned char *p = l->col_text(stmt, c);
+          int len = l->col_bytes(stmt, c);
+          if (!p) {
+            val = mx_null();
+            break;
+          }
+          if (len < 0) len = 0;
+          if (!mx_utf8_valid((const char *)p, (long)len)) {
+            snprintf(msg, sizeof msg,
+                     "`db.query`: column `%s` is text that is not valid UTF-8; a byte string has no "
+                     "string to be",
+                     name);
+            l->finalize(stmt);
+            mx_trap(msg);
+          }
+          val = mx_str(mx_str_new((const char *)p, (long)len));
+          break;
+        }
+        case 4:
+          snprintf(msg, sizeof msg,
+                   "`db.query`: column `%s` is a blob; this layer has no byte-string value yet", name);
+          l->finalize(stmt);
+          mx_trap(msg);
+        default: val = mx_null();
+      }
+      mx_put(row, mx_str_new(name, (long)strlen(name)), val);
+    }
+    mx_push(rows, mx_map_val(row));
+  }
+  l->finalize(stmt);
+  return rows;
+}
+
+/* db.exec(conn, sql, params): how many rows the statement changed. A statement
+   written as `exec` that answers rows is stepped to the end and its rows are
+   dropped, which is what `exec` means. */
+static long mx_db_exec(long handle, MxStr *sql, MxList *params) {
+  MxDb *l = mx_db_lib();
+  char msg[512];
+  void *conn = mx_db_conn(handle, "db.exec");
+  void *stmt = mx_db_prepare(l, conn, sql, "db.exec");
+  mx_db_bind_all(l, stmt, params);
+  for (;;) {
+    int step = l->step(stmt);
+    if (step == 101) {
+      long changed = (long)l->changes(conn);
+      l->finalize(stmt);
+      return changed;
+    }
+    if (step != 100) {
+      snprintf(msg, sizeof msg, "`db.exec`: %s", l->errmsg(conn));
+      l->finalize(stmt);
+      mx_trap(msg);
+    }
+  }
+}
+
+/* db.begin / db.commit / db.rollback: the three statements SQLite documents,
+   under the connection's own name in the error, as the interpreter reports
+   them. */
+static MxVal mx_db_txn(long handle, const char *sql, const char *what) {
+  MxDb *l = mx_db_lib();
+  char msg[512];
+  void *conn = mx_db_conn(handle, what);
+  void *stmt = NULL;
+  if (l->prepare(conn, sql, -1, &stmt, NULL) != 0) {
+    snprintf(msg, sizeof msg, "`%s`: %s", what, l->errmsg(conn));
+    mx_trap(msg);
+  }
+  for (;;) {
+    int step = l->step(stmt);
+    if (step == 101) {
+      l->finalize(stmt);
+      return mx_null();
+    }
+    if (step != 100) {
+      snprintf(msg, sizeof msg, "`%s`: %s", what, l->errmsg(conn));
+      l->finalize(stmt);
+      mx_trap(msg);
+    }
+  }
+}
+
+static MxVal mx_db_begin(long handle) { return mx_db_txn(handle, "begin immediate", "db.begin"); }
+static MxVal mx_db_commit(long handle) { return mx_db_txn(handle, "commit", "db.commit"); }
+static MxVal mx_db_rollback(long handle) { return mx_db_txn(handle, "rollback", "db.rollback"); }

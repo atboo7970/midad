@@ -41,6 +41,7 @@ static MxVal mx_ffi_val(const MxFfi *f) {
     case MX_MAP: return mx_map_val((MxMap *)f->h);
     case MX_SOME: return mx_some(mx_ffi_val(f->inner));
     case MX_ERR: return mx_err(mx_ffi_val(f->inner));
+    case MX_NULL: return mx_null();
     default: return mx_none();
   }
 }
@@ -190,7 +191,7 @@ static void mx_jb_val(MxJb *b, MxVal v, int depth) {
       else { memcpy(b->p + b->n, "false", 5); b->n += 5; }
       return;
     case MX_STR: mx_jb_str(b, v.s->p, v.s->len); return;
-    case MX_NONE: mx_jb_need(b, 4); if (!b->fail) { memcpy(b->p + b->n, "null", 4); b->n += 4; } return;
+    case MX_NONE: case MX_NULL: mx_jb_need(b, 4); if (!b->fail) { memcpy(b->p + b->n, "null", 4); b->n += 4; } return;
     case MX_LIST: {
       MxList *l = v.l;
       mx_jb_need(b, 2);

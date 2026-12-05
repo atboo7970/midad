@@ -1639,7 +1639,7 @@ fn native_isa(pic: bool) -> Result<std::sync::Arc<dyn cranelift_codegen::isa::Ta
 /// gate, so a wildcard grant would compile into unbounded access. Refuse it.
 pub(crate) fn reject_wildcard_grants(program: &Program<'_>) -> Result<(), NativeError> {
     let p = &program.front.permissions;
-    for (name, list) in [("fs_read", &p.fs_read), ("fs_write", &p.fs_write), ("net", &p.net)] {
+    for (name, list) in [("fs_read", &p.fs_read), ("fs_write", &p.fs_write), ("net", &p.net), ("db", &p.db)] {
         if list.iter().any(|g| g == "*") {
             return Err(NativeError::Unsupported(format!(
                 "a native build cannot enforce `{name}: [\"*\"]`: grant exact paths or hosts, or run the program interpreted"
