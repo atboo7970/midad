@@ -1806,6 +1806,63 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 [Value::Str(s), Value::Str(p)] => Ok(Value::Bool(s.starts_with(p.as_str()))),
                 _ => bad("expected (string, string)"),
             },
+            // SHA-256 and HMAC-SHA-256 answer lowercase hex: 64 characters,
+            // the same bytes on every backend. The key is a string like the
+            // message.
+            "crypto.sha256" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(s) => Ok(Value::Str(crate::sha256::to_hex(&crate::sha256::sha256(s.as_bytes())))),
+                    _ => bad("expected (string)"),
+                }
+            }
+            "crypto.hmac_sha256" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Str(k), Value::Str(m)) => Ok(Value::Str(crate::sha256::to_hex(&crate::sha256::hmac_sha256(k.as_bytes(), m.as_bytes())))),
+                    _ => bad("expected (key string, message string)"),
+                }
+            }
+            "hex.encode" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(s) => Ok(Value::Str(crate::sha256::to_hex(s.as_bytes()))),
+                    _ => bad("expected (string)"),
+                }
+            }
+            // Bytes that are not UTF-8 have no string to be, so this answers
+            // None instead of replacing them.
+            "hex.decode" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Str(s) => match crate::sha256::from_hex(s) {
+                        Some(bytes) => match String::from_utf8(bytes) {
+                            Ok(text) => Ok(Value::Option(Some(Box::new(Value::Str(text))))),
+                            Err(_) => Ok(Value::Option(None)),
+                        },
+                        None => Ok(Value::Option(None)),
+                    },
+                    _ => bad("expected (string)"),
+                }
+            }
+            // Bytes from the operating system's generator, hex encoded. The
+            // only builtin whose answer is not reproducible, so it is named
+            // for what it is and capped at 1024 bytes.
+            "random.hex" => {
+                need(1)?;
+                match &a[0] {
+                    Value::Int(n) if (0..=1024).contains(n) => {
+                        let mut buf = vec![0u8; *n as usize];
+                        let read = std::fs::File::open("/dev/urandom")
+                            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf));
+                        match read {
+                            Ok(()) => Ok(Value::Str(crate::sha256::to_hex(&buf))),
+                            Err(e) => rt(span, format!("`random.hex` cannot read /dev/urandom: {e}")),
+                        }
+                    }
+                    _ => bad("expected (number of bytes, 0 to 1024)"),
+                }
+            }
             "time.now" => {
                 need(0)?;
                 let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
