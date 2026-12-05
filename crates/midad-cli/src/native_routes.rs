@@ -67,6 +67,7 @@ type Call = unsafe extern "C" fn(*mut c_void, *mut *mut c_void) -> c_int;
 type ReqBegin = unsafe extern "C" fn(*const c_char, i64, *const c_char, i64) -> *mut c_void;
 type ReqStr = unsafe extern "C" fn(c_int, *const c_char, i64, *const c_char, i64);
 type ReqBody = unsafe extern "C" fn(*const Ffi);
+type ReqBodyJson = unsafe extern "C" fn(*const u8, i64) -> c_int;
 type FmtF64 = unsafe extern "C" fn(f64, *mut u8) -> c_int;
 type JsonFn = unsafe extern "C" fn(c_int, *mut c_void, FmtF64, *mut *const u8) -> i64;
 
@@ -95,6 +96,7 @@ pub struct NativeRoutes {
     req_begin: ReqBegin,
     req_str: ReqStr,
     req_body: ReqBody,
+    req_body_json: ReqBodyJson,
     req_end: End,
     json: JsonFn,
     calls: HashMap<String, Call>,
@@ -158,6 +160,7 @@ fn open(path: &std::path::Path, handlers: &[&str]) -> Result<NativeRoutes, Strin
         req_begin: sym(&lib, "mx_ffi_req_begin")?,
         req_str: sym(&lib, "mx_ffi_req_str")?,
         req_body: sym(&lib, "mx_ffi_req_body")?,
+        req_body_json: sym(&lib, "mx_ffi_req_body_json")?,
         req_end: sym(&lib, "mx_ffi_req_end")?,
         json: sym(&lib, "mx_ffi_json")?,
         calls,
@@ -454,28 +457,20 @@ impl RouteBackend for NativeRoutes {
     fn call_request(&mut self, handler: &str, req: &RouteRequest<'_>) -> Option<Result<RouteReply, String>> {
         let call = *self.calls.get(handler)?;
         let mut arena = Vec::new();
-        // The body is the one part of a request that can be any value; build it
-        // before anything is started, so a body the library cannot hold leaves
-        // the interpreter to answer without a call to undo.
-        let body = match req.body {
+        // The body is the one part of a request that can be any value. It goes
+        // over as its JSON text and the runtime parses it once, which is what
+        // keeps a large body from being rebuilt here one value at a time; text
+        // the runtime does not accept is built the old way below.
+        // The body's own bytes when the server has them, so a large body is
+        // parsed once by the runtime instead of being rebuilt here value by
+        // value; the text path covers a body that arrived another way.
+        let body_text = match req.body {
             Value::Null => None,
-            other => {
-                // SAFETY: one request at a time (the runtime lock), on one thread.
-                let mark = unsafe { (self.begin)() };
-                let f = self.to_ffi(other, &mut arena);
-                if f.is_none() {
-                    unsafe { (self.end)(mark, std::ptr::null_mut()) };
-                    return None;
-                }
-                // the objects built for the body belong to this call's mark
-                f.map(|f| (mark, f))
-            }
+            _ if !req.body_raw.is_empty() => None,
+            other => Some(other.to_json_string()),
         };
-        // SAFETY: as above; every pointer passed names bytes that outlive the call.
-        let mark = match &body {
-            Some((m, _)) => *m,
-            None => unsafe { (self.begin)() },
-        };
+        // SAFETY: one request at a time (the runtime lock), on one thread.
+        let mark = unsafe { (self.begin)() };
         let h = unsafe {
             (self.req_begin)(req.method.as_ptr().cast(), req.method.len() as i64, req.path.as_ptr().cast(), req.path.len() as i64)
         };
@@ -489,8 +484,21 @@ impl RouteBackend for NativeRoutes {
                 }
             }
         }
-        if let Some((_, f)) = &body {
-            unsafe { (self.req_body)(f) };
+        let body_src: Option<&[u8]> = if !req.body_raw.is_empty() {
+            Some(req.body_raw)
+        } else {
+            body_text.as_ref().map(|t| t.as_bytes())
+        };
+        if let Some(t) = body_src {
+            // SAFETY: the bytes outlive the call; the runtime copies what it keeps.
+            if unsafe { (self.req_body_json)(t.as_ptr(), t.len() as i64) } != 0 {
+                let f = self.to_ffi(req.body, &mut arena);
+                let Some(f) = f else {
+                    unsafe { (self.req_end)(mark, std::ptr::null_mut()) };
+                    return None;
+                };
+                unsafe { (self.req_body)(&f) };
+            }
         }
         let mut out: *mut c_void = std::ptr::null_mut();
         let rc = unsafe { call(h, &mut out) };

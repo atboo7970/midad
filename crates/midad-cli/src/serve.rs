@@ -193,21 +193,21 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
                 let started = Instant::now();
                 guard.fuel = REQUEST_FUEL;
                 guard.deadline = Some(started + REQUEST_BUDGET);
-                let r = guard.handle(&method, &path, query, headers, body);
+                let r = guard.handle_raw(&method, &path, query, headers, body, &bytes);
                 drop(guard);
                 if started.elapsed() > SLOW_HANDLER {
                     state.slow.store(SLOW_COOLDOWN, Ordering::Relaxed);
                 }
                 r
             }
-            None => match in_pool(rt.clone(), method.clone(), path.clone(), query, headers, body, Arc::clone(&state.slow)).await {
+            None => match in_pool(rt.clone(), PoolRequest { method: method.clone(), path: path.clone(), query, headers, body, raw: bytes.clone() }, Arc::clone(&state.slow)).await {
                 Ok(r) => r,
                 Err(code) => return error_response(code),
             },
         }
     } else {
         state.slow.fetch_sub(1, Ordering::Relaxed);
-        match in_pool(rt.clone(), method.clone(), path.clone(), query, headers, body, Arc::clone(&state.slow)).await {
+        match in_pool(rt.clone(), PoolRequest { method: method.clone(), path: path.clone(), query, headers, body, raw: bytes.clone() }, Arc::clone(&state.slow)).await {
             Ok(r) => r,
             Err(code) => return error_response(code),
         }
@@ -265,15 +265,17 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
 /// Run one request through the blocking pool: wait for the interpreter there,
 /// then call it. Used when the interpreter is busy or when the program does
 /// slow work, so a long handler never holds an async worker.
-async fn in_pool(
-    rt: Shared,
+struct PoolRequest {
     method: String,
     path: String,
     query: BTreeMap<Key, Value>,
     headers: BTreeMap<Key, Value>,
     body: Value,
-    slow: Arc<AtomicU32>,
-) -> Result<midad_core::runtime::Response, u16> {
+    raw: Bytes,
+}
+
+async fn in_pool(rt: Shared, req: PoolRequest, slow: Arc<AtomicU32>) -> Result<midad_core::runtime::Response, u16> {
+    let PoolRequest { method, path, query, headers, body, raw } = req;
     let job = tokio::task::spawn_blocking(move || {
         let queued = Instant::now();
         let mut guard = loop {
@@ -286,7 +288,7 @@ async fn in_pool(
         let started = Instant::now();
         guard.fuel = REQUEST_FUEL;
         guard.deadline = Some(started + REQUEST_BUDGET);
-        let r = guard.handle(&method, &path, query, headers, body);
+        let r = guard.handle_raw(&method, &path, query, headers, body, &raw);
         // A program that is slow in the pool stays in the pool: re-arming here
         // is what keeps a slow route from coming back inline every so often to
         // stall the only worker again.
