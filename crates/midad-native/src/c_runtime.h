@@ -515,9 +515,27 @@ static MxStr *mx_of_bool(long v) {
   return v ? mx_str_new("true", 4) : mx_str_new("false", 5);
 }
 
+/* Decimal digits of `v` into `buf`, returning the length. snprintf with "%ld"
+   was most of the cost of `str(i)` in a loop: it parses a format string and
+   goes through the locale machinery to print a number. The text is the same,
+   including a leading `-` and LONG_MIN, which is done without overflowing. */
+static int mx_fmt_long(char *buf, long v) {
+  char tmp[24];
+  int n = 0;
+  int k = 0;
+  unsigned long u = v < 0 ? (unsigned long)(-(v + 1)) + 1 : (unsigned long)v;
+  do {
+    tmp[n++] = (char)('0' + (int)(u % 10));
+    u /= 10;
+  } while (u);
+  if (v < 0) buf[k++] = '-';
+  while (n > 0) buf[k++] = tmp[--n];
+  return k;
+}
+
 static MxStr *mx_of_long(long v) {
   char buf[32];
-  int n = snprintf(buf, sizeof buf, "%ld", v);
+  int n = mx_fmt_long(buf, v);
   return mx_str_new(buf, n);
 }
 
@@ -753,7 +771,7 @@ static MxStr *mx_concat_of(MxStr *a, MxVal v) {
   long tn;
   switch (v.tag) {
     case MX_STR: return mx_concat(a, v.s);
-    case MX_INT: tn = (long)snprintf(tmp, sizeof tmp, "%ld", v.i); break;
+    case MX_INT: tn = (long)mx_fmt_long(tmp, v.i); break;
     case MX_BOOL: tn = v.i ? 4 : 5; memcpy(tmp, v.i ? "true" : "false", (size_t)tn); break;
     case MX_FLOAT: tn = (long)mx_fmt_f64_into(v.f, tmp); break;
     default: return mx_concat(a, mx_to_str(v));
