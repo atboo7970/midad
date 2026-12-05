@@ -1532,3 +1532,204 @@ static void mx_print_val(MxVal v) {
     }
   }
 }
+
+/* ---- JSON text into values ----
+   The server has parsed the body once already to route the request, so a
+   compiled handler used to be handed that same tree rebuilt through the FFI:
+   one map put and one list push per element, a string per key. This reads the
+   text instead, in one pass, into the values the interpreter would hold: an
+   object is a map, an array is a list, a number with no fraction and no
+   exponent is an int and anything else is a float, `null` is none. `ok` is 0
+   for text this does not accept and the caller takes the old path. */
+typedef struct MxJ { const char *p; long n, i; int ok; } MxJ;
+
+static int mx_j_hex4(const char *p, unsigned *out) {
+  unsigned v = 0;
+  for (int k = 0; k < 4; k++) {
+    char c = p[k];
+    unsigned d;
+    if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+    else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a' + 10);
+    else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A' + 10);
+    else return 0;
+    v = v * 16u + d;
+  }
+  *out = v;
+  return 1;
+}
+
+static void mx_j_utf8(char *o, long *k, unsigned cp) {
+  if (cp < 0x80) {
+    o[(*k)++] = (char)cp;
+  } else if (cp < 0x800) {
+    o[(*k)++] = (char)(0xC0 | (cp >> 6));
+    o[(*k)++] = (char)(0x80 | (cp & 0x3F));
+  } else if (cp < 0x10000) {
+    o[(*k)++] = (char)(0xE0 | (cp >> 12));
+    o[(*k)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    o[(*k)++] = (char)(0x80 | (cp & 0x3F));
+  } else {
+    o[(*k)++] = (char)(0xF0 | (cp >> 18));
+    o[(*k)++] = (char)(0x80 | ((cp >> 12) & 0x3F));
+    o[(*k)++] = (char)(0x80 | ((cp >> 6) & 0x3F));
+    o[(*k)++] = (char)(0x80 | (cp & 0x3F));
+  }
+}
+
+static void mx_j_ws(MxJ *j) {
+  while (j->i < j->n) {
+    char c = j->p[j->i];
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') j->i++;
+    else break;
+  }
+}
+
+/* One allocation of the encoded size: decoding a string never grows it. */
+static MxStr *mx_j_str(MxJ *j) {
+  if (j->i >= j->n || j->p[j->i] != '"') { j->ok = 0; return NULL; }
+  long start = ++j->i, e = start;
+  while (e < j->n) {
+    char c = j->p[e];
+    if (c == '\\') { e += 2; continue; }
+    if (c == '"') break;
+    e++;
+  }
+  if (e >= j->n) { j->ok = 0; return NULL; }
+  MxStr *s = mx_str_alloc(e - start);
+  long k = 0;
+  while (j->i < e) {
+    char c = j->p[j->i];
+    if (c != '\\') {
+      if ((unsigned char)c < 0x20) { j->ok = 0; return NULL; }
+      s->p[k++] = c;
+      j->i++;
+      continue;
+    }
+    char x = j->p[j->i + 1];
+    j->i += 2;
+    switch (x) {
+      case '"': s->p[k++] = '"'; break;
+      case '\\': s->p[k++] = '\\'; break;
+      case '/': s->p[k++] = '/'; break;
+      case 'b': s->p[k++] = '\b'; break;
+      case 'f': s->p[k++] = '\f'; break;
+      case 'n': s->p[k++] = '\n'; break;
+      case 'r': s->p[k++] = '\r'; break;
+      case 't': s->p[k++] = '\t'; break;
+      case 'u': {
+        unsigned cp;
+        if (j->i + 4 > j->n || !mx_j_hex4(j->p + j->i, &cp)) { j->ok = 0; return NULL; }
+        j->i += 4;
+        /* a surrogate pair is one code point, as serde reads it */
+        if (cp >= 0xD800 && cp <= 0xDBFF && j->i + 6 <= j->n && j->p[j->i] == '\\' && j->p[j->i + 1] == 'u') {
+          unsigned lo;
+          if (mx_j_hex4(j->p + j->i + 2, &lo) && lo >= 0xDC00 && lo <= 0xDFFF) {
+            cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
+            j->i += 6;
+          }
+        }
+        mx_j_utf8(s->p, &k, cp);
+        break;
+      }
+      default: j->ok = 0; return NULL;
+    }
+  }
+  j->i = e + 1;
+  s->len = k;
+  s->p[k] = 0;
+  return s;
+}
+
+static MxVal mx_j_num(MxJ *j) {
+  long st = j->i;
+  int frac = 0;
+  while (j->i < j->n) {
+    char c = j->p[j->i];
+    if (c >= '0' && c <= '9') j->i++;
+    else if (c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-') { frac = 1; j->i++; }
+    else break;
+  }
+  long len = j->i - st;
+  if (len <= 0 || len >= 64) { j->ok = 0; return mx_none(); }
+  char buf[64];
+  memcpy(buf, j->p + st, (size_t)len);
+  buf[len] = 0;
+  if (!frac && len <= 18) {
+    char *end = NULL;
+    long long v = strtoll(buf, &end, 10);
+    if (end && *end == 0) return mx_int((long)v);
+  }
+  char *end = NULL;
+  double d = strtod(buf, &end);
+  if (!end || *end != 0) { j->ok = 0; return mx_none(); }
+  return mx_float(d);
+}
+
+static MxVal mx_j_val(MxJ *j, int depth) {
+  if (depth > 64) { j->ok = 0; return mx_none(); }
+  mx_j_ws(j);
+  if (j->i >= j->n) { j->ok = 0; return mx_none(); }
+  char c = j->p[j->i];
+  if (c == '{') {
+    MxMap *m = mx_map_new();
+    j->i++;
+    mx_j_ws(j);
+    if (j->i < j->n && j->p[j->i] == '}') { j->i++; return mx_map_val(m); }
+    for (;;) {
+      mx_j_ws(j);
+      MxStr *k = mx_j_str(j);
+      if (!j->ok) return mx_none();
+      mx_j_ws(j);
+      if (j->i >= j->n || j->p[j->i] != ':') { j->ok = 0; return mx_none(); }
+      j->i++;
+      MxVal v = mx_j_val(j, depth + 1);
+      if (!j->ok) return mx_none();
+      mx_put(m, k, v);
+      mx_j_ws(j);
+      if (j->i < j->n && j->p[j->i] == ',') { j->i++; continue; }
+      if (j->i < j->n && j->p[j->i] == '}') { j->i++; return mx_map_val(m); }
+      j->ok = 0;
+      return mx_none();
+    }
+  }
+  if (c == '[') {
+    MxList *l = mx_list_new();
+    j->i++;
+    mx_j_ws(j);
+    if (j->i < j->n && j->p[j->i] == ']') { j->i++; return mx_list_val(l); }
+    for (;;) {
+      MxVal v = mx_j_val(j, depth + 1);
+      if (!j->ok) return mx_none();
+      mx_push(l, v);
+      mx_j_ws(j);
+      if (j->i < j->n && j->p[j->i] == ',') { j->i++; continue; }
+      if (j->i < j->n && j->p[j->i] == ']') { j->i++; return mx_list_val(l); }
+      j->ok = 0;
+      return mx_none();
+    }
+  }
+  if (c == '"') {
+    MxStr *s = mx_j_str(j);
+    if (!j->ok) return mx_none();
+    return mx_str(s);
+  }
+  if (c == 't' && j->i + 4 <= j->n && memcmp(j->p + j->i, "true", 4) == 0) { j->i += 4; return mx_bool(1); }
+  if (c == 'f' && j->i + 5 <= j->n && memcmp(j->p + j->i, "false", 5) == 0) { j->i += 5; return mx_bool(0); }
+  if (c == 'n' && j->i + 4 <= j->n && memcmp(j->p + j->i, "null", 4) == 0) { j->i += 4; return mx_none(); }
+  return mx_j_num(j);
+}
+
+static MxVal mx_json_parse(const char *p, long n, int *ok) {
+  MxJ j;
+  j.p = p;
+  j.n = n;
+  j.i = 0;
+  j.ok = 1;
+  MxVal v = mx_j_val(&j, 0);
+  mx_j_ws(&j);
+  if (j.ok && j.i == j.n) { *ok = 1; return v; }
+  /* What was built so far is the pool's: it goes back at the end of the
+     statement, and nothing here frees it early. */
+  *ok = 0;
+  return mx_none();
+}

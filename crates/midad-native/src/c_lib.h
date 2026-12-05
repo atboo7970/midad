@@ -392,6 +392,19 @@ void mx_ffi_req_str(int which, const char *k, long kl, const char *v, long vl) {
 
 void mx_ffi_req_body(const MxFfi *v) { mx_put(mx_kit.req, &mx_k_body, mx_ffi_val(v)); }
 
+/* The request body from its JSON text, parsed once in the runtime. Returns 0
+   when it took, or -1 for text this does not accept, and the host then builds
+   the body value by value. */
+int mx_ffi_req_body_json(const char *p, long n) {
+  int ok = 0;
+  MxVal v = mx_json_parse(p, n, &ok);
+  if (!ok) return -1;
+  mx_put(mx_kit.req, &mx_k_body, v);
+  /* the value's first reference belongs to the pool, given back at
+     `mx_ffi_req_end`, so nothing is released here */
+  return 0;
+}
+
 /* Finish a request: give back the response, drop what the request held and
    everything the call made. */
 void mx_ffi_req_end(size_t mark, void *out) {
