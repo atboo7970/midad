@@ -45,8 +45,10 @@ project owner sent after it.
 - **Native permission table**: a read-only table emitted at build time and checked
   in the native runtime, so native programs can enforce exact paths at run time
   and, later, directory grants.
-- **Server hardening**: request log with ids, security headers by default, query
-  parsing limits, `HEAD` on routes.
+- **Server hardening**: done: `nosniff` and `no-referrer` headers by default,
+  opt-in request log with ids. Not done: `Content-Security-Policy`, query
+  parsing limits (duplicate keys, key and value length, malformed `%`), `HEAD`
+  on routes, header size and count limits, a connection cap, a slow-read timeout.
 - **Supply chain**: `cargo audit` runs in CI (advisory); a pinned toolchain and
   MSRV, release checksums and signatures, and a plan for `serde_yaml` (archived
   upstream) are not done.

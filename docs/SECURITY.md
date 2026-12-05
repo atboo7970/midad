@@ -49,7 +49,11 @@ test that shows it.
   check, and the dependency set has not been reviewed for known issues.
 - **No TLS in the server.** `midad run` speaks plain HTTP; TLS is the proxy's job,
   and the docs say so rather than implying otherwise.
-- **No rate limiting, no per-request logging, no request ids.** A server built
+- **No rate limiting.** Per-request logging and request ids exist but are off by
+  default (`MIDAD_REQUEST_LOG=1`; method, path without the query, status, ms and
+  an id on stderr, `x-request-id` on the response), so a server started without it still
+  cannot tell you who sent what. The id is the caller's `x-request-id` only when it is short and made of letters,
+  digits, `-`, `_` and `.`. A server built
   today cannot tell you who sent what, which is a security property as much as an
   operational one.
 - **No sandbox around FFI.** Once `ffi` is granted, the callee runs with the

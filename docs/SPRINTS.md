@@ -619,3 +619,7 @@ Not done yet from the review: directory file grants with canonicalization, in-pr
 ### Directory file grants (Dec 5)
 
 Review item 1. The checker used to demand `"*"` for any computed path, so the only way to read a path built at run time was the whole filesystem, which a native build then refuses. Now a trailing `/` or `/**` names a directory; the checker lets a computed path through under one and the runtime canonicalizes target and grant and requires containment. Tests first failed for two reasons that were mine: the checker rejected the computed target before the runtime ran, and my test expected an exact grant to cover a computed path (it never did; fixed the test, not the rule). The language has no NUL escape, so the NUL case is guarded in code but cannot be written as a test program. Race between check and open not handled.
+
+### Security headers and an opt-in request log (Dec 5)
+
+Review item 9. Headers are always on (a route's own value wins); the log is opt-in so the benchmarks do not pay a stderr write per request. Measured before/after on /big and it is noise: 250/237/239 vs 236/255/236 us. I did not measure with the log on. Not done: CSP, query parsing limits, HEAD on routes, header/connection limits, slow-read timeout.
