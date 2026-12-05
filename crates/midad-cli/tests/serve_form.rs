@@ -164,3 +164,40 @@ fn the_request_log_has_method_path_status_time_and_id_and_no_query() {
     assert!(!text.contains("secret123"), "the query string must not be logged: {text}");
     assert!(!text.contains("token="), "{text}");
 }
+
+#[test]
+fn head_runs_a_get_route_and_sends_no_body() {
+    let (_g, addr, _log) = start("head", false);
+    let r = request(addr, "HEAD", "/plain", "", "");
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    assert!(r.to_lowercase().contains("content-type: application/json"), "{r}");
+    let body = r.split("\r\n\r\n").nth(1).unwrap_or("");
+    assert!(body.is_empty(), "HEAD must not carry a body: {body:?}");
+    let g = request(addr, "GET", "/plain", "", "");
+    assert!(g.contains("\"ok\""), "{g}");
+}
+
+#[test]
+fn a_malformed_or_oversized_query_is_a_400() {
+    let (_g, addr, _log) = start("badq", false);
+    for q in ["/plain?a=100%", "/plain?a=%zz", "/plain?a=%ff"] {
+        let r = request(addr, "GET", q, "", "");
+        assert!(r.starts_with("HTTP/1.1 400"), "{q}: {r}");
+        assert!(r.contains("bad request"), "{q}: {r}");
+    }
+    let many: String = (0..200).map(|i| format!("k{i}=1")).collect::<Vec<_>>().join("&");
+    let r = request(addr, "GET", &format!("/plain?{many}"), "", "");
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+    let long = format!("/plain?a={}", "x".repeat(9000));
+    let r = request(addr, "GET", &long, "", "");
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+    let ok = request(addr, "GET", "/plain?a=%41&b=2", "", "");
+    assert!(ok.starts_with("HTTP/1.1 200"), "{ok}");
+}
+
+#[test]
+fn a_malformed_form_body_is_a_400() {
+    let (_g, addr, _log) = start("badf", false);
+    let r = request(addr, "POST", "/plain", "application/x-www-form-urlencoded", "a=100%");
+    assert!(r.starts_with("HTTP/1.1 400"), "{r}");
+}
