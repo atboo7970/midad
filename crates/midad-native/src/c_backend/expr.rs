@@ -151,8 +151,8 @@ impl<'a> Emitter<'a> {
                         None
                     };
                     match slots {
-                        Some(slots) => format!(
-                            "mx_map_tmpl({}, (long[]){{{}}}, (MxStr *[]){{{}}}, (MxVal[]){{{}}}, 16)",
+                        Some((slots, cap)) => format!(
+                            "mx_map_tmpl({}, (long[]){{{}}}, (MxStr *[]){{{}}}, (MxVal[]){{{}}}, {})",
                             ks.len(),
                             slots
                                 .iter()
@@ -160,7 +160,8 @@ impl<'a> Emitter<'a> {
                                 .collect::<Vec<_>>()
                                 .join(", "),
                             ks.join(", "),
-                            vs.join(", ")
+                            vs.join(", "),
+                            cap
                         ),
                         None => format!(
                             "mx_map_lit({}, (MxStr *[]){{{}}}, (MxVal[]){{{}}})",
@@ -350,18 +351,31 @@ impl<'a> Emitter<'a> {
 /// a key that is not a literal, a repeated key (the put loop would overwrite
 /// the earlier one, a template would place both), or more entries than the 16
 /// slots `mx_map_new` starts with can hold before `mx_put` would grow it.
-fn map_slots(keys: &[&str]) -> Option<Vec<usize>> {
-    const CAP: usize = 16;
-    if keys.is_empty() || keys.len() > 11 {
+fn map_slots(keys: &[&str]) -> Option<(Vec<usize>, usize)> {
+    // A literal knows its size, so it gets the smallest table that holds it
+    // without growing while it is built: eight slots up to five entries,
+    // sixteen up to eleven (where `mx_put` would have grown a 16-slot map).
+    // What that saves is the allocation and the zeroing of the slots the
+    // literal does not use: measured, a one-key map gained as much as a
+    // four-key one, so it is not where the entries land.
+    if keys.is_empty() {
         return None;
     }
+    let cap = if keys.len() <= 5 {
+        8
+    } else if keys.len() <= 11 {
+        16
+    } else {
+        return None;
+    };
+    let cap_mask = cap - 1;
     let mut uniq = HashSet::new();
     for k in keys {
         if !uniq.insert(*k) {
             return None;
         }
     }
-    let mut taken = [false; CAP];
+    let mut taken = [false; 16];
     let mut out = Vec::with_capacity(keys.len());
     for k in keys {
         let mut h: u64 = 1469598103934665603;
@@ -369,12 +383,12 @@ fn map_slots(keys: &[&str]) -> Option<Vec<usize>> {
             h ^= *b as u64;
             h = h.wrapping_mul(1099511628211);
         }
-        let mut i = (h as usize) & (CAP - 1);
+        let mut i = (h as usize) & cap_mask;
         while taken[i] {
-            i = (i + 1) & (CAP - 1);
+            i = (i + 1) & cap_mask;
         }
         taken[i] = true;
         out.push(i);
     }
-    Some(out)
+    Some((out, cap))
 }
