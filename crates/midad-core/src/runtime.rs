@@ -78,6 +78,10 @@ pub struct RouteRequest<'r> {
     pub query: &'r BTreeMap<Key, Value>,
     pub headers: &'r BTreeMap<Key, Value>,
     pub body: &'r Value,
+    /// The body's bytes as they arrived, for a compiled handler that parses
+    /// them itself instead of taking the value above. Empty when there is no
+    /// body, and never a body that is not what `body` was built from.
+    pub body_raw: &'r [u8],
 }
 
 /// What a handler answered, before the response rules apply: the `status`,
@@ -356,6 +360,13 @@ impl<'a> Runtime<'a> {
     }
 
     pub fn handle(&mut self, method: &str, path: &str, query: BTreeMap<Key, Value>, headers: BTreeMap<Key, Value>, body: Value) -> Response {
+        self.handle_raw(method, path, query, headers, body, b"")
+    }
+
+    /// The same, with the body's own bytes. A compiled handler parses those
+    /// itself, which is what keeps a large body from being rebuilt value by
+    /// value; the interpreter reads `body` and ignores them.
+    pub fn handle_raw(&mut self, method: &str, path: &str, query: BTreeMap<Key, Value>, headers: BTreeMap<Key, Value>, body: Value, body_raw: &[u8]) -> Response {
         let prog = self.prog;
         let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
         let mut path_matched = false;
@@ -393,7 +404,7 @@ impl<'a> Runtime<'a> {
             // directly, when nothing needs `req` as a value first.
             if let (Some(h), true) = (r.handler, prog.before.is_empty()) {
                 if let Some(backend) = self.route_backend.as_mut() {
-                    let rr = RouteRequest { method, path, params: &params, query: &query, headers: &headers, body: &body };
+                    let rr = RouteRequest { method, path, params: &params, query: &query, headers: &headers, body: &body, body_raw };
                     match backend.call_request(h, &rr) {
                         Some(Ok(rep)) => return self.reply(rep),
                         Some(Err(msg)) => return err_response(500, &msg),
