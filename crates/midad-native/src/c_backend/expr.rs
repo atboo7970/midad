@@ -125,6 +125,8 @@ impl<'a> Emitter<'a> {
                 } else {
                     let mut ks = Vec::new();
                     let mut vs = Vec::new();
+                    let mut lits: Vec<&str> = Vec::new();
+                    let mut all_lit = true;
                     for (k, v) in entries {
                         if self.ty(k)? != Cty::Str {
                             return Err(refuse("a map key that is not a string"));
@@ -133,13 +135,40 @@ impl<'a> Emitter<'a> {
                         let vt = self.ty(v)?;
                         let vc = self.expr(v)?;
                         vs.push(to_val(vt, &vc));
+                        match &k.kind {
+                            ExprKind::Str(text) => {
+                                if all_lit {
+                                    lits.push(text.as_str());
+                                }
+                            }
+                            // a key that is not a literal is hashed at run time
+                            _ => all_lit = false,
+                        }
                     }
-                    format!(
-                        "mx_map_lit({}, (MxStr *[]){{{}}}, (MxVal[]){{{}}})",
-                        ks.len(),
-                        ks.join(", "),
-                        vs.join(", ")
-                    )
+                    let slots = if all_lit && lits.len() == entries.len() {
+                        map_slots(&lits)
+                    } else {
+                        None
+                    };
+                    match slots {
+                        Some(slots) => format!(
+                            "mx_map_tmpl({}, (long[]){{{}}}, (MxStr *[]){{{}}}, (MxVal[]){{{}}}, 16)",
+                            ks.len(),
+                            slots
+                                .iter()
+                                .map(|s| s.to_string())
+                                .collect::<Vec<_>>()
+                                .join(", "),
+                            ks.join(", "),
+                            vs.join(", ")
+                        ),
+                        None => format!(
+                            "mx_map_lit({}, (MxStr *[]){{{}}}, (MxVal[]){{{}}})",
+                            ks.len(),
+                            ks.join(", "),
+                            vs.join(", ")
+                        ),
+                    }
                 }
             }
             ExprKind::Binary(op, l, r) => {
@@ -313,4 +342,39 @@ impl<'a> Emitter<'a> {
     pub(super) fn unpin(&mut self, e: &Expr<'a>) {
         self.bound.remove(&(e as *const Expr as usize));
     }
+}
+
+/// The slots a map literal's keys occupy, worked out the way the runtime's
+/// `mx_put` does it: FNV-1a over the key's bytes, then linear probing from
+/// there. `None` when the map has to go through the run-time put loop anyway:
+/// a key that is not a literal, a repeated key (the put loop would overwrite
+/// the earlier one, a template would place both), or more entries than the 16
+/// slots `mx_map_new` starts with can hold before `mx_put` would grow it.
+fn map_slots(keys: &[&str]) -> Option<Vec<usize>> {
+    const CAP: usize = 16;
+    if keys.is_empty() || keys.len() > 11 {
+        return None;
+    }
+    let mut uniq = HashSet::new();
+    for k in keys {
+        if !uniq.insert(*k) {
+            return None;
+        }
+    }
+    let mut taken = [false; CAP];
+    let mut out = Vec::with_capacity(keys.len());
+    for k in keys {
+        let mut h: u64 = 1469598103934665603;
+        for b in k.as_bytes() {
+            h ^= *b as u64;
+            h = h.wrapping_mul(1099511628211);
+        }
+        let mut i = (h as usize) & (CAP - 1);
+        while taken[i] {
+            i = (i + 1) & (CAP - 1);
+        }
+        taken[i] = true;
+        out.push(i);
+    }
+    Some(out)
 }
