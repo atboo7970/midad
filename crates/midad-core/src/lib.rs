@@ -11,6 +11,7 @@ pub mod html;
 pub mod parse;
 pub mod project;
 pub mod runtime;
+pub mod value;
 pub mod sandbox;
 mod vm;
 pub mod fmt;

@@ -16,7 +16,7 @@
 //! runs it. Both paths produce the same values, which is what the tests check.
 
 use crate::ast::{BinOp, Expr, ExprKind, Span, Stmt, UnOp};
-use crate::runtime::{Key, Value};
+use crate::value::{Key, Value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
