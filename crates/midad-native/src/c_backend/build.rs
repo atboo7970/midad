@@ -262,7 +262,9 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
         em.out.push_str("#define MX_LIB 1\n#include <setjmp.h>\n");
         // A call's objects from one bump arena, given back at `mx_ffi_end`.
         // A `par` program allocates on other threads, so it keeps malloc.
-        if em.par_ids.is_empty() && std::env::var("MIDAD_ARENA").as_deref() == Ok("1") {
+        // `MIDAD_ARENA=0` at build time keeps malloc everywhere, for measuring
+        // the two side by side.
+        if em.par_ids.is_empty() && std::env::var("MIDAD_ARENA").as_deref() != Ok("0") {
             em.out.push_str("#define MX_ARENA 1\n");
         }
     }
