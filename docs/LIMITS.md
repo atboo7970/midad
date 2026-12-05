@@ -209,6 +209,23 @@ instead of only where its data happens to be in scope. What they do not have:
 - Incremental builds; every `--native-all` build calls `cc` on the whole program.
 - A license file: all rights reserved until one is chosen.
 
+## Directory grants
+
+`fs_read: ["data/"]` (or `"data/**"`, the same thing) allows every path under
+`data/`, and the same for `fs_write`. The interpreter decides each call on real
+paths: the target, or for a write to a file that does not exist yet its parent
+directory, is canonicalized and must sit inside the canonical grant directory,
+so `..` and a symlink that leaves the directory are refused, and so is a path
+that cannot be resolved or that contains a NUL. A relative grant is relative to
+the directory the program runs in. A computed target (`read_file(p)`) is
+accepted by the checker when a directory grant exists, and checked at run time.
+The grant directory itself is not a file and is not matched. Exact paths and `*`
+mean what they always meant, and `midad check` does not warn about `*` yet.
+Native builds refuse a directory grant by name, like `*`, because the native
+runtime has no path check of its own. Not covered: a file that is replaced by a
+symlink between the check and the open (a race), which needs `openat`-style
+handling and is not built.
+
 ## Wildcard permissions do not compile
 
 `fs_read: ["*"]` (and the same for `fs_write`, `net`, `env`) is honoured by the
