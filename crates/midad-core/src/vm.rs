@@ -455,16 +455,28 @@ impl<'a> Compiler<'a> {
                 let jf = self.code.len();
                 self.code.push(Instr::JumpIfFalse(0));
                 self.expr(r)?;
+                let je = self.code.len();
+                self.code.push(Instr::Jump(0));
+                let short_false = self.code.len() as u32;
+                let fk = self.k(Value::Bool(false));
+                self.code.push(Instr::PushK(fk));
                 let end = self.code.len() as u32;
-                self.code[jf] = Instr::JumpIfFalse(end);
+                self.code[jf] = Instr::JumpIfFalse(short_false);
+                self.code[je] = Instr::Jump(end);
             }
             ExprKind::Binary(BinOp::Or, l, r) => {
                 self.expr(l)?;
                 let jt = self.code.len();
                 self.code.push(Instr::JumpIfTrue(0));
                 self.expr(r)?;
+                let je = self.code.len();
+                self.code.push(Instr::Jump(0));
+                let short_true = self.code.len() as u32;
+                let tk = self.k(Value::Bool(true));
+                self.code.push(Instr::PushK(tk));
                 let end = self.code.len() as u32;
-                self.code[jt] = Instr::JumpIfTrue(end);
+                self.code[jt] = Instr::JumpIfTrue(short_true);
+                self.code[je] = Instr::Jump(end);
             }
             ExprKind::Binary(BinOp::Add, l, r) if matches!(l.kind, ExprKind::Str(_)) => {
                 let ExprKind::Str(ls) = &l.kind else { return Err(No) };
