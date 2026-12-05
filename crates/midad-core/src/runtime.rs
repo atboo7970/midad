@@ -433,6 +433,9 @@ impl<'a> Runtime<'a> {
                 ("query".into(), Value::Map(Arc::new(query))),
                 ("headers".into(), Value::Map(Arc::new(headers))),
                 ("body".into(), body),
+                // The body's size as it arrived, without parsing it. A route
+                // that only measures or forwards a body reads this.
+                ("body_len".into(), Value::Int(body_raw.len() as i64)),
                 ("ctx".into(), Value::Map(Arc::new(BTreeMap::new()))),
             ])));
             // `before` blocks run on every matched request, in source order, in
