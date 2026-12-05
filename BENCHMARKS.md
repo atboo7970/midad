@@ -28,6 +28,22 @@ is estimated and nothing is extrapolated from a different machine.
 > they were taken in other sessions, so their Cranelift cells are upper bounds
 > on its speed. C backend and interpreter rows are unaffected.
 
+## GET /big with the request arena on by default (Dec 5)
+
+Compiled handler (`midad run --native-handlers`), one vCPU, one keep-alive connection, 1000 requests per round, three rounds, every server restarted between rounds, all four servers measured in the same session and interleaved round by round. The route builds 500 maps of five fields (an int, `"item-" + str(i)`, a float, a two-item list, a bool) and answers 33,781 bytes of JSON; the Go, Node and Rust programs do the same work and answer the same bytes.
+
+| server | us/req, three rounds | median |
+|---|---|---|
+| midad, arena | 136.0 / 136.5 / 137.3 | 136.5 |
+| midad, `MIDAD_ARENA=0` | 186.0 / 188.3 / 186.0 | 186.0 |
+| Go (net/http) | 84.9 / 85.5 / 86.7 | 85.5 |
+| Node (http) | 182.3 / 211.6 / 224.5 | 211.6 |
+| Rust (axum) | 325.3 / 325.4 / 328.2 | 325.4 |
+
+The arena is 27% on this route. Where the remaining 137 us goes, measured on the same program in the same session: a route that builds the same 500 maps and answers `{"n":500}` instead of the list answers in 61.0 us/req with the arena (111.0 without), so building is 61 and writing the 33,781 bytes of JSON is about 75. Go does both in 85. The next target is the writer.
+
+The 300 KB POST route (parse 5000 objects, answer two fields) goes the other way with the arena, about 6%: 1388.6 / 1411.9 us/req with `MIDAD_ARENA=0`, 1476.5 / 1495.6 with it. That route is still ahead of the other three as measured in the session before this one (midad 1385, Rust 1599, Node 1644, Go 3773).
+
 ## Method
 
 - One vCPU, Linux, `rustc` release build of `midad` (`cargo build --release`).
