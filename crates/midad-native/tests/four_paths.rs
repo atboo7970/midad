@@ -310,3 +310,46 @@ fn a_push_or_put_as_a_statement_refuses_rather_than_mutating() {
         "let m = {\"a\": \"1\"};\nput(m, \"b\", \"2\");\nprint(str(len(keys(m))));",
     );
 }
+
+
+/// SHA-256, HMAC-SHA-256 and hex against their published vectors (FIPS 180-4,
+/// RFC 4231), pinned as literal bytes so that two implementations agreeing on a
+/// wrong answer cannot pass. Cranelift carries none of these builtins yet, so a
+/// refusal there is allowed and is not a wrong answer.
+#[test]
+fn crypto_builtins_match_published_vectors() {
+    let src: &'static str = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\n\
+print(crypto.sha256(\"abc\"));\n\
+print(crypto.sha256(\"\"));\n\
+print(crypto.sha256(\"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq\"));\n\
+print(crypto.hmac_sha256(\"Jefe\", \"what do ya want for nothing?\"));\n\
+print(hex.encode(\"hi\"));\n\
+print(unwrap_or(hex.decode(\"6869\"), \"none\"));\n\
+print(str(is_none(hex.decode(\"ff\"))));\n\
+print(str(is_none(hex.decode(\"abc\"))));\n\
+print(hex.encode(\"é\"));\n\
+print(str(len(random.hex(16))));\n\
+```\n";
+    let want = String::from("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n\
+248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1\n\
+5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\n\
+6869\nhi\ntrue\ntrue\nc3a9\n32\n");
+    assert_eq!(interp(src), Ok(want.to_string()), "interpreter");
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    if cc_ready() {
+        let out = tmp("crypto").join("prog");
+        midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8")).expect("c build");
+        assert_eq!(run_bin(&out), Ok(want.clone()), "C backend");
+    }
+    if archive_ready() {
+        let out = tmp("crypto-cl").join("prog");
+        match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => assert_eq!(run_bin(&out), Ok(want), "Cranelift backend"),
+            Err(midad_native::NativeError::Unsupported(_)) => {}
+            Err(e) => panic!("cranelift build: {e:?}"),
+        }
+    }
+}
