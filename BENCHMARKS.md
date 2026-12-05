@@ -1129,3 +1129,32 @@ Reading it: the pool is what makes the difference on several cores. Four workers
 ## Compiled handlers on the 500-map route (Dec 5, write-back fix)
 
 One vCPU, 45 KB response, 3 runs of 4,000 requests, same session. Compiled handler before the fix: 254, 265, 270 us/req. After: 202, 205, 212. Interpreted: 205 to 237. Bodies are byte-identical. Compiled is level with interpreted, not faster, and the handler call (90 us) is what remains. Go and Node were not measured in this session, so there is no new comparison to them; the last same-session numbers are in the sections above. Real Mac and multi-core compiled-handler runs are still unmeasured.
+
+## Request arena, and the first same-session win over Go and Node (Dec 5)
+
+Compiled handler (`midad run --native-handlers`), one vCPU, one keep-alive connection, 4,000 requests per run, three runs per server, servers restarted between runs. `MIDAD_ARENA=1` builds the library with the request arena; the Go and Node programs do the identical work (the same map, the same `"item-" + str(i)`, the same two-item list), so the comparison is work for work. Everything below is from one session; the box is slower than the session earlier in the day, where the same Go route read 86.5 us/req, so the ratios are the claim and the absolute numbers are not comparable across sessions.
+
+4-key map route, 500 items:
+
+| server | us/req, three runs | median |
+|---|---|---|
+| midad, arena off | 149.3, 149.1, 149.0 | 149.1 |
+| midad, arena on | 117.1, 117.0, 120.1 | 117.1 |
+| go (identical route) | 131.4, 128.0, 129.1 | 129.1 |
+
+The arena takes 21% off the route, and with it midad is 1.10x faster than Go on the same work. This is the first route where that is true; before the arena the same comparison had midad about 1.4x behind.
+
+Full route (5 keys, `"item-" + str(i)`, a two-item list), 500 items, each server measured against midad in its own pair so the two do not contend:
+
+| server | us/req, three runs | median | midad's lead |
+|---|---|---|---|
+| midad, arena on | 180.9, 175.2, 175.0 | 175.2 | |
+| go | 267.1, 254.9, 259.6 | 259.6 | 1.48x |
+| midad, arena on | 189.5, 178.1, 178.2 | 178.2 | |
+| node | 332.3, 325.4, 237.8 | 325.4 | 1.83x |
+
+Without the arena the same route read 234.7 us/req in this session, so the arena is 26% here.
+
+Memory: peak RSS 7.4 to 7.7 MB across eight consecutive rounds of 3,000 requests with the arena on, so nothing accumulates per request. Two bugs were found getting there. The reset first sat in `mx_ffi_end`, which the server's fast path never calls (it calls `mx_ffi_req_end`), and the server then grew 230 KB per request: per-request time went from 41 us at 100 requests to 4,700 us at 2,000. And the request maps the bridge keeps between calls, plus the request-string block cache, must bypass the arena, because a reset would leave them pointing at reused memory.
+
+Limits: one vCPU, one client, one connection, compiled handlers only (the interpreter does not use this runtime), and no run on a Mac or across cores. Node is one process. The arena also means a call's peak memory is what it allocates in total rather than what it holds at once, which a route that allocates far more than it returns would feel.
