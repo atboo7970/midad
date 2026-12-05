@@ -336,6 +336,7 @@ static MxStr mx_k_params = {6, 6, (char *)"params", 0, MX_IMMORTAL, 0};
 static MxStr mx_k_query = {5, 5, (char *)"query", 0, MX_IMMORTAL, 0};
 static MxStr mx_k_headers = {7, 7, (char *)"headers", 0, MX_IMMORTAL, 0};
 static MxStr mx_k_body = {4, 4, (char *)"body", 0, MX_IMMORTAL, 0};
+static MxStr mx_k_body_len = {8, 8, (char *)"body_len", 0, MX_IMMORTAL, 0};
 static MxStr mx_k_ctx = {3, 3, (char *)"ctx", 0, MX_IMMORTAL, 0};
 
 typedef struct { MxMap *req, *params, *query, *headers, *ctx; } MxKit;
@@ -380,6 +381,7 @@ void *mx_ffi_req_begin(const char *m, long ml, const char *p, long pl) {
   mx_put(r, &mx_k_query, mx_map_val(mx_kit.query));
   mx_put(r, &mx_k_headers, mx_map_val(mx_kit.headers));
   mx_put(r, &mx_k_body, mx_none());
+  mx_put(r, &mx_k_body_len, mx_int(0));
   mx_put(r, &mx_k_ctx, mx_map_val(mx_kit.ctx));
   return r;
 }
@@ -395,7 +397,16 @@ void mx_ffi_req_body(const MxFfi *v) { mx_put(mx_kit.req, &mx_k_body, mx_ffi_val
 /* The request body from its JSON text, parsed once in the runtime. Returns 0
    when it took, or -1 for text this does not accept, and the host then builds
    the body value by value. */
+/* Set by the generated module: 1 when the program can read the body, 0 when no
+   code path in it mentions one. A handler that cannot see the body must not pay
+   for parsing it, and a body of a few hundred kilobytes is not free. */
+extern int mx_wants_body;
+
 int mx_ffi_req_body_json(const char *p, long n) {
+  /* The size is always there, and it costs nothing: a handler that only needs
+     to measure or forward a body reads this and never parses. */
+  mx_put(mx_kit.req, &mx_k_body_len, mx_int(n));
+  if (!mx_wants_body) return 0;
   int ok = 0;
   MxVal v = mx_json_parse(p, n, &ok);
   if (!ok) return -1;
