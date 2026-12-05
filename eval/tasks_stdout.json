@@ -1,0 +1,22 @@
+[
+ {
+  "name": "sum_list",
+  "prompt": "Write a complete program that prints the sum of the integers 4, -2, 9 and 0.",
+  "expected_stdout": "11"
+ },
+ {
+  "name": "fizzbuzz",
+  "prompt": "Write a complete program that prints the numbers 1 to 15, one per line. For multiples of 3 print Fizz instead of the number, for multiples of 5 print Buzz, and for multiples of both print FizzBuzz.",
+  "expected_stdout": "1\n2\nFizz\n4\nBuzz\nFizz\n7\n8\nFizz\nBuzz\n11\nFizz\n13\n14\nFizzBuzz"
+ },
+ {
+  "name": "primes",
+  "prompt": "Write a complete program that prints the first 10 prime numbers on one line, separated by single spaces.",
+  "expected_stdout": "2 3 5 7 11 13 17 19 23 29"
+ },
+ {
+  "name": "count_words",
+  "prompt": "Write a complete program that prints the number of words in this sentence: the quick brown fox jumps over the lazy dog",
+  "expected_stdout": "9"
+ }
+]
