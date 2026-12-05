@@ -732,6 +732,21 @@ fn wildcard_grants_are_refused_by_native_builds() {
     assert!(err.contains('*'), "{err}");
 }
 
+#[test]
+fn directory_grants_are_refused_by_native_builds() {
+    // a directory grant is checked against real paths at run time, which the
+    // native runtime cannot do, so it would compile into unchecked access
+    for list in ["\"data/\"", "\"data/**\""] {
+        let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [{list}]\n---\n```fn\nfunction f(): string {{\n  return unwrap_or(read_file(\"data/x.txt\"), \"\");\n}}\n```\n```exec\nprint(\"x\");\n```\n");
+        let leaked: &'static str = Box::leak(src.into_boxed_str());
+        let (p, d) = midad_core::analyze(leaked);
+        assert!(d.is_empty(), "{d:?}");
+        let p = p.expect("program");
+        let err = format!("{:?}", compile(&p).err().expect("a directory grant must be refused"));
+        assert!(err.contains("directory grant"), "{err}");
+    }
+}
+
 /// Whole-program AOT: the `exec` block plus every function it calls compiles to
 /// one executable, and it prints exactly what the interpreter prints. Skipped
 /// when the runtime archive has not been built (it needs `cargo build --release`).
