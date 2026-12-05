@@ -433,7 +433,14 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
         }
     }
     if lib {
+        // Whether any code path in this module can read the request body: the
+        // program's own string literals decide it, not the emitted text (the
+        // bridge and the route wrappers mention the key themselves). A program
+        // that never writes "body" cannot read one, so the bridge skips the
+        // parse; one that does keeps it.
+        let wants_body = lits.contains_key("body");
         em.out.push_str(LIB_BRIDGE);
+        let _ = writeln!(em.out, "\nint mx_wants_body = {};", if wants_body { 1 } else { 0 });
     }
     Ok(em.out)
 }
