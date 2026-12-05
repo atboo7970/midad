@@ -130,6 +130,18 @@ fn text_response(status: u16, body: Bytes, content_type: &'static str) -> Reply 
     r
 }
 
+/// A file from the static directory.
+///
+/// It carries a marker that `harden` removes: the program did not write this
+/// document, so a policy that forbids inline script could break a page midad had
+/// no part in. Everything midad renders gets the policy; a file it merely hands
+/// over does not.
+fn static_response(status: u16, body: Bytes, content_type: &'static str) -> Reply {
+    let mut r = text_response(status, body, content_type);
+    r.headers_mut().insert("x-midad-static", header::HeaderValue::from_static("1"));
+    r
+}
+
 /// An HTML form's body (`application/x-www-form-urlencoded`) as a map.
 ///
 /// Without this a form submission had nowhere to go: every non-empty body was
@@ -178,7 +190,7 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
         if let Some(root) = state.static_root.as_deref() {
             if let Some((bytes, ct)) = read_static(root, &path) {
                 let body = if method == "HEAD" { Bytes::new() } else { Bytes::from(bytes) };
-                return text_response(200, body, ct);
+                return static_response(200, body, ct);
             }
         }
     }
@@ -297,7 +309,7 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
         if let (Some(root), "GET" | "HEAD") = (state.static_root.as_deref(), method.as_str()) {
             if let Some((bytes, ct)) = read_static(root, &path) {
                 let body = if method == "HEAD" { Bytes::new() } else { Bytes::from(bytes) };
-                return text_response(200, body, ct);
+                return static_response(200, body, ct);
             }
         }
     }
@@ -483,6 +495,21 @@ fn harden(r: &mut Reply) {
     }
     if !h.contains_key(header::REFERRER_POLICY) {
         h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
+    }
+    // The marker the static path sets, removed here so it never reaches a
+    // client: a served file is not a page midad rendered.
+    let from_static = h.remove("x-midad-static").is_some();
+    // A midad page is built from templates and user data, and a browser will run
+    // an inline script that came from either unless the page says not to. The
+    // policy allows the page's own origin and nothing else; a route that needs
+    // more sets its own `content-security-policy` and this leaves it alone.
+    if !from_static && !h.contains_key("content-security-policy") {
+        h.insert(
+            "content-security-policy",
+            header::HeaderValue::from_static(
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+            ),
+        );
     }
 }
 
