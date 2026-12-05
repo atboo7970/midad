@@ -1014,3 +1014,28 @@ return respond(200, {"who": who});
     let prog = prog.expect("program");
     assert_eq!(prog.before.len(), 1, "only the entry file's middleware belongs to the program");
 }
+
+#[test]
+fn an_aliased_import_inside_the_project_does_not_trigger_w002() {
+    let t = temp("alias_w002");
+    write(&t.0, "lib/math.md", LIB);
+    write(
+        &t.0,
+        "main.md",
+        r#"---
+midad: "0.1"
+module: main
+imports:
+  - ./lib/math.md as m
+---
+
+```exec
+print(str(m.twice(4)));
+```
+"#,
+    );
+    let (sources, import_diags) = project::load(&t.0.join("main.md"));
+    assert!(import_diags.is_empty(), "import errors: {import_diags:?}");
+    let (_prog, diags) = project::analyze(&sources);
+    assert!(!codes(&diags).contains(&"W002"), "unexpected W002 warning: {diags:?}");
+}

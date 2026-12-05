@@ -447,9 +447,10 @@ pub fn lint(sources: &Sources, root: &Path) -> Vec<Diagnostic> {
             }
         }
         for imp in &front.imports {
+            let (imp_path, _) = split_import(imp);
             let joined = match f.path.parent() {
-                Some(dir) if !dir.as_os_str().is_empty() => dir.join(imp),
-                _ => PathBuf::from(imp),
+                Some(dir) if !dir.as_os_str().is_empty() => dir.join(&imp_path),
+                _ => PathBuf::from(&imp_path),
             };
             let resolved = std::fs::canonicalize(&joined).unwrap_or(joined);
             if !resolved.starts_with(&root) {
