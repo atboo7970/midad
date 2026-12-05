@@ -1,0 +1,153 @@
+# The route to a native binary that needs no C compiler
+
+This note is about what a midad native build is today, what it still depends
+on, and the three ways forward. It is written to be checkable: every claim
+below was measured on this machine, and the command that shows it is named.
+
+## What ships today
+
+`midad build <file.md> --native-all` compiles a whole program to an executable
+through one of two backends, chosen with `--backend c`, `--backend cranelift`,
+or `auto` (C when a C compiler is present, Cranelift otherwise).
+
+Both backends refuse what they cannot do, by name, rather than compiling
+something that behaves differently:
+
+```
+$ midad build m1.md --native-all --backend cranelift -o m1cl
+native build failed: unsupported in native subset: a whole-program native
+build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)
+
+$ midad build cl1.md --native-all --backend cranelift -o cl1cl
+native build failed: unsupported in native subset: call to non-native function
+crypto.sha256 in native subset
+
+$ midad build cl1.md --native-all -o cl1c
+built cl1c (native executable via C, whole program)
+$ ./cl1c
+ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+```
+
+## What a native binary depends on
+
+The C backend produces a binary that links libc and nothing else. On this
+machine, `ldd` on a whole-program build shows exactly three entries:
+
+```
+linux-vdso.so.1
+libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6
+/lib64/ld-linux-x86-64.so.2
+```
+
+No Rust runtime, no garbage collector, no interpreter, no libm entry beyond
+what libc provides. The C compiler is a *build-time* dependency only: the
+produced binary does not need it. The Cranelift backend needs no C compiler at
+all, at build time or after, which is why it exists.
+
+What the runtime still asks of the platform, and where each one is:
+
+| need | where | could it be removed |
+|---|---|---|
+| `malloc`/`free` | value allocation | yes, by the arena (present in the header, not compiled in yet, and slower as it stands: see BENCHMARKS.md) |
+| `memcpy`, `memset`, `memcmp`, `strlen` | everywhere | no, these are the machine |
+| `strtod` | JSON float parsing | yes, with an own correctly-rounded decimal-to-binary conversion; that is a known-hard piece of work, not a small one |
+| `snprintf`/`printf` | number formatting, `print` | yes, but the rounding rules must match exactly or output changes |
+| `qsort` | `sort` | yes, trivially |
+| `dlopen` (interpreter only) | SQLite through `libloading` | this is deliberate: the driver is loaded, not linked |
+| a C compiler (C backend only) | build time | that is the whole point of the Cranelift route |
+
+## The three routes
+
+### 1. C backend (today, fastest)
+
+Compiles the program to C, calls `cc -O2`, links libc. It is the fastest path
+we have on every route measured, and it is also the one that needs a C
+compiler on the build machine. A binary built this way runs anywhere the same
+libc runs.
+
+- Effort to keep: low. It follows the language.
+- Risk: low. Its failure mode is a compile error from `cc`.
+- Gap: the build machine needs a C toolchain.
+
+### 2. Cranelift (no C compiler needed)
+
+Compiles the same subset directly to machine code. It is already wired in as
+the `auto` fallback, and it is the honest answer to "no cc on this machine".
+
+The gap is the builtin surface. Anything implemented in the C runtime rather
+than in emitted code is refused by name today: `crypto.*`, `db.*`, HTTP
+routes, and the string and number helpers that lean on libc. Closing that
+means writing those pieces as emitted code (or as a small runtime library
+compiled once and cached), in this order of difficulty:
+
+1. `qsort`, list and map primitives, `type_of`, string search: mechanical.
+2. `printf`-exact number formatting and `strtod`-exact parsing: the hard pair,
+   because the output must stay byte-identical to the interpreter's.
+3. `crypto.*` (SHA-256, HMAC, PBKDF2, random): already written out in portable
+   form twice, in Rust and in C; a third form as emitted code is tedious, not
+   risky.
+4. `db.*`: needs a calling convention to a loaded library, which Cranelift
+   supports but which is a real piece of work.
+5. HTTP serving: this is the CLI's job today, and a native build deliberately
+   refuses it.
+
+- Effort to close: large. Steps 1 and 3 are weeks; step 2 is the risky one;
+  step 4 is weeks more.
+- Risk: medium. The failure mode is subtle numeric or string output drift, so
+  every piece needs the same vector-pinned tests the C path has.
+
+### 3. An own compiler backend (long-term, gradual)
+
+Write our own code generation instead of depending on Cranelift. This is a
+long-term goal, taken in small increments alongside Cranelift, not a
+replacement decided now.
+
+What "own backend" honestly means, in stages that each stand on their own:
+
+1. **Own IR.** A typed, SSA-ish IR between the checker and code generation,
+   with the existing C and Cranelift backends ported onto it. This is useful
+   on its own: it makes a third backend possible without touching the
+   language.
+2. **Own instruction selection and register allocation for a subset.** Start
+   with integer and float arithmetic, calls, and the value representation,
+   on x86-64 Linux only. Prove it with the existing differential tests.
+3. **Own machine-code emission and relocation.** Either emit an object file
+   and let the system linker finish (much smaller job, still no C compiler),
+   or emit a static executable directly (bigger job).
+4. **Self-hosting.** The compiler written in midad, compiling itself. This is
+   the only honest definition of "a language that stands on its own", and it
+   is years of work, not months.
+
+- Effort to close: the largest of the three by far. Stage 1 is weeks, stage 2
+  is months, stage 3 is months, stage 4 is years.
+- Risk: high. Code generation bugs are the class of bug that produces a
+  binary that runs and answers wrongly, which is exactly the failure mode the
+  parity suites exist to catch. A hand-written backend would need to be held
+  to the same vector-pinned tests as the other two paths, and would still be
+  slower than `cc -O2` for a long time.
+
+## Why not start the own backend now
+
+Because the measured limit is not the backend. On the routes measured so far,
+the compiled path's cost is in the JSON parse, the response build, and the
+request plumbing, not in instruction selection: the 300 KB POST route went
+from 2.41 ms to 1.39 ms by changing a string scan and a key cache in the
+runtime, with the code generator untouched (BENCHMARKS.md). Cranelift already
+gives us a cc-free build for the subset it covers. An own backend would move
+neither of those numbers for a long time, and would take the effort away from
+the things that do.
+
+The honest sequence is: finish Cranelift's builtin coverage so a cc-free build
+covers real programs, keep the C backend as the fast path, and start the own
+backend at stage 1 (own IR) when the runtime work stops paying. If Cranelift
+ever measurably limits us, that is the trigger to move faster on it, and it
+should be recorded here with the number that showed it.
+
+## Roadmap item
+
+- Own compiler backend: long-term, gradual, in the stages above, alongside
+  Cranelift. Not scheduled, not promised. Stage 1 (own IR) is the first
+  increment and is worth doing for its own sake.
+- Cranelift builtin coverage: in order, `qsort` and the collection
+  primitives, number formatting and parsing, `crypto.*`, `db.*`.
+- C backend: unchanged; it stays the fast path.
