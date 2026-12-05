@@ -149,7 +149,13 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
         Ok(c) => c.to_bytes(),
         Err(_) => return error_response(413),
     };
-    let body = if bytes.is_empty() {
+    // A compiled handler reads the body's bytes itself, so the parse here is
+    // skipped for it. If the compiled path declines, `handle_raw` parses the
+    // bytes before the interpreter sees the request, so nothing is lost.
+    let body_deferred = !bytes.is_empty()
+        && state.routes.native_matches(&method, &path)
+        && matches!(media_type(&headers).as_str(), "" | "application/json");
+    let body = if bytes.is_empty() || body_deferred {
         Value::Null
     } else if media_type(&headers) == "application/x-www-form-urlencoded" {
         // An HTML form posts this, with no JavaScript involved.
@@ -311,23 +317,48 @@ async fn in_pool(rt: Shared, req: PoolRequest, slow: Arc<AtomicU32>) -> Result<m
 /// answered from disk without waiting for the runtime lock.
 #[derive(Clone)]
 struct Routes {
-    /// (method, segments); a segment starting with ':' matches any one segment
-    rules: Vec<(String, Vec<String>)>,
+    /// (method, segments, answered by a compiled handler); a segment starting
+    /// with ':' matches any one segment
+    rules: Vec<(String, Vec<String>, bool)>,
 }
 
 impl Routes {
-    fn from_program(prog: &midad_core::ast::Program<'_>) -> Self {
+    fn from_program(prog: &midad_core::ast::Program<'_>, native_loaded: bool) -> Self {
+        // A route is answered by compiled code when it names a handler and no
+        // `before` block has to see `req` as a value first. With
+        // `--native-handlers` every handler is compiled or the server refuses
+        // to start, so the name is enough here.
+        let before_empty = native_loaded && prog.before.is_empty();
         let rules = prog
             .routes
             .iter()
-            .map(|r| (r.method.to_string(), r.path.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect()))
+            .map(|r| {
+                (
+                    r.method.to_string(),
+                    r.path.split('/').filter(|s| !s.is_empty()).map(str::to_string).collect(),
+                    before_empty && r.handler.is_some(),
+                )
+            })
             .collect();
         Routes { rules }
     }
 
+    /// Whether a compiled handler answers this request. The body's bytes then
+    /// go to the runtime unparsed: the server's own parse would be work the
+    /// handler never reads.
+    fn native_matches(&self, method: &str, path: &str) -> bool {
+        let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+        self.rules.iter().any(|(m, rule, native)| {
+            *native
+                && m == method
+                && rule.len() == segs.len()
+                && rule.iter().zip(&segs).all(|(r, s)| r.starts_with(':') || r == s)
+        })
+    }
+
     fn matches(&self, method: &str, path: &str) -> bool {
         let segs: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-        self.rules.iter().any(|(m, rule)| {
+        self.rules.iter().any(|(m, rule, _)| {
             m == method
                 && rule.len() == segs.len()
                 && rule.iter().zip(&segs).all(|(r, s)| r.starts_with(':') || r == s)
@@ -400,7 +431,7 @@ pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, sta
         }
         None => None,
     };
-    let routes = Routes::from_program(rt.prog);
+    let routes = Routes::from_program(rt.prog, rt.route_backend.is_some());
     let mut slots = vec![tokio::sync::Mutex::new(rt)];
     slots.extend(extra.into_iter().map(tokio::sync::Mutex::new));
     let shared: Shared = Arc::new(Pool { slots, next: std::sync::atomic::AtomicUsize::new(0) });

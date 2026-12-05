@@ -492,6 +492,13 @@ impl RouteBackend for NativeRoutes {
         if let Some(t) = body_src {
             // SAFETY: the bytes outlive the call; the runtime copies what it keeps.
             if unsafe { (self.req_body_json)(t.as_ptr(), t.len() as i64) } != 0 {
+                // The server left the body unparsed for this route, so there is
+                // no value to build from: let the interpreter answer instead of
+                // handing the handler a request with no body.
+                if matches!(req.body, Value::Null) {
+                    unsafe { (self.req_end)(mark, std::ptr::null_mut()) };
+                    return None;
+                }
                 let f = self.to_ffi(req.body, &mut arena);
                 let Some(f) = f else {
                     unsafe { (self.req_end)(mark, std::ptr::null_mut()) };
