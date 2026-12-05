@@ -145,6 +145,20 @@ impl<'a> Emitter<'a> {
             ExprKind::Binary(op, l, r) => {
                 let mut lt = self.ty(l)?;
                 let rt = self.ty(r)?;
+                // `s + str(x)` formats `x` straight into the result instead of
+                // building `str(x)` first. Only when the left side has no side
+                // effects: then the two operands can be evaluated in either
+                // order, which is what passing them as two C arguments means.
+                if matches!(op, BinOp::Add) && lt == Cty::Str && !has_side_effects(l) {
+                    if let ExprKind::Call(name, args) = &r.kind {
+                        if **name == *"str" && args.len() == 1 {
+                            let at = self.ty(&args[0])?;
+                            let a = self.expr(l)?;
+                            let av = self.expr(&args[0])?;
+                            return Ok(format!("mx_concat_of({a}, {})", to_val(at, &av)));
+                        }
+                    }
+                }
                 // Left to right, the way the interpreter evaluates. `&&` and
                 // `||` are already sequenced in C, and pinning them would
                 // evaluate the right side when the left one decides the answer.
