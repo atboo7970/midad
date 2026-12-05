@@ -142,6 +142,10 @@ fn list_reserve_owned(p: i64) -> i64 {
 /// Append `v`; returns the (possibly moved) list, owned by the caller.
 #[no_mangle]
 pub extern "C" fn midad_rt_list_push(p: i64, v: i64) -> i64 {
+    // The interpreter's per-operation cap (MAX_LIST_LEN).
+    if unsafe { list_parts(p) }.0 >= 4 * 1024 * 1024 {
+        runtime_fail("list would exceed the 4194304 element limit");
+    }
     let p = list_reserve_owned(p);
     let (len, _) = unsafe { list_parts(p) };
     list_write(p, len, v);
@@ -605,6 +609,10 @@ pub fn str_new(bytes: &[u8]) -> i64 {
 #[no_mangle]
 pub extern "C" fn midad_rt_concat(a: i64, b: i64) -> i64 {
     let (ab, bb) = unsafe { (block_bytes(a), block_bytes(b)) };
+    // The interpreter's per-operation cap (MAX_STRING_BYTES, 64 MiB).
+    if ab.len().saturating_add(bb.len()) > 64 * 1024 * 1024 {
+        runtime_fail("string would exceed the 64 MiB limit");
+    }
     let mut bytes = Vec::with_capacity(ab.len() + bb.len());
     bytes.extend_from_slice(ab);
     bytes.extend_from_slice(bb);
