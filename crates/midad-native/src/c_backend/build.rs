@@ -260,6 +260,11 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
     }
     if lib {
         em.out.push_str("#define MX_LIB 1\n#include <setjmp.h>\n");
+        // A call's objects from one bump arena, given back at `mx_ffi_end`.
+        // A `par` program allocates on other threads, so it keeps malloc.
+        if em.par_ids.is_empty() && std::env::var("MIDAD_ARENA").as_deref() == Ok("1") {
+            em.out.push_str("#define MX_ARENA 1\n");
+        }
     }
     em.out.push_str("#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
     em.out.push_str(FMT_F64);
@@ -422,7 +427,7 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
         if lib {
             let _ = writeln!(
                 em.out,
-                "\nint mx_ffi_call_{n}(void *req, void **out) {{\n  jmp_buf jb;\n  jmp_buf *prev = mx_lib_jb;\n  if (setjmp(jb)) {{ mx_lib_jb = prev; *out = NULL; return -1; }}\n  mx_lib_jb = &jb;\n  *out = mx_route_{n}((MxMap *)req);\n  mx_lib_jb = prev;\n  return 0;\n}}",
+                "\nint mx_ffi_call_{n}(void *req, void **out) {{\n  jmp_buf jb;\n  jmp_buf *prev = mx_lib_jb;\n  if (setjmp(jb)) {{ mx_lib_jb = prev; *out = NULL; mx_arena_off = 1; return -1; }}\n  mx_lib_jb = &jb;\n  mx_arena_off = 0;\n  *out = mx_route_{n}((MxMap *)req);\n  mx_arena_off = 1;\n  mx_lib_jb = prev;\n  return 0;\n}}",
                 n = c_fn_name(h)
             );
         }

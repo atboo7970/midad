@@ -141,21 +141,132 @@ static MxVal mx_none(void);
 static MxList *mx_list_new(void);
 static MxMap *mx_map_new(void);
 
+/* ---- the request arena (MX_ARENA) ----
+   A request that builds maps, lists and strings pays one malloc and one free
+   for each object. With MX_ARENA those objects come from a bump arena: the
+   allocation is a pointer add on a block this thread already holds, and every
+   object the call made is given back at once, in `mx_arena_reset`, when the
+   call ends. Each allocation carries its size in the sixteen bytes before it,
+   because a buffer that grows (`mx_realloc`) has to copy the old bytes and the
+   arena has no other way to know how many there are.
+   Only a shared library that has no `par` gets this, and only when the backend
+   was asked for it: a `par` program allocates on other threads, and a program
+   built into an executable has no call to reset at. */
+/* Set while something that outlives one call is being allocated: the request
+   maps the bridge keeps between calls, which a reset would take away. */
+static __thread int mx_arena_off;
+#ifdef MX_ARENA
+typedef struct MxArenaBlk {
+  struct MxArenaBlk *next;
+  size_t cap, used;
+  size_t pad; /* the payload stays 16-aligned, which MxVal needs */
+} MxArenaBlk;
+static __thread MxArenaBlk *mx_arena_first, *mx_arena_last;
+#define MX_ARENA_BLK (256u * 1024u)
+
+static void mx_arena_alloc_fail(void) {
+  fprintf(stderr, "midad runtime error: out of memory\n");
+  exit(1);
+}
+
+static void *mx_arena_alloc(size_t n) {
+  size_t need = (n + 16u + 15u) & ~(size_t)15u;
+  MxArenaBlk *b = mx_arena_first;
+  for (; b; b = b->next)
+    if (b->cap - b->used >= need) break;
+  if (!b) {
+    size_t cap = need > MX_ARENA_BLK ? need : MX_ARENA_BLK;
+    b = (MxArenaBlk *)malloc(sizeof(MxArenaBlk) + cap);
+    if (!b) mx_arena_alloc_fail();
+    b->next = NULL;
+    b->cap = cap;
+    b->used = 0;
+    if (mx_arena_last) mx_arena_last->next = b; else mx_arena_first = b;
+    mx_arena_last = b;
+  }
+  unsigned char *p = (unsigned char *)(b + 1) + b->used;
+  b->used += need;
+  *(size_t *)p = n;
+  return p + 16;
+}
+
+static int mx_arena_holds(const void *p) {
+  for (MxArenaBlk *b = mx_arena_first; b; b = b->next) {
+    const unsigned char *lo = (const unsigned char *)(b + 1);
+    if ((const unsigned char *)p >= lo && (const unsigned char *)p < lo + b->cap) return 1;
+  }
+  return 0;
+}
+
+/* Everything one call made goes back at once. The blocks stay for the next
+   call, so a server answering the same shapes keeps the memory it has. */
+static void mx_arena_reset(void) {
+  for (MxArenaBlk *b = mx_arena_first; b; b = b->next) b->used = 0;
+}
+
+/* A pointer either came from the arena, and goes back with the reset, or it
+   came from malloc, and this is its free. */
+static void mx_free(void *p) {
+  if (p && !mx_arena_holds(p)) free(p);
+}
+#else
+static void mx_free(void *p) { free(p); }
+#endif
+
 /* Like mx_alloc but without zeroing: only for buffers where every byte is
    written before it is read (a hot allocation path). */
 static void *mx_alloc_raw(size_t n) {
+#ifdef MX_ARENA
+  if (!mx_arena_off) return mx_arena_alloc(n ? n : 1);
+#endif
+  {
+  void *p = malloc(n ? n : 1);
+  if (!p) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
+  return p;
+  }
+}
+
+static void *mx_alloc(size_t n) {
+#ifdef MX_ARENA
+  if (!mx_arena_off) {
+    void *p = mx_arena_alloc(n ? n : 1);
+    memset(p, 0, n ? n : 1);
+    return p;
+  }
+#endif
+  {
+  void *p = calloc(1, n ? n : 1);
+  if (!p) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
+  return p;
+  }
+}
+
+/* Never the arena: for the blocks a call reuses from one request to the next. */
+static void *mx_alloc_sys(size_t n) {
   void *p = malloc(n ? n : 1);
   if (!p) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
   return p;
 }
 
-static void *mx_alloc(size_t n) {
-  void *p = calloc(1, n ? n : 1);
-  if (!p) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
-  return p;
+/* Grows a buffer. In the arena the old bytes are copied to a new allocation,
+   because there is nothing to grow in place; what the old copy held is left
+   for the reset. */
+static void *mx_realloc(void *p, size_t n) {
+#ifdef MX_ARENA
+  if (p && !mx_arena_off && mx_arena_holds(p)) {
+    size_t old = *(size_t *)((char *)p - 16);
+    void *q = mx_arena_alloc(n ? n : 1);
+    memcpy(q, p, old < n ? old : n);
+    return q;
+  }
+#endif
+  void *q = realloc(p, n ? n : 1);
+  if (!q) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
+  return q;
 }
 
-static void *mx_realloc(void *p, size_t n) {
+/* The pool array outlives every call, so it is never the arena's. */
+static void *mx_sys_realloc(void *p, size_t n) {
   void *q = realloc(p, n ? n : 1);
   if (!q) { fprintf(stderr, "midad runtime error: out of memory\n"); exit(1); }
   return q;
@@ -231,17 +342,17 @@ static void mx_rel_s(MxStr *s) {
   if (!s) return;
   if (s->blk) {
     MxBlk *b = s->blk;
-    if (MX_DEC(b->rc) == 0) { mx_rel_s(b->src); free(b); MX_FREED(); }
+    if (MX_DEC(b->rc) == 0) { mx_rel_s(b->src); mx_free(b); MX_FREED(); }
     return;
   }
-  if (MX_DEC(s->rc) == 0) { free(s); MX_FREED(); }
+  if (MX_DEC(s->rc) == 0) { mx_free(s); MX_FREED(); }
 }
 static void mx_rel_l(MxList *l) {
   if (!l) return;
   if (MX_DEC(l->rc) != 0) return;
   for (long i = 0; i < l->len; i++) mx_rel_v(l->items[i]);
-  if (!l->inblk) free(l->items);
-  free(l);
+  if (!l->inblk) mx_free(l->items);
+  mx_free(l);
   MX_FREED();
 }
 static void mx_rel_m(MxMap *m) {
@@ -252,22 +363,22 @@ static void mx_rel_m(MxMap *m) {
     mx_rel_s(m->keys[i]);
     mx_rel_v(m->vals[i]);
   }
-  free(m->keys);
-  free(m);
+  mx_free(m->keys);
+  mx_free(m);
   MX_FREED();
 }
 static void mx_rel_b(MxBox *b) {
   if (!b) return;
   if (MX_DEC(b->rc) != 0) return;
   mx_rel_v(b->v);
-  free(b);
+  mx_free(b);
   MX_FREED();
 }
 
 static void mx_pool_push(void *p, int k) {
   if (mx_pool_n == mx_pool_cap) {
     mx_pool_cap = mx_pool_cap ? mx_pool_cap * 2 : 256;
-    mx_pool_e = (MxPoolEnt *)mx_realloc(mx_pool_e, sizeof(MxPoolEnt) * mx_pool_cap);
+    mx_pool_e = (MxPoolEnt *)mx_sys_realloc(mx_pool_e, sizeof(MxPoolEnt) * mx_pool_cap);
   }
   mx_pool_e[mx_pool_n].p = p;
   mx_pool_e[mx_pool_n].k = k;
@@ -478,7 +589,7 @@ static MxStr *mx_buf_finish(MxBuf *b) {
   s->len = b->len;
   if (b->len > 0) memcpy(s->p, b->p, (size_t)b->len);
   s->p[b->len] = 0;
-  free(b->p);
+  mx_free(b->p);
   b->p = NULL;
   b->len = b->cap = 0;
   return s;
@@ -507,7 +618,7 @@ static MxStr *mx_html_escape(MxStr *s) {
     }
   }
   MxStr *out = mx_str_new(buf, k);
-  free(buf);
+  mx_free(buf);
   return out;
 }
 
@@ -716,7 +827,7 @@ static MxVal mx_read_file(MxStr *p) {
   fclose(f);
   buf[got] = '\0';
   MxStr *out = mx_str_new(buf, (long)got);
-  free(buf);
+  mx_free(buf);
   return mx_some(mx_str(out));
 }
 
@@ -903,7 +1014,7 @@ static void mx_map_grow(MxMap *m) {
     m->vals[j] = old_vals[i];
     m->len++;
   }
-  free(old_keys);
+  mx_free(old_keys);
 }
 
 static MxMap *mx_put(MxMap *m, MxStr *k, MxVal v) {

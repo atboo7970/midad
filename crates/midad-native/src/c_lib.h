@@ -19,6 +19,11 @@ size_t mx_ffi_begin(void) { return MX_MARK(); }
 void mx_ffi_end(size_t mark, void *out) {
   if (out) mx_rel_m((MxMap *)out);
   MX_DRAIN(mark);
+#ifdef MX_ARENA
+  /* The host has read the reply by now, so everything this call made can go. */
+  mx_arena_off = 0;
+  mx_arena_reset();
+#endif
 }
 
 const char *mx_ffi_error(void) { return mx_lib_err; }
@@ -223,7 +228,7 @@ static void mx_jb_val(MxJb *b, MxVal v, int depth) {
       mx_jb_need(b, 1);
       if (!b->fail) b->p[b->n++] = '}';
     done:
-      if (idx != idx_small) free(idx);
+      if (idx != idx_small) mx_free(idx);
       return;
     }
     case MX_SOME: case MX_ERR: {
@@ -273,7 +278,7 @@ static char *mx_bb_take(size_t n) {
   while (mx_bb_cur && mx_bb_cur->cap - mx_bb_n < n) {
     if (!mx_bb_cur->next) {
       size_t cap = n + 1 > 8192 ? n + 1 : 8192;
-      MxBytes *b = (MxBytes *)mx_alloc_raw(sizeof(MxBytes) + cap);
+      MxBytes *b = (MxBytes *)mx_alloc_sys(sizeof(MxBytes) + cap);
       b->next = NULL;
       b->cap = cap;
       mx_bb_cur->next = b;
@@ -283,7 +288,7 @@ static char *mx_bb_take(size_t n) {
   }
   if (!mx_bb_cur) {
     size_t cap = n + 1 > 8192 ? n + 1 : 8192;
-    mx_bb_head = (MxBytes *)mx_alloc_raw(sizeof(MxBytes) + cap);
+    mx_bb_head = (MxBytes *)mx_alloc_sys(sizeof(MxBytes) + cap);
     mx_bb_head->next = NULL;
     mx_bb_head->cap = cap;
     mx_bb_cur = mx_bb_head;
@@ -300,12 +305,12 @@ static MxStr *mx_borrow(const char *p, long n) {
   if (!mx_sc_cur) { mx_sc_cur = mx_sc_head; mx_sc_n = 0; }
   if (!mx_sc_cur || mx_sc_n == 64) {
     if (!mx_sc_cur) {
-      mx_sc_head = (MxStrChunk *)mx_alloc_raw(sizeof(MxStrChunk));
+      mx_sc_head = (MxStrChunk *)mx_alloc_sys(sizeof(MxStrChunk));
       mx_sc_head->next = NULL;
       mx_sc_cur = mx_sc_head;
     } else {
       if (!mx_sc_cur->next) {
-        mx_sc_cur->next = (MxStrChunk *)mx_alloc_raw(sizeof(MxStrChunk));
+        mx_sc_cur->next = (MxStrChunk *)mx_alloc_sys(sizeof(MxStrChunk));
         mx_sc_cur->next->next = NULL;
       }
       mx_sc_cur = mx_sc_cur->next;
@@ -351,6 +356,10 @@ static void mx_map_clear(MxMap *m) {
 void *mx_ffi_req_begin(const char *m, long ml, const char *p, long pl) {
   mx_bb_cur = NULL;
   mx_sc_cur = NULL;
+  /* The request maps are kept from one call to the next, so they are never the
+     arena's; the handler's own objects are, and `mx_ffi_call_*` turns that on
+     when it enters the handler. */
+  mx_arena_off = 1;
   if (!mx_kit.req) {
     mx_kit.req = mx_rm(mx_map_new());
     mx_kit.params = mx_rm(mx_map_new());
@@ -393,4 +402,10 @@ void mx_ffi_req_end(size_t mark, void *out) {
   mx_map_clear(mx_kit.headers);
   mx_map_clear(mx_kit.ctx);
   MX_DRAIN(mark);
+#ifdef MX_ARENA
+  /* Every one of the call's objects is unreachable by now, so the arena goes
+     back in one step and the next call starts at the first block. */
+  mx_arena_off = 0;
+  mx_arena_reset();
+#endif
 }
