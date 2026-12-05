@@ -206,3 +206,59 @@ mod tests {
         assert_eq!(from_hex(""), Some(vec![]));
     }
 }
+
+/// PBKDF2-HMAC-SHA256 (RFC 8018, section 5.2) with the 32-byte block the
+/// SHA-256 HMAC already has, so the inner loop needs no padding decisions.
+///
+/// Why it is here and not in the language: a block index is four big-endian
+/// bytes, and those bytes are not text, so a program cannot build them into a
+/// string. The password hash has to be computed where bytes are bytes.
+pub fn pbkdf2_sha256(password: &[u8], salt: &[u8], iterations: u32, dklen: usize) -> Vec<u8> {
+    let iterations = iterations.max(1);
+    let mut out = Vec::with_capacity(dklen);
+    let mut block: u32 = 1;
+    while out.len() < dklen {
+        let mut msg = Vec::with_capacity(salt.len() + 4);
+        msg.extend_from_slice(salt);
+        msg.extend_from_slice(&block.to_be_bytes());
+        let mut u = hmac_sha256(password, &msg);
+        let mut t = u;
+        for _ in 1..iterations {
+            u = hmac_sha256(password, &u);
+            for i in 0..32 {
+                t[i] ^= u[i];
+            }
+        }
+        out.extend_from_slice(&t);
+        block = block.saturating_add(1);
+    }
+    out.truncate(dklen);
+    out
+}
+
+#[cfg(test)]
+mod pbkdf2_tests {
+    use super::*;
+
+    /// The published PBKDF2-HMAC-SHA256 vectors for P="password", S="salt".
+    #[test]
+    fn pbkdf2_published_vectors() {
+        assert_eq!(
+            to_hex(&pbkdf2_sha256(b"password", b"salt", 1, 32)),
+            "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"
+        );
+        assert_eq!(
+            to_hex(&pbkdf2_sha256(b"password", b"salt", 2, 32)),
+            "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+        );
+        assert_eq!(
+            to_hex(&pbkdf2_sha256(b"password", b"salt", 4096, 32)),
+            "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+        );
+        // A key longer than one block, so the outer loop runs twice.
+        assert_eq!(
+            to_hex(&pbkdf2_sha256(b"passwordPASSWORDpassword", b"saltSALTsaltSALTsaltSALTsaltSALTsalt", 4096, 40)),
+            "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9"
+        );
+    }
+}

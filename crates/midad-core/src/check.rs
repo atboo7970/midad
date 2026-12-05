@@ -82,6 +82,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "db.exec" => (vec![&[Int], &[Str], &[List]], Int),
         "crypto.sha256" => (vec![&[Str]], Str),
         "crypto.hmac_sha256" => (vec![&[Str], &[Str]], Str),
+        "crypto.pbkdf2_sha256" => (vec![&[Str], &[Str], &[Int], &[Int]], Str),
         "hex.encode" => (vec![&[Str]], Str),
         "hex.decode" => (vec![&[Str]], Opt),
         "random.hex" => (vec![&[Int]], Str),

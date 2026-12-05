@@ -1823,6 +1823,25 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     _ => bad("expected (key string, message string)"),
                 }
             }
+            // PBKDF2-HMAC-SHA256, hex encoded. Iterations are capped so a
+            // program cannot turn one request into an unbounded amount of work
+            // by accident: the cap is 5,000,000 and the message says so.
+            "crypto.pbkdf2_sha256" => {
+                need(4)?;
+                match (&a[0], &a[1], &a[2], &a[3]) {
+                    (Value::Str(pw), Value::Str(salt), Value::Int(it), Value::Int(len)) => {
+                        if *it < 1 || *it > 5_000_000 {
+                            return rt(span, format!("`crypto.pbkdf2_sha256` iterations must be 1 to 5000000, got {it}"));
+                        }
+                        if *len < 1 || *len > 1024 {
+                            return rt(span, format!("`crypto.pbkdf2_sha256` length must be 1 to 1024 bytes, got {len}"));
+                        }
+                        let out = crate::sha256::pbkdf2_sha256(pw.as_bytes(), salt.as_bytes(), *it as u32, *len as usize);
+                        Ok(Value::Str(crate::sha256::to_hex(&out)))
+                    }
+                    _ => bad("expected (password string, salt string, iterations number, length number)"),
+                }
+            }
             "hex.encode" => {
                 need(1)?;
                 match &a[0] {
