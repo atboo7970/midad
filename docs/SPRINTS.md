@@ -511,3 +511,8 @@ Oversized files are not split yet: each split must keep the four parity suites g
 
 `parse.rs` (1,527 lines) is now `parse.rs` 565 plus `parse/block.rs` 297, `parse/block/stmt.rs` 513 and `parse/block/decl.rs` 172. Structural only: `BP`'s fields and methods are `pub(super)`, the two methods the parent module calls (`functions`, `type_decls`) are `pub(in crate::parse)`, and `block.rs` declares `mod decl; mod stmt;`. Kept `parse.rs` rather than `parse/mod.rs` so the change is one updated file plus three new ones and nothing has to be deleted on the remote (the upload route cannot delete). Tests 459 / 462 (native handlers), clippy -D warnings clean in both variants. unshit 0.11.1 after: 99/100, 8 -> 7 warnings, the parser is out of the list.
 Next oversized file: c_backend.rs (2,105 lines), then the C handler path (constant literals and concat in the C code, large request bodies).
+
+### c_backend.rs split (Dec 5)
+
+`c_backend.rs` (2,105 lines) is now `c_backend.rs` 230 plus `c_backend/expr.rs` 302, `c_backend/builtin.rs` 481, `c_backend/stmt.rs` 370, `c_backend/analyze.rs` 314 and `c_backend/build.rs` 434. Code motion only: the `Emitter` methods are one `impl` per module with `pub(super)` visibility, the free analysis helpers are `pub(super)`, and the public build/emit functions are re-exported from `c_backend.rs` so the crate's API is unchanged. Tests 459 / 462 (native handlers), clippy -D warnings clean in both variants. unshit 0.11.1 after: 99/100, 7 -> 6 warnings.
+Next oversized file: runtime.rs (2,146) and the native lib.rs (5,102) are the big ones left; then the C handler path (constant literals and concat in the C code, large request bodies).

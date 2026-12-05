@@ -27,7 +27,8 @@ Every entry point runs the same four steps:
 3. **A backend** takes the same `Program` and runs it, three ways:
    - the tree-walking interpreter, with a bytecode fast path for straight-line
      code (`crates/midad-core/src/runtime.rs`, `vm.rs`);
-   - the C backend, which emits C and calls `cc` (`crates/midad-native/src/c_backend.rs`);
+   - the C backend, which emits C and calls `cc` (`crates/midad-native/src/c_backend.rs`,
+     with the emitters in `c_backend/`);
    - the Cranelift backend, which emits an object file and links it
      (`crates/midad-native/src/lib.rs`).
 4. **The runtime** (`crates/midad-rt/src/lib.rs`) is shared by the two native
