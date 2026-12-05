@@ -631,3 +631,7 @@ Review item 9, the parsing half. Caps are 8 KiB query, 128 fields (1,024 in a fo
 ### In-process HTTP client (Dec 5)
 
 Review item 2. crates.io was reachable this time, so `ureq` 2 (rustls) replaced the curl subprocess in the interpreter. Redirects are manual because the `net` check and the address pin both have to run per hop; curl used to resolve a relative `location` for us, so a root-relative form is now joined by hand and other relative forms end the chain. Cost: +2,182,552 bytes of release binary (+23%) and 25 more packages in Cargo.lock; that is a real trade against removing a runtime dependency and the proxy/curlrc surface. Not measured: request latency against curl, and /big (the server path did not change). Not tested: the hostname pin. The native runtime still uses curl.
+
+### Native memory caps (Dec 5)
+
+Review item 3, native half. Reproduced first: the doubling program ended `out of memory` on the C backend and was SIGKILLed on Cranelift (exit 137 under `ulimit -v`). Fix: the same two caps in `c_runtime.h` and `midad-rt`, same error text. The four-path test caught a stale `libmidad_rt.a` in my local `target/release`, which hid the Cranelift fix: tests that link the archive need it rebuilt (CI builds it fresh). Not done: Cranelift `replace`, `read_file`, a native permission table (the native backends already refuse `"*"` and directory grants by name, so a table would be defence in depth; it stays on the roadmap). Hot-loop cost of the compare not measured.

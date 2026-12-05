@@ -36,7 +36,7 @@ project owner sent after it.
   says what is and is not checked.
 - **Resource limits.** Fuel, a wall-clock deadline, call depth, captured output,
   parser nesting and per-operation string and list caps exist. Not built: a
-  whole-heap budget, a cap on `read_file` size, caps in the native backends,
+  whole-heap budget, a cap on `read_file` size, a `replace` cap in Cranelift,
   header and connection limits and a slow-read timeout in the server, timeouts
   on blocking builtins.
 - **HTTP client**: the interpreter's `http_get` is in-process now. Open: return
