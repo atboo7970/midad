@@ -1,7 +1,9 @@
 #![allow(clippy::expect_used)]
 //! Directory grants: `fs_read: ["data/"]` allows everything under `data/` and
 //! nothing outside it, decided on canonical paths at run time so `..` and
-//! symlinks cannot widen it. Exact paths and `*` keep their old meaning.
+//! symlinks cannot widen it. An exact grant names one file and is decided the
+//! same way: a symlink standing at the granted path is refused rather than
+//! followed, and `*` still covers everything.
 use midad_core::runtime::Runtime;
 use std::path::PathBuf;
 
@@ -131,4 +133,39 @@ fn exact_and_wildcard_grants_keep_their_meaning() {
     assert!(e.contains("computed target"), "{e}");
     let r = run(&program("\"*\"", "", &format!("let p = \"{base}/\" + \"secret.txt\";\nprint(unwrap_or(read_file(p), \"NONE\"));")));
     assert_eq!(r.as_deref(), Ok("secret\n"));
+}
+
+/// A symlink at the granted path must not read or write what it points at. The
+/// grant names a slot, not whatever a link later puts there. The target is a
+/// literal, which is the case the checker passes on text and the runtime has to
+/// decide again.
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_the_granted_path_is_refused() {
+    let d = scratch("symlink");
+    let link = d.join("link.txt");
+    std::os::unix::fs::symlink(d.join("secret.txt"), &link).expect("symlink");
+    let base = d.to_str().expect("utf8");
+    let grant = format!("\"{base}/link.txt\"");
+    let read = format!("print(unwrap_or(read_file(\"{base}/link.txt\"), \"NONE\"));");
+    let e = run(&program(&grant, &grant, &read)).expect_err("a symlinked grant must be denied");
+    assert!(e.contains("denied"), "{e}");
+    let write = format!("print(str(write_file(\"{base}/link.txt\", \"x\")));");
+    let e = run(&program(&grant, &grant, &write)).expect_err("a symlinked grant must be denied");
+    assert!(e.contains("denied"), "{e}");
+    let real = format!("\"{base}/secret.txt\"");
+    let ok = format!("print(unwrap_or(read_file(\"{base}/secret.txt\"), \"NONE\"));");
+    assert_eq!(run(&program(&real, "", &ok)).as_deref(), Ok("secret\n"));
+}
+
+/// An exact grant still covers a file that does not exist yet, which is the
+/// ordinary "write this output file" case.
+#[test]
+fn an_exact_grant_writes_a_file_that_does_not_exist_yet() {
+    let d = scratch("newwrite");
+    let base = d.to_str().expect("utf8");
+    let grant = format!("\"{base}/new.txt\"");
+    let exec = format!("print(str(write_file(\"{base}/new.txt\", \"hi\")));");
+    assert_eq!(run(&program("", &grant, &exec)).as_deref(), Ok("true\n"));
+    assert_eq!(std::fs::read_to_string(d.join("new.txt")).expect("read back"), "hi");
 }
