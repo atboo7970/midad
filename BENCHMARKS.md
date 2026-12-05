@@ -1171,3 +1171,16 @@ POST with a 300 KB JSON body (5,000 objects, five fields each) to a handler that
 | midad, compiled handler, arena on | 8819, 9237, 9584 | 9237 |
 
 This is the first route measured where Node wins, and the compiled handler is 1.7x slower than midad's own interpreter on it. The cause is structural: the server parses the body in Rust, then the bridge walks that value and rebuilds it in the C runtime one map put and one list push per element through the FFI, so the compiled path pays for two copies of the tree (about 25,000 FFI calls for this body). The interpreter pays for one. Not fixed yet: the plan is to parse the body inside the C runtime from the raw bytes in one pass, into arena-allocated values, which removes the FFI walk and the second copy. Until that lands, a compiled handler is the wrong choice for a route with a large JSON body, and `BENCHMARKS.md` should not be read as claiming otherwise.
+
+### After the in-runtime body parse (Dec 5)
+
+Same route as the section above (300 KB JSON body, 5000 objects, 500 requests, three runs, one vCPU), a later session that was about 1.5x faster overall (the interpreter read 5.51 ms in the earlier session and 3.50 ms here), so compare within this table:
+
+| server | us/req, three runs | median |
+|---|---|---|
+| node | 1277, 1224, 1217 | 1224 |
+| go | 2953, 3063, 3068 | 3063 |
+| midad, interpreted | 3504, 3458, 3503 | 3503 |
+| midad, compiled, arena on | 5278, 5373, 5552 | 5373 |
+
+The compiled path went from 9.24 ms to 5.37 ms across the two sessions, and the box got about 1.5x faster in between, so the like-for-like gain is about 9%: as a fraction of the interpreter on the same route the compiled path went from 1.68x to 1.53x. Parsing the body in the runtime removed the FFI walk but not the reason the route is slow, which is that the server parses the body with `serde` before routing, and the compiled handler does not need that parse at all. midad is still behind both Go and Node on this route.
