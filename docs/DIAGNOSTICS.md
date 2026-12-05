@@ -30,6 +30,12 @@ reads that as the text report `midad check` prints. A program reads it as JSON:
 }
 ```
 
+`midad explain E0402` prints one row: the code, its severity, the message
+template and the fix. `midad explain` with no code prints the whole table, and
+`--json` gives `{code, severity, message, fix}`. The table it reads is this
+document, embedded in the binary, so there is one table and it cannot drift from
+what a person reads here.
+
 - `ok` is true when there are no errors. Warnings do not change it, and they do
   not change the exit code.
 - Every diagnostic has all ten fields. A field that does not apply is `null`,

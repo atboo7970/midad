@@ -755,3 +755,23 @@ diagnostic people ignore.
 runs. And the scaffolder's own output is one of the tests. If `midad new` wrote a
 project `midad check` refuses, the tool would be arguing with itself, and that is
 the fastest way to teach someone to ignore the checker.
+
+### `midad explain`: the table answers, not a document (Dec 6)
+
+A code is only useful if the person or model that hit it can find out what it
+means and what to do instead. Until now that meant opening `docs/DIAGNOSTICS.md`
+and scrolling to a row. `midad explain CODE` prints that row, `midad explain`
+prints the table, and `--json` gives the four fields.
+
+The design choice is that there is no second copy of the table: the binary
+embeds the document with `include_str!` and parses its rows. A generated Rust
+table would be faster and would drift, and the drift would show up as an answer
+that contradicts the docs at the moment someone is trying to fix a refusal. When
+the table gets big enough that parsing it costs something measurable, the
+generation step can be added with the document as the input, not as a parallel
+source.
+
+One small fix came with it: `println!` panics on a closed pipe, so `midad
+explain | head` used to end in a panic message. The command now writes once and
+ignores a broken pipe, because a reader that stops reading is not an error in the
+program.
