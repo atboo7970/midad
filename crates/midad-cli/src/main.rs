@@ -297,6 +297,82 @@ fn output_field(rt: &mut Runtime) -> Option<(&'static str, serde_json::Value)> {
     rt.capture.take().filter(|o| !o.is_empty()).map(|o| ("output", serde_json::json!(o)))
 }
 
+/// The diagnostic table, embedded in the binary.
+///
+/// `midad explain CODE` reads the same rows `docs/DIAGNOSTICS.md` shows, so the
+/// answer a model gets and the answer a person reads cannot drift: there is one
+/// table, and it is the document. The table is also what `tests/codes.rs`
+/// compares against the codes the compiler emits, in both directions.
+const DIAGNOSTIC_TABLE: &str = include_str!("../../../docs/DIAGNOSTICS.md");
+
+/// One row of the table: code, severity, message template, and the fix the
+/// checker attaches.
+struct CodeRow<'a> {
+    code: &'a str,
+    severity: &'a str,
+    message: &'a str,
+    fix: &'a str,
+}
+
+fn code_rows() -> Vec<CodeRow<'static>> {
+    let mut out = Vec::new();
+    for line in DIAGNOSTIC_TABLE.lines() {
+        let line = line.trim();
+        let Some(rest) = line.strip_prefix("| `") else { continue };
+        let Some((code, rest)) = rest.split_once("` | ") else { continue };
+        let cells: Vec<&str> = rest.trim_end().trim_end_matches('|').split(" | ").map(str::trim).collect();
+        if cells.len() != 3 {
+            continue;
+        }
+        out.push(CodeRow { code, severity: cells[0], message: cells[1], fix: cells[2] });
+    }
+    out
+}
+
+/// Write to stdout without panicking when the reader has gone away: `midad
+/// explain | head` is a normal thing to type, and a broken pipe is not an error
+/// in the program.
+fn print_lossy(text: &str) {
+    use std::io::Write;
+    let _ = std::io::stdout().write_all(text.as_bytes());
+}
+
+/// `midad explain [CODE] [--json]`: what one refusal means and what to do
+/// instead, or the whole table. A model that got `E0402` should not have to read
+/// a document to learn which file to move.
+fn explain(args: &[String]) -> ExitCode {
+    let json = args.iter().any(|a| a == "--json");
+    let want = args.iter().find(|a| !a.starts_with('-')).map(|s| s.to_ascii_uppercase());
+    let rows = code_rows();
+    let row_json = |r: &CodeRow| {
+        serde_json::json!({ "code": r.code, "severity": r.severity, "message": r.message, "fix": r.fix })
+    };
+    let mut text = String::new();
+    let Some(code) = want else {
+        if json {
+            let all: Vec<serde_json::Value> = rows.iter().map(row_json).collect();
+            text.push_str(&serde_json::json!({ "count": rows.len(), "codes": all }).to_string());
+        } else {
+            for r in &rows {
+                text.push_str(&format!("{}  {}  {}\n", r.code, r.severity, r.message));
+            }
+        }
+        print_lossy(&text);
+        return ExitCode::SUCCESS;
+    };
+    let Some(row) = rows.iter().find(|r| r.code == code) else {
+        eprintln!("no diagnostic code `{code}`; `midad explain` with no code lists all {} of them", rows.len());
+        return ExitCode::from(2);
+    };
+    if json {
+        text.push_str(&row_json(row).to_string());
+    } else {
+        text.push_str(&format!("{} ({})\n  {}\n  fix: {}\n", row.code, row.severity, row.message, row.fix));
+    }
+    print_lossy(&text);
+    ExitCode::SUCCESS
+}
+
 /// `midad run .` reads `midad.toml`; a file path is used as given.
 ///
 /// A directory with exactly one `.md` file and no manifest is accepted with a
@@ -471,6 +547,8 @@ const USAGE: &str = "usage:
                                       AOT-compile the whole program (exec + functions);
                                       auto uses C when available, else Cranelift
   midad fmt   <path> [--check|--stdout]  a file, or a directory (every .md under it)
+  midad explain [CODE] [--json]         what a diagnostic code means and the fix,
+                                        or every code when none is named
   midad ast   <file.md>                 dump the AST
   midad vendor <dir> [--into DIR]       copy a library's .md files into a project
                                         and record what was copied (default lib/<name>)
@@ -585,6 +663,11 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         };
+    }
+    // `explain` reads the diagnostic table, not a program: it runs before the
+    // entry file is resolved.
+    if cmd == "explain" {
+        return explain(rest);
     }
     // `vendor` takes a library directory, not a program, so it runs before the
     // entry file is resolved: there is no entry file to resolve.
