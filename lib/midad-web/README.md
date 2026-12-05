@@ -70,6 +70,8 @@ shape of the error, the wording of the check, the reading of the body.
     request.id(req, "id")        the same as a number, -1 when absent
     request.query(req, "page")   a query-string value, "" when absent
     request.text(req, "title")   a body field, trimmed, "" when absent
+    request.int_field(req, "n", 1)   a body field as a number, from a JSON integer
+                                 or a form string; the fallback otherwise
     request.field(req, "tags")   a body field as an option
     request.ctx(req, "user")     what a `before` block declared, as an option
     request.ctx_text / ctx_id    the same, as a string or a number
