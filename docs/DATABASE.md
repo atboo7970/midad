@@ -1,7 +1,10 @@
 # The database layer: design
 
-Status: design. Nothing here is built yet. SQLite is first, then PostgreSQL and
-MySQL, then others by feasibility. This note says what the surface is, what each
+Status: SQLite is built in the interpreter (`db.open`, `db.query`, `db.exec`,
+`db.close`, the `db:` grant, the row cap and the injection tests). Everything
+else here is design: the C backend, transactions as a language call, PostgreSQL,
+MySQL and the ODBC route. SQLite is first, then PostgreSQL and MySQL, then
+others by feasibility. This note says what the surface is, what each
 backend really costs, and what "secure" can and cannot mean, so the decisions are
 made before the code instead of during it.
 
@@ -146,3 +149,17 @@ about itself or its dependencies, and the security track in
 3. PostgreSQL through `libpq`, same surface, same tests.
 4. ODBC, which brings SQL Server and Oracle within reach when someone needs them.
 5. MySQL through `libmariadb`, if the license route is acceptable to the owner.
+
+## 11. How the driver reaches SQLite without a build dependency
+
+Checked on the build box: `libsqlite3.so.0` is present, the development header is
+not, and fetching a new crate is not possible here (crates.io answers 403 from
+this sandbox). So the plan is not a bundled `rusqlite`: it is a small
+hand-written binding to the roughly fifteen `sqlite3_*` functions this layer
+needs, opened at run time through `libloading`, which midad already depends on for
+`native:` FFI. That keeps the build free of a database dependency, lets a program
+that does not use a database stay one static binary, and makes the failure mode
+honest: no library present means `db.open` refuses by name instead of failing to
+link. A bundled amalgamation is still the better answer for a distribution that
+must not depend on the host at all, and it becomes possible as soon as the source
+can be vendored into the repo.
