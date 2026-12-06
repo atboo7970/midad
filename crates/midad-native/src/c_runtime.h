@@ -1192,6 +1192,30 @@ static MxVal mx_at(MxList *l, long i) {
   return mx_hold(l->items[i]);
 }
 
+/* `set_at(l, i, v)` and `remove_at(l, i)`: the list half of the builtins the
+   interpreter covers. An index outside the list is the same error there, so it
+   traps here rather than writing somewhere else in memory. `set_at` changes the
+   list the caller holds, the way `push` does; `remove_at` builds a shorter one. */
+static MxList *mx_set_at(MxList *l, long i, MxVal v) {
+  if (i < 0 || i >= l->len) mx_trap("index out of range");
+  MxVal old = l->items[i];
+  l->items[i] = mx_rv(v);
+  mx_rel_v(old);
+  return l;
+}
+
+static MxList *mx_remove_at(MxList *l, long i) {
+  if (i < 0 || i >= l->len) mx_trap("index out of range");
+  /* In place, like `push`: the interpreter's own list edits run on the caller's
+     list when the argument is a bare variable (`in_place_kind` in vm.rs), and a
+     compiled program that copied here answered a different question. */
+  MxVal gone = l->items[i];
+  for (long j = i; j + 1 < l->len; j++) l->items[j] = l->items[j + 1];
+  l->len--;
+  mx_rel_v(gone);
+  return l;
+}
+
 /* The three arrays one map needs come from one allocation: a server makes and
    frees a request map per request, and three `malloc`s and three `free`s for one
    map is most of what building a request costs. `keys` is the block. */
@@ -1316,6 +1340,43 @@ static long mx_has(MxMap *m, MxStr *k) {
     i = (i + 1) & mask;
   }
   return 0;
+}
+
+/* `del(m, k)`: the map without that key. The table has no tombstones, so a
+   delete that has to happen rebuilds the map around the missing key instead of
+   teaching every probe loop a third slot state. Keys keep the order `keys`
+   reports, because the rebuild inserts them in table order. */
+static MxMap *mx_del(MxMap *m, MxStr *k) {
+  if (!m || m->cap == 0) return m;
+  unsigned long mask = (unsigned long)m->cap - 1;
+  unsigned long i = mx_hash(k->p, k->len) & mask;
+  while (m->state[i]) {
+    if (mx_streq(m->keys[i], k)) break;
+    i = (i + 1) & mask;
+  }
+  if (!m->state[i]) return m;
+  mx_rel_s(m->keys[i]);
+  mx_rel_v(m->vals[i]);
+  m->state[i] = 0;
+  m->len--;
+  /* Backward-shift deletion: every entry in the cluster after the hole is
+     pulled back into it when its own home slot is not on the way, so the probe
+     loops in `mx_get`, `mx_put` and `mx_has` never meet a tombstone. */
+  unsigned long hole = i;
+  for (unsigned long scan = (hole + 1) & mask; m->state[scan]; scan = (scan + 1) & mask) {
+    unsigned long h = mx_hash(m->keys[scan]->p, m->keys[scan]->len) & mask;
+    /* `scan` keeps its slot when its home is on the way from the hole to it;
+       otherwise it moves back into the hole, which becomes the new hole. The
+       scan position advances either way, so a cluster always ends. */
+    int stays = (hole <= scan) ? (h > hole && h <= scan) : (h > hole || h <= scan);
+    if (stays) continue;
+    m->state[hole] = 1;
+    m->keys[hole] = m->keys[scan];
+    m->vals[hole] = m->vals[scan];
+    m->state[scan] = 0;
+    hole = scan;
+  }
+  return m;
 }
 
 /* Byte order, shorter first on a common prefix: the same comparison as the
@@ -1462,6 +1523,25 @@ static long mx_utf8_at(const char *p, long n, unsigned long *cp) {
   *cp = v;
   return len;
 }
+/* `substr(s, start, count)`: characters, not bytes, and clamped the way the
+   interpreter clamps it (`chars().skip(start).take(count)`), so a program that
+   slices past the end gets the shorter string instead of an error. */
+static MxStr *mx_substr(MxStr *s, long start, long count) {
+  long i = 0, seen = 0;
+  while (i < s->len && seen < start) {
+    unsigned long cp = 0;
+    i += mx_utf8_at(s->p + i, s->len - i, &cp);
+    seen++;
+  }
+  long a = i, taken = 0;
+  while (i < s->len && taken < count) {
+    unsigned long cp = 0;
+    i += mx_utf8_at(s->p + i, s->len - i, &cp);
+    taken++;
+  }
+  return mx_str_new(s->p + a, i - a);
+}
+
 /* `trim(s)`: strip the whitespace at both ends, a character at a time. */
 static MxStr *mx_trim(MxStr *s) {
   long a = 0, b = s->len;
