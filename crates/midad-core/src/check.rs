@@ -49,7 +49,10 @@ pub const BUILTIN_NAMES: &[&str] = &[
 /// `sort` answer nothing, so using their result is a compile error (E0260);
 /// `remove_at` answers the element it took out.
 pub fn mutates(name: &str) -> bool {
-    matches!(name, "push" | "set_at" | "remove_at" | "sort")
+    // `put` and `del` change the map they are given and answer that same map, so
+    // they are not `mutates_only` (their result is a value you may use), but
+    // they do mutate, and `midad spec` says so.
+    matches!(name, "push" | "set_at" | "remove_at" | "sort" | "put" | "del")
 }
 
 /// The three whose result is not a value at all.
@@ -94,7 +97,12 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "json.parse" => (vec![&[Str]], Any),
         "json.at" => (vec![ALL, &[Str]], Any),
         "json.stringify" => (vec![ALL], Str),
-        "respond" => (vec![&[Int], ALL], Map),
+        // `respond(status, body)` and `respond(status, body, headers)` are the
+        // same builtin; the third slot is optional and the arity check below
+        // accepts the short form. The table carries the full signature because
+        // `midad spec` prints it, and a signature the checker does not know is
+        // a signature a reader cannot rely on.
+        "respond" => (vec![&[Int], ALL, ALL], Map),
         "respond_html" => (vec![&[Int], &[Str]], Map),
         "eval_source" => (vec![&[Str]], Map),
         "split" => (vec![&[Str], &[Str]], List),
@@ -1001,7 +1009,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
         }
         // `respond(status, body)` and `respond(status, body, headers)` are both valid
         let arity_ok = args.len() == params.len()
-            || (name == "respond" && args.len() == 3 && params.len() == 2)
+            || (name == "respond" && args.len() == 2 && params.len() == 3)
             // `html("page", {"notes": xs})` binds names for the template's holes
             || (name == "html" && args.len() == 2 && params.len() == 1);
         if !arity_ok {

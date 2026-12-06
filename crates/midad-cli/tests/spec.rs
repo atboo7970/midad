@@ -56,3 +56,31 @@ fn the_text_form_prints_the_same_language() {
     assert!(out.contains("idiv"), "out: {out}");
     assert!(out.contains("routes/"), "out: {out}");
 }
+
+#[test]
+fn the_spec_prints_the_tool_version_and_the_language_version_apart() {
+    // `midad spec` used to print 0.1 in both places, while `midad --version`
+    // said 0.2.0. They are two different numbers: the binary, and the `midad:`
+    // key a program's frontmatter carries.
+    let (_code, out, _err) = run(&["spec", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("one JSON object");
+    assert_eq!(v["version"], serde_json::json!(env!("CARGO_PKG_VERSION")));
+    assert_eq!(v["language_version"], serde_json::json!("0.1"));
+    let (_code, text, _err) = run(&["spec"]);
+    assert!(text.starts_with(&format!("midad {}", env!("CARGO_PKG_VERSION"))), "the text header names the binary: {text:.60}");
+}
+
+#[test]
+fn the_spec_marks_every_builtin_that_changes_its_first_argument() {
+    let (_code, out, _err) = run(&["spec", "--json"]);
+    let v: serde_json::Value = serde_json::from_str(&out).expect("one JSON object");
+    let b = v["builtins"].as_array().expect("builtins");
+    for name in ["push", "set_at", "remove_at", "sort", "put", "del"] {
+        let e = b.iter().find(|x| x["name"] == serde_json::json!(name)).expect("the builtin is in the spec");
+        assert_eq!(e["mutates"], serde_json::json!(true), "{name} changes the value it is given");
+    }
+    // `respond` carries the third argument the runtime accepts, so a reader of
+    // the spec sees the shape the language actually has.
+    let r = b.iter().find(|x| x["name"] == serde_json::json!("respond")).expect("respond");
+    assert_eq!(r["params"].as_array().expect("params").len(), 3);
+}

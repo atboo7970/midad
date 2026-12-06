@@ -395,7 +395,12 @@ fn spec(args: &[String]) -> ExitCode {
     if json {
         let out = serde_json::json!({
             "language": "midad",
-            "version": "0.1",
+            // Two numbers, named: `version` is this binary, `language_version` is
+            // the `midad:` key a program's frontmatter carries. Printing one
+            // where a reader expects the other is how `midad spec` came to say
+            // 0.1 while `midad --version` said 0.2.0.
+            "version": env!("CARGO_PKG_VERSION"),
+            "language_version": "0.1",
             "types": types,
             "builtins": builtins,
             "operators": operators,
@@ -406,7 +411,8 @@ fn spec(args: &[String]) -> ExitCode {
         print_lossy(&rendered);
     } else {
         let head = format!(
-            "midad 0.1\n\ntypes: {}\n\nbuiltins ({}):\n",
+            "midad {}\nlanguage version: 0.1 (the `midad:` key in a program's frontmatter)\n\ntypes: {}\n\nbuiltins ({}):\n",
+            env!("CARGO_PKG_VERSION"),
             types.join(" "),
             builtins.len()
         );
