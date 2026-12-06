@@ -91,3 +91,23 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 @media (prefers-reduced-motion: reduce){
 .landing .term pre code{animation:none !important}
 }
+
+/* the left column: the claim, then the whole documentation underneath it, so
+   the column is not a void at 1440. Three columns of links, dense, no cards. */
+.landing .left{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--rule);padding:0 24px 0 0}
+.landing .left .hero{border-right:0;padding-right:0}
+.landing .docindex{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 20px;border-top:1px solid var(--rule);padding:14px 0 18px;margin-top:auto}
+.landing .docindex .grp{min-width:0;padding-top:6px}
+.landing .docindex .grp-title{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
+.landing .docindex ul{list-style:none;margin:0;padding:0}
+.landing .docindex li{font-size:11.5px;line-height:1.6}
+.landing .docindex a{border:0;color:var(--body)}
+.landing .docindex a:hover{color:var(--ink);text-decoration:underline}
+@media (max-width:1100px){
+.landing .left{border-right:0;padding-right:0}
+.landing .docindex{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:640px){
+.landing .docindex{grid-template-columns:1fr;gap:0}
+.landing .docindex .grp{padding-top:10px}
+}

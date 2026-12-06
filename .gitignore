@@ -30,3 +30,4 @@ website/app/public/llms.txt
 website/app/public/llms-full.txt
 website/app/public/robots.txt
 website/app/public/sitemap.xml
+site/[0-9a-f]*.txt
