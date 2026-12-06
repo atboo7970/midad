@@ -199,6 +199,60 @@ fn runtime_fail(message: &str) -> ! {
     std::process::exit(1)
 }
 
+// Recursion in a compiled function is bounded by a counter, the way the
+// interpreter bounds it. The C stack is the wrong thing to measure: it holds a
+// few hundred frames and running out of it kills the process instead of
+// answering. The limit is the interpreter's, from the same variable.
+thread_local! {
+    static CALL_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    static CALL_DEPTH_MAX: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+fn call_depth_max() -> u32 {
+    CALL_DEPTH_MAX.with(|m| {
+        let v = m.get();
+        if v != 0 {
+            return v;
+        }
+        let n = std::env::var("MIDAD_MAX_DEPTH")
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .filter(|d| *d >= 8)
+            .unwrap_or(4096);
+        m.set(n);
+        n
+    })
+}
+
+/// One compiled call begins. Called at every call site the backend emits.
+#[no_mangle]
+pub extern "C" fn midad_rt_depth_enter() {
+    let max = call_depth_max();
+    let depth = CALL_DEPTH.with(|c| {
+        let v = c.get().saturating_add(1);
+        c.set(v);
+        v
+    });
+    if depth > max {
+        CALL_DEPTH.with(|c| c.set(0));
+        runtime_fail(&format!(
+            "call depth limit ({max}) exceeded: this run allows {max} nested calls; \
+             MIDAD_MAX_DEPTH raises it and the stack grows with it"
+        ));
+    }
+}
+
+/// That call has returned.
+#[no_mangle]
+pub extern "C" fn midad_rt_depth_leave() {
+    CALL_DEPTH.with(|c| {
+        let v = c.get();
+        if v > 0 {
+            c.set(v - 1);
+        }
+    });
+}
+
 /// Trap: list index out of bounds. Aborts with a message; a panic must not
 /// unwind across the C ABI, and native programs have no error channel yet.
 #[no_mangle]

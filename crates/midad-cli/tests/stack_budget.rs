@@ -82,3 +82,30 @@ fn a_compiled_program_counts_its_frames() {
     assert_eq!(out.status.code(), Some(1), "expected the runtime error exit: {stderr}");
     assert!(stderr.contains("call depth limit (64)"), "the compiled refusal has to name the limit: {stderr}");
 }
+
+/// Cranelift counts the same way: a recursive function compiled there stops
+/// with the diagnostic instead of overflowing the stack.
+#[test]
+fn a_cranelift_program_counts_its_frames() {
+    let src = write_program("midad_stack_budget_cranelift.md");
+    let exe = std::env::temp_dir().join("midad_stack_budget_cranelift.bin");
+    let mut build = Command::new(env!("CARGO_BIN_EXE_midad"));
+    build.arg("build").arg(&src).arg("--native-all").arg("--backend").arg("cranelift").arg("-o").arg(&exe);
+    // The runtime archive the Cranelift executable links is the release build of
+    // midad-rt; name it when it is where a workspace build puts it, so the test
+    // does not depend on the directory it runs from.
+    let rt = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/release/libmidad_rt.a");
+    if rt.exists() {
+        build.env("MIDAD_RT_A", &rt);
+    }
+    let built = build.output().expect("run midad build");
+    if !built.status.success() {
+        eprintln!("skipping: the Cranelift build refused: {}", String::from_utf8_lossy(&built.stderr));
+        return;
+    }
+    let out = Command::new(&exe).env("MIDAD_MAX_DEPTH", "64").output().expect("run the compiled program");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(139), "the Cranelift program segfaulted: {stderr}");
+    assert_eq!(out.status.code(), Some(1), "expected the runtime error exit: {stderr}");
+    assert!(stderr.contains("call depth limit (64)"), "the Cranelift refusal has to name the limit: {stderr}");
+}

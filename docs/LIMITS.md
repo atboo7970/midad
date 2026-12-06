@@ -420,7 +420,6 @@ planned.
   `4096 * 64 KiB`, and `MIDAD_MAX_DEPTH` changes both together, so a bigger
   limit gets a bigger stack rather than moving the abort further out. A server
   sizes each worker's stack the same way, so one recursive handler answers with
-  a diagnostic and the process keeps serving. A C-compiled program counts its
-  own frames the same way and stops with the same message. The Cranelift
-  backend does not count frames yet: a recursive function there still overflows
-  the stack and the process dies.
+  a diagnostic and the process keeps serving. Both native backends count their
+  own calls the same way, from the same variable, so a recursive function in a
+  compiled program stops with the same message instead of overflowing the stack.

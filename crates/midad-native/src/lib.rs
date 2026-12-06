@@ -1081,6 +1081,8 @@ struct Helpers {
     http_get: FuncId,
     json_get: FuncId,
     div_zero: FuncId,
+    depth_enter: FuncId,
+    depth_leave: FuncId,
     overflow: FuncId,
     opt_none: FuncId,
     opt_is_some: FuncId,
@@ -1677,6 +1679,8 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_http_get", midad_rt::midad_rt_http_get as *const u8);
     jb.symbol("midad_rt_json_get", midad_rt::midad_rt_json_get as *const u8);
     jb.symbol("midad_rt_div_zero", midad_rt::midad_rt_div_zero as *const u8);
+    jb.symbol("midad_rt_depth_enter", midad_rt::midad_rt_depth_enter as *const u8);
+    jb.symbol("midad_rt_depth_leave", midad_rt::midad_rt_depth_leave as *const u8);
     jb.symbol("midad_rt_overflow", midad_rt::midad_rt_overflow as *const u8);
     jb.symbol("midad_rt_opt_none", midad_rt::midad_rt_opt_none as *const u8);
     jb.symbol("midad_rt_opt_is_some", midad_rt::midad_rt_opt_is_some as *const u8);
@@ -1892,6 +1896,12 @@ fn compile_into<M: Module>(
         let overflow = module
             .declare_function("midad_rt_overflow", Linkage::Import, &noarg_void)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let depth_enter = module
+            .declare_function("midad_rt_depth_enter", Linkage::Import, &noarg_void)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let depth_leave = module
+            .declare_function("midad_rt_depth_leave", Linkage::Import, &noarg_void)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let opt_none = module
             .declare_function("midad_rt_opt_none", Linkage::Import, &noarg)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -2044,7 +2054,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
@@ -4899,9 +4909,16 @@ fn build_expr<'s, M: Module>(
                 }
                 argv.push(own(cx, v, helpers, module));
             }
+            // Every compiled call is counted, so a recursive function stops
+            // with the diagnostic the interpreter gives instead of running out
+            // of C stack and killing the process.
+            let enter = module.declare_func_in_func(helpers.depth_enter, cx.builder.func);
+            cx.builder.ins().call(enter, &[]);
             let callee = module.declare_func_in_func(sig.id, cx.builder.func);
             let call = cx.builder.ins().call(callee, &argv);
-            let results = cx.builder.inst_results(call);
+            let results: Vec<cranelift_codegen::ir::Value> = cx.builder.inst_results(call).to_vec();
+            let leave = module.declare_func_in_func(helpers.depth_leave, cx.builder.func);
+            cx.builder.ins().call(leave, &[]);
             match (sig.ret, results.first()) {
                 (Some(t), Some(v)) => V { val: *v, ty: t, owned: t == Ty::Str },
                 (None, _) => {
