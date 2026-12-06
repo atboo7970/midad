@@ -285,6 +285,17 @@ impl<'a> Runtime<'a> {
         }
         if let Some(p) = &prog.front.persist {
             let persisted = crate::check::anchored(&prog.dir, p);
+            // The grant is a slot, not a string, and the same rule the `fs.read`
+            // path uses decides it here: a symlink standing at the persisted
+            // name is not the file the grant names, so it is refused instead of
+            // followed.
+            let shown = persisted.to_string_lossy().into_owned();
+            if !crate::check::fs_ok_runtime(&prog.front.permissions.fs_read, &shown, &prog.dir) {
+                return Err(RuntimeError {
+                    message: format!("`persist: {p}` denied: missing `fs_read` permission for \"{shown}\""),
+                    span: prog.front_span,
+                });
+            }
             if let Ok(text) = std::fs::read_to_string(&persisted) {
                 let j: serde_json::Value = serde_json::from_str(&text)
                     .map_err(|e| RuntimeError { message: format!("cannot parse persisted state `{p}`: {e}"), span: prog.front_span })?;
@@ -308,8 +319,25 @@ impl<'a> Runtime<'a> {
     pub fn persist(&mut self) -> R<()> {
         let Some(p) = &self.prog.front.persist else { return Ok(()) };
         let persisted = crate::check::anchored(&self.prog.dir, p);
+        let shown = persisted.to_string_lossy().into_owned();
+        if !crate::check::fs_ok_runtime(&self.prog.front.permissions.fs_write, &shown, &self.prog.dir) {
+            return Err(RuntimeError {
+                message: format!("cannot persist state to `{p}`: denied, missing `fs_write` permission for \"{shown}\""),
+                span: self.prog.front_span,
+            });
+        }
         let obj: serde_json::Map<String, serde_json::Value> = self.prog.states.iter().filter_map(|s| self.state.get(s.name).map(|v| (s.name.to_string(), v.to_json()))).collect();
         let tmp = format!("{}.tmp", persisted.display());
+        // The temporary name is one the grant never names, so it is not covered
+        // by the check above: a symlink standing there would carry the write
+        // wherever it points, and the rename would then replace the target with
+        // it. It is refused the same way a symlink at the target is.
+        if std::fs::symlink_metadata(&tmp).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+            return Err(RuntimeError {
+                message: format!("cannot persist state to `{p}`: \"{tmp}\" is a symlink"),
+                span: self.prog.front_span,
+            });
+        }
         let text = serde_json::to_string_pretty(&serde_json::Value::Object(obj)).map_err(|e| RuntimeError { message: e.to_string(), span: self.prog.front_span })?;
         std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &persisted)).map_err(|e| RuntimeError { message: format!("cannot persist state to `{p}`: {e}"), span: self.prog.front_span })?;
         self.dirty = false;
