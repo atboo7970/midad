@@ -6,6 +6,22 @@
 <title>midad - Markdown files that run</title>
 <meta name="description" content="midad is a small language where one Markdown file holds prose and program: type-checked, interpreted, or compiled to a native binary. Measured numbers and honest limits. Available in English and Arabic.">
 <meta name="color-scheme" content="dark">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "SoftwareApplication",
+ "@id": "https://mdexec.github.io/midad/#application",
+ "name": "midad",
+ "description": "midad is a programming language whose source files are Markdown: a .md file with a midad: header is a program, the prose is its documentation, and the fenced blocks are the code.",
+ "applicationCategory": "DeveloperApplication",
+ "operatingSystem": "Linux, macOS",
+ "license": "https://opensource.org/licenses/MIT",
+ "url": "https://mdexec.github.io/midad/",
+ "downloadUrl": "https://github.com/mdexec/midad/releases",
+ "codeRepository": "https://github.com/mdexec/midad",
+ "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}
+}
+</script>
 <script>
 (function(){try{var q=new URLSearchParams(location.search).get("lang");var s=q||localStorage.getItem("midad-lang");if(s==="ar"||s==="en"){var d=document.documentElement;d.lang=s;d.dir=s==="ar"?"rtl":"ltr";}}catch(e){}})();
 </script>
@@ -114,6 +130,7 @@ footer .row{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap}
     <a class="link" href="#measured"><span class="en">Measured</span><span class="ar" lang="ar">القياسات</span></a>
     <a class="link" href="#start"><span class="en">Install</span><span class="ar" lang="ar">التثبيت</span></a>
     <a class="link" href="#limits"><span class="en">Limits</span><span class="ar" lang="ar">القيود</span></a>
+    <a class="link" href="docs/"><span class="en">Docs</span><span class="ar" lang="ar">التوثيق</span></a>
     <button class="lang" id="langbtn" type="button" aria-label="Switch language / تبديل اللغة"><span class="en" lang="ar">العربية</span><span class="ar" lang="en">English</span></button>
   </div>
 </header>
@@ -125,6 +142,7 @@ footer .row{display:flex;gap:10px 14px;align-items:center;flex-wrap:wrap}
     <p class="lede"><span class="en">One <code dir="ltr">.md</code> file holds the prose and the program. midad type-checks it, runs it in an interpreter, or compiles it to a native executable through your C compiler (or a built-in Cranelift backend). On the programs tested here, all three print the same output.</span><span class="ar" lang="ar">ملف <code dir="ltr">.md</code>&rlm; واحد يجمع الشرح والبرنامج. تفحص midad الأنواع فيه، وتشغّله بمفسِّر، أو تحوّله إلى برنامج تنفيذي أصلي عبر مترجم C لديك (أو عبر واجهة Cranelift المدمجة). في البرامج التي اختبرناها هنا، تعطي الطرق الثلاث المخرجات نفسها.</span></p>
     <div class="cta">
       <a class="btn primary" href="#start"><span class="en">Install</span><span class="ar" lang="ar">التثبيت</span></a>
+      <a class="btn" href="docs/"><span class="en">Read the docs</span><span class="ar" lang="ar">اقرأ التوثيق</span></a>
       <a class="btn" href="#limits"><span class="en">Read the limits first</span><span class="ar" lang="ar">اقرأ القيود أولاً</span></a>
     </div>
     <p class="note"><span class="en">MIT licensed, source at <a href="https://github.com/mdexec/midad">github.com/mdexec/midad</a>. No hosted service. There are no known users yet.</span><span class="ar" lang="ar">رخصة MIT، والمصدر على <a href="https://github.com/mdexec/midad">github.com/mdexec/midad</a>. لا توجد خدمة مستضافة. لا يوجد مستخدمون معروفون حتى الآن.</span></p>

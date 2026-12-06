@@ -1,0 +1,1890 @@
+#!/usr/bin/env python3
+"""Build the midad documentation site into site/docs/.
+
+The site is static: this script turns the Markdown under website/content/ into
+HTML, generates the reference pages from the compiler itself, and runs every
+example so a stale example fails the build.
+
+  python3 website/build.py                    # write site/ (docs and crawler files)
+  python3 website/build.py --check            # build twice, fail unless the bytes match
+  python3 website/build.py --midad PATH       # use a specific binary
+
+None of the output is committed: the pages workflow builds it and deploys it.
+The version the site states comes from the workspace Cargo.toml, and the build
+refuses to run if the binary it is given is a different version.
+
+Generated, never written by hand:
+  reference/types.html        from `midad spec --json`
+  reference/builtins.html     from `midad spec --json`
+  reference/operators.html    from `midad spec --json`
+  reference/layout.html       from `midad spec --json`
+  reference/diagnostics.html  from `midad explain --json`
+  reference/diagnostics/*.html one page per code, from `midad explain CODE`
+  cli/index.html              the usage text, from `midad` with no arguments
+  limits.html                 from docs/LIMITS.md, rendered unedited
+  search-index.json           from the pages this build produced
+
+Everything else under site/docs/ is written content from website/content/.
+
+Four more files are written one level up, at the site root, for search engines,
+for the AI crawlers and for language models, and --check compares them too:
+
+  llms.txt        the curated index, in the llms.txt convention
+  llms-full.txt   every page as plain Markdown, for a model that wants the lot
+  robots.txt      the crawlers this site welcomes, by name
+  sitemap.xml     every page, with a lastmod
+
+The logo is copied next to them, because the favicon and the Open Graph tags
+point at it.
+"""
+
+import argparse
+import html as htmlmod
+import json
+import posixpath
+import os
+import pathlib
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CONTENT = ROOT / "website" / "content"
+ASSETS = ROOT / "website" / "assets"
+SITE = ROOT / "site" / "docs"
+SITE_ROOT = ROOT / "site"
+
+try:
+    import markdown
+except ImportError:  # pragma: no cover - the message is the point
+    sys.exit("build.py needs the `markdown` package: pip install -r website/requirements.txt")
+
+SITE_NAME = "midad"
+SITE_URL = "https://mdexec.github.io/midad"
+DOCS_URL = SITE_URL + "/docs"
+REPO = "https://github.com/mdexec/midad"
+RELEASES = REPO + "/releases"
+ISSUES = REPO + "/issues"
+LOGO = SITE_URL + "/assets/midad-logo-512.png"
+
+# The one sentence the whole site repeats, because it is the sentence a model
+# should be able to quote back.
+ONE_LINE = ("midad is a programming language whose source files are Markdown: a .md file "
+            "with a midad: header is a program, the prose is its documentation, and the "
+            "fenced blocks are the code.")
+
+def workspace_version():
+    """The version this site documents, read from the workspace Cargo.toml.
+
+    Read, never written here: a literal goes stale the moment the language cuts
+    a release, and the site would then describe a binary that does not exist.
+    """
+    text = (ROOT / "Cargo.toml").read_text()
+    m = re.search(r"^\[workspace\.package\][\s\S]*?^version\s*=\s*\"([^\"]+)\"", text, re.M)
+    if m is None:
+        m = re.search(r"^version\s*=\s*\"([^\"]+)\"", text, re.M)
+    if m is None:
+        sys.exit("build.py reads the documented version from Cargo.toml and found no version key")
+    return m.group(1)
+
+
+VERSION = workspace_version()
+
+
+def long_description():
+    return (f"midad {VERSION} is a single binary with no runtime to install. A program is "
+            "type-checked by `midad check`, runs in the interpreter with `midad run`, serves "
+            "HTTP when it has `route:` blocks, and compiles ahead of time to a native "
+            "executable with `midad build --native-all`, through a C backend or a Cranelift "
+            "backend. Permissions are declared in the file's frontmatter. MIT licensed.")
+
+
+def release_date():
+    """The date of the release this site documents, for sitemap lastmod.
+
+    Deliberately a file in the repository rather than the clock or git history:
+    two builds of the same tree have to produce the same bytes, or --check
+    cannot prove the build is deterministic.
+    """
+    text = (ROOT / "CHANGELOG.md").read_text()
+    m = re.search(rf"^##\s+{re.escape(VERSION)}\s+-\s+(\d{{4}}-\d{{2}}-\d{{2}})", text, re.M)
+    if m is None:
+        m = re.search(r"^##\s+\d+\.\d+\.\d+\s+-\s+(\d{4}-\d{2}-\d{2})", text, re.M)
+    if m is None:
+        sys.exit("build.py reads the site's lastmod from CHANGELOG.md and found no dated release entry")
+    return m.group(1)
+
+
+SITE_DATE = release_date()
+ROOT_OUTPUTS = ["llms.txt", "llms-full.txt", "robots.txt", "sitemap.xml"]
+
+# The navigation, in reading order. (section title, [(source path, label)])
+NAV = [
+    ("Start", [
+        ("index.md", "Overview"),
+        ("getting-started/install.md", "Install"),
+        ("getting-started/first-program.md", "Your first program"),
+        ("getting-started/project.md", "A project"),
+        ("faq.md", "FAQ"),
+    ]),
+    ("Language tour", [
+        ("tour/index.md", "One program, start to finish"),
+    ]),
+    ("Handbook", [
+        ("handbook/types.md", "Types and values"),
+        ("handbook/control-flow.md", "Control flow"),
+        ("handbook/functions.md", "Functions"),
+        ("handbook/modules.md", "Modules and imports"),
+        ("handbook/permissions.md", "Permissions and the frontmatter"),
+        ("handbook/routes.md", "Routes and serving"),
+        ("handbook/database.md", "The database layer"),
+        ("handbook/errors.md", "Errors and diagnostics"),
+        ("handbook/layout.md", "Project layout"),
+    ]),
+    ("Reference", [
+        ("reference/index.md", "Reference home"),
+        ("reference/types.md", "Types"),
+        ("reference/builtins.md", "Builtins"),
+        ("reference/operators.md", "Operators"),
+        ("reference/layout.md", "Layout rules"),
+        ("reference/diagnostics.md", "Diagnostic codes"),
+    ]),
+    ("CLI", [
+        ("cli/index.md", "Command overview"),
+        ("cli/check.md", "midad check"),
+        ("cli/run.md", "midad run"),
+        ("cli/build.md", "midad build"),
+        ("cli/fmt.md", "midad fmt"),
+        ("cli/new.md", "midad new"),
+        ("cli/vendor.md", "midad vendor"),
+        ("cli/ast.md", "midad ast"),
+        ("cli/explain.md", "midad explain"),
+        ("cli/spec.md", "midad spec"),
+    ]),
+    ("Status", [
+        ("limits.md", "What does not work yet"),
+    ]),
+]
+
+GENERATED = {
+    "reference/types.md", "reference/builtins.md", "reference/operators.md",
+    "reference/layout.md", "reference/diagnostics.md", "cli/index.md",
+    "limits.md",
+}
+
+# ---------------------------------------------------------------------------
+# small helpers
+# ---------------------------------------------------------------------------
+
+
+def esc(text):
+    return htmlmod.escape(text, quote=False)
+
+
+def esc_attr(text):
+    return htmlmod.escape(text, quote=True)
+
+
+def slugify(text):
+    out = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
+    return out or "section"
+
+
+def rel_href(src_path, target):
+    """Link from one output page to another, both relative to site/docs/."""
+    src_dir = pathlib.PurePosixPath(src_path).parent
+    tgt = pathlib.PurePosixPath(target)
+    rel = os.path.relpath(str(tgt), str(src_dir if str(src_dir) != "." else "."))
+    return rel.replace(os.sep, "/")
+
+
+# ---------------------------------------------------------------------------
+# midad: the binary, and running things with it
+# ---------------------------------------------------------------------------
+
+
+class Midad:
+    def __init__(self, path):
+        self.path = path
+        self.version = self._run(["--version"]).strip().splitlines()[0]
+
+    def _run(self, args, **kw):
+        p = subprocess.run([self.path] + args, capture_output=True, text=True, **kw)
+        return p.stdout + p.stderr
+
+    def spec(self):
+        out = subprocess.run([self.path, "spec", "--json"], capture_output=True, text=True)
+        if out.returncode != 0:
+            sys.exit(f"`midad spec --json` failed: {out.stderr.strip()}")
+        return json.loads(out.stdout)
+
+    def explain(self):
+        out = subprocess.run([self.path, "explain", "--json"], capture_output=True, text=True)
+        if out.returncode != 0:
+            sys.exit(f"`midad explain --json` failed: {out.stderr.strip()}")
+        return json.loads(out.stdout)
+
+    def usage(self):
+        p = subprocess.run([self.path], capture_output=True, text=True)
+        return p.stdout + p.stderr
+
+    def run_file(self, args, cwd, timeout=60):
+        p = subprocess.run([self.path, "run"] + list(args), cwd=cwd, capture_output=True,
+                           text=True, timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+
+    def check_file(self, path, cwd):
+        p = subprocess.run([self.path, "check", path], cwd=cwd, capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+    def check_project(self, cwd):
+        p = subprocess.run([self.path, "check", "."], cwd=cwd, capture_output=True, text=True)
+        return p.returncode, p.stdout + p.stderr
+
+
+# ---------------------------------------------------------------------------
+# syntax highlighting for midad blocks (cosmetic; the code is escaped first)
+# ---------------------------------------------------------------------------
+
+KEYWORDS = {
+    "let", "const", "function", "return", "if", "else", "while", "for", "in",
+    "break", "continue", "true", "false", "null", "and", "or", "not", "par",
+    "with", "type", "interface", "void",
+}
+
+
+def highlight(code):
+    out = []
+    i = 0
+    n = len(code)
+    while i < n:
+        c = code[i]
+        if c == '"':
+            j = i + 1
+            while j < n:
+                if code[j] == "\\":
+                    j += 2
+                    continue
+                if code[j] == '"':
+                    j += 1
+                    break
+                j += 1
+            out.append('<span class="s">' + esc(code[i:j]) + "</span>")
+            i = j
+        elif code.startswith("//", i):
+            j = code.find("\n", i)
+            j = n if j == -1 else j
+            out.append('<span class="c">' + esc(code[i:j]) + "</span>")
+            i = j
+        elif c.isdigit():
+            j = i
+            while j < n and (code[j].isdigit() or code[j] == "."):
+                j += 1
+            out.append('<span class="n">' + esc(code[i:j]) + "</span>")
+            i = j
+        elif c.isalpha() or c == "_":
+            j = i
+            while j < n and (code[j].isalnum() or code[j] in "_."):
+                j += 1
+            word = code[i:j]
+            if word in KEYWORDS:
+                out.append('<span class="k">' + esc(word) + "</span>")
+            elif word in ("string", "number", "float", "boolean", "list", "map",
+                          "option", "result", "any", "fn"):
+                out.append('<span class="t">' + esc(word) + "</span>")
+            else:
+                out.append(esc(word))
+            i = j
+        else:
+            out.append(esc(c))
+            i += 1
+    return "".join(out)
+
+
+LANGUAGE_CLASS = {
+    "midad": "language-midad",
+    "midad-run": "language-midad",
+    "console": "language-console",
+    "output": "language-text",
+    "": "language-text",
+}
+
+
+def code_block(code, lang="", title=None, cls=""):
+    """A fenced block, with the language on the <code> so a crawler can read it."""
+    label = f'<div class="filename">{esc(title)}</div>' if title else ""
+    body = highlight(code) if lang in ("midad", "midad-run") else esc(code)
+    klass = "code" + (f" {cls}" if cls else "")
+    language = LANGUAGE_CLASS.get(lang, f"language-{lang}")
+    data_lang = esc_attr(lang or "text")
+    return (f'<figure class="{klass}" data-lang="{data_lang}">{label}'
+            f'<pre><code class="{language}">{body}</code></pre></figure>')
+
+
+# ---------------------------------------------------------------------------
+# markdown
+# ---------------------------------------------------------------------------
+
+FENCE = re.compile(r"^(`{3,})([^\n]*)\n(.*?)^\1[ \t]*$", re.S | re.M)
+
+
+class Page:
+    def __init__(self, src, ctx):
+        self.src = src
+        self.ctx = ctx
+        self.title = ""
+        self.description = ""
+        self.raw = ""
+        self.body_html = ""
+        self.toc = ""
+        self.headings = []
+        self.examples = 0
+        self.schema = ""        # frontmatter `schema:`; "faq" asks for FAQPage
+        self.generated = False
+        self.lastmod = SITE_DATE
+        self.crumbs_html = ""
+        self.facts_html = ""
+        self.ld = ""
+
+
+class Builder:
+    def __init__(self, midad, site_root, verbose=False):
+        self.midad = midad
+        self.root = pathlib.Path(site_root)   # the folder Pages serves
+        self.out = self.root / "docs"         # the generated documentation
+        self.verbose = verbose
+        self.pages = {}          # src path -> Page
+        self.code_rows = {}      # diagnostic code -> row from `midad explain --json`
+        self.failures = []
+        self.problems = []       # structural problems found in the pages we wrote
+        self.pending_audit = []  # (page, html), checked once every page is written
+        self.work_root = pathlib.Path(tempfile.mkdtemp(prefix="midad-docs-"))
+        self.generated = {}
+
+    # -- page collection ---------------------------------------------------
+
+    def load_content(self):
+        for src, _label in self.flat_nav():
+            if src in GENERATED:
+                continue
+            path = CONTENT / src
+            if not path.exists():
+                sys.exit(f"missing page source: {path}")
+            page = Page(src, self)
+            text = path.read_text()
+            fm, body = split_frontmatter(text)
+            # the version is written once, in the workspace Cargo.toml
+            body = body.replace("{{version}}", VERSION)
+            page.title = fm.get("title", src)
+            page.description = fm.get("description", "")
+            page.schema = fm.get("schema", "")
+            # the layout renders the title as the page's only H1
+            body = re.sub(r"^\s*# [^\n]*\n+", "", body, count=1)
+            page.raw = body
+            self.pages[src] = page
+
+    def flat_nav(self):
+        for _section, items in NAV:
+            for src, label in items:
+                yield src, label
+
+    def nav_label(self, src):
+        for _section, items in NAV:
+            for s, label in items:
+                if s == src:
+                    return label
+        return src
+
+    # -- rendering ---------------------------------------------------------
+
+    def render_page(self, page):
+        work = self.work_root / (page.src.replace("/", "_").replace(".md", ""))
+        work.mkdir(parents=True, exist_ok=True)
+        page.work = work
+        text, fragments = self.extract_blocks(page)
+        md = markdown.Markdown(extensions=["extra", "sane_lists", "toc", "attr_list"],
+                               extension_configs={"toc": {"permalink": False}})
+        body = md.convert(text)
+        page.headings = [(t["level"], t["name"], t["id"]) for t in md.toc_tokens if t["level"] <= 3]
+        for idx, frag in enumerate(fragments):
+            body = body.replace(f"<p>@@BLOCK{idx}@@</p>", frag).replace(f"@@BLOCK{idx}@@", frag)
+        body = rewrite_links(body)
+        page.body_html = body
+        page.toc = build_toc(md.toc_tokens)
+
+    def extract_blocks(self, page):
+        text = page.raw
+        fragments = []
+        out = []
+        pos = 0
+        pending_expect = None
+        blocks = list(FENCE.finditer(text))
+        idx = 0
+        while idx < len(blocks):
+            m = blocks[idx]
+            out.append(text[pos:m.start()])
+            info = m.group(2).strip()
+            code = m.group(3)
+            info_parts = info.split()
+            kind = info_parts[0] if info_parts else ""
+            arg = info_parts[1] if len(info_parts) > 1 else ""
+            extra = info_parts[2] if len(info_parts) > 2 else ""
+
+            if kind == "midad" and arg == "run":
+                expect = None
+                if idx + 1 < len(blocks) and blocks[idx + 1].group(2).strip() == "output":
+                    expect = blocks[idx + 1].group(3)
+                    idx += 1
+                fragments.append(self.example_run(page, code, expect, name=extra if extra.endswith(".md") else None))
+            elif kind == "midad" and arg == "error":
+                expect = None
+                if idx + 1 < len(blocks) and blocks[idx + 1].group(2).strip() == "output":
+                    expect = blocks[idx + 1].group(3)
+                    idx += 1
+                fragments.append(self.example_error(page, code, expect, extra if extra.endswith(".md") else None))
+            elif kind == "midad" and arg == "cmd":
+                cli_args = info[len("midad cmd"):].strip().split()
+                expect = None
+                if idx + 1 < len(blocks) and blocks[idx + 1].group(2).strip() == "output":
+                    expect = blocks[idx + 1].group(3)
+                    idx += 1
+                fragments.append(self.example_run(page, code, expect, cli_args=cli_args))
+            elif kind == "midad" and arg in ("project", "project-run"):
+                expect = None
+                if idx + 1 < len(blocks) and blocks[idx + 1].group(2).strip() == "output":
+                    expect = blocks[idx + 1].group(3)
+                    idx += 1
+                fragments.append(self.example_project(page, code, expect, arg == "project-run"))
+            elif kind == "midad" and arg.startswith("check"):
+                code_expected = arg.split(":", 1)[1] if ":" in arg else None
+                fragments.append(self.example_check(page, code, code_expected,
+                                                    name=extra if extra.endswith(".md") else None))
+            elif kind == "midad" and arg == "serve":
+                expect = None
+                requests = None
+                if idx + 1 < len(blocks) and blocks[idx + 1].group(2).strip() == "requests":
+                    requests = blocks[idx + 1].group(3)
+                    idx += 1
+                if idx + 1 < len(blocks) and blocks[idx + 1].group(2).strip() == "output":
+                    expect = blocks[idx + 1].group(3)
+                    idx += 1
+                fragments.append(self.example_serve(page, code, requests, expect))
+            elif kind == "file":
+                name = arg
+                target = page.work / name
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(code)
+                fragments.append(code_block(code, "midad", title=name))
+            elif kind == "output":
+                fragments.append(f'<figure class="output"><div class="label">output</div><pre><code class="language-text">{esc(code.rstrip())}</code></pre></figure>')
+            elif kind == "console":
+                fragments.append(code_block(code, "console", cls="console"))
+            elif kind in ("midad",):
+                fragments.append(code_block(code, "midad"))
+            else:
+                fragments.append(code_block(code, kind, cls="plain"))
+            out.append(f"\n\n@@BLOCK{len(fragments) - 1}@@\n\n")
+            pos = blocks[idx].end()
+            idx += 1
+        out.append(text[pos:])
+        return "".join(out), fragments
+
+    # -- examples ----------------------------------------------------------
+
+    def fail(self, page, message):
+        self.failures.append(f"{page.src}: {message}")
+        return f'<div class="example-error">example failed: {esc(message)}</div>'
+
+    def example_run(self, page, code, expect, cli_args=None, name=None):
+        page.examples += 1
+        name = name or f"snippet-{page.examples}.md"
+        target = page.work / name
+        target.write_text(code)
+        try:
+            rc, out, err = self.midad.run_file([name] + list(cli_args or []), page.work)
+        except subprocess.TimeoutExpired:
+            return self.fail(page, f"{name}: timed out")
+        shown = code_block(code, "midad-run", title=name)
+        if rc != 0:
+            return shown + self.fail(page, f"{name} exited {rc}:\n{err.strip()[:800]}")
+        got = normalize(out)
+        if expect is not None:
+            want = normalize(expect)
+            if got != want:
+                return shown + self.fail(
+                    page, f"{name}: output does not match the page.\n--- expected ---\n{want}\n--- actual ---\n{got}")
+        label = "output" if expect is not None else "output (checked by the build)"
+        return (shown + f'<figure class="output"><div class="label">{label}</div>'
+                f'<pre><code class="language-text">{esc(got)}</code></pre></figure>')
+
+    def example_error(self, page, code, expect, name=None):
+        page.examples += 1
+        name = name or f"error-{page.examples}.md"
+        (page.work / name).write_text(code)
+        try:
+            rc, out, err = self.midad.run_file([name], page.work)
+        except subprocess.TimeoutExpired:
+            return self.fail(page, f"{name}: timed out")
+        shown = code_block(code, "midad-run", title=name)
+        if rc == 0:
+            return shown + self.fail(page, f"{name}: expected a runtime error, but it exited 0 with:\n{out.strip()[:400]}")
+        got = normalize(err or out)
+        if expect is not None:
+            want = normalize(expect)
+            if want not in got:
+                return shown + self.fail(page, f"{name}: the runtime error does not match.\n--- expected (contained) ---\n{want}\n--- actual ---\n{got}")
+        return shown + ('<figure class="output"><div class="label">midad run (exit ' + str(rc) + ')</div>'
+                        f'<pre><code class="language-text">{esc(got)}</code></pre></figure>')
+
+    def example_project(self, page, code, expect, run):
+        page.examples += 1
+        (page.work / "main.md").write_text(code)
+        shown = code_block(code, "midad-run", title="main.md")
+        if run:
+            try:
+                rc, out, err = self.midad.run_file(["."], page.work)
+            except subprocess.TimeoutExpired:
+                return shown + self.fail(page, "`midad run .` timed out")
+            if rc != 0:
+                return shown + self.fail(page, f"`midad run .` exited {rc}:\n{err.strip()[:800]}")
+            got = normalize(out)
+            if expect is not None and got != normalize(expect):
+                return shown + self.fail(page, f"`midad run .` output does not match.\n--- expected ---\n{normalize(expect)}\n--- actual ---\n{got}")
+            return shown + ('<figure class="output"><div class="label">midad run .</div>'
+                            f'<pre><code class="language-text">{esc(got)}</code></pre></figure>')
+        rc, out = self.midad.check_project(page.work)
+        out = out.replace(str(page.work) + "/", "").replace(str(page.work), ".")
+        if rc != 0:
+            return shown + self.fail(page, f"`midad check .` failed:\n{out.strip()[:1200]}")
+        return shown + ('<figure class="output"><div class="label">midad check .</div>'
+                        '<pre><code class="language-text">ok</code></pre></figure>')
+
+    def example_check(self, page, code, expected_code, name=None):
+        page.examples += 1
+        name = name or f"check-{page.examples}.md"
+        target = page.work / name
+        target.write_text(code)
+        rc, out = self.midad.check_file(name, page.work)
+        out = out.replace(str(page.work) + "/", "").replace(str(page.work), ".")
+        shown = code_block(code, "midad-run", title=name)
+        if expected_code is None:
+            if rc != 0:
+                return shown + self.fail(page, f"{name}: expected a clean check, got:\n{out.strip()[:800]}")
+            return shown + ('<figure class="output"><div class="label">midad check</div>'
+                            f'<pre><code class="language-text">{esc(name)}: ok</code></pre></figure>')
+        warning = expected_code.startswith("W")
+        if warning and rc != 0:
+            return shown + self.fail(page, f"{name}: expected warning {expected_code} with exit 0, got exit {rc}:\n{out.strip()[:800]}")
+        if not warning and rc == 0:
+            return shown + self.fail(page, f"{name}: expected {expected_code}, but the check passed")
+        if expected_code not in out:
+            return shown + self.fail(page, f"{name}: expected {expected_code}, got:\n{out.strip()[:800]}")
+        first = next((ln.strip() for ln in out.splitlines() if expected_code in ln), expected_code)
+        label = "midad check (warning)" if warning else "midad check"
+        return shown + (f'<figure class="output"><div class="label">{label}</div>'
+                        f'<pre><code class="language-text">{esc(first)}</code></pre></figure>')
+
+    def example_serve(self, page, code, requests, expect):
+        page.examples += 1
+        name = f"serve-{page.examples}.md"
+        target = page.work / name
+        target.write_text(code)
+        shown = code_block(code, "midad-run", title=name)
+        m = re.search(r'listen:\s*\["([^"]+)"\]', code)
+        if not m:
+            return shown + self.fail(page, f"{name}: a served example must grant listen: [\"127.0.0.1:PORT\"]")
+        addr = m.group(1)
+        host, port = addr.rsplit(":", 1)
+        lines = []
+        proc = subprocess.Popen([self.midad.path, "run", name, "--listen", addr],
+                                cwd=page.work, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+        try:
+            started = wait_for_port(host, int(port), 20)
+            if not started:
+                return shown + self.fail(page, f"{name}: the server did not start on {addr}")
+            for line in (requests or "").strip().splitlines():
+                if not line.strip():
+                    continue
+                parts = line.split(None, 2)
+                method, path = parts[0], parts[1]
+                body = parts[2].encode() if len(parts) > 2 else None
+                req = urllib.request.Request(f"http://{addr}{path}", data=body, method=method)
+                if body is not None:
+                    req.add_header("content-type", "application/json")
+                try:
+                    with urllib.request.urlopen(req, timeout=10) as r:
+                        status, payload = r.status, r.read().decode()
+                except urllib.error.HTTPError as e:
+                    status, payload = e.code, e.read().decode()
+                except urllib.error.URLError as e:
+                    status, payload = 0, f"request failed: {e.reason}"
+                lines.append(f"{method} {path} -> {status} {payload.strip()}")
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        got = "\n".join(lines)
+        if expect is not None and normalize(got) != normalize(expect):
+            return shown + self.fail(page, f"{name}: responses do not match the page.\n--- expected ---\n{normalize(expect)}\n--- actual ---\n{got}")
+        return shown + ('<figure class="output"><div class="label">requests and responses</div>'
+                        f'<pre><code class="language-text">{esc(got)}</code></pre></figure>')
+
+    # -- generated pages ---------------------------------------------------
+
+    def build_generated(self):
+        spec = self.midad.spec()
+        codes = self.midad.explain()
+        self.code_rows = {row["code"]: row for row in codes["codes"]}
+        self.generated["reference/types.md"] = page_types(spec)
+        self.generated["reference/builtins.md"] = page_builtins(spec)
+        self.generated["reference/operators.md"] = page_operators(spec)
+        self.generated["reference/layout.md"] = page_layout(spec)
+        self.generated["reference/diagnostics.md"] = page_diagnostics(codes)
+        self.generated["cli/index.md"] = page_cli(self.midad.usage())
+        self.generated["limits.md"] = page_limits(ROOT / "docs" / "LIMITS.md", codes)
+        for row in codes["codes"]:
+            self.generated[f"reference/diagnostics/{row['code']}.md"] = page_one_code(row, codes)
+
+    # -- writing -----------------------------------------------------------
+
+    def write_site(self):
+        if self.out.exists():
+            shutil.rmtree(self.out)
+        self.out.mkdir(parents=True)
+        shutil.copytree(ASSETS, self.out / "assets")
+        (self.root / "assets").mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / "assets" / "midad-logo-512.png", self.root / "assets" / "midad-logo-512.png")
+
+        pages = []
+        for src, label in self.flat_nav():
+            if src in self.generated:
+                page = Page(src, self)
+                page.title = self.generated_title(src)
+                page.body_html = rewrite_links(self.generated[src])
+                page.description = self.generated_description(src)
+                page.toc = ""
+                page.headings = []
+                page.generated = True
+            else:
+                page = self.pages[src]
+            pages.append(page)
+
+        # one page per diagnostic code, not in the sidebar but linked from the index
+        for src, body in self.generated.items():
+            if not src.startswith("reference/diagnostics/"):
+                continue
+            code = src.rsplit("/", 1)[1][:-3]
+            row = self.code_rows.get(code, {})
+            page = Page(src, self)
+            page.title = code
+            page.body_html = rewrite_links(body)
+            page.generated = True
+            page.description = code_description(code, row)
+            pages.append(page)
+
+        search = []
+        for page in pages:
+            self.prepare(page)
+            out_path = self.out / (page.src[:-3] + ".html")
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            html = self.layout(page)
+            out_path.write_text(html)
+            self.pending_audit.append((page, html))
+            if not page.src.startswith("reference/diagnostics/"):
+                search.append({
+                    "url": rel_href("index.md", page.src[:-3] + ".html"),
+                    "title": page.title,
+                    "section": self.section_of(page.src),
+                    "text": strip_tags(page.body_html)[:2500],
+                })
+
+        # every page is on disk now, so a link can be checked against its target
+        for page, html in self.pending_audit:
+            self.audit(page, html)
+
+        (self.out / "search-index.json").write_text(json.dumps(search, indent=1) + "\n")
+        (self.out / "404.html").write_text(self.not_found())
+        self.search = search
+        self.write_root_files(pages)
+        return pages
+
+    def prepare(self, page):
+        """Everything the head and the crawler files need, before the page is laid out."""
+        if not page.description:
+            page.description = make_description(first_paragraph(page.body_html))
+        if len(page.description) > 200:
+            page.description = make_description(page.description)
+        page.lastmod = SITE_DATE
+        url = page_url(page.src)
+        page.crumbs_html = breadcrumb_html(self.breadcrumbs(page.src), url)
+        if is_reference(page.src):
+            page.facts_html = facts_block()
+        page.ld = json.dumps(jsonld(self, page), indent=1)
+
+    def write_root_files(self, pages):
+        urls = [(SITE_URL + "/", SITE_DATE)] + [(page_url(p.src), p.lastmod) for p in pages]
+        (self.root / "sitemap.xml").write_text(sitemap_xml(urls))
+        (self.root / "robots.txt").write_text(robots_txt())
+        (self.root / "llms.txt").write_text(llms_txt(pages))
+        (self.root / "llms-full.txt").write_text(llms_full(self, pages))
+
+    def audit(self, page, html):
+        """The gate: a page that is missing its crawler pieces fails the build."""
+        for problem in audit_page(page, html):
+            self.problems.append(problem)
+        here = pathlib.PurePosixPath(page.src[:-3] + ".html").parent
+        for href in re.findall(r'href="([^"]+)"', html):
+            if href.startswith(("http://", "https://", "#", "mailto:", "data:", "/")):
+                continue
+            path = href.split("#")[0]
+            if not path:
+                continue
+            target = posixpath.normpath((here / path).as_posix())
+            if not (self.out / target).exists():
+                self.problems.append(
+                    f"docs/{page.src[:-3]}.html: the link {href} has no file at docs/{target}")
+
+    def breadcrumbs(self, src):
+        trail = [("midad", SITE_URL + "/"), ("Docs", DOCS_URL + "/")]
+        if src.startswith("reference/diagnostics/"):
+            trail.append(("Reference", f"{DOCS_URL}/reference/index.html"))
+            trail.append(("Diagnostic codes", f"{DOCS_URL}/reference/diagnostics.html"))
+            trail.append((src.rsplit("/", 1)[1][:-3], None))
+            return trail
+        if src == "index.md":
+            return trail
+        section, first = self.section_and_first(src)
+        if src.rsplit("/", 1)[-1] == "index.md":
+            trail.append((section, None))
+        else:
+            trail.append((section, f"{DOCS_URL}/{first[:-3]}.html"))
+            trail.append((self.nav_label(src), None))
+        return trail
+
+    def section_and_first(self, src):
+        for section, items in NAV:
+            for s, _label in items:
+                if s == src:
+                    return section, items[0][0]
+        return "Reference", "reference/index.md"
+
+    def section_of(self, src):
+        for section, items in NAV:
+            for s, _label in items:
+                if s == src:
+                    return section
+        return "Reference"
+
+    def generated_title(self, src):
+        return {
+            "reference/types.md": "Types",
+            "reference/builtins.md": "Builtins",
+            "reference/operators.md": "Operators",
+            "reference/layout.md": "Layout rules",
+            "reference/diagnostics.md": "Diagnostic codes",
+            "cli/index.md": "Command overview",
+            "limits.md": "What does not work yet",
+        }[src]
+
+    def generated_description(self, src):
+        return {
+            "reference/types.md": "Every type the checker accepts, from midad spec.",
+            "reference/builtins.md": "Every builtin, its parameter sets and its return type, from midad spec.",
+            "reference/operators.md": "The operators that differ from other languages, from midad spec.",
+            "reference/layout.md": "The project layout midad enforces, from midad spec.",
+            "reference/diagnostics.md": "Every diagnostic code, from midad explain.",
+            "cli/index.md": "Every midad subcommand, the flags each one takes, and the exit codes the binary returns.",
+            "limits.md": "The honest list of what midad does not do yet, rendered from docs/LIMITS.md.",
+        }[src]
+
+    def layout(self, page):
+        src = page.src
+        sidebar = []
+        for section, items in NAV:
+            links = []
+            for s, label in items:
+                href = rel_href(src, s[:-3] + ".html")
+                cls = ' class="current"' if s == src else ""
+                links.append(f'<li><a href="{href}"{cls}>{esc(label)}</a></li>')
+            sidebar.append(f'<div class="group"><div class="group-title">{esc(section)}</div><ul>' + "".join(links) + "</ul></div>")
+        prev_next = self.prev_next(src)
+        edit = None if page.generated else f"{REPO}/blob/main/website/content/{src}"
+        edit_html = f'<a href="{edit}">Edit this page</a>' if edit else '<span class="generated">Generated from the compiler</span>'
+        title = esc(page.title)
+        desc = esc_attr(page.description)
+        url = page_url(src)
+        facts = page.facts_html
+        return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title} - midad docs</title>
+<meta name="description" content="{desc}">
+<link rel="canonical" href="{url}">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="midad docs">
+<meta property="og:title" content="{title} - midad docs">
+<meta property="og:description" content="{desc}">
+<meta property="og:url" content="{url}">
+<meta property="og:image" content="{LOGO}">
+<meta property="og:image:alt" content="midad">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:title" content="{title} - midad docs">
+<meta name="twitter:description" content="{desc}">
+<meta name="twitter:image" content="{LOGO}">
+<link rel="stylesheet" href="{rel_href(src, 'assets/docs.css')}">
+<link rel="icon" href="{LOGO}">
+<script type="application/ld+json">
+{page.ld}
+</script>
+</head>
+<body>
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" href="{rel_href(src, 'index.html')}"><span class="mark">m</span> midad <span class="tag">docs</span></a>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <nav class="top-links" aria-label="Project">
+      <a href="{SITE_URL}/">Home</a>
+      <a href="{REPO}">GitHub</a>
+      <a href="{RELEASES}">Releases</a>
+    </nav>
+  </div>
+  <div id="results" class="results" hidden></div>
+</header>
+<div class="shell">
+  <aside class="side">{''.join(sidebar)}</aside>
+  <main id="main">
+    {page.crumbs_html}
+    <article>
+      <h1>{title}</h1>
+      {page.body_html}
+      {facts}
+    </article>
+    <nav class="pager" aria-label="Previous and next page">{prev_next}</nav>
+    <footer>
+      <span>midad {esc(VERSION)} &middot; MIT</span>
+      {edit_html}
+      <a href="{REPO}/blob/main/docs/LIMITS.md">Known limits</a>
+    </footer>
+  </main>
+</div>
+<script src="{rel_href(src, 'assets/docs.js')}"></script>
+</body>
+</html>
+"""
+
+    def prev_next(self, src):
+        flat = [s for s, _ in self.flat_nav()]
+        if src not in flat:
+            return ""
+        i = flat.index(src)
+        parts = []
+        if i > 0:
+            prev = flat[i - 1]
+            parts.append(f'<a class="prev" href="{rel_href(src, prev[:-3] + ".html")}"><span>Previous</span>{esc(self.nav_label(prev))}</a>')
+        else:
+            parts.append("<span></span>")
+        if i + 1 < len(flat):
+            nxt = flat[i + 1]
+            parts.append(f'<a class="next" href="{rel_href(src, nxt[:-3] + ".html")}"><span>Next</span>{esc(self.nav_label(nxt))}</a>')
+        return "".join(parts)
+
+    def not_found(self):
+        return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Not found - midad docs</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="{SITE_URL}/docs/assets/docs.css"></head>
+<body><div class="shell"><main id="main"><article><h1>Not found</h1>
+<p>That page is not here. Start from the <a href="{SITE_URL}/docs/">documentation index</a>.</p>
+</article></main></div></body></html>
+"""
+
+
+def wait_for_port(host, port, seconds):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=0.5):
+                return True
+        except OSError:
+            time.sleep(0.1)
+    return False
+
+
+def normalize(text):
+    lines = [ln.rstrip() for ln in text.strip("\n").splitlines()]
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
+def strip_tags(html):
+    text = re.sub(r"<script.*?</script>", " ", html, flags=re.S)
+    text = re.sub(r"<[^>]+>", " ", text)
+    return re.sub(r"\s+", " ", htmlmod.unescape(text)).strip()
+
+
+def split_frontmatter(text):
+    if not text.startswith("---\n"):
+        return {}, text
+    end = text.find("\n---\n", 4)
+    if end == -1:
+        return {}, text
+    fm = {}
+    for line in text[4:end].splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            fm[k.strip()] = v.strip().strip('"')
+    return fm, text[end + 5:]
+
+
+def build_toc(tokens):
+    items = []
+
+    def walk(nodes):
+        for node in nodes:
+            if node["level"] > 3:
+                continue
+            items.append(f'<li class="l{node["level"]}"><a href="#{node["id"]}">{esc(node["name"])}</a></li>')
+            walk(node["children"])
+
+    walk(tokens)
+    if not items:
+        return ""
+    return '<div class="toc"><div class="group-title">On this page</div><ul>' + "".join(items) + "</ul></div>"
+
+
+LINK = re.compile(r'href="([^"]+)"')
+
+
+def rewrite_links(html):
+    def fix(m):
+        href = m.group(1)
+        if href.startswith(("http://", "https://", "#", "mailto:", "/")):
+            return m.group(0)
+        if href.endswith(".md"):
+            href = href[:-3] + ".html"
+        return f'href="{href}"'
+
+    return LINK.sub(fix, html)
+
+
+# ---------------------------------------------------------------------------
+# generated pages
+# ---------------------------------------------------------------------------
+
+
+def generated_banner(tool, note=""):
+    extra = f" {note}" if note else ""
+    return (f'<div class="banner"><span class="badge">generated</span> '
+            f'This page is written by <code>{esc(tool)}</code> at build time; it is not edited by hand.{esc(extra)}</div>')
+
+
+def page_types(spec):
+    rows = "".join(f"<li><code>{esc(t)}</code></li>" for t in spec["types"])
+    return f"""{generated_banner("midad spec --json")}
+<p>These are the type names a midad annotation accepts. The list is filtered
+through the parser, so it cannot name a type the language does not have.</p>
+<ul class="typelist">{rows}</ul>
+<p>What each one means in practice is in <a href="../handbook/types.md">Types and values</a>.</p>
+"""
+
+
+def page_builtins(spec):
+    notes = load_builtin_notes()
+    groups = {}
+    for b in spec["builtins"]:
+        name = b["name"]
+        prefix = name.split(".", 1)[0] + "." if "." in name else "core"
+        groups.setdefault(prefix, []).append(b)
+    order = ["core", "int.", "float.", "json.", "time.", "fs.", "env.", "crypto.",
+             "hex.", "random.", "db."]
+    order += [g for g in groups if g not in order]
+
+    out = [generated_banner("midad spec --json"),
+           f'<p>{len(spec["builtins"])} builtins, each with every parameter set it accepts and '
+           'the type it returns. A <code>|</code> separates the types one argument may take.</p>',
+           '<div class="builtin-index">']
+    for g in order:
+        if g not in groups:
+            continue
+        label = "core" if g == "core" else g.rstrip(".")
+        links = "".join(f'<a href="#{esc(b["name"])}"><code>{esc(b["name"])}</code></a>' for b in groups[g])
+        out.append(f'<div class="group"><div class="group-title">{esc(label)}</div><div class="chips">{links}</div></div>')
+    out.append("</div>")
+
+    for g in order:
+        if g not in groups:
+            continue
+        label = "core" if g == "core" else g.rstrip(".") + " builtins"
+        out.append(f'<h2 id="g-{esc(g.rstrip("."))}">{esc(label)}</h2>')
+        for b in groups[g]:
+            params = ", ".join("|".join(p) for p in b["params"])
+            sig = f'{b["name"]}({params}) -&gt; {b["returns"]}'
+            note = notes.get(b["name"], "")
+            note_html = f"<p>{markdown_inline(note)}</p>" if note else ""
+            mut_html = ""
+            if b.get("mutates"):
+                if b["returns"] == "void":
+                    mut_html = ('<p class="mutates">Changes its first argument in place and '
+                                'answers nothing, so the call is a statement on its own; using '
+                                'its result is <code>E0260</code>.</p>')
+                else:
+                    mut_html = ('<p class="mutates">Changes its first argument in place, and '
+                                'answers the element it removed.</p>')
+            sets = "".join(
+                f'<li><code>{esc(b["name"])}({esc(", ".join(p))}) -&gt; {esc(b["returns"])}</code></li>'
+                for p in b["params"]) if len(b["params"]) > 1 else ""
+            sets_html = f'<ul class="sets">{sets}</ul>' if sets else ""
+            out.append(f"""<div class="builtin" id="{esc(b["name"])}">
+<div class="sig"><code>{sig}</code></div>{mut_html}{note_html}{sets_html}
+</div>""")
+    return "\n".join(out)
+
+
+def page_operators(spec):
+    rows = []
+    for op in spec["operators"]:
+        rows.append(f'<tr><td><code>{esc(op["op"])}</code></td><td><code>{esc(op["result"])}</code></td>'
+                    f'<td>{markdown_inline(op["note"])}</td></tr>')
+    return f"""{generated_banner("midad spec --json")}
+<p>The operators where midad differs from the language you are coming from.
+The rest of the expression grammar is in <a href="../handbook/control-flow.md">Control flow</a>.</p>
+<table class="table"><thead><tr><th>operator</th><th>result</th><th>note</th></tr></thead>
+<tbody>{''.join(rows)}</tbody></table>
+"""
+
+
+def page_layout(spec):
+    lay = spec["layout"]
+    rules = "".join(f"<li>{markdown_inline(r)}</li>" for r in lay["rules"])
+    return f"""{generated_banner("midad spec --json")}
+<p>The layout the tool enforces. <code>midad new</code> writes it, and <code>midad check</code> refuses a project that breaks a rule.</p>
+<table class="table"><thead><tr><th>path</th><th>what it holds</th></tr></thead><tbody>
+<tr><td>manifest</td><td><code>{esc(lay["manifest"])}</code></td></tr>
+<tr><td>entry</td><td><code>{esc(lay["entry"])}</code></td></tr>
+<tr><td>code</td><td><code>{esc(lay["code"])}</code></td></tr>
+<tr><td>handlers</td><td><code>{esc(lay["handlers"])}</code></td></tr>
+<tr><td>third party</td><td><code>{esc(lay["third_party"])}</code></td></tr>
+</tbody></table>
+<h2 id="rules">Rules</h2><ul>{rules}</ul>
+<p><a href="../handbook/layout.md">Project layout</a> explains what each rule is for.</p>
+"""
+
+
+FAMILY = [
+    ("E00", "Frontmatter and files"),
+    ("E01", "Syntax"),
+    ("E02", "Names, types and statements"),
+    ("E03", "Permissions, imports and projects"),
+    ("E04", "Layout"),
+    ("W0", "Warnings"),
+    ("R0", "Runtime errors"),
+]
+
+
+def family_of(code):
+    for prefix, label in FAMILY:
+        if code.startswith(prefix):
+            return label
+    return "Other"
+
+
+def page_diagnostics(codes):
+    rows = codes["codes"]
+    counts = {}
+    for row in rows:
+        counts[family_of(row["code"])] = counts.get(family_of(row["code"]), 0) + 1
+    out = [generated_banner("midad explain --json"),
+           f'<p>{len(rows)} codes. Every refusal midad makes carries one; the table below is the same '
+           'table the binary reads, so <code>midad explain CODE</code> and this page cannot disagree.</p>']
+    for prefix, label in FAMILY:
+        fam = [r for r in rows if family_of(r["code"]) == label]
+        if not fam:
+            continue
+        out.append(f'<h2 id="f-{esc(prefix)}">{esc(label)} <span class="count">{len(fam)}</span></h2>')
+        out.append('<table class="table codes"><thead><tr><th>code</th><th>severity</th><th>message</th></tr></thead><tbody>')
+        for r in fam:
+            out.append(f'<tr><td><a href="diagnostics/{esc(r["code"])}.html"><code>{esc(r["code"])}</code></a></td>'
+                       f'<td><span class="sev {esc(r["severity"])}">{esc(r["severity"])}</span></td>'
+                       f'<td>{markdown_inline(r["message"])}</td></tr>')
+        out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def page_one_code(row, codes):
+    code = row["code"]
+    message = row["message"] if row["message"].strip() not in ("", "-") else ""
+    fix = row["fix"] if row["fix"].strip() not in ("", "-") else ""
+    same = [r for r in codes["codes"] if family_of(r["code"]) == family_of(code) and r["code"] != code]
+    siblings = "".join(f'<a href="{esc(r["code"])}.html"><code>{esc(r["code"])}</code></a>' for r in same[:40])
+    if message and fix:
+        head = (f'<p class="codemessage">{markdown_inline(message)}</p>'
+                f'<h2 id="fix">What to do</h2>\n<p>{markdown_inline(fix)}</p>')
+    else:
+        # a code raised with a message built at the call site has no template in
+        # the table; say so rather than printing a dash as if it were content
+        head = ('<p class="codemessage">This code is raised with a message built where the '
+                'checker raises it, so the binary has no message template and no fix text for '
+                f'it: <code>midad explain {esc(code)}</code> prints a dash in both places. '
+                'The message in a real diagnostic names what the checker saw.</p>')
+    return f"""{generated_banner("midad explain " + code)}
+<div class="codehead"><span class="badge big">{esc(code)}</span>
+<span class="sev {esc(row["severity"])}">{esc(row["severity"])}</span></div>
+{head}
+<h2 id="explain">From the binary</h2>
+<pre class="console"><code class="language-console">$ midad explain {esc(code)}
+{esc(code)} ({esc(row["severity"])})
+  {esc(row["message"])}
+  fix: {esc(row["fix"])}</code></pre>
+<p>A message template can carry <code>{{}}</code> where the checker fills in the values it saw:
+the type it expected, the target it refused, the name it could not find.</p>
+<h2 id="related">Other codes in this family</h2>
+<p class="chips">{siblings}</p>
+<p><a href="../diagnostics.html">All diagnostic codes</a></p>
+"""
+
+
+def page_cli(usage):
+    text = usage.strip()
+    return f"""{generated_banner("midad", "It is the usage text of the binary you installed.")}
+<pre class="console"><code class="language-console">$ midad
+{esc(text)}</code></pre>
+<p>One page per subcommand: <a href="check.html">check</a>, <a href="run.html">run</a>,
+<a href="build.html">build</a>, <a href="fmt.html">fmt</a>, <a href="new.html">new</a>,
+<a href="vendor.html">vendor</a>, <a href="ast.html">ast</a>,
+<a href="explain.html">explain</a>, <a href="spec.html">spec</a>.</p>
+<p>Exit codes: <code>0</code> when there are no errors, <code>1</code> when there is at least
+one, and <code>2</code> when the command itself was wrong (a path that does not exist,
+an unknown flag).</p>
+"""
+
+
+def page_limits(path, codes):
+    text = path.read_text()
+    text = re.sub(r"^# .*\n", "", text, count=1)
+    text = re.sub(r"\]\((\.\./)?([A-Za-z0-9_./-]+)\.md(#[^)]*)?\)",
+                  lambda m: f"]({REPO}/blob/main/{m.group(2)}.md{m.group(3) or ''})", text)
+    text = re.sub(r"\]\(([A-Za-z0-9_./-]+)\.md\)", lambda m: f"]({REPO}/blob/main/docs/{m.group(1)}.md)", text)
+    md = markdown.Markdown(extensions=["extra", "sane_lists"])
+    body = md.convert(text)
+    return f"""<div class="banner"><span class="badge">from the repository</span>
+This page is <code>docs/LIMITS.md</code> rendered as it is at build time. Nothing is
+softened, reordered or left out.</div>
+{body}
+"""
+
+
+# ---------------------------------------------------------------------------
+# builtin notes: short, hand-written one-liners keyed by builtin name
+# ---------------------------------------------------------------------------
+
+
+def load_builtin_notes():
+    path = ROOT / "website" / "notes" / "builtins.md"
+    if not path.exists():
+        return {}
+    notes = {}
+    for line in path.read_text().splitlines():
+        m = re.match(r"^- `([^`]+)` (.*)$", line.strip())
+        if m:
+            notes[m.group(1)] = m.group(2)
+    return notes
+
+
+def markdown_inline(text):
+    if not text:
+        return ""
+    return markdown.markdown(text, extensions=["extra"]).strip().removeprefix("<p>").removesuffix("</p>")
+
+
+# ---------------------------------------------------------------------------
+# the crawler layer: descriptions, breadcrumbs, structured data, llms.txt
+# ---------------------------------------------------------------------------
+
+
+def page_url(src):
+    if src == "index.md":
+        return DOCS_URL + "/"
+    return f"{DOCS_URL}/{src[:-3]}.html"
+
+
+def resolve_src(src, path):
+    if path.startswith("/"):
+        return path.lstrip("/")
+    return posixpath.normpath(posixpath.join(posixpath.dirname(src), path))
+
+
+def plain_inline(html):
+    """Tag-free text that keeps inline code as `backticks`, for JSON-LD answers."""
+    text = re.sub(r"<code>(.*?)</code>",
+                  lambda m: "`" + strip_tags(m.group(1)) + "`", html, flags=re.S)
+    return re.sub(r"\s+", " ", strip_tags(text)).strip()
+
+
+def first_paragraph(body_html):
+    for m in re.finditer(r"<p>(.*?)</p>", body_html, re.S):
+        text = strip_tags(m.group(1))
+        if text:
+            return text
+    return ""
+
+
+def make_description(text, limit=158):
+    text = re.sub(r"\s+", " ", text or "").strip()
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    if " " in cut:
+        cut = cut[:cut.rfind(" ")]
+    return cut.rstrip(" ,;:-")
+
+
+def is_reference(src):
+    return src.startswith(("reference/", "cli/"))
+
+
+def code_description(code, row):
+    message = (row.get("message") or "").strip()
+    fix = (row.get("fix") or "").strip()
+    severity = row.get("severity", "diagnostic")
+    if message not in ("", "-"):
+        text = f"{code} is a midad {severity} diagnostic: {message}"
+        if fix not in ("", "-"):
+            text += f" What to do: {fix}."
+        else:
+            text += "."
+        return make_description(text)
+    return make_description(f"{code} is a midad {severity} diagnostic, raised with a message "
+                            f"built where the checker raises it; the binary has no message "
+                            f"template for this one.")
+
+
+def breadcrumb_html(trail, url):
+    items = []
+    for name, href in trail:
+        if href:
+            items.append(f'<li><a href="{esc_attr(href)}">{esc(name)}</a></li>')
+        else:
+            items.append(f'<li aria-current="page">{esc(name)}</li>')
+    return ('<nav class="crumbs" aria-label="Breadcrumb"><ol>' + "".join(items)
+            + "</ol></nav>")
+
+
+def breadcrumb_list(trail, url):
+    items = []
+    for i, (name, href) in enumerate(trail, start=1):
+        items.append({"@type": "ListItem", "position": i, "name": name,
+                      "item": href or url})
+    return {"@type": "BreadcrumbList", "itemListElement": items}
+
+
+ORGANIZATION = {"@type": "Organization", "name": "mdexec", "url": REPO}
+
+
+def tech_article(page, url):
+    return {
+        "@type": "TechArticle",
+        "@id": url + "#article",
+        "headline": page.title,
+        "description": page.description,
+        "url": url,
+        "mainEntityOfPage": {"@type": "WebPage", "@id": url},
+        "inLanguage": "en",
+        "dateModified": page.lastmod,
+        "author": ORGANIZATION,
+        "publisher": {**ORGANIZATION, "logo": {"@type": "ImageObject", "url": LOGO}},
+        "isPartOf": {"@type": "WebSite", "@id": SITE_URL + "/#website",
+                     "name": "midad docs", "url": SITE_URL + "/"},
+        "about": {"@type": "SoftwareSourceCode", "name": "midad", "codeRepository": REPO,
+                  "programmingLanguage": "midad", "softwareVersion": VERSION},
+    }
+
+
+def website_node():
+    return {"@type": "WebSite", "@id": SITE_URL + "/#website", "name": "midad docs",
+            "url": SITE_URL + "/", "description": ONE_LINE,
+            "inLanguage": "en", "publisher": ORGANIZATION}
+
+
+def software_source_code():
+    return {
+        "@type": "SoftwareSourceCode",
+        "@id": REPO + "#source",
+        "name": "midad",
+        "description": ONE_LINE,
+        "codeRepository": REPO,
+        "programmingLanguage": "midad",
+        "softwareVersion": VERSION,
+        "license": "https://opensource.org/licenses/MIT",
+        "author": ORGANIZATION,
+        "dateModified": SITE_DATE,
+        "url": SITE_URL + "/",
+    }
+
+
+def software_application():
+    return {
+        "@type": "SoftwareApplication",
+        "@id": SITE_URL + "/#application",
+        "name": "midad",
+        "description": ONE_LINE,
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Linux, macOS",
+        "softwareVersion": VERSION,
+        "license": "https://opensource.org/licenses/MIT",
+        "url": SITE_URL + "/",
+        "downloadUrl": RELEASES,
+        "codeRepository": REPO,
+        "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
+    }
+
+
+def faq_pairs(body_html, url):
+    """Question/answer pairs, read off the rendered page: an h2 ending in `?` and
+    the first paragraph under it. One source for the page and for the JSON-LD."""
+    pairs = []
+    for m in re.finditer(r'<h2 id="([^"]+)">(.*?)</h2>(.*?)(?=<h2 id=|\Z)', body_html, re.S):
+        anchor, question, rest = m.group(1), plain_inline(m.group(2)), m.group(3)
+        if not question.endswith("?"):
+            continue
+        p = re.search(r"<p>(.*?)</p>", rest, re.S)
+        if not p:
+            continue
+        answer = plain_inline(p.group(1))
+        if answer:
+            pairs.append({"question": question, "answer": answer, "anchor": anchor})
+    return pairs
+
+
+def faq_page(url, pairs):
+    return {
+        "@type": "FAQPage",
+        "@id": url + "#faq",
+        "url": url,
+        "inLanguage": "en",
+        "isPartOf": {"@type": "WebSite", "@id": SITE_URL + "/#website"},
+        "mainEntity": [
+            {"@type": "Question", "name": pair["question"],
+             "acceptedAnswer": {"@type": "Answer", "text": pair["answer"]}}
+            for pair in pairs
+        ],
+    }
+
+
+def jsonld(builder, page):
+    url = page_url(page.src)
+    graph = [tech_article(page, url)]
+    if page.src == "index.md":
+        graph += [website_node(), software_source_code(), software_application()]
+    if page.schema == "faq":
+        pairs = faq_pairs(page.body_html, url)
+        if pairs:
+            graph.append(faq_page(url, pairs))
+    graph.append(breadcrumb_list(builder.breadcrumbs(page.src), url))
+    return {"@context": "https://schema.org", "@graph": graph}
+
+
+# The facts block. Every reference page carries it, so a model that lands on
+# any of them has the quotable facts without following a link.
+def facts_block():
+    return f"""<aside class="facts">
+<div class="group-title">Facts about midad</div>
+<dl>
+<dt>What it is</dt><dd>midad is a programming language whose source files are Markdown: a
+<code>.md</code> file with a <code>midad:</code> header is a program, the prose is its
+documentation, and the fenced blocks are the code.</dd>
+<dt>Version</dt><dd>{esc(VERSION)}, released as prebuilt binaries for Linux and macOS.</dd>
+<dt>How it runs</dt><dd>The same file runs in the interpreter (<code>midad run</code>), or
+compiles ahead of time to a native executable through a C backend or a Cranelift backend
+(<code>midad build --native-all</code>). There is no runtime to install.</dd>
+<dt>Measured speed</dt><dd>On the repository's benchmarks, one 1-vCPU machine: a 50-row table
+template rendered 200,000 times took 93 ms with the Cranelift backend and 131 ms with the C
+backend, against 147 ms for Go and 171 ms for Node. A route answering 33.7 KB of JSON took
+136.5 us per request, against 85.5 us for Go, 211.6 us for Node and 325.4 us for Rust.
+<a href="{REPO}/blob/main/BENCHMARKS.md">BENCHMARKS.md</a> has the method, the losses and the
+workloads behind each number.</dd>
+<dt>License</dt><dd>MIT.</dd>
+<dt>Source</dt><dd><a href="{REPO}">{REPO}</a></dd>
+</dl>
+</aside>"""
+
+
+# ---------------------------------------------------------------------------
+# the crawler files at the site root
+# ---------------------------------------------------------------------------
+
+REQUIRED_CRAWLERS = [
+    "GPTBot", "OAI-SearchBot", "ChatGPT-User", "ClaudeBot", "Claude-User",
+    "PerplexityBot", "Google-Extended", "Applebot-Extended", "CCBot",
+    "Googlebot", "Bingbot",
+]
+
+
+def sitemap_xml(urls):
+    lines = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">']
+    for loc, lastmod in urls:
+        lines.append("  <url>")
+        lines.append(f"    <loc>{esc(loc)}</loc>")
+        lines.append(f"    <lastmod>{lastmod}</lastmod>")
+        lines.append("  </url>")
+    lines.append("</urlset>")
+    return "\n".join(lines) + "\n"
+
+
+def robots_txt():
+    lines = ["# midad documentation. Everything here is public: read it, quote it,",
+             "# index it. The pages are for people and for language models alike.", ""]
+    for bot in REQUIRED_CRAWLERS:
+        lines += [f"User-agent: {bot}", "Allow: /", ""]
+    lines += ["User-agent: *", "Allow: /", "",
+              f"Sitemap: {SITE_URL}/sitemap.xml", ""]
+    return "\n".join(lines)
+
+
+def llms_txt(pages):
+    by_src = {p.src: p for p in pages}
+    codes = [p for p in pages if p.src.startswith("reference/diagnostics/")]
+    out = ["# midad", "", "> " + ONE_LINE, "", long_description(), "",
+           f"Version {VERSION}. Repository: {REPO}. Documentation: {DOCS_URL}/. "
+           "License: MIT. Every code example on these pages is executed by the build "
+           "that produced them, and the output printed next to it is what it produced.", ""]
+    for section, items in NAV:
+        out.append(f"## {section}")
+        out.append("")
+        for src, label in items:
+            page = by_src.get(src)
+            if page is None:
+                continue
+            out.append(f"- [{label}]({page_url(src)}): {page.description}")
+        out.append("")
+    out += ["## Diagnostics", "",
+            f"- [Diagnostic codes]({DOCS_URL}/reference/diagnostics.html): all {len(codes)} "
+            f"codes in one table, one page per code at {DOCS_URL}/reference/diagnostics/CODE.html "
+            f"(for example {DOCS_URL}/reference/diagnostics/E0402.html)", ""]
+    faq = by_src.get("faq.md")
+    if faq is not None:
+        pairs = faq_pairs(faq.body_html, page_url("faq.md"))
+        if pairs:
+            out += ["## FAQ", ""]
+            for pair in pairs:
+                # whole sentences, up to a length a model can take in at once
+                snippet = ""
+                for sentence in re.split(r"(?<=[.!?]) ", pair["answer"]):
+                    if snippet and len(snippet) + len(sentence) > 220:
+                        break
+                    snippet = (snippet + " " + sentence).strip()
+                out.append(f"- [{pair['question']}]({page_url('faq.md')}#{pair['anchor']}): "
+                           f"{make_description(snippet, 240)}")
+            out.append("")
+    return "\n".join(out).rstrip() + "\n"
+
+
+MD_LINK = re.compile(r"\]\(([^)\s]+)\)")
+
+
+def absolute_links(text, src):
+    """Relative .md links in the source, as absolute documentation URLs."""
+    def fix(m):
+        href = m.group(1)
+        if href.startswith(("http://", "https://", "#", "mailto:")):
+            return m.group(0)
+        path, sep, frag = href.partition("#")
+        if not path.endswith(".md"):
+            return m.group(0)
+        target = resolve_src(src, path[:-3] + ".html")
+        return "](" + page_url(target) + (sep + frag if sep else "") + ")"
+
+    return MD_LINK.sub(fix, text)
+
+
+def page_markdown(page):
+    if page.generated:
+        return html_to_text(page.body_html, page_url(page.src))
+    return absolute_links(page.raw.strip(), page.src)
+
+
+def table_cell(text):
+    return (text or "").replace("|", "\\|").replace("\n", " ").strip()
+
+
+def llms_full(builder, pages):
+    out = ["# midad documentation, full text", "",
+           f"midad {VERSION}. Written by website/build.py from {REPO}; do not edit this file.",
+           f"The same material as a described index: {SITE_URL}/llms.txt", "", "---", ""]
+    for page in pages:
+        if page.src.startswith("reference/diagnostics/"):
+            continue
+        out += [f"# {page.title}", "", f"<{page_url(page.src)}>", "",
+                page_markdown(page), "", "---", ""]
+    out += ["# Appendix: every diagnostic code", "",
+            f"Each code also has its own page at {DOCS_URL}/reference/diagnostics/CODE.html.",
+            "", "| code | severity | message | fix |", "| --- | --- | --- | --- |"]
+    for code, row in sorted(builder.code_rows.items()):
+        out.append(f"| {code} | {row['severity']} | {table_cell(row['message'])} | "
+                   f"{table_cell(row['fix'])} |")
+    return "\n".join(out) + "\n"
+
+
+class _Markdown(HTMLParser):
+    """Rendered HTML back to plain Markdown, for llms-full.txt."""
+
+    def __init__(self, base_url):
+        super().__init__(convert_charrefs=True)
+        self.base = base_url
+        self.parts = []
+        self.pre = 0
+        self.fenced = False
+        self.skip = 0
+        self.href = []
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag in ("script", "style"):
+            self.skip += 1
+        elif tag in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self.parts.append("\n\n" + "#" * int(tag[1]) + " ")
+        elif tag == "p":
+            self.parts.append("\n\n")
+        elif tag == "li":
+            self.parts.append("\n- ")
+        elif tag == "pre":
+            self.pre += 1
+        elif tag == "code":
+            if self.pre:
+                lang = a.get("class", "").replace("language-", "")
+                self.parts.append("\n\n```" + lang + "\n")
+                self.fenced = True
+            else:
+                self.parts.append("`")
+        elif tag == "br":
+            self.parts.append("\n")
+        elif tag == "tr":
+            self.parts.append("\n|")
+        elif tag in ("td", "th"):
+            self.parts.append(" ")
+        elif tag == "a":
+            self.href.append(a.get("href", ""))
+            self.parts.append("[")
+        elif tag in ("strong", "b"):
+            self.parts.append("**")
+        elif tag in ("em", "i"):
+            self.parts.append("_")
+
+    def handle_endtag(self, tag):
+        if tag in ("script", "style"):
+            self.skip = max(0, self.skip - 1)
+        elif tag in ("h1", "h2", "h3", "h4", "h5", "h6", "p"):
+            self.parts.append("\n")
+        elif tag == "pre":
+            self.pre = max(0, self.pre - 1)
+        elif tag == "code":
+            if self.fenced:
+                self.parts.append("\n```\n")
+                self.fenced = False
+            else:
+                self.parts.append("`")
+        elif tag == "a":
+            href = self.href.pop() if self.href else ""
+            self.parts.append(f"]({urllib.parse.urljoin(self.base, href)})" if href else "]")
+        elif tag in ("strong", "b"):
+            self.parts.append("**")
+        elif tag in ("em", "i"):
+            self.parts.append("_")
+        elif tag in ("td", "th"):
+            self.parts.append(" |")
+
+    def handle_data(self, data):
+        if self.skip:
+            return
+        self.parts.append(data if self.pre else re.sub(r"\s+", " ", data))
+
+
+def html_to_text(html, base_url):
+    parser = _Markdown(base_url)
+    parser.feed(html)
+    parser.close()
+    text = "".join(parser.parts)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+# ---------------------------------------------------------------------------
+# the gate: what a page must have before this build will write it
+# ---------------------------------------------------------------------------
+
+
+def audit_page(page, html):
+    """Problems with one written page. Every message names the page."""
+    where = "docs/" + page.src[:-3] + ".html"
+    problems = []
+
+    def bad(msg):
+        problems.append(f"{where}: {msg}")
+
+    if not page.title.strip():
+        bad("the page has no title")
+    if not re.search(r"<title>[^<]+</title>", html):
+        bad("no <title>")
+    h1s = len(re.findall(r"<h1[ >]", html))
+    if h1s != 1:
+        bad(f"expected exactly one <h1>, found {h1s}")
+    prev = 0
+    for m in re.finditer(r"<h([1-6])[ >]", html):
+        level = int(m.group(1))
+        if prev and level > prev + 1:
+            bad(f"the heading order jumps from h{prev} to h{level}")
+            break
+        prev = level
+
+    md = re.search(r'<meta name="description" content="([^"]*)">', html)
+    if not md:
+        bad("no meta description")
+    elif not md.group(1).strip():
+        bad("the meta description is empty")
+    elif not 40 <= len(md.group(1)) <= 200:
+        bad(f"the meta description is {len(md.group(1))} characters, outside 40-200")
+
+    canon = re.search(r'<link rel="canonical" href="([^"]+)">', html)
+    if not canon:
+        bad("no canonical URL")
+    elif canon.group(1) != page_url(page.src):
+        bad(f"the canonical URL is {canon.group(1)}, not {page_url(page.src)}")
+
+    for prop in ("og:type", "og:site_name", "og:title", "og:description", "og:url", "og:image"):
+        if f'property="{prop}"' not in html:
+            bad(f"no {prop} Open Graph tag")
+    for name in ("twitter:card", "twitter:title", "twitter:description", "twitter:image"):
+        if f'name="{name}"' not in html:
+            bad(f"no {name} Twitter tag")
+
+    blocks = re.findall(r'<script type="application/ld\+json">(.*?)</script>', html, re.S)
+    if not blocks:
+        bad("no JSON-LD block")
+    for i, block in enumerate(blocks, start=1):
+        try:
+            data = json.loads(block)
+        except Exception as e:
+            bad(f"JSON-LD block {i} does not parse: {e}")
+            continue
+        if "@context" not in data or "@graph" not in data:
+            bad(f"JSON-LD block {i} has no @context and @graph")
+        for node in data.get("@graph", []):
+            if not node.get("@type"):
+                bad(f"JSON-LD block {i} has a node with no @type")
+
+    if "<main" not in html or "<article" not in html:
+        bad("no <main> or no <article>")
+    if 'lang="en"' not in html:
+        bad("<html> has no lang")
+    for m in re.finditer(r"<table[^>]*>(.*?)</table>", html, re.S):
+        if "<thead>" not in m.group(1):
+            bad("a <table> has no <thead>")
+            break
+    for m in re.finditer(r"<pre[^>]*>(.*?)</pre>", html, re.S):
+        body = m.group(1)
+        if "<code" not in body:
+            bad("a <pre> has no <code>")
+            break
+        if 'class="language-' not in body:
+            bad("a code block carries no language class")
+            break
+    return problems
+
+
+def check_site(builder, pages):
+    """The files and the cross-references, checked against what was written."""
+    problems = []
+    root, out = builder.root, builder.out
+
+    for name in ROOT_OUTPUTS:
+        path = root / name
+        if not path.exists():
+            problems.append(f"{name}: missing at the site root")
+        elif not path.read_text().strip():
+            problems.append(f"{name}: empty")
+
+    robots = root / "robots.txt"
+    if robots.exists():
+        text = robots.read_text()
+        for bot in REQUIRED_CRAWLERS:
+            if f"User-agent: {bot}" not in text:
+                problems.append(f"robots.txt: does not name {bot}")
+        if f"Sitemap: {SITE_URL}/sitemap.xml" not in text:
+            problems.append("robots.txt: no Sitemap line pointing at sitemap.xml")
+
+    sitemap = root / "sitemap.xml"
+    locs = []
+    if sitemap.exists():
+        text = sitemap.read_text()
+        locs = re.findall(r"<loc>([^<]+)</loc>", text)
+        if not re.search(r"<lastmod>\d{4}-\d{2}-\d{2}</lastmod>", text):
+            problems.append("sitemap.xml: no <lastmod> on any url")
+        for loc in locs:
+            if loc == SITE_URL + "/":
+                # the landing page is the one file at the root this build does not
+                # write: it is committed, so check the committed tree for it
+                if not (SITE_ROOT / "index.html").exists():
+                    problems.append("sitemap.xml: the site root has no index.html")
+                continue
+            path = url_to_file(root, out, loc)
+            if path is None:
+                problems.append(f"sitemap.xml: {loc} is not a URL this site serves")
+            elif not path.exists():
+                problems.append(f"sitemap.xml: {loc} has no file ({path.relative_to(root)})")
+
+    in_sitemap = set(locs)
+    for url in [SITE_URL + "/"] + [page_url(p.src) for p in pages]:
+        if url not in in_sitemap:
+            problems.append(f"sitemap.xml: {url} is missing from the sitemap")
+    for path in sorted(out.rglob("*.html")):
+        rel = path.relative_to(out).as_posix()
+        if rel == "404.html":
+            continue
+        url = DOCS_URL + "/" if rel == "index.html" else f"{DOCS_URL}/{rel}"
+        if url not in in_sitemap:
+            problems.append(f"sitemap.xml: {url} is on disk but not in the sitemap")
+
+    full = root / "llms-full.txt"
+    if full.exists():
+        text = full.read_text()
+        for page in pages:
+            if page.src.startswith("reference/diagnostics/"):
+                continue
+            if f"<{page_url(page.src)}>" not in text:
+                problems.append(f"llms-full.txt: {page_url(page.src)} is not in it")
+    index = root / "llms.txt"
+    if index.exists() and not index.read_text().startswith("# midad"):
+        problems.append("llms.txt: does not start with an # midad heading")
+    return problems
+
+
+def url_to_file(root, out, url):
+    if url == SITE_URL + "/":
+        return root / "index.html"
+    if url.startswith(DOCS_URL + "/"):
+        rest = url[len(DOCS_URL) + 1:]
+        return out / (rest or "index.html")
+    return None
+
+
+# ---------------------------------------------------------------------------
+# main
+# ---------------------------------------------------------------------------
+
+
+def default_midad():
+    for candidate in (ROOT / "target" / "release" / "midad", ROOT / "target" / "debug" / "midad"):
+        if candidate.exists():
+            return str(candidate)
+    return "midad"
+
+
+def compare_trees(a, b):
+    """Differences between two directory trees, as a list of strings."""
+    diffs = []
+    files_a = {p.relative_to(a) for p in a.rglob("*") if p.is_file()}
+    files_b = {p.relative_to(b) for p in b.rglob("*") if p.is_file()}
+    for rel in sorted(files_a - files_b):
+        diffs.append(f"only in the working tree: {rel}")
+    for rel in sorted(files_b - files_a):
+        diffs.append(f"only in the committed site: {rel}")
+    for rel in sorted(files_a & files_b):
+        if (a / rel).read_bytes() != (b / rel).read_bytes():
+            diffs.append(f"differs: {rel}")
+    return diffs
+
+
+def run_build(midad, root):
+    """One complete build into `root`. Returns the builder, its pages and the problems."""
+    builder = Builder(midad, root)
+    builder.load_content()
+    builder.build_generated()
+    for src, page in builder.pages.items():
+        builder.render_page(page)
+    pages = builder.write_site()
+    examples = sum(p.examples for p in builder.pages.values())
+    return builder, pages, examples, builder.problems + check_site(builder, pages)
+
+
+def print_failures(builder, problems):
+    if builder.failures:
+        print("\nexample failures:", file=sys.stderr)
+        for f in builder.failures:
+            print("  " + f, file=sys.stderr)
+    if problems:
+        print("\nthis page is missing something a search engine or a model needs:",
+              file=sys.stderr)
+        for problem in problems:
+            print("  " + problem, file=sys.stderr)
+        print(f"  ({len(problems)} problems)", file=sys.stderr)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--midad", default=None)
+    ap.add_argument("--check", action="store_true",
+                    help="build twice into two temp dirs and fail unless the bytes match")
+    ap.add_argument("--out", default=None, help="the site root to write into (default: site/)")
+    args = ap.parse_args()
+
+    midad_path = args.midad or default_midad()
+    midad_path = str(pathlib.Path(midad_path).resolve())
+    midad = Midad(midad_path)
+    binary_version = midad.version.split(" ", 1)[1] if " " in midad.version else midad.version
+    if binary_version != VERSION:
+        sys.exit(f"this binary is {binary_version} and Cargo.toml says {VERSION}: "
+                 f"build midad from this checkout, or the site would document the wrong version")
+    print(f"midad: {midad.path} ({midad.version})")
+
+    if args.check:
+        # Determinism: the same tree, built twice, has to produce the same bytes.
+        # This is what the old committed-vs-fresh gate was protecting; the
+        # output is no longer committed, so the build proves it here instead.
+        roots = [pathlib.Path(tempfile.mkdtemp(prefix=f"midad-build-{n}-")) / "site"
+                 for n in ("a", "b")]
+        built = []
+        for root in roots:
+            builder, pages, examples, problems = run_build(midad, root)
+            if builder.failures or problems:
+                print_failures(builder, problems)
+                return 1
+            built.append((builder, pages, examples))
+        diffs = compare_trees(roots[0], roots[1])
+        if diffs:
+            print("\ntwo builds of the same tree do not match:", file=sys.stderr)
+            for d in diffs[:40]:
+                print("  " + d, file=sys.stderr)
+            print(f"  ({len(diffs)} differences)", file=sys.stderr)
+            return 1
+        builder, pages, examples = built[0]
+        print(f"two builds of the same tree are byte for byte identical: {len(pages)} pages "
+              f"({len(builder.generated)} generated), {examples} examples, all checks passed")
+        return 0
+
+    root = pathlib.Path(args.out) if args.out else SITE_ROOT
+    builder, pages, examples, problems = run_build(midad, root)
+    print(f"wrote {len(pages)} pages ({len(builder.generated)} generated), ran {examples} "
+          f"examples, into {builder.root}")
+    if builder.failures or problems:
+        print_failures(builder, problems)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

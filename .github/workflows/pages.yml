@@ -1,13 +1,38 @@
 name: pages
 
-# The site is static: landing.html is the page, index.html is its export, and
-# Pages serves the folder as it is. There is no build step here on purpose, so a
-# broken Rust build can never block the site and a site edit can never publish a
-# half-built binary.
+# The site is static, and it is built from the compiler at deploy time.
+#
+# Nothing generated is committed. `website/build.py` writes site/docs/ (the
+# documentation) plus site/llms.txt, llms-full.txt, robots.txt and sitemap.xml
+# next to it, out of the Markdown in website/content/, `midad spec` and
+# `midad explain`. It runs every code example on the site and fails if one stops
+# producing the output printed next to it, and it refuses to write a page that
+# is missing a title, a meta description, a canonical URL, the Open Graph or
+# Twitter tags, JSON-LD that parses, exactly one H1, a table header, a
+# code-block language, or a file behind one of its links.
+#
+# The build is then run twice into two temp directories and compared byte for
+# byte, so the output cannot depend on the clock, the machine or the order the
+# files happen to be read in.
 on:
   push:
     branches: [main]
-    paths: ["site/**", ".github/workflows/pages.yml"]
+    paths:
+      - "website/**"
+      - "site/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "docs/LIMITS.md"
+      - "CHANGELOG.md"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    paths:
+      - "website/**"
+      - "site/**"
+      - "crates/**"
+      - "Cargo.toml"
+      - "docs/LIMITS.md"
+      - "CHANGELOG.md"
   workflow_dispatch:
 
 permissions:
@@ -20,16 +45,34 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: build midad
+        run: cargo build --release -p midad
+      - name: markdown dependency
+        run: pip install -r website/requirements.txt
+      - name: build the docs, run every example, check every page
+        run: python3 website/build.py --midad target/release/midad
+      - name: the build must be deterministic
+        run: python3 website/build.py --check --midad target/release/midad
+      - name: which commit the site came from
+        run: echo "docs generated from $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
   deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: build
     runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/configure-pages@v5
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
       - id: deployment
         uses: actions/deploy-pages@v4

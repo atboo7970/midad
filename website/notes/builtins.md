@@ -1,0 +1,75 @@
+# One line per builtin, shown on the generated builtins page. Kept short on
+# purpose: the signature above each note is generated from the binary, and the
+# handbook is where the behaviour is explained with examples.
+- `len` The number of elements, characters or keys.
+- `read_file` Reads a file as text; `None` when it cannot be read. Needs `fs_read`.
+- `write_file` Writes text to a file and answers whether it worked. Needs `fs_write`.
+- `http_get` Fetches a URL and answers the body as text, or `None`. Needs `net`.
+- `json_get` Reads one key out of JSON text; `None` when the text or the key is missing.
+- `html` Renders an `html:NAME` template, optionally binding its holes from a map.
+- `str` Any value as a string; lists and maps come out as compact JSON.
+- `int` A number from a number, a float or a whole-number string. A bad string is a runtime error.
+- `int.parse` A number as an option: `None` for anything that is not a whole number.
+- `float.parse` A float as an option: `None` for anything that is not a number.
+- `int_or` A number from a string, or the fallback when it cannot be parsed.
+- `float_or` A float from a string, or the fallback.
+- `float` A float from a number, a float or a numeric string.
+- `print` Writes a value and a newline to standard output.
+- `push` Adds one element to the end of the list, in place; the call answers nothing.
+- `at` The element at an index, as `any`. A bad index is a runtime error.
+- `idiv` Integer division, floored: `idiv(-7, 2)` is `-4`. A zero denominator is a runtime error.
+- `set_at` Replaces the element at an index, in place; the call answers nothing.
+- `remove_at` Removes the element at an index, in place, and answers the element it removed.
+- `get` The value for a key, as `any`; `None` when the key is absent.
+- `has` Whether a map has a key.
+- `put` A new map with a key set to a value.
+- `del` A new map without a key.
+- `keys` The keys of a map, in byte order.
+- `Some` Wraps a value in a non-empty option.
+- `Ok` Wraps a value in a successful result.
+- `Err` Wraps a reason in a failed result.
+- `is_some` Whether an option holds a value.
+- `is_none` Whether an option is empty.
+- `unwrap_or` The value inside an option or result, or the fallback.
+- `is_ok` Whether a result is `Ok`.
+- `is_err` Whether a result is `Err`.
+- `json.parse` Parses JSON text into a value; `None` when the text is not JSON.
+- `json.at` Reads one key out of a parsed JSON value.
+- `json.stringify` A value as JSON text.
+- `respond` A response for a route: status 100 to 599, a body, and optionally headers.
+- `respond_html` A response whose body is sent as HTML.
+- `eval_source` Runs a string as a program and answers a map with its output. Needs `eval`.
+- `split` Splits a string on a non-empty separator.
+- `trim` The string without leading and trailing whitespace.
+- `contains` Whether a string contains a substring, or a list an element.
+- `is_null` Whether a value is `null`: a SQL `NULL` from `db.query`, a JSON null, or the `null` literal. Not true of `None`.
+- `type_of` The runtime kind: `int`, `float`, `string`, `bool`, `list`, `map`, `option`, `result`, `null`.
+- `chars` A list of one-character strings.
+- `join` Joins a list of strings with a separator.
+- `upper` The string in upper case. A native C build refuses it.
+- `lower` The string in lower case. A native C build refuses it.
+- `replace` Every occurrence of a substring replaced with another.
+- `substr` A slice: start index and length.
+- `sort` Sorts the list in place; the call answers nothing.
+- `starts_with` Whether a string starts with a prefix.
+- `db.open` Opens a SQLite database and answers a connection. Needs `db`.
+- `db.close` Closes a connection.
+- `db.query` Runs a query with bound parameters and answers a list of row maps, at most 10,000.
+- `db.exec` Runs a statement with bound parameters and answers the affected row count.
+- `db.begin` Opens a transaction on a connection.
+- `db.commit` Commits the open transaction.
+- `db.rollback` Rolls the open transaction back.
+- `crypto.sha256` The SHA-256 of a string, as hex.
+- `crypto.hmac_sha256` The HMAC-SHA256 of a message under a key, as hex.
+- `crypto.pbkdf2_sha256` PBKDF2-HMAC-SHA256 from a password, a salt, an iteration count and a key length.
+- `hex.encode` The bytes of a string as hex.
+- `hex.decode` Hex as a string, or `None` when it is not valid hex.
+- `random.hex` Random bytes as hex: the argument is how many bytes.
+- `time.now` The current time in milliseconds since the epoch.
+- `time.iso` An ISO-8601 timestamp with milliseconds, in UTC.
+- `time.date` The date part, `YYYY-MM-DD`.
+- `time.parse` A timestamp string as an option of milliseconds.
+- `time.add_days` A time in milliseconds moved by a number of days.
+- `fs.read` Reads a file as text and fails with a runtime error when it cannot. Needs `fs_read`.
+- `fs.write` Writes text to a file. Needs `fs_write`.
+- `env.get` An environment variable as a string. Needs `env`.
