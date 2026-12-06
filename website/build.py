@@ -1670,6 +1670,60 @@ an unknown flag).</p>
 """
 
 
+def page_builtin_support():
+    """The measured builtin support table, read out of docs/BUILTIN-SUPPORT.md.
+
+    This is the only place the site states the counts. The file is the measured
+    record - one probe program per builtin, run interpreted, built with
+    --native-all, and built with --native-all --backend cranelift - and a test in
+    the repository recounts it, so the page quotes it instead of restating it.
+    """
+    path = ROOT / "docs" / "BUILTIN-SUPPORT.md"
+    if not path.exists():
+        return ""
+    text = path.read_text()
+    counts = []
+    for m in re.finditer(r"^\| ([a-zA-Z][^|]*) \| (\d+) \|$", text, re.M):
+        counts.append((m.group(1).strip(), m.group(2).strip()))
+    rows = []
+    for line in text.splitlines():
+        m = re.match(r"^\| `([^`]+)` \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", line.strip())
+        if m:
+            cells = [m.group(i).strip().replace("`", "") for i in (2, 3, 4, 5)]
+            rows.append((m.group(1), cells))
+    if not rows:
+        return ""
+    count_html = "".join(f'<tr><td>{esc(k)}</td><td class="num">{esc(v)}</td></tr>' for k, v in counts)
+    row_html = "".join(
+        f'<tr><td><a href="reference/builtins.html#{esc(name)}"><code>{esc(name)}</code></a></td>'
+        + "".join(f"<td>{esc(c)}</td>" for c in cells) + "</tr>"
+        for name, cells in rows)
+    return f"""<h2 id="builtin-support">Which builtins each backend supports</h2>
+<p>Measured, not read off the source. For every builtin the interpreter dispatches, one
+minimal program was written, run interpreted, built with <code>--native-all</code> (the C
+backend, with its documented fallback to Cranelift) and built with
+<code>--native-all --backend cranelift</code>, then run. <code>docs/BUILTIN-SUPPORT.md</code>
+is that record, and a test in the repository recounts this table and fails if it disagrees
+with the measurements.</p>
+<table class="table"><thead><tr><th>measured</th><th>count</th></tr></thead><tbody>{count_html}</tbody></table>
+<p>How to read a cell: <code>yes</code> means the program built and ran;
+<code>no, refused</code> means the build refused the construct by name;
+<code>no in C, Cranelift yes</code> means the C backend refused it and
+<code>--native-all</code> quietly built it with Cranelift instead, which is the documented
+fallback and not the same thing as C supporting it; <code>probe refused by the checker</code>
+means the language refused the probe program itself, so the backend was never reached. That
+last one is a gap in the probe, not a support answer, and only <code>db.commit</code> and
+<code>db.rollback</code> have it.</p>
+<table class="table"><thead><tr><th>builtin</th><th>interpreter</th><th>Cranelift</th><th>C</th><th>check</th></tr></thead>
+<tbody>{row_html}</tbody></table>
+<p>One name is in <code>midad spec</code> and not in this table: <code>lower</code>. Its
+backend support is unknown rather than assumed, and the two counts are reported as they are.</p>
+<h2 id="imports-outside-the-root">Imports outside the project root</h2>
+<p>An import outside the project root is a warning, not a refusal, and the imported code runs
+under the importing program's grants.</p>
+"""
+
+
 def page_limits(path, codes):
     text = path.read_text()
     text = re.sub(r"^# .*\n", "", text, count=1)
@@ -1682,6 +1736,7 @@ def page_limits(path, codes):
 This page is <code>docs/LIMITS.md</code> rendered as it is at build time. Nothing is
 softened, reordered or left out.</div>
 {body}
+{page_builtin_support()}
 """
 
 
