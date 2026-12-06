@@ -414,5 +414,20 @@
    "Distribution readiness": 100
   },
   "note": "Safety 70 -> 94: the four refusal probes were not run in that checkout, so the score before this row was 24 low. The language did not change."
+ },
+ {
+  "date": "2026-12-06 12:33",
+  "total": 88,
+  "areas": {
+   "Language features": 93,
+   "Checker": 99,
+   "Backends": 85,
+   "Tests": 96,
+   "Docs": 100,
+   "LLM-writability": 55,
+   "Speed": 74,
+   "Safety": 94,
+   "Distribution readiness": 100
+  }
  }
 ]
