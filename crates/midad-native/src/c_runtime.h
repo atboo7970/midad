@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 
 /* `par` jobs: one per worker thread, with its own partial accumulator. */
@@ -94,6 +95,45 @@ static void mx_trap(const char *what) {
   fprintf(stderr, "midad runtime error: %s\n", what);
   exit(1);
 }
+
+#ifdef MX_LIB
+/* The loop budget of a served handler.
+   A host that calls a compiled handler sets the numbers the interpreter would
+   spend on the same request (`mx_ffi_budget_set`): the steps one request may
+   use and the wall-clock deadline it may run to. Every loop iteration spends
+   one step, and `MX_BUDGET_TICK()` at the top of each loop checks the numbers
+   once every MX_TICK_EVERY iterations, which is what keeps a hot loop from
+   paying for a call on every pass. A thread that starts with no budget of its
+   own - a `par` worker - takes the request's numbers on its first iteration, so
+   a loop inside a `par` body is bounded too. A program built into an executable
+   never sets them and runs unbounded, exactly like `midad run` on interpreted
+   code. A handler blocked inside an external call (a slow `http_get`) is not
+   bounded by either number: the check happens between loop iterations. */
+#define MX_TICK_EVERY 1024
+static long mx_budget_steps = -1;         /* the request's step budget, -1 for none */
+static long mx_budget_deadline;           /* CLOCK_MONOTONIC ns, 0 for none */
+static __thread long mx_budget_left = -1; /* this thread's remaining steps */
+static __thread long mx_tick_n;           /* iterations since the last check */
+
+static long mx_now_ns(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long)ts.tv_sec * 1000000000L + (long)ts.tv_nsec;
+}
+
+static void mx_budget_tick(void) {
+  if (mx_budget_left < 0) {
+    if (mx_budget_steps < 0) return; /* nothing set: a standalone build */
+    mx_budget_left = mx_budget_steps;
+  }
+  mx_budget_left -= MX_TICK_EVERY;
+  if (mx_budget_left < 0) mx_trap("step budget exhausted (possible infinite loop)");
+  if (mx_budget_deadline && mx_now_ns() > mx_budget_deadline) mx_trap("time budget exhausted");
+}
+#define MX_BUDGET_TICK() do { if (++mx_tick_n == MX_TICK_EVERY) { mx_tick_n = 0; mx_budget_tick(); } } while (0)
+#else
+#define MX_BUDGET_TICK() ((void)0)
+#endif
 
 #if MX_CHECKS
 static long mx_chk_add(long a, long b) {
