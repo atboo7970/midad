@@ -82,17 +82,14 @@ three call shapes, and asks this backend to build it.
 
 ```
 $ cargo build --release -p midad
-$ python3 eval/coverage_cranelift.py --midad target/release/midad
-# 72 builtins: 39 refused, 23 built, 9 blocked, 1 unknown
+$ python3 eval/coverage_cranelift.py --midad target/release/midad [--backend c]
 ```
 
-| verdict | cranelift | C |
-|---|---|---|
-| builds | 31 | 51 |
-| refused by name | 31 | 11 |
-| not measured (needs a `permissions:` grant or an `html:` template) | 10 | 10 |
+The result of that run is [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md): one row per
+builtin, one column per backend, and the counts. This page does not restate
+them, because a number typed twice is a number that goes stale twice.
 
-Pass `--backend c` to the script to measure the other one. What Cranelift
+What Cranelift
 still refuses, by family: the number parsers (`int.parse` `float.parse`
 `int_or` `float_or`), the list edits (`remove_at` `del` `sort`), `type_of` and
 `is_null`, all of `json.*` except `json_get`, the HTTP responders (`respond`
