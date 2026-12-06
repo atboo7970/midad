@@ -78,36 +78,40 @@ test that shows it.
 
 ## What a pinned artifact passes, measured
 
-A release is an artifact, not a commit, so this is what two pinned artifacts
-did when they were run. Both are the `x86_64-unknown-linux-gnu` archive from
+A release is an artifact, not a commit, so this is what three pinned artifacts
+did when they were run. Each is the `x86_64-unknown-linux-gnu` archive from
 the release page, unpacked in an empty directory and checked against its
 `.sha256` before anything else:
 
 - `v0.2.0`, sha256 `226e7451699eb9bfb206bff6064a61a9c0708095933e075142086e318d3367c8`
 - `v0.2.1`, sha256 `9aafeec894dfe50f99dd4d4d5dc6c8a015026fb6785cf5082dd9180b225938b2`
+- `v0.2.2`, sha256 `e030103b25bb47a9b7cd6fa1a8aabefdb57875b5a294311b0cdd4fe89566a4bd`
 
 The gates, and what each artifact did:
 
-| gate | 0.2.0 | 0.2.1 |
-| --- | --- | --- |
-| archive hash matches its `.sha256` | pass | pass |
-| `midad --version` prints the release | pass | pass |
-| `midad new demo`, then `midad check demo/main.md` | pass | pass |
-| `midad run demo/main.md` serves, `/` and `/health` answer 200 | pass | pass |
-| ci on the tagged commit, before the release was published | failed (see below) | passed, run 47605347453 |
-| adversarial permission corpus, 39 cases | 25 pass, 14 open | 24 pass, 7 that now hold, 7 open, 1 stale fixture |
+| gate | 0.2.0 | 0.2.1 | 0.2.2 |
+| --- | --- | --- | --- |
+| archive hash matches its `.sha256` | pass | pass | pass |
+| `midad --version` prints the release | pass | pass | pass |
+| `midad new demo`, then `midad check demo/main.md` | pass | pass | pass |
+| `midad run demo/main.md` serves, `/` and `/health` answer 200 | pass | pass | pass |
+| ci on the tagged commit, before the release was published | failed (see below) | passed, run 47605347453 | passed, run 47629961852 |
+| adversarial permission corpus, 39 cases | 25 pass, 14 open | 24 pass, 7 that now hold, 7 open, 1 stale fixture | not run on the tag |
 
 The corpus is a directory per attack in
 [../security/permissions/](../security/permissions/), each with a `case.sh` that
 exits 0 when the permission model held and 1 when it was bypassed;
 `MIDAD=<binary> ./run.sh` runs them all, and `ci` runs it on every push. A case
 that is known to fail carries a `KNOWN` marker so the suite stays green without
-hiding it. The two columns above are the suite as the releases shipped. In the
-tree today the seven markers the 0.2.1 fixes made obsolete are gone and
-`16_static_traversal` has its grant, so the suite reports 32 pass, 7 open and
-0 failing.
+hiding it. The 0.2.0 and 0.2.1 columns are the suite as those releases shipped.
+The 0.2.2 column has no corpus number because the suite was not run against the
+tree at that tag; a count taken in a different tree would not be a measurement
+of the artifact. In the tree today the seven markers the 0.2.1 fixes made
+obsolete are gone and `16_static_traversal` has its grant, so the suite reports
+32 pass, 7 open and 0 failing.
 
-Every case is counted once below, so the two columns add up to 39:
+Every case is counted once below, so each of the two measured columns adds up
+to 39:
 
 - 0.2.0: 25 pass and 14 open. 25 + 14 = 39.
 - 0.2.1: 24 pass, 7 that now hold but still carry their `KNOWN` marker so the
@@ -152,7 +156,10 @@ that checks the published page is the export of `site.md`, and the release was
 published at 02:20:14Z before that run finished. That was found by the
 independent review of the 0.2.0 artifact and is recorded here rather than
 re-run. 0.2.1 was tagged only after `ci` and `pages` reported success on the
-exact commit it points at.
+exact commit it points at. 0.2.2 was tagged the same way: on `76cf59d`, `ci`
+(run 47629961852, with `test`, `test-macos`, `audit` and `eval` all green) and
+`pages` (run 47629961857, `build` and `deploy`) had all reported success by
+08:54:59Z, and the release was published at 09:16:25Z.
 
 ## Not checked, or not built
 

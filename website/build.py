@@ -299,6 +299,7 @@ NAV = [
         ("upgrading.md", "Upgrading from 0.1.x"),
     ]),
     ("Learn", [
+        ("learn/index.md", "Start here"),
         ("learn/01-run-a-program.md", "1. Run a program"),
         ("learn/02-values.md", "2. Values and types"),
         ("learn/03-decisions.md", "3. Decisions and loops"),
@@ -308,9 +309,7 @@ NAV = [
         ("learn/07-files-and-grants.md", "7. Files and grants"),
         ("learn/08-a-project-and-a-server.md", "8. A project and a server"),
         ("learn/09-state-build-ship.md", "9. State, build and ship"),
-    ]),
-    ("Language tour", [
-        ("tour/index.md", "One program, start to finish"),
+        ("tour/index.md", "The whole language in one program"),
     ]),
     ("Handbook", [
         ("handbook/types.md", "Types and values"),
@@ -1339,7 +1338,7 @@ def search_entry(page, section):
 
 
 
-SHARD_KEYS = {"Start": "start", "Language tour": "tour", "Handbook": "handbook",
+SHARD_KEYS = {"Start": "start", "Learn": "learn", "Handbook": "handbook",
               "Reference": "reference", "CLI": "cli", "Releases": "releases",
               "Status": "status"}
 
