@@ -31,7 +31,7 @@ function short_code(n: number): string {
 
 function add_link(url: string): map {
   let link = {"id": next_id, "code": short_code(next_id), "url": url, "hits": 0};
-  links = push(links, link);
+  push(links, link);
   next_id = next_id + 1;
   return link;
 }
@@ -57,7 +57,7 @@ function visit(code: string): boolean {
     let link = at(links, i);
     if (get(link, "code") == code) {
       let bumped = {"id": get(link, "id"), "code": get(link, "code"), "url": get(link, "url"), "hits": int(get(link, "hits")) + 1};
-      links = set_at(links, i, bumped);
+      set_at(links, i, bumped);
       return true;
     }
     i = i + 1;

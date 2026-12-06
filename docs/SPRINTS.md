@@ -834,3 +834,50 @@ name: the C backend builds 46 of the 72 and Cranelift now builds 31, and the
 two sets are not nested. `upper` and `lower` are the honest refusals there,
 since a byte-identical Unicode mapping needs a table the C runtime does not
 have; `starts_with` and `substr` are gaps to close next.
+
+## The mutation rule (Dec 6, breaking, not yet implemented)
+
+`push`, `set_at`, `remove_at` and `sort` always change their first argument,
+whatever the argument looks like, and they answer unit except `remove_at`,
+which answers the element it took out. The checker refuses using the result of
+`push`, `set_at` or `sort`, so `xs = push(xs, 1)` is a compile error rather than
+an assignment that quietly means nothing.
+
+Why the rule exists at all. Today the mutation only happens when the first
+argument is a bare variable: the tree walker (`runtime.rs`, the `ExprKind::Call`
+arm) and the VM (`Instr::CallInPlace`) both take the value out of its slot and
+mutate it, and a call whose first argument is any other expression copies. That
+is an optimisation changing what a program means, which is what the as-if rule
+forbids a compiler from doing in C, C++, Go, OCaml and Rust
+(https://en.cppreference.com/w/cpp/language/as_if). A sort that both mutates and
+answers the list is the documented JavaScript footgun and breaks least
+astonishment (https://sapegin.me/blog/avoid-mutation/). Rust's `Vec::push`
+answers `()` and the type system refuses to let the result be used
+(https://doc.rust-lang.org/std/vec/struct.Vec.html), which is the shape this
+rule copies: no copy, no refcount, and a static error instead of a silent
+discard.
+
+Why not pure functions instead: a `push` that answers a new list makes a bare
+`push(xs, 1)` a silent no-op, and that is the line a model writes, because it is
+how push looks in most languages. A compile error is the better failure.
+
+Steps, in this order, because each one leaves main green:
+
+1. `remove_at` answers the removed element, `push`/`set_at`/`sort` answer unit,
+   and both engines write the mutated collection back to the slot instead of the
+   return value. One helper in `runtime.rs` for the in-place path, called from
+   the tree walker and from `Instr::CallInPlace`.
+2. The checker refuses a call to `push`, `set_at` or `sort` in a position that
+   uses its value (assignment, `let`, argument, return, arithmetic), with its own
+   code next to E0243.
+3. Migrate the call sites: 58 of them across `eval/ref`, `bench/workloads`,
+   `docs`, `SPEC.md` and the tests, from `push(xs, v);` to `push(xs, v);`.
+   The eval references must print the same bytes before and after, which is the
+   check that the mutation is real.
+4. `SPEC.md` gains the rule with the three citations above; the builtin table
+   and `spec --json` carry `mutates: true` for the four so a model reading the
+   spec sees it; the docs examples change with the migration.
+5. Minor version bump and a CHANGELOG entry at the top with a before/after
+   program, since this breaks every program that assigns a push.
+6. Measure: the list-building loop in `bench/workloads` before and after, so the
+   cost of the write-back (if any) is a number and not a claim.

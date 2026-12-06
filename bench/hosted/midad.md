@@ -14,7 +14,7 @@ function big(req: map): map {
   let xs = [];
   let i = 0;
   while i < 500 {
-    xs = push(xs, {"id": i, "name": "item-" + str(i), "price": 1.5, "tags": ["a", "b"], "ok": true});
+    push(xs, {"id": i, "name": "item-" + str(i), "price": 1.5, "tags": ["a", "b"], "ok": true});
     i = i + 1;
   }
   return respond(200, xs);

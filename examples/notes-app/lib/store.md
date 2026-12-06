@@ -16,7 +16,7 @@ next_id: number = 1;
 ```fn
 function add_note(title: string): map {
   let note = {"id": next_id, "title": trim(title), "done": false};
-  notes = push(notes, note);
+  push(notes, note);
   next_id = next_id + 1;
   return note;
 }
@@ -44,7 +44,7 @@ function remove_note(id: number): boolean {
     if (get(at(notes, i), "id") == id) {
       removed = true;
     } else {
-      kept = push(kept, at(notes, i));
+      push(kept, at(notes, i));
     }
     i = i + 1;
   }

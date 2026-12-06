@@ -117,7 +117,7 @@ function join_here(email: string): map {
   if (already_joined(email)) {
     return respond(303, {"error": "already joined"}, {"location": "/"});
   }
-  signups = push(signups, {"email": email, "at": time.iso(time.now())});
+  push(signups, {"email": email, "at": time.iso(time.now())});
   return respond(303, {"joined": email}, {"location": "/"});
 }
 

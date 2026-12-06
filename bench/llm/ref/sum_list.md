@@ -7,7 +7,7 @@ module: sumlist
 let xs = [];
 let i = 1;
 while (i <= 100) {
-  xs = push(xs, i);
+  push(xs, i);
   i = i + 1;
 }
 let j = 0;

@@ -62,12 +62,13 @@ interpreter (`midad run`, or a bundled build).
 - `const` (cannot be reassigned) and `let` (can), `if` / `else`, `while`, early
   `return`. Conditions must be `boolean`.
 - Strings: `"a" + "b"`, `==` / `!=`, `len(s)`, `split`, `replace`, `str(x)`.
-- Lists and maps are values with copy-on-write semantics, so `let b = push(a, x)`
-  leaves `a` unchanged:
+- Lists and maps are values with copy-on-write semantics, so `push(b, x)` on a
+  copy leaves the original alone. `push`, `set_at` and `sort` change their first
+  argument and answer nothing; write them as statements:
 
 ```exec
 let xs = [1, 2, 3];
-xs = push(xs, 4);
+push(xs, 4);
 print(str(len(xs)) + " " + str(at(xs, 3)));
 
 let m = {"title": "Dune", "pages": 412};
@@ -191,7 +192,7 @@ Routes are blocks, the `before` block runs on every matched request, and
     ```
 
     ```route:POST /notes
-    notes = push(notes, {"title": get(req, "body")});
+    push(notes, {"title": get(req, "body")});
     return respond(201, {"count": len(notes)});
     ```
 

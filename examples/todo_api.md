@@ -74,7 +74,7 @@ if (problem != "") {
   return respond(400, {"error": problem});
 }
 let todo = {"id": next_id, "title": trim(get(body, "title")), "done": false};
-todos = push(todos, todo);
+push(todos, todo);
 next_id = next_id + 1;
 return respond(201, todo);
 ```
@@ -94,7 +94,7 @@ let todo = put(at(todos, i), "title", trim(get(body, "title")));
 if (has(body, "done")) {
   todo = put(todo, "done", get(body, "done"));
 }
-todos = set_at(todos, i, todo);
+set_at(todos, i, todo);
 return respond(200, todo);
 ```
 
@@ -104,7 +104,7 @@ let i = find_index(id);
 if (i < 0) {
   return respond(404, {"error": "todo not found"});
 }
-todos = remove_at(todos, i);
+remove_at(todos, i);
 return respond(200, {"deleted": id});
 ```
 

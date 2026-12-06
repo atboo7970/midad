@@ -297,9 +297,48 @@ the interpreter's.
 
 ## 7. Runtime semantics (implemented)
 
-- Tree-walking interpreter. Aggregates are shared copy-on-write values: a
-  mutating builtin with a bare variable (`xs = push(xs, 1);`) updates it in
-  place, and a value copied earlier keeps its old contents.
+- Tree-walking interpreter. Aggregates are shared copy-on-write values: a value
+  copied earlier keeps its old contents when the original is changed.
+
+### 7.1 The mutation rule (`push`, `set_at`, `remove_at`, `sort`)
+
+`push`, `set_at`, `remove_at` and `sort` always change their first argument,
+always, whatever that argument looks like. There is no special case for a bare
+variable, and no pure version that answers a new list.
+
+- `push(l, v)`, `set_at(l, i, v)` and `sort(l)` answer nothing (unit). Using
+  their result is a compile error, `E0260`: `x = push(l, 1)` does not compile,
+  and neither does `print(push(l, 1))`.
+- `remove_at(l, i)` answers the element it took out, and shortens `l`.
+
+Before (0.1.2 and earlier) and after:
+
+    // before: push answered a new list, and the assignment was required
+    xs = push(xs, 1);        // xs was replaced by a longer list
+    push(xs, 1);             // silent no-op: the answer was thrown away
+
+    // after (0.2.0): push changes xs and answers nothing
+    push(xs, 1);             // xs is one longer
+    xs = push(xs, 1);        // E0260, a compile error
+
+Why not keep a pure `push` that answers a new list: it makes `push(l, 1)` with
+no assignment a silent no-op, which is the failure mode that costs the most
+time to find. A static error on the assignment is a better failure, and the
+in-place form is what a reader of the program assumes anyway (C++ `std::sort`,
+`Vec::push` in Rust, and the general advice to keep mutation explicit and
+local).
+
+Sources for the shape of the rule:
+
+- C++ evaluation rules, `as-if`, and the aliasing assumptions the in-place form
+  relies on: <https://en.cppreference.com/w/cpp/language/as_if>
+- On avoiding implicit mutation in application code, and why an explicit
+  statement is clearer than a returned copy: <https://sapegin.me/blog/avoid-mutation/>
+- `Vec::push` in Rust, the in-place mutating method this mirrors:
+  <https://doc.rust-lang.org/std/vec/struct.Vec.html>
+
+The `spec --json` entry for each of the four carries `"mutates": true`, so a
+model reading the spec sees the flag without reading this section.
 - `/` is real division: `7 / 2` is 3.5, `7.0 / 2` is 3.5, and an integer pair is
   divided as floats. Integer division is the `idiv(a, b)` builtin, which floors
   (`idiv(-7, 2)` is -4, `idiv(7, -2)` is -4), refuses a zero denominator like `/`

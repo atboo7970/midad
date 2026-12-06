@@ -76,7 +76,7 @@ function reorder(pairs: string, floor: number): list {
   while (i < len(items)) {
     let pair = split(str(at(items, i)), ":");
     if (len(pair) == 2 && int(at(pair, 1)) < floor) {
-      out = push(out, str(at(pair, 0)));
+      push(out, str(at(pair, 0)));
     }
     i = i + 1;
   }

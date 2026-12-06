@@ -6,6 +6,28 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- **Breaking (0.2.0): the mutation rule.** `push`, `set_at`, `sort` and
+  `remove_at` now always change their first argument and no longer answer a new
+  container. `push(l, v)`, `set_at(l, i, v)` and `sort(l)` answer nothing, so
+  using their result is a compile error with its own code, `E0260`;
+  `remove_at(l, i)` answers the element it removed and shortens `l`.
+
+      // 0.1.x
+      xs = push(xs, 1);   // xs becomes a longer list
+      push(xs, 1);        // silent no-op: the answer was discarded
+
+      // 0.2.0
+      push(xs, 1);        // xs is one longer
+      xs = push(xs, 1);   // E0260: push answers nothing
+
+  The old form made a bare `push(l, 1);` a silent no-op, which is the worst
+  kind of failure to find. `midad spec --json` marks all four with
+  `"mutates": true`. Every program in `eval/`, the examples, the benchmarks and
+  the docs was migrated; a 0.1.x program with `xs = push(xs, v)` needs the
+  assignment dropped and the statement kept. Both native backends implement it:
+  the C backend grows the list in place and answers unit, Cranelift lowers the
+  statement as the assignment it now means.
+
 - The C backend compiles a typed local that takes a map value. `let s = 0;`
   is a C `long`, and `s = get(m, k)` assigned a boxed value into it without
   unboxing, so `cc` refused the whole program ("incompatible type for argument

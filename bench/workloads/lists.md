@@ -9,7 +9,7 @@ module: bench_lists
 let xs = [];
 let i = 0;
 while (i < 20000) {
-  xs = push(xs, i);
+  push(xs, i);
   i = i + 1;
 }
 let j = 0;
