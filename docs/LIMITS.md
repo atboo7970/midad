@@ -11,7 +11,11 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
   that: no versioning, no registry, no dependency resolution. `midad vendor`
   copies a library in and records a fingerprint of each file, so a copy that has
   drifted is a `W003` warning from `midad check`; that is drift detection, not
-  dependency management.
+  dependency management. An import may name any `.md` file, including one
+  outside the project directory: that file loads and `W007` warns, and the entry
+  file's `permissions:` is still the only grant, so neither the imported file's
+  own grants nor where it sits on disk gives it anything the entry did not
+  already have.
 - **No types of your own.** No structs, records, enums or classes. A map with
   string keys is the only record.
 - **No generics, no closures, no function values.** A function name can be an
