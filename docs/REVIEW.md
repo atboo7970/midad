@@ -31,8 +31,11 @@ outside with small midad programs (`/tmp/sec/probe*.md` during the pass), and ru
 | --- | --- | --- | --- |
 | Critical | 2 | 2 | 0 |
 | High | 5 | 5 | 0 |
-| Medium | 7 | 0 | 7 |
+| Medium | 7 | 4 | 3 |
 | Low | 7 | 2 | 5 |
+
+The table is a snapshot of the second pass; each finding below says in its
+heading whether it is resolved, and `CHANGELOG.md` carries the date it landed.
 
 The high findings were fixed in a second pass, after the first one was reported.
 Each entry says what changed and what is still true.
@@ -175,7 +178,7 @@ engines and is documented here rather than hidden.
 
 ## Medium — open
 
-### M1. Unbounded reads
+### M1. Unbounded reads (resolved)
 
 `read_file` reads the whole file into a `String` with no size limit, and a route
 can return a body of any size. A single request can exhaust memory.
@@ -190,13 +193,13 @@ and read many; see `docs/friction-log.md` #2.
 This was true when written. `error_response` in `serve.rs` now sends only
 `route failed` or `server busy`; the message stays on the server.
 
-### M4. No request log
+### M4. No request log (resolved)
 
 `serve.rs` logs one line at startup and nothing per request. There is no way to
 see what a deployed site is doing, or that a route is failing, without adding
 logging.
 
-### M5. The server answers `HEAD` with a body
+### M5. The server answers `HEAD` with a body (resolved)
 
 The axum handler treats every method the same and the file's routes decide. A
 `HEAD` on a route returns the body; the proxy usually strips it, but the server
@@ -262,9 +265,10 @@ overwrite (last wins), and there is no length limit on keys or values.
 - The capability model is a good design and is now enforced on the interpreter
   path at both check time and runtime. It needs the same treatment in the native
   runtime (H1) before native binaries can be described as sandboxed.
-- `serve.rs` is deliberately small (100 lines). Its limits are the right ones
-  (1 MiB body, fuel per request, JSON errors) but it has no timeouts and one
-  lock.
+- `serve.rs` is 712 lines. It has a worker pool, a queue wait, a per-request
+  time budget, a header read timeout and a connection cap; what it does not have
+  is a memory budget (a per-request allocation ceiling), which is the next
+  item.
 
 ## What this review did not cover
 

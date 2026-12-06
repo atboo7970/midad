@@ -63,8 +63,10 @@ test that shows it.
   and interpreter on every test run, and a panic fails the test. There is no
   libFuzzer or AFL target, no corpus, and nothing aimed at the JSON reader, the
   HTML template reader, the HTTP request parser or the C runtime.
-- **No dependency audit has been run.** No `cargo-audit`, no advisory database
-  check, and the dependency set has not been reviewed for known issues.
+- **The dependency audit cannot fail the build yet.** A `cargo audit` job runs in
+  CI with `continue-on-error: true`, so an advisory in a direct dependency still
+  arrives as a green check, and the dependency set has not been reviewed by hand.
+  Making that job fail on a direct dependency is the next step.
 - **No TLS in the server.** `midad run` speaks plain HTTP; TLS is the proxy's job,
   and the docs say so rather than implying otherwise.
 - **No rate limiting.** Per-request logging and request ids exist but are off by
