@@ -91,7 +91,15 @@ ONE_LINE = ("midad is a programming language whose source files are Markdown: a 
             "fenced blocks are the code.")
 
 def app_route_of(src):
-    """The app's URL path for a page: trailing slash, no .html, anywhere."""
+    """The app's URL path for a page: trailing slash, no .html, anywhere.
+
+    Documentation lives under /docs/. A release is not documentation, so it
+    lives under /releases/ instead, at the same depth its source sits in.
+    """
+    if src.startswith("releases/"):
+        if src.endswith("index.md"):
+            return "/" + src[: -len("index.md")]
+        return "/" + src[:-3] + "/"
     if src == "index.md":
         return "/docs/"
     if src.endswith("index.md"):
@@ -233,6 +241,41 @@ def release_date():
 SITE_DATE = release_date()
 ROOT_OUTPUTS = ["llms.txt", "llms-full.txt", "robots.txt", "sitemap.xml"]
 
+
+def changelog_releases():
+    """Every release CHANGELOG.md records, newest first.
+
+    The changelog is the only input: a version gets a page because someone wrote
+    its entry down, not because a tag or an API said so. Adding an entry is the
+    whole job, and the build does the rest.
+    """
+    text = (ROOT / "CHANGELOG.md").read_text()
+    heads = list(re.finditer(r"^##\s+(\d+\.\d+\.\d+)\s+-\s+(\d{4}-\d{2}-\d{2})\s*$",
+                             text, re.M))
+    if not heads:
+        sys.exit("build.py reads releases from CHANGELOG.md and found no dated entry")
+    out = []
+    for i, head in enumerate(heads):
+        end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        out.append({"version": head.group(1), "date": head.group(2),
+                    "body": text[head.end():end].strip("\n")})
+    return out
+
+
+CHANGELOG_RELEASES = changelog_releases()
+
+
+def release_slug(version):
+    """A version as a URL directory: 0.2.0 is /releases/0-2-0/.
+
+    A dot in the last segment would read as a file name to every link checker
+    the site has, so the dots become dashes.
+    """
+    return version.replace(".", "-")
+
+
+RELEASE_SOURCES = [f"releases/{release_slug(r['version'])}.md" for r in CHANGELOG_RELEASES]
+
 # The navigation, in reading order. (section title, [(source path, label)])
 NAV = [
     ("Start", [
@@ -277,6 +320,10 @@ NAV = [
         ("cli/explain.md", "midad explain"),
         ("cli/spec.md", "midad spec"),
     ]),
+    ("Releases", [("releases/index.md", "All releases")] + [
+        (f"releases/{release_slug(r['version'])}.md", f"midad {r['version']}")
+        for r in CHANGELOG_RELEASES
+    ]),
     ("Status", [
         ("limits.md", "What does not work yet"),
     ]),
@@ -285,8 +332,8 @@ NAV = [
 GENERATED = {
     "reference/types.md", "reference/builtins.md", "reference/operators.md",
     "reference/layout.md", "reference/diagnostics.md", "cli/index.md",
-    "limits.md",
-}
+    "limits.md", "releases/index.md",
+} | set(RELEASE_SOURCES)
 
 # ---------------------------------------------------------------------------
 # small helpers
@@ -761,6 +808,9 @@ class Builder:
         self.generated["reference/diagnostics.md"] = page_diagnostics(codes)
         self.generated["cli/index.md"] = page_cli(self.midad.usage())
         self.generated["limits.md"] = page_limits(ROOT / "docs" / "LIMITS.md", codes)
+        self.generated["releases/index.md"] = page_releases(CHANGELOG_RELEASES)
+        for release in CHANGELOG_RELEASES:
+            self.generated[f"releases/{release_slug(release['version'])}.md"] = page_release(release)
         for row in codes["codes"]:
             self.generated[f"reference/diagnostics/{row['code']}.md"] = page_one_code(row, codes)
 
@@ -927,7 +977,10 @@ class Builder:
             for row in rows:
                 url = row.get("u") or ""
                 url = url[:-5] if url.endswith(".html") else url
-                row["u"] = "/docs/" if url in ("", "index") else "/docs/" + url.rstrip("/") + "/"
+                if url.startswith("releases/"):
+                    row["u"] = "/" + url.rstrip("/") + "/"
+                else:
+                    row["u"] = "/docs/" if url in ("", "index") else "/docs/" + url.rstrip("/") + "/"
             return rows
 
         (public / "search-index.json").write_text(json.dumps(
@@ -1006,7 +1059,9 @@ class Builder:
             text = re.sub(r'(https://midad\.dev/docs/[^)"<\s]*?)\.html',
                           r'\1/', text)
             # a page named index is its directory's URL, not a child of it
-            return text.replace("/index/", "/")
+            text = text.replace("/index/", "/")
+            # the static tree keeps releases under docs/; the app serves them at the root
+            return text.replace("/docs/releases/", "/releases/")
 
         for name in ("sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt"):
             source = self.root / name
@@ -1030,6 +1085,14 @@ class Builder:
                     f"docs/{page.src[:-3]}.html: the link {href} has no file at docs/{target}")
 
     def breadcrumbs(self, src):
+        if src.startswith("releases/"):
+            trail = [("midad", SITE_URL + "/"), ("Releases", SITE_URL + "/releases/")]
+            if src == "releases/index.md":
+                return trail
+            for release in CHANGELOG_RELEASES:
+                if src == f"releases/{release_slug(release['version'])}.md":
+                    trail.append((f"midad {release['version']}", None))
+            return trail
         trail = [("midad", SITE_URL + "/"), ("Docs", DOCS_URL + "/")]
         if src.startswith("reference/diagnostics/"):
             trail.append(("Reference", f"{DOCS_URL}/reference/index.html"))
@@ -1061,6 +1124,12 @@ class Builder:
         return "Reference"
 
     def generated_title(self, src):
+        if src == "releases/index.md":
+            return "Releases"
+        if src.startswith("releases/"):
+            for release in CHANGELOG_RELEASES:
+                if src == f"releases/{release_slug(release['version'])}.md":
+                    return f"midad {release['version']}"
         return {
             "reference/types.md": "Types",
             "reference/builtins.md": "Builtins",
@@ -1072,6 +1141,14 @@ class Builder:
         }[src]
 
     def generated_description(self, src):
+        if src == "releases/index.md":
+            return (f"Every midad release, newest first: {', '.join(r['version'] for r in CHANGELOG_RELEASES)}, "
+                    "each with its date, its install command and its changelog entry.")
+        if src.startswith("releases/"):
+            for release in CHANGELOG_RELEASES:
+                if src == f"releases/{release_slug(release['version'])}.md":
+                    return (f"Everything midad {release['version']} changed on {release['date']}, "
+                            "as CHANGELOG.md records it, and how to install that version.")
         return {
             "reference/types.md": "Every type the checker accepts, from midad spec.",
             "reference/builtins.md": "Every builtin, its parameter sets and its return type, from midad spec.",
@@ -1221,7 +1298,8 @@ def search_entry(page, section):
 
 
 SHARD_KEYS = {"Start": "start", "Language tour": "tour", "Handbook": "handbook",
-              "Reference": "reference", "CLI": "cli", "Status": "status"}
+              "Reference": "reference", "CLI": "cli", "Releases": "releases",
+              "Status": "status"}
 
 
 def shard_of(src, section):
@@ -1518,6 +1596,95 @@ def page_limits(path, codes):
 This page is <code>docs/LIMITS.md</code> rendered as it is at build time. Nothing is
 softened, reordered or left out.</div>
 {body}
+"""
+
+
+# ---------------------------------------------------------------------------
+# releases: one page per CHANGELOG.md entry, written by the build
+# ---------------------------------------------------------------------------
+
+
+def first_line_of(body, limit=150):
+    """The first thing an entry says, for the index. Not a summary of our own."""
+    for line in body.splitlines():
+        line = line.strip()
+        if not line or line.startswith(("#", "|", ">", "```")):
+            continue
+        line = re.sub(r"^[-*+]\s+", "", line)
+        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"[`*]", "", line)
+        line = re.sub(r"\s+", " ", line).strip()
+        if not line:
+            continue
+        if len(line) > limit:
+            line = line[:limit].rsplit(" ", 1)[0] + "..."
+        return line
+    return ""
+
+
+def release_install_html(version):
+    """The install command for one version, taken from the install page.
+
+    The archive names and the steps are the ones getting-started/install.md
+    prints, with this release's tag in the URL. Nothing here is a new way to
+    install midad.
+    """
+    archive = "midad-x86_64-unknown-linux-gnu.tar.gz"
+    base = f"{REPO}/releases/download/v{version}"
+    return code_block("\n".join([
+        f"$ curl -LO {base}/{archive}",
+        f"$ curl -LO {base}/{archive}.sha256",
+        f"$ sha256sum -c {archive}.sha256",
+        f"$ tar xzf {archive}",
+        "$ install -m 0755 midad ~/.local/bin/midad",
+    ]), "console")
+
+
+def page_release(release):
+    version, date, body = release["version"], release["date"], release["body"]
+    md = markdown.Markdown(extensions=["extra", "sane_lists"])
+    changed = md.convert(body)
+    # a fenced block in the entry gets the same frame as every other block here
+    changed = re.sub(r'<pre><code(?: class="language-([^"]+)")?>(.*?)</code></pre>',
+                     lambda m: code_block(htmlmod.unescape(m.group(2)), m.group(1) or ""),
+                     changed, flags=re.S)
+    standing = ("the version this site documents" if version == VERSION
+                else "an earlier release")
+    return f"""<div class="banner"><span class="badge">from the changelog</span>
+This page is the <code>CHANGELOG.md</code> entry for midad {version}, released {date}, rendered as
+it is at build time. It is {standing}.</div>
+<h2>Install {version}</h2>
+<p>Download the archive for your machine from this release, check it, and put the binary on
+your path:</p>
+{release_install_html(version)}
+<p>The two macOS archives are in the same release, <code>midad-aarch64-apple-darwin.tar.gz</code>
+and <code>midad-x86_64-apple-darwin.tar.gz</code>. With cargo, <code>cargo install midad
+--locked</code> builds the latest published crate; add <code>--version {version}</code> to pin this
+one. <a href="../getting-started/install.html">Every install path</a> is on the install page.</p>
+<h2>What changed</h2>
+{changed}
+"""
+
+
+def page_releases(releases):
+    rows = []
+    for release in releases:
+        version = release["version"]
+        now = " (current)" if version == VERSION else ""
+        rows.append(
+            f'<tr><td><a href="{release_slug(version)}.html">{version}</a>{now}</td>'
+            f'<td>{release["date"]}</td><td>{esc(first_line_of(release["body"]))}</td></tr>')
+    return f"""<p>Every release of midad, newest first. Each page is the <code>CHANGELOG.md</code> entry
+for that version, rendered as the build reads it, with the install command for it. An entry
+written in the changelog becomes a page here on the next build; there is nothing else to do.</p>
+<table>
+<thead><tr><th>version</th><th>released</th><th>the first thing the entry says</th></tr></thead>
+<tbody>
+{chr(10).join(rows)}
+</tbody>
+</table>
+<p>This site documents version {VERSION}. <a href="../limits.html">What does not work yet</a> is
+the honest list of what is still missing.</p>
 """
 
 
