@@ -71,6 +71,41 @@ work, and it is meant to stay honest: a limit that stops being true is a bug in
 the docs, not a stale detail. `docs/SECURITY.md` says what is checked and what is
 not. Do not describe the project as audited.
 
+## Numbers on the site
+
+The published numbers are generated, and every one of them has a command that
+reproduces it. Run the command and commit the file it writes; do not edit a
+generated page by hand.
+
+| Page | Written by | Checked by |
+| --- | --- | --- |
+| `docs/SCOREBOARD.md`, `docs/scoreboard-history.json` | `python3 bench/score.py` | `cargo test -p midad --test scoreboard_sync` |
+| `docs/READINESS-SCORE.md` | `python3 bench/readiness.py` | the `the readiness score reproduces its own page` step in `.github/workflows/ci.yml` |
+| `docs/readiness-external.json` | `python3 bench/readiness.py --online` | nothing automatic: it is a dated read of GitHub and crates.io, and each entry carries its URL and the date it was read |
+| the reference pages, `limits`, `security` and the releases pages | `python3 website/build.py` | `.github/workflows/pages.yml` |
+
+`bench/score.py` dates what it prints from the commit that last touched the
+artifact it measured, so a page goes stale without anyone editing it. It goes
+stale when a commit:
+
+- changes a line it counts: `crates/**/*.rs`, `README.md`, or a document in
+  `doc_stats()` such as `SPEC.md`, `docs/LIMITS.md` or `docs/tutorial.md`;
+- touches `BENCHMARKS.md` or `bench/examples-parity.json`, which re-dates the
+  speed and coverage lines without re-measuring them.
+
+So before pushing anything of that kind:
+
+```sh
+cargo build --release          # the Safety probes run the binary
+git fetch --unshallow          # if the clone is shallow: dates come from git log
+python3 bench/score.py         # rewrites docs/SCOREBOARD.md and the history
+python3 bench/readiness.py     # rewrites docs/READINESS-SCORE.md
+```
+
+Commit both files with the change that caused them. A shallow clone is not a
+shortcut here: the generator writes "no history: shallow clone" into the page and
+the check fails with a different message, which is a confusing half hour.
+
 ## Reporting a bug
 
 A program that does not run, the output you expected, the output you got, and the
