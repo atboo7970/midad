@@ -28,7 +28,10 @@ export class Reveal {
             observer.unobserve(entry.target);
           }
         },
-        { rootMargin: '0px 0px -6% 0px', threshold: 0.04 },
+        // threshold 0, not a fraction: a page taller than the viewport can never
+        // show 4% of itself, so a fractional threshold left long pages at
+        // opacity 0 forever on a phone. Any intersection reveals the element.
+        { rootMargin: '0px 0px -6% 0px', threshold: 0 },
       );
       observer.observe(element);
     });

@@ -5,6 +5,7 @@ import { TocEntry } from '../../core/content';
   selector: 'app-on-page-toc',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
+    @if (entries().length) {
     <details class="toc" id="toc" [open]="open()" (toggle)="remember($event)">
       <summary>On this page</summary>
       <ul>
@@ -15,6 +16,7 @@ import { TocEntry } from '../../core/content';
         }
       </ul>
     </details>
+    }
   `,
 })
 export class OnPageToc {
