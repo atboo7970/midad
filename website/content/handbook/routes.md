@@ -212,4 +212,7 @@ GET /notes/9 -> 404 {"error":"no such note"}
 GET /notes -> 405 {"error":"method not allowed"}
 ```
 
+A ready-made set of these routes, with the request reading and the response
+shapes already written, is [the midad web library](../web/index.md).
+
 Next: [the database layer](database.md).

@@ -60,6 +60,10 @@ from html.parser import HTMLParser
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CONTENT = ROOT / "website" / "content"
+# The web library ships in the repository as literate modules: the .md files are
+# both the documentation and the source, so the site pages copy them in rather
+# than restating them.
+WEB_LIB = ROOT / "lib" / "midad-web"
 ASSETS = ROOT / "website" / "assets"
 SITE = ROOT / "site" / "docs"
 SITE_ROOT = ROOT / "site"
@@ -329,6 +333,16 @@ NAV = [
         ("cookbook.md", "Cookbook"),
         ("handbook/layout.md", "Project layout"),
         ("handbook/performance.md", "Measured performance"),
+    ]),
+    ("Web library", [
+        ("web/index.md", "midad-web"),
+        ("web/request.md", "Reading a request"),
+        ("web/responses.md", "Responses"),
+        ("web/validate.md", "Validation"),
+        ("web/session.md", "Sessions and cookies"),
+        ("web/passwords.md", "Passwords"),
+        ("web/view.md", "Views and escaping"),
+        ("web/demo.md", "A demo app"),
     ]),
     ("Reference", [
         ("reference/index.md", "Reference home"),
@@ -615,6 +629,12 @@ class Builder:
         work = self.work_root / (page.src.replace("/", "_").replace(".md", ""))
         work.mkdir(parents=True, exist_ok=True)
         page.work = work
+        # The web library pages run their examples against the shipped modules, so
+        # every module is in the working directory before the first fence runs and
+        # the source can be shown after the example that used it.
+        if page.src.startswith("web/"):
+            for module in sorted(WEB_LIB.glob("*.md")):
+                shutil.copy2(module, work / module.name)
         text, fragments = self.extract_blocks(page)
         md = markdown.Markdown(extensions=["extra", "sane_lists", "toc", "attr_list"],
                                extension_configs={"toc": {"permalink": False}})
@@ -682,7 +702,20 @@ class Builder:
                 if idx + 1 < len(blocks) and blocks[idx + 1].group(2).strip() == "output":
                     expect = blocks[idx + 1].group(3)
                     idx += 1
-                fragments.append(self.example_serve(page, code, requests, expect))
+                repo = extra if extra.endswith(".md") and "/" in extra else None
+                fragments.append(self.example_serve(page, code, requests, expect, repo_file=repo))
+            elif kind == "lib":
+                # A file from this repository, copied into the example's working
+                # directory and shown exactly as it ships. The web library pages
+                # use it so the module a reader sees is the module the examples
+                # ran, not a second copy that can drift from it.
+                src = ROOT / arg
+                if not src.is_file():
+                    fragments.append(self.fail(page, f"no such repository file: {arg}"))
+                else:
+                    text = src.read_text()
+                    (page.work / src.name).write_text(text)
+                    fragments.append(code_block(text, "midad", title=arg))
             elif kind == "file":
                 name = arg
                 target = page.work / name
@@ -798,13 +831,21 @@ class Builder:
         return shown + (f'<figure class="output"><div class="label">{label}</div>'
                         f'<pre><code class="language-text">{esc(first)}</code></pre></figure>')
 
-    def example_serve(self, page, code, requests, expect):
+    def example_serve(self, page, code, requests, expect, repo_file=None):
         page.examples += 1
         name = f"serve-{page.examples}.md"
         target = page.work / name
-        target.write_text(code)
-        shown = code_block(code, "midad-run", title=name)
-        m = re.search(r'listen:\s*\["([^"]+)"\]', code)
+        if repo_file:
+            source = ROOT / repo_file
+            if not source.is_file():
+                return self.fail(page, f"no such repository file: {repo_file}")
+            text = source.read_text()
+            shown = code_block(text, "midad-run", title=repo_file)
+        else:
+            text = code
+            shown = code_block(code, "midad-run", title=name)
+        target.write_text(text)
+        m = re.search(r'listen:\s*\["([^"]+)"\]', text)
         if not m:
             return shown + self.fail(page, f"{name}: a served example must grant listen: [\"127.0.0.1:PORT\"]")
         addr = m.group(1)

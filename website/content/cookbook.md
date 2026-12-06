@@ -455,3 +455,9 @@ says so instead of hiding it: mixed-type lists are not rejected, the payload
 types of `Result<..>` and `Option<..>` are accepted but not tracked, and a
 string body passed to `respond` arrives JSON-encoded. [What does not work
 yet](limits.md) is the full list of what is not checked.
+
+## A web app, not just routes
+
+[midad-web](web/index.md) is the web library that ships in the repository: six
+modules for requests, responses, validation, sessions, passwords and views, and a
+demo app that the build serves on every run of this site.

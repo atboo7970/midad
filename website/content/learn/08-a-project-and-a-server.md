@@ -130,4 +130,8 @@ what a request may share, and templates.
 [Project layout](../handbook/layout.md) has every rule `midad check` enforces on
 a directory.
 
+A ready-made set of these routes, with the request reading and the response
+shapes already written, is [the midad web library](../web/index.md): six modules
+and a demo app the build serves on every run of this site.
+
 Next: [9. State, build and ship](09-state-build-ship.md).
