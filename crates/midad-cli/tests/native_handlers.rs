@@ -31,7 +31,7 @@ impl Drop for Server {
     }
 }
 
-fn start(src: &str, native: bool, tag: &str) -> Server {
+fn start(src: &str, extra: &[&str], tag: &str) -> Server {
     let port = free_port();
     let dir = std::env::temp_dir().join(format!("midad-nh-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
@@ -39,8 +39,8 @@ fn start(src: &str, native: bool, tag: &str) -> Server {
     std::fs::write(&file, src.replace("PORT", &port.to_string())).expect("write app");
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_midad"));
     cmd.arg("run").arg(&file);
-    if native {
-        cmd.arg("--native-handlers");
+    for a in extra {
+        cmd.arg(a);
     }
     let mut child = cmd.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().expect("spawn midad");
     let started = Instant::now();
@@ -157,8 +157,8 @@ fn compiled_handlers_answer_a_real_server_like_the_interpreter() {
         eprintln!("skipping: no C compiler on PATH");
         return;
     }
-    let interp = start(APP, false, "i");
-    let native = start(APP, true, "n");
+    let interp = start(APP, &["--no-native-handlers"], "i");
+    let native = start(APP, &["--native-handlers"], "n");
     let reqs = [
         "GET /links/42?q=x HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
         "GET /links/a%20b?q=%C3%A9 HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n",
@@ -191,6 +191,24 @@ fn compiled_handlers_answer_a_real_server_like_the_interpreter() {
         assert!(maps.contains("handlers.so"), "the handlers library is not mapped into the server");
     }
     let _ = &native.banner;
+}
+
+/// A program that serves gets compiled handlers without being asked: the flag
+/// used to be opt-in, and a server that silently ran the interpreter was the
+/// slow path nobody chose.
+#[test]
+fn the_default_serving_path_compiles_the_handlers() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let default = start(APP, &[], "d");
+    let maps = std::fs::read_to_string(format!("/proc/{}/maps", default.child.id())).unwrap_or_default();
+    if !maps.is_empty() {
+        assert!(maps.contains("handlers.so"), "the handlers library is not mapped into the default server");
+    }
+    let got = http(default.port, "GET /links/42?q=x HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n");
+    assert!(got.contains("42|x|4"), "the default server did not answer through the compiled handler: {got}");
 }
 
 /// Run `midad run app.md --native-handlers` and return its exit status and stderr.
@@ -266,8 +284,8 @@ function show(req: map): map {{
 "#,
         p = data.display()
     );
-    let interp = start(&granted, false, "fi");
-    let native = start(&granted, true, "fn");
+    let interp = start(&granted, &["--no-native-handlers"], "fi");
+    let native = start(&granted, &["--native-handlers"], "fn");
     let r = "GET /f HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n";
     let want = http(interp.port, r);
     assert!(want.contains("from disk"), "{want}");
