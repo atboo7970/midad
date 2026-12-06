@@ -238,6 +238,37 @@ fn a_symlink_at_a_granted_database_is_refused() {
     }
 }
 
+/// A dangling symlink inside a granted database directory is the same hole one
+/// level down: the link has no target to resolve, so the path stays inside the
+/// grant as text and SQLite creates the database wherever the link points.
+#[cfg(unix)]
+#[test]
+fn a_dangling_symlink_inside_a_db_directory_cannot_carry_a_database_out() {
+    let d = dir("dbdangling");
+    let granted = d.join("granted");
+    std::fs::create_dir_all(&granted).expect("mkdir");
+    let outside = d.join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir");
+    let planted = outside.join("secret.db");
+    let link = granted.join("app.db");
+    std::os::unix::fs::symlink(&planted, &link).expect("symlink");
+    let body = format!("let conn = db.open(\"{}\");\nprint(\"opened\");\n", link.display());
+    let src = format!(
+        "---\nmidad: \"0.1\"\nmodule: dbt\npermissions:\n  db: [\"{}/\"]\n---\n```exec\n{body}\n```\n",
+        granted.display()
+    );
+    let r = run(&src);
+    assert!(
+        !planted.exists(),
+        "a dangling symlink created a database outside the grant: {r:?}"
+    );
+    match r {
+        Ok(out) => panic!("a dangling symlink must be refused, got {out:?}"),
+        Err(e) if e.contains("cannot load SQLite") => eprintln!("skipped: {e}"),
+        Err(e) => assert!(e.contains("missing `db` permission"), "{e}"),
+    }
+}
+
 /// The other direction of the same rule: `./data/app.db` and `data/app.db` are
 /// one file, so a grant written one way covers a call written the other.
 #[test]
