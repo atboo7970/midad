@@ -169,3 +169,21 @@ fn an_exact_grant_writes_a_file_that_does_not_exist_yet() {
     assert_eq!(run(&program("", &grant, &exec)).as_deref(), Ok("true\n"));
     assert_eq!(std::fs::read_to_string(d.join("new.txt")).expect("read back"), "hi");
 }
+
+/// A grant names a directory. A symlink standing at that name would rewrite the
+/// grant to cover whatever tree it points at, so it is refused: the grant only
+/// ever covers a real subdirectory. A grant under a symlinked *parent* still
+/// works, which is what resolving both sides buys.
+#[test]
+fn a_directory_grant_that_is_a_symlink_covers_nothing() {
+    let d = scratch("dirlink");
+    let outside = d.join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir");
+    std::fs::write(outside.join("secret.txt"), "OUTSIDE").expect("w");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, d.join("linked")).expect("symlink");
+    let err = read_at(&d, "linked/", "linked/secret.txt")
+        .expect_err("a directory grant that is a symlink must be refused");
+    assert!(err.contains("denied"), "{err}");
+    assert_eq!(read_at(&d, "data/", "data/in.txt").as_deref(), Ok("inside\n"));
+}

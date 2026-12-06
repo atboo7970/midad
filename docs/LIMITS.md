@@ -286,7 +286,9 @@ paths: the target, or for a write to a file that does not exist yet its parent
 directory, is canonicalized and must sit inside the canonical grant directory,
 so `..` and a symlink that leaves the directory are refused, and so is a path
 that cannot be resolved or that contains a NUL. A relative grant is relative to
-the directory the program runs in. A computed target (`read_file(p)`) is
+the directory the program runs in. The granted directory itself is a slot: a
+symlink standing at it is refused, so a grant only ever covers a real
+subdirectory, while a grant under a symlinked parent still works. A computed target (`read_file(p)`) is
 accepted by the checker when a directory grant exists, and checked at run time.
 The grant directory itself is not a file and is not matched.
 

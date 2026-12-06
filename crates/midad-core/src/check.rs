@@ -252,7 +252,22 @@ pub fn fs_ok_runtime(list: &[String], target: &str) -> bool {
     }
     list.iter().any(|g| {
         if is_dir_grant(g) {
-            match (resolved.as_ref(), std::fs::canonicalize(dir_of_grant(g))) {
+            // The granted directory is a slot too. Resolving both sides is what
+            // makes a grant under a symlinked *parent* work, but it also let a
+            // symlink standing at the granted directory name rewrite the grant
+            // to cover whatever tree it points at, so that one is refused.
+            let dir = dir_of_grant(g);
+            // The trailing `/` is what makes a grant a directory grant; it also
+            // makes `symlink_metadata` follow the link, so it is dropped here.
+            let slot = dir.trim_end_matches('/');
+            let slot = if slot.is_empty() { "/" } else { slot };
+            let link = std::fs::symlink_metadata(slot)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if link {
+                return false;
+            }
+            match (resolved.as_ref(), std::fs::canonicalize(dir)) {
                 (Some(r), Ok(d)) => r.starts_with(&d) && r != &d,
                 _ => false,
             }
