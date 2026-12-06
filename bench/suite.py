@@ -221,7 +221,7 @@ def main():
         if n in c_bins:
             cmds["c"] = [c_bins[n]]
         if n not in NO_INTERP:
-            cmds["midad"] = [MIDAD, "run", os.path.join(WORK, n + ".md")]
+            cmds["midad"] = [MIDAD, "run", "--no-limit", os.path.join(WORK, n + ".md")]
         # The Rust program covers the numeric and collection workloads; json,
         # template and heavy are reported n/a there rather than approximated.
         if rust_bin and os.path.exists(rust_bin):

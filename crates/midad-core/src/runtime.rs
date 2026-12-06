@@ -129,6 +129,9 @@ pub struct Runtime<'a> {
     depth: u32,
     /// Wall-clock deadline; `None` means no limit.
     pub deadline: Option<std::time::Instant>,
+    /// What a budget refusal tells the reader to do about it. The CLI and the
+    /// server set different budgets, so the way to raise one is theirs to name.
+    pub budget_hint: Option<String>,
     /// Run every block through the tree walker even when the bytecode compiler
     /// would accept it. Exists so a test can compare the two paths on the same
     /// program: the compiled path is an optimization and must agree with the
@@ -255,6 +258,7 @@ impl<'a> Runtime<'a> {
             vm_cache: HashMap::default(),
             depth: 0,
             deadline: None,
+            budget_hint: None,
             vm_disabled: false,
             has_html: !prog.html.is_empty(),
             route_backend: None,
@@ -505,15 +509,25 @@ impl<'a> Runtime<'a> {
 
     fn tick(&mut self, span: Span) -> R<()> {
         if self.fuel == 0 {
-            return rt(span, "step budget exhausted (possible infinite loop)");
+            return rt(span, self.budget_message("step budget exhausted (possible infinite loop)"));
         }
         self.fuel -= 1;
         if let Some(d) = self.deadline {
             if self.fuel.is_multiple_of(512) && std::time::Instant::now() > d {
-                return rt(span, "time budget exhausted");
+                return rt(span, self.budget_message("time budget exhausted"));
             }
         }
         Ok(())
+    }
+
+    /// A budget refusal, with the way to raise it when the caller named one.
+    /// A message that says what happened but not what to do about it leaves the
+    /// reader to guess, and the guess is usually "midad is broken".
+    fn budget_message(&self, what: &str) -> String {
+        match &self.budget_hint {
+            Some(hint) => format!("{what}: {hint}"),
+            None => what.to_string(),
+        }
     }
 
 

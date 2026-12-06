@@ -52,7 +52,7 @@ def score_midad(path, expected):
     checked = run([MIDAD, "check", path])[0] == 0
     if not checked:
         return True, False, False
-    code, out, _ = run([MIDAD, "run", path])
+    code, out, _ = run([MIDAD, "run", "--no-limit", path])
     return True, True, code == 0 and out == expected
 
 

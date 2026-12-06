@@ -222,9 +222,18 @@ instead of only where its data happens to be in scope. What they do not have:
 - **A runtime error aborts the program** with a span, not a resumable error.
   `result` is a value you build yourself; nothing in the runtime produces one
   except your own code.
-- **No step budget in native programs or in `midad run`**; an HTTP request runs
-  under 50M steps and a 2-second wall-clock budget, and the `sandbox` API takes a
-  budget of its own. An `exec` block with an infinite loop runs forever.
+- **`midad run` stops a program that is not a server after 120 seconds**, and
+  after 10 billion steps if the clock check cannot reach them first: an `exec`
+  block with an infinite loop ends with `R0001: time budget exhausted`, naming
+  the limit and the way past it. `--no-limit` removes both, which is what the
+  bench harness passes because there the run time is the measurement. A program
+  that serves is exempt - routes or a granted `listen` address mean it is meant
+  to keep running - and an HTTP request keeps its own smaller budget: 50M steps
+  and 2 seconds. `MIDAD_RUN_BUDGET_MS` sets the deadline in milliseconds.
+- **A native program has no step budget and no deadline.** `midad build
+  --native-all` produces a program that runs until it returns or the operating
+  system stops it; a compiled route handler inside `midad run` is bounded only by
+  the request budget, not by the run budget.
 - **Blocking builtins block a runtime thread.**
 - **`ai:intent` blocks only run their `fallback:`**; there is no LLM provider in
   this build.

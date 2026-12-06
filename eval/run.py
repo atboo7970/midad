@@ -50,7 +50,7 @@ def run_test(lang, code, test):
     src, ext = program(lang, code, test["args"])
     with tempfile.NamedTemporaryFile("w", suffix=ext, delete=False) as f:
         f.write(src); path = f.name
-    cmd = {"midad": [MIDAD, "run", path], "python": ["python3", path], "js": ["node", path]}[lang]
+    cmd = {"midad": [MIDAD, "run", "--no-limit", path], "python": ["python3", path], "js": ["node", path]}[lang]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
     finally:

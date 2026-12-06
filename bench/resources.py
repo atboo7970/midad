@@ -214,7 +214,7 @@ def main():
     print("| --- | --- | --- | --- | --- | --- |")
     rows = []
     for n in ALL:
-        interp = run_measured([MIDAD, "run", os.path.join(WORK, n + ".md")])
+        interp = run_measured([MIDAD, "run", "--no-limit", os.path.join(WORK, n + ".md")])
         native = run_measured([nat_bins[n]]) if n in nat_bins else (None, None)
         cb = run_measured([c_bins[n]]) if n in c_bins else (None, None)
         go = run_measured([go_bins[n]])
@@ -227,7 +227,7 @@ def main():
     print("\n## Startup and artifact size\n")
     subprocess.run(["go", "build", "-o", os.path.join(BIN, "go-hello"),
                     os.path.join(ROOT, "bench", "hello.go")], check=True)
-    hello_midad = run_measured([MIDAD, "run", os.path.join(ROOT, "bench", "hello.md")], reps=11)
+    hello_midad = run_measured([MIDAD, "run", "--no-limit", os.path.join(ROOT, "bench", "hello.md")], reps=11)
     hello_go = run_measured([os.path.join(BIN, "go-hello")], reps=11)
     hello_node = run_measured(["node", os.path.join(ROOT, "bench", "hello.js")], reps=11)
     print("| runtime | startup | artifact | artifact size |")

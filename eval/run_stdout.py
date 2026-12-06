@@ -35,7 +35,7 @@ def strip_fences(code, lang):
 
 def command(lang, path):
     if lang == "midad":
-        return [MIDAD, "run", path]
+        return [MIDAD, "run", "--no-limit", path]
     if lang == "python":
         return ["python3", path]
     if lang == "js":

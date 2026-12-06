@@ -1135,6 +1135,20 @@ fn build(sources: &Sources, path: &str, flags: &[String], mut rep: Option<CmdRep
     }
 }
 
+/// What a plain `midad run` may spend before it stops: two minutes, or ten
+/// billion steps if the deadline check cannot reach them first. A program that
+/// serves is exempt, because a server is supposed to run forever, and so is a
+/// request, which has its own smaller budget in `serve.rs`. `--no-limit` turns
+/// this off for a program whose run time is the point, which is what the bench
+/// harness passes.
+const RUN_BUDGET: std::time::Duration = std::time::Duration::from_secs(120);
+const RUN_FUEL: u64 = 10_000_000_000;
+
+/// The run budget in milliseconds, for a test that cannot wait two minutes.
+fn run_budget() -> std::time::Duration {
+    std::env::var("MIDAD_RUN_BUDGET_MS").ok().and_then(|v| v.parse::<u64>().ok()).map(std::time::Duration::from_millis).unwrap_or(RUN_BUDGET)
+}
+
 fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) -> ExitCode {
     let (prog, diags) = project::analyze(sources);
     for d in &diags {
@@ -1161,6 +1175,7 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
     };
     let mut listen_override: Option<String> = None;
     let mut native_handlers: Option<bool> = None;
+    let mut no_limit = false;
     let mut positional: Vec<String> = vec![];
     let mut i = 0;
     while i < flags.len() {
@@ -1175,6 +1190,9 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
             i += 1;
         } else if flags[i] == "--json" {
             i += 1;
+        } else if flags[i] == "--no-limit" {
+            no_limit = true;
+            i += 1;
         } else {
             positional.push(flags[i].clone());
             i += 1;
@@ -1184,6 +1202,20 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
         Ok(r) => r,
         Err(e) => return rt_fail(&mut rep, sources, &mut None, e),
     };
+    // Everything that is not a server gets a budget: an `exec` block that loops
+    // forever stops with a diagnostic instead of pinning a core until someone
+    // kills it. A server is exempt - a program with routes or a granted listen
+    // address is meant to keep running - and so is a `--no-limit` run.
+    let serving = listen_override.is_some() || !prog.routes.is_empty() || !prog.front.permissions.listen.is_empty();
+    if !no_limit && !serving {
+        let budget = run_budget();
+        rt.fuel = RUN_FUEL;
+        rt.deadline = Some(std::time::Instant::now() + budget);
+        rt.budget_hint = Some(format!(
+            "this run stops after {} second(s); pass --no-limit to let it run as long as it needs",
+            budget.as_secs_f32()
+        ));
+    }
     // A json caller reads the program's output from the object, so `print`
     // fills a buffer instead of writing to stdout. A server keeps streaming:
     // its output belongs to the requests, not to one object.
