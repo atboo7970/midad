@@ -33,9 +33,12 @@ impl Pool {
 type Shared = Arc<Pool>;
 type Reply = Response<Full<Bytes>>;
 
-const REQUEST_FUEL: u64 = 50_000_000;
-/// How long one request may hold the runtime.
-const REQUEST_BUDGET: Duration = Duration::from_secs(2);
+use midad_core::runtime::REQUEST_FUEL;
+/// How long one request may hold the runtime, in milliseconds. The interpreter
+/// gets it as a deadline and a compiled handler gets the same number, so the two
+/// paths stop on the same rule.
+pub(crate) const REQUEST_BUDGET_MS: u64 = 2000;
+const REQUEST_BUDGET: Duration = Duration::from_millis(REQUEST_BUDGET_MS);
 /// How long a request may wait for the runtime before it is refused.
 const QUEUE_WAIT: Duration = Duration::from_secs(5);
 /// A handler slower than this means the program does real work, so requests go
