@@ -1,0 +1,270 @@
+{
+ "task": "word_report",
+ "expected_stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2",
+ "rows": [
+  {
+   "model": "chatgpt-web",
+   "lang": "midad",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "chatgpt-web",
+   "lang": "python",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "chatgpt-web",
+   "lang": "go",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "chatgpt-web",
+   "lang": "ts",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "gpt-6-luna",
+   "lang": "midad",
+   "checks": false,
+   "correct": false,
+   "reason": "checker rejected it: /tmp/midad-src/eval/launch/code/gpt-6-luna/midad.md:1:1",
+   "stdout": "",
+   "stderr": "unch/code/gpt-6-luna/midad.md:1:1]\n 1 \u2502 ---\n   \u00b7 \u252c\n   \u00b7 \u2570\u2500\u2500 not an executable midad file: missing YAML frontmatter with a `midad:` version key\n 2 \u2502 format: midad\n   \u2570\u2500\u2500\u2500\u2500\n  help: plain Markdown is never executed; start the file with `---`, `midad:\n        \"0.1\"`, `module: name`, `---`. A file written before the rename may\n        say `mdx: \"0.1\"` instead; that still works\n\n1 error(s); not running\n",
+   "code_path": "code/gpt-6-luna/midad.md",
+   "bytes": 1352
+  },
+  {
+   "model": "gpt-6-luna",
+   "lang": "python",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/gpt-6-luna/python.py",
+   "bytes": 427
+  },
+  {
+   "model": "gpt-6-luna",
+   "lang": "go",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/gpt-6-luna/go.go",
+   "bytes": 986
+  },
+  {
+   "model": "gpt-6-luna",
+   "lang": "ts",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/gpt-6-luna/ts.ts",
+   "bytes": 680
+  },
+  {
+   "model": "claude-haiku-5.5",
+   "lang": "midad",
+   "checks": false,
+   "correct": false,
+   "reason": "checker rejected it: /tmp/midad-src/eval/launch/code/claude-haiku-5.5/midad.md:2:1",
+   "stdout": "",
+   "stderr": "/tmp/midad-src/eval/launch/code/claude-haiku-5.5/midad.md:2:1\n  \u00d7 E0005: invalid frontmatter: missing field `module`\n   \u256d\u2500[/tmp/midad-src/eval/launch/code/claude-haiku-5.5/midad.md:2:1]\n 1 \u2502 ---\n 2 \u2502 midad: 1\n   \u00b7 \u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\n   \u00b7     \u2570\u2500\u2500 invalid frontmatter: missing field `module`\n 3 \u2502 ---\n   \u2570\u2500\u2500\u2500\u2500\n\n1 error(s); not running\n",
+   "code_path": "code/claude-haiku-5.5/midad.md",
+   "bytes": 1359
+  },
+  {
+   "model": "claude-haiku-5.5",
+   "lang": "python",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/claude-haiku-5.5/python.py",
+   "bytes": 494
+  },
+  {
+   "model": "claude-haiku-5.5",
+   "lang": "go",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/claude-haiku-5.5/go.go",
+   "bytes": 939
+  },
+  {
+   "model": "claude-haiku-5.5",
+   "lang": "ts",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/claude-haiku-5.5/ts.ts",
+   "bytes": 681
+  },
+  {
+   "model": "mistral-small-4",
+   "lang": "midad",
+   "checks": false,
+   "correct": false,
+   "reason": "checker rejected it: /tmp/midad-src/eval/launch/code/mistral-small-4/midad.md:1:1",
+   "stdout": "",
+   "stderr": "de/mistral-small-4/midad.md:1:1]\n 1 \u2502 ---\n   \u00b7 \u252c\n   \u00b7 \u2570\u2500\u2500 not an executable midad file: missing YAML frontmatter with a `midad:` version key\n 2 \u2502 format: midad/1\n   \u2570\u2500\u2500\u2500\u2500\n  help: plain Markdown is never executed; start the file with `---`, `midad:\n        \"0.1\"`, `module: name`, `---`. A file written before the rename may\n        say `mdx: \"0.1\"` instead; that still works\n\n1 error(s); not running\n",
+   "code_path": "code/mistral-small-4/midad.md",
+   "bytes": 1914
+  },
+  {
+   "model": "mistral-small-4",
+   "lang": "python",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/mistral-small-4/python.py",
+   "bytes": 853
+  },
+  {
+   "model": "mistral-small-4",
+   "lang": "go",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/mistral-small-4/go.go",
+   "bytes": 1391
+  },
+  {
+   "model": "mistral-small-4",
+   "lang": "ts",
+   "checks": true,
+   "correct": true,
+   "reason": "",
+   "stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2\n",
+   "stderr": "",
+   "code_path": "code/mistral-small-4/ts.ts",
+   "bytes": 1047
+  },
+  {
+   "model": "gpt-oss-120b",
+   "lang": "midad",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "gpt-oss-120b",
+   "lang": "python",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "gpt-oss-120b",
+   "lang": "go",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "gpt-oss-120b",
+   "lang": "ts",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "gemma-4-31b",
+   "lang": "midad",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "gemma-4-31b",
+   "lang": "python",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "gemma-4-31b",
+   "lang": "go",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  },
+  {
+   "model": "gemma-4-31b",
+   "lang": "ts",
+   "checks": null,
+   "correct": null,
+   "reason": "no reply saved",
+   "stdout": "",
+   "stderr": "",
+   "code_path": "",
+   "bytes": 0
+  }
+ ]
+}
