@@ -119,8 +119,7 @@ Today `par` is the only construct and the interpreter runs it serially.
 **Developer ecosystem.** Priority high: language server (paused for now by the
 project owner), VS Code extension, debugger, package manager with source, version
 and hash verification, dependency lockfile, testing framework, AI coding
-integration. Priority medium: profiler, interactive playground, documentation
-generator.
+integration. Priority medium: profiler, documentation generator.
 
 **Reference applications**, each built, tested and compared with other languages
 on speed, RAM, binary size, compile time, development time, maintainability and

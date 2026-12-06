@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/midad-core", "crates/midad-cli", "crates/midad-bench", "crates/midad-native", "crates/midad-net", "crates/midad-rt"]
+members = ["crates/midad-core", "crates/midad-cli", "crates/midad-bench", "crates/midad-native", "crates/midad-net", "crates/midad-rt", "crates/midad-wasm"]
 
 [workspace.package]
 version = "0.2.2"

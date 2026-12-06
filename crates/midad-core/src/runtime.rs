@@ -4,7 +4,9 @@ use std::borrow::Cow;
 use std::io::Write;
 use std::sync::Arc;
 use crate::ast::*;
-use crate::check::{fs_ok_runtime, has_perm, perm_ok};
+use crate::check::{fs_ok_runtime, has_perm};
+#[cfg(feature = "http")]
+use crate::check::perm_ok;
 use std::collections::{BTreeMap, HashMap};
 
 pub use crate::value::{Key, Value};
@@ -147,7 +149,7 @@ pub struct Runtime<'a> {
     vm_cache: HashMap<(usize, usize), Option<std::sync::Arc<crate::vm::Program<'a>>>, std::hash::BuildHasherDefault<FastHash>>,
     depth: u32,
     /// Wall-clock deadline; `None` means no limit.
-    pub deadline: Option<std::time::Instant>,
+    pub deadline: Option<crate::clock::Instant>,
     /// What a budget refusal tells the reader to do about it. The CLI and the
     /// server set different budgets, so the way to raise one is theirs to name.
     pub budget_hint: Option<String>,
@@ -564,7 +566,7 @@ impl<'a> Runtime<'a> {
         }
         self.fuel -= 1;
         if let Some(d) = self.deadline {
-            if self.fuel.is_multiple_of(512) && std::time::Instant::now() > d {
+            if self.fuel.is_multiple_of(512) && crate::clock::Instant::now() > d {
                 return rt(span, self.budget_message("time budget exhausted"));
             }
         }
@@ -1616,10 +1618,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             "http_get" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Str(u) => Ok(match http_get_with_deadline(u, &perms.net, span, &self.prog.dir, self.deadline)? {
-                        Some(s) => Value::Option(Some(Box::new(Value::Str(s)))),
-                        None => Value::Option(None),
-                    }),
+                    Value::Str(u) => http_get_value(u, &perms.net, span, &self.prog.dir, self.deadline),
                     _ => bad("expected string url"),
                 }
             }
@@ -2075,19 +2074,18 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     _ => bad("expected (string)"),
                 }
             }
-            // Bytes from the operating system's generator, hex encoded. The
-            // only builtin whose answer is not reproducible, so it is named
-            // for what it is and capped at 1024 bytes.
+            // Bytes from the system's generator (the operating system's, or the
+            // page's in a browser), hex encoded. The only builtin whose answer is
+            // not reproducible, so it is named for what it is and capped at 1024
+            // bytes.
             "random.hex" => {
                 need(1)?;
                 match &a[0] {
                     Value::Int(n) if (0..=1024).contains(n) => {
                         let mut buf = vec![0u8; *n as usize];
-                        let read = std::fs::File::open("/dev/urandom")
-                            .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf));
-                        match read {
+                        match crate::clock::fill_random(&mut buf) {
                             Ok(()) => Ok(Value::Str(crate::sha256::to_hex(&buf))),
-                            Err(e) => rt(span, format!("`random.hex` cannot read /dev/urandom: {e}")),
+                            Err(e) => rt(span, format!("`random.hex` could not read the system's generator: {e}")),
                         }
                     }
                     _ => bad("expected (number of bytes, 0 to 1024)"),
@@ -2095,8 +2093,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             }
             "time.now" => {
                 need(0)?;
-                let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0);
-                Ok(Value::Int(ms))
+                Ok(Value::Int(crate::clock::wall_ms()))
             }
             // epoch milliseconds -> "YYYY-MM-DDTHH:MM:SS.mmmZ" in UTC
             "time.iso" => {
@@ -2260,6 +2257,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
 /// Hop limit for `http_get`: a redirect chain is followed, but every hop is
 /// checked against the `net` grant, so a granted host cannot bounce the request
 /// to a host the program was never given.
+#[cfg(feature = "http")]
 const MAX_REDIRECTS: usize = 3;
 
 /// `http_get` bounded by the request deadline when the program runs under one.
@@ -2270,11 +2268,30 @@ const MAX_REDIRECTS: usize = 3;
 /// interpreter steps, which never happens inside the call: one slow or absent
 /// host held the slot for the client's own 30 s timeout, and a route that called
 /// back into the same server never returned at all.
-fn http_get_with_deadline(url: &str, net: &[String], span: Span, dir: &std::path::Path, deadline: Option<std::time::Instant>) -> R<Option<String>> {
+/// `http_get` as a value: the body when there is one, None when the answer had
+/// none.
+#[cfg(feature = "http")]
+fn http_get_value(url: &str, net: &[String], span: Span, dir: &std::path::Path, deadline: Option<crate::clock::Instant>) -> R<Value> {
+    Ok(match http_get_with_deadline(url, net, span, dir, deadline)? {
+        Some(s) => Value::Option(Some(Box::new(Value::Str(s)))),
+        None => Value::Option(None),
+    })
+}
+
+/// The same builtin in a build with no HTTP client: a browser has no socket to
+/// open, so the call is refused by name. The refusal says what the build cannot
+/// do, never that the program is wrong.
+#[cfg(not(feature = "http"))]
+fn http_get_value(url: &str, _net: &[String], span: Span, _dir: &std::path::Path, _deadline: Option<crate::clock::Instant>) -> R<Value> {
+    rt(span, format!("`http_get` on \"{url}\" is not available in this build: it has no network access"))
+}
+
+#[cfg(feature = "http")]
+fn http_get_with_deadline(url: &str, net: &[String], span: Span, dir: &std::path::Path, deadline: Option<crate::clock::Instant>) -> R<Option<String>> {
     let Some(deadline) = deadline else {
         return http_get_follow(url, net, span, dir);
     };
-    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    let remaining = deadline.saturating_duration_since(crate::clock::Instant::now());
     if remaining.is_zero() {
         return rt(span, format!("`http_get` on \"{url}\" ran out of time before the request could be made"));
     }
@@ -2291,6 +2308,7 @@ fn http_get_with_deadline(url: &str, net: &[String], span: Span, dir: &std::path
     }
 }
 
+#[cfg(feature = "http")]
 fn http_get_follow(url: &str, net: &[String], span: Span, dir: &std::path::Path) -> R<Option<String>> {
     let mut current = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
@@ -2541,6 +2559,7 @@ fn binop(op: &BinOp, a: Value, b: Value, span: Span) -> R<Value> {
 /// Call a native (C ABI) function. Supported signatures: up to 3 parameters,
 /// all `int` (i64) or all `float` (f64); return `int`, `float` or `void`... any
 /// other shape is rejected at call time.
+#[cfg(feature = "ffi")]
 #[allow(unsafe_code)]
 pub(crate) fn ffi_call(n: &NativeBridge<'_>, a: &[Value], span: Span) -> R<Value> {
     if a.len() != n.params.len() {
@@ -2589,4 +2608,12 @@ pub(crate) fn ffi_call(n: &NativeBridge<'_>, a: &[Value], span: Span) -> R<Value
             call!(i64, |v: &Value| if let Value::Int(f) = v { Some(*f) } else { None }, Value::Int)
         })
     }
+}
+
+/// The same call in a build that cannot load a native library: a browser has no
+/// shared object to load, so the call is refused by name rather than cut from
+/// the language.
+#[cfg(not(feature = "ffi"))]
+pub(crate) fn ffi_call(n: &NativeBridge<'_>, _a: &[Value], span: Span) -> R<Value> {
+    rt(span, format!("native library `{}` is not available in this build: it cannot load one", n.lib))
 }

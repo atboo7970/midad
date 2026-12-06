@@ -23,6 +23,9 @@ __pycache__/
 website/app/node_modules/
 website/app/dist/
 website/app/.angular/
+# the playground's interpreter, built by website/playground/build.sh from the
+# crates at the commit that builds the page
+website/app/public/playground/
 website/app/src/content/
 website/app/public/search/
 website/app/public/search-index.json

@@ -293,6 +293,7 @@ NAV = [
         ("index.md", "Overview"),
         ("getting-started/install.md", "Install"),
         ("getting-started/first-program.md", "Your first program"),
+        ("playground.md", "Playground"),
         ("getting-started/project.md", "A project"),
         ("getting-started/deployment.md", "Deploying a site"),
         ("faq.md", "FAQ"),

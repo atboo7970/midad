@@ -17,8 +17,21 @@ serde = { version = "1", features = ["derive"] }
 serde_yaml = "0.9"
 serde_json = "1"
 thiserror = "2"
-libloading = "0.8"
-midad-net = { path = "../midad-net", version = "0.2.2", features = ["client"] }
+libloading = { version = "0.8", optional = true }
+midad-net = { path = "../midad-net", version = "0.2.2" }
+
+[features]
+# Everything a host with an operating system can do. A build for a browser
+# turns all three off: there is no shared library to load, no socket to open and
+# no file to open a database from, and each one is refused by name at the call
+# instead of being cut from the language.
+default = ["sqlite", "http", "ffi"]
+# The database builtins (`db.open` and friends), bound through libloading.
+sqlite = ["dep:libloading"]
+# A program loading a native library, behind the `ffi` permission.
+ffi = ["dep:libloading"]
+# `http_get`: the HTTP client.
+http = ["midad-net/client"]
 
 [lints]
 workspace = true

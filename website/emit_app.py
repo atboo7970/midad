@@ -137,6 +137,11 @@ def blocks_of(article_html):
             blocks.append({"type": "callout", "kind": "limit", "html": node.html()})
         elif "facts" in cls:
             blocks.append({"type": "facts", "html": node.html()})
+        elif "playground" in cls:
+            # The interactive editor is a component, not markup: the page carries
+            # the place for it and the component draws it, so the prose around it
+            # stays prerendered text.
+            blocks.append({"type": "playground"})
         elif node.tag == "table" or "table" in cls:
             blocks.append({"type": "table", "html": node.html()})
         elif node.tag in ("ul", "ol"):

@@ -1,0 +1,22 @@
+[package]
+name = "midad-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish = false
+description = "The midad interpreter as WebAssembly, for the playground on the documentation site"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# The browser build turns every host feature off: no SQLite to bind, no socket
+# to open, no shared library to load. Each one is refused by name at the call.
+midad-core = { path = "../midad-core", version = "0.2.2", default-features = false }
+serde_json = "1"
+
+[lints]
+workspace = true

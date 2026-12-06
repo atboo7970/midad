@@ -4,7 +4,15 @@
 
 pub mod ast;
 pub mod check;
+/// The database builtins, when this build has SQLite to bind.
+#[cfg(feature = "sqlite")]
+#[path = "db.rs"]
 pub mod db;
+/// The same builtins in a build without SQLite: every call is refused by name.
+#[cfg(not(feature = "sqlite"))]
+#[path = "db_off.rs"]
+pub mod db;
+pub mod clock;
 pub mod diag;
 pub mod expr;
 pub mod hof;

@@ -73,6 +73,14 @@ jobs:
       - name: install the app's dependencies from the lockfile
         working-directory: website/app
         run: npm ci
+      - name: the playground's interpreter, compiled to WebAssembly
+        # Nothing reads this at build time: the page fetches the module when a
+        # reader presses Run, so the prerender stays HTML. The check after it
+        # runs the module against programs whose answers are known, and against
+        # the size the page states about itself.
+        run: |
+          rustup target add wasm32-unknown-unknown
+          sh website/playground/build.sh --check
       - name: build the app's content from the pages this build wrote
         run: python3 website/build.py --midad target/release/midad
       - name: prerender every route
@@ -88,6 +96,16 @@ jobs:
       # desktop viewport and fails when a reader would see an empty page.
       - name: every page must be visible with scripts on
         run: node website/check_visible.mjs website/app/dist/app/browser
+      - name: the playground runs a program in a browser
+        # The module's own checks run in Node; this drives the built page in
+        # Chrome, presses Run, reads what appeared in the output pane and keeps
+        # the picture of it. A build that compiles is not a working playground.
+        run: node website/playground/check-page.mjs website/app/dist/app/browser "$RUNNER_TEMP/playground.png"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: playground-screenshot
+          path: ${{ runner.temp }}/playground.png
       - name: assemble the site GitHub Pages serves
         run: |
           mkdir -p deploy
