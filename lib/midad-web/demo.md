@@ -12,7 +12,7 @@ permissions:
 
 # A demo app on midad-web
 
-Five routes and one piece of state, written the way an app on this framework is
+A few routes and one piece of state, written the way an app on this framework is
 written: the route bodies are short because the shape of a response, the reading
 of a request and the checking of a field all live in the framework.
 

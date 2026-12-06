@@ -10,7 +10,7 @@ language is the framework?
     session.md     cookies, a signed session id, and its age
     validate.md    one sentence per bad field, in the framework's words
     view.md        escaping, a page layout, a list
-    demo.md        four routes on top of them (midad run .)
+    demo.md        an app on top of them (midad run .)
 
 Every module is reached by name, because midad has modules now: a route says
 `responses.ok(...)`, not `web_ok(...)`. That is the difference between a library
@@ -94,7 +94,18 @@ server reads.
     curl -s 127.0.0.1:8796/notes/1
     curl -s -o /dev/null -w '%{http_code}\n' -X DELETE 127.0.0.1:8796/notes/1
 
-`midad check .` on this directory reports `ok (5 files)`.
+`midad check .` on this directory reports four warnings, then `ok (5 files)`:
+
+    warning: W007: imported module `responses.md` is outside the conventional layout
+      help: put your own modules in `lib/`, handlers in `routes/`, and copies of other people's libraries in `vendor/`
+    ... one for each of the four modules demo.md imports ...
+    4 warning(s)
+    .: ok (5 files)
+
+The warnings are expected here and are not a mistake: this directory is a
+library that keeps its modules next to its own entry file instead of under
+`lib/`, which is exactly what W007 reports. Nothing is wrong with the program;
+the check still says `ok`.
 
 ## What writing it found
 
