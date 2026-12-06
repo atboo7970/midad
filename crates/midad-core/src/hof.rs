@@ -278,7 +278,7 @@ impl<'a> Spec<'a> {
                     self.call_generic(name, args, span);
                 }
             }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::OptNone => {}
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::OptNone | ExprKind::Null => {}
         }
     }
 

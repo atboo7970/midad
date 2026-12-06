@@ -29,6 +29,7 @@ impl<'a> Emitter<'a> {
             ExprKind::List(_) => Ok(Cty::List),
             ExprKind::Map(_) => Ok(Cty::Map),
             ExprKind::OptNone => Ok(Cty::Val),
+            ExprKind::Null => Ok(Cty::Val),
             ExprKind::Try(_) => Err(refuse("the `?` operator")),
             ExprKind::Call(name, args) => {
                 if let Some(t) = self.builtin_ty(name, args)? {
@@ -97,6 +98,7 @@ impl<'a> Emitter<'a> {
                 }
             }
             ExprKind::OptNone => "mx_none()".to_string(),
+            ExprKind::Null => "mx_null()".to_string(),
             ExprKind::Unary(UnOp::Neg, inner) => {
                 let v = self.expr(inner)?;
                 if self.checks && self.ty(inner)? == Cty::Int {

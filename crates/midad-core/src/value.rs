@@ -149,8 +149,8 @@ impl Value {
     pub fn from_json(j: &serde_json::Value) -> Value {
         use serde_json::Value as J;
         match j {
-            // No-null rule: JSON null becomes None (an empty option).
-            J::Null => Value::Option(None),
+            // JSON null is the null value, the same one the `null` literal is.
+            J::Null => Value::Null,
             J::Bool(b) => Value::Bool(*b),
             J::Number(n) => n.as_i64().map(Value::Int).unwrap_or_else(|| Value::Float(n.as_f64().unwrap_or(0.0))),
             J::String(s) => Value::Str(s.clone()),

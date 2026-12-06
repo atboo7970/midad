@@ -246,10 +246,12 @@ fn result_values_display_as_ok_and_err() {
 }
 
 #[test]
-fn json_null_becomes_none_not_null() {
-    let src = "```exec\nlet v = json.parse(\"null\");\nprint(is_none(v));\nprint(is_null(v));\nlet m = json.parse(\"{\\\"a\\\": null, \\\"b\\\": 2}\");\nprint(is_none(get(m, \"a\")));\nprint(get(m, \"b\"));\nlet bad = json.parse(\"not json\");\nprint(is_none(bad));\n```\n";
+fn json_null_is_the_null_value() {
+    // JSON null is the null value, not the empty option: `is_null` answers
+    // true for it, it round-trips as `null`, and `is_none` refuses it.
+    let src = "```exec\nlet v = json.parse(\"null\");\nprint(str(is_null(v)));\nprint(json.stringify(v));\nlet m = json.parse(\"{\\\"a\\\": null, \\\"b\\\": 2}\");\nprint(str(is_null(get(m, \"a\"))));\nprint(get(m, \"b\"));\nlet bad = json.parse(\"not json\");\nprint(str(is_none(bad)));\n```\n";
     let out = run(src, "");
-    assert_eq!(out, Ok("true\nfalse\ntrue\n2\ntrue\n".to_string()));
+    assert_eq!(out, Ok("true\nnull\ntrue\n2\ntrue\n".to_string()));
 }
 
 #[test]
@@ -260,10 +262,13 @@ fn json_roundtrip_writes_none_back_as_null() {
 }
 
 #[test]
-fn null_literal_is_a_deprecated_alias_for_none() {
-    let src = "```exec\nlet x = null;\nprint(is_none(x));\nprint(x);\nprint(is_null(x));\n```\n";
+fn the_null_literal_is_the_null_value_and_none_is_the_empty_option() {
+    // Two values, two names: `null` is null (type `null`, prints `null`,
+    // `is_null` true) and `None` is the empty option (type `option`, prints
+    // `None`, `is_none` true). Before 0.2.0 both were the empty option.
+    let src = "```exec\nlet x = null;\nprint(str(is_null(x)));\nprint(x);\nprint(type_of(x));\nlet y = None;\nprint(str(is_none(y)));\nprint(y);\nprint(type_of(y));\n```\n";
     let out = run(src, "");
-    assert_eq!(out, Ok("true\nNone\nfalse\n".to_string()));
+    assert_eq!(out, Ok("true\nnull\nnull\ntrue\nNone\noption\n".to_string()));
 }
 
 #[test]

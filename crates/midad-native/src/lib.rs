@@ -3909,6 +3909,11 @@ fn build_expr<'s, M: Module>(
         ExprKind::Int(n) => V::plain(cx.builder.ins().iconst(types::I64, *n), Ty::Int),
         ExprKind::Float(x) => V::plain(cx.builder.ins().f64const(*x), Ty::Float),
         ExprKind::Bool(x) => V::plain(cx.builder.ins().iconst(types::I8, i64::from(*x)), Ty::Bool),
+        ExprKind::Null => {
+            return Err(NativeError::Unsupported(
+                "the `null` literal is not in the native subset yet; run with --backend c, which compiles it".into(),
+            ))
+        }
         ExprKind::OptNone => {
             let v = emit_opt_none(cx, helpers, module)?;
             let ty = match cx.expect {

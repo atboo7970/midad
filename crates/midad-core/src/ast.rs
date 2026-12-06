@@ -77,6 +77,9 @@ pub enum ExprKind<'a> {
     Bool(bool),
     /// The `None` literal: an empty Option value.
     OptNone,
+    /// `null`: the null value (type `null`), which `is_null` asks about. Not
+    /// the empty option: that is `None`.
+    Null,
     Ident(&'a str),
     List(Vec<Expr<'a>>),
     Map(Vec<(Expr<'a>, Expr<'a>)>),

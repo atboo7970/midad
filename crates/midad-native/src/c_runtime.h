@@ -2294,7 +2294,9 @@ static void mx_db_bind_all(MxDb *l, void *stmt, MxList *params) {
       case MX_INT: rc = l->bind_int(stmt, n, (long long)v.i); break;
       case MX_FLOAT: rc = l->bind_double(stmt, n, v.f); break;
       case MX_BOOL: rc = l->bind_int(stmt, n, v.i ? 1 : 0); break;
-      case MX_NONE: rc = l->bind_null(stmt, n); break;
+      /* both nothings bind as SQL null: the empty option and the null value */
+      case MX_NONE:
+      case MX_NULL: rc = l->bind_null(stmt, n); break;
       default:
         snprintf(msg, sizeof msg,
                  "`db`: parameter %d is a %s; a parameter can be a string, a number, a float, a "

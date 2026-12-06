@@ -189,7 +189,9 @@ see one program and know nothing about imports.
 
 Types: `number` (i64), `float`, `string`, `boolean`, `list`, `map` (string keys), `any`, `void`.
 No implicit conversions (`1` is not a `float`; write `1.0`). `any` is gradual
-typing: it is accepted anywhere and checked at run time. `null` has type `any`.
+typing: it is accepted anywhere and checked at run time. `null` is the null value: its
+`type_of` is `null`, it prints `null`, `is_null(null)` is true, and `is_none(null)` is a
+runtime error because null is not an option. The empty option is spelled `None`.
 
 ## 4. Performance rules (for the native backend)
 

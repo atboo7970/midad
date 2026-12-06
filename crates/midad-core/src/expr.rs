@@ -323,7 +323,7 @@ impl<'a> P<'a> {
             Tok::Ident("false") => Ok(Expr { kind: ExprKind::Bool(false), span }),
             // `null` is a deprecated alias for `None`, kept so older programs
             // still run; new code should write None
-            Tok::Ident("null") => Ok(Expr { kind: ExprKind::OptNone, span }),
+            Tok::Ident("null") => Ok(Expr { kind: ExprKind::Null, span }),
             Tok::Ident("None") => Ok(Expr { kind: ExprKind::OptNone, span }),
             Tok::Ident("and" | "or" | "not") => Err(bad(st, ln, "operator used where a value was expected")),
             Tok::Ident(name) => {
