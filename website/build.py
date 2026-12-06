@@ -1632,7 +1632,7 @@ def updates_of(count=3):
         items.append({
             "version": release["version"],
             "date": release["date"],
-            "line": release["summary"] or "",
+            "line": re.sub(r"[`*]", "", release["summary"] or ""),
             "href": f"/releases/{slug}/",
         })
     return items
