@@ -175,23 +175,65 @@ move, which is what a reference count on a local should cost.
 
 ## A route handler through the C ABI
 
-200,000 requests, each one building the request map a server builds
-(`method`, `path`, `params`, `query`, `headers`, `body`, `ctx`), calling the
-handler and reading the length of the body it answers with. Same box, three
-runs, medians; 2026-12-04.
+One map in, one map out, 200,000 times, with the request map built the way each
+implementation builds one: a map literal in midad's compiled code, Go's
+`map[string]any{...}` and a Node object literal. Each call also reads the body
+of the response. Three runs, median, wall clock including process start,
+measured 2026-12-06 by `crates/midad-native/examples/abi_handler.rs`:
+
+```sh
+cargo build --release
+cargo run --release -p midad-native --example abi_handler
+```
 
 | path | time | per request |
 | --- | --- | --- |
-| interpreted handler (`midad run`) | 308 ms | 1.54 us |
-| compiled handler, called as `MxMap *mx_route_show(MxMap *req)` | 84 ms | 0.42 us |
-| Go, same work on `map[string]any` | 80 ms | 0.40 us |
-| Node, same work on object literals | 23 ms | 0.11 us |
+| interpreted handler (`midad run`) | 546 ms | 2.73 us |
+| compiled handler, request built as a map literal | 163 ms | 0.82 us |
+| compiled handler, request built field by field | 447 ms | 2.23 us |
+| Go, same work on `map[string]any` | 162 ms | 0.81 us |
+| Node, same work on object literals | 30 ms | 0.15 us |
 
-The compiled handler is 3.7x the interpreter's speed on the same work and level
-with Go. Node stays far ahead: V8's object literals are the cheapest allocation
-in the table, and a request here is three maps and five strings.
+The compiled handler is 3.3x the interpreter on the same work, and on this box it
+is level with Go. That last part is the fragile one, so here is the same driver
+on a second box an hour later:
 
-Where the time went, measured by swapping one thing at a time (same workload):
+| path | time | per request |
+| --- | --- | --- |
+| interpreted handler (`midad run`) | 453 ms | 2.26 us |
+| compiled handler, request built as a map literal | 153 ms | 0.76 us |
+| compiled handler, request built field by field | 413 ms | 2.06 us |
+| Go, same work on `map[string]any` | 116 ms | 0.58 us |
+| Node, same work on object literals | 28 ms | 0.14 us |
+
+Go is what moves: 162 ms on the first box, 116 ms on the second, while the
+compiled literal row went 163 to 153. So the compiled handler is 1.0x Go on one
+box and 1.3x on the other, and the honest reading is "within about a third of Go,
+and the gap follows the box, not the handler". The interpreter-to-compiled ratio
+is the stable number: 3.3x on the first box, 3.0x on the second.
+
+Node stays far ahead on both: V8's object literals are the cheapest allocation in
+the table, and a request here is three maps and five strings.
+
+The two compiled rows are the same handler over the same seven fields, and the
+difference is entirely how the request map is built. A map literal compiles to
+one `mx_map_tmpl` call over pre-hashed slots and constant strings. A server
+building the request field by field from a parsed line does seven inserts into
+three maps with a fresh string per key and value, and that construction costs
+about 1.4 us per request by subtraction (447 minus 163 ms over 200,000 calls on
+the first box, 413 minus 153 on the second). The earlier version of this table
+said "each one building the request map a server builds" and reported 84 ms,
+which is the literal path: the sentence described the slower construction and
+the number measured the faster one. Both are here now, so nobody has to guess
+which.
+
+Neither box is the 4 December reference box: Go was 80 ms there against 162 and
+116 here, so only the ratios travel. Normalised by that Go factor the literal row
+is 81 ms on the first box, which is the 84 ms the older measurement reported -
+the handler did not get slower, the old row just never said which construction it
+measured.
+
+Where the time went, measured by swapping one thing at a time, 2026-12-04:
 
 | variant | time |
 | --- | --- |
