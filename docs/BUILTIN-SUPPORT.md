@@ -6,6 +6,23 @@ written, run interpreted, built with `--native-all` (the C backend, with its
 documented fallback to Cranelift), and built with `--native-all --backend
 cranelift` (Cranelift, no fallback), then run.
 
+## The count
+
+This table is the only place in the tree that states how many builtins each
+backend covers. Every other page links here instead of restating a number, and
+`crates/midad-cli/tests/builtin_support_counts.rs` recounts the table and fails
+if these rows disagree with it.
+
+| measured | count |
+| --- | ---: |
+| builtins in the table | 71 |
+| C builds | 48 |
+| C refuses by name | 18 |
+| C refuses, Cranelift builds (the documented fallback) | 3 |
+| Cranelift builds | 29 |
+| Cranelift refuses by name | 42 |
+| probe refused by the checker | 2 |
+
 How to read a cell:
 
 - `yes`: the program built and ran.
