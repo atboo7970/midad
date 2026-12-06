@@ -112,7 +112,10 @@ by name.
 - **Source nesting is capped.** An expression nested more than 256 levels (each
   parenthesis or list costs about two) and blocks nested more than 64 deep are a
   diagnostic (`E0100`, `E0102`). Before this a few thousand `(` overflowed the
-  stack and aborted the process.
+  stack and aborted the process. A long flat chain counts one level per
+  operator, so `1 + 1 + ...` past 256 terms is the same diagnostic: it never
+  nests, but it is a tree that deep, and the checker and the interpreter walk
+  that tree by recursion.
 
 ## Network
 

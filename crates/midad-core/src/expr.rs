@@ -180,6 +180,54 @@ struct P<'a> {
 pub const MAX_EXPR_DEPTH: usize = 256;
 
 /// Parse one full expression from `text` (located at byte offset `base`).
+/// The one diagnostic for an expression too deep to walk: nesting, a binary
+/// chain and a `?` chain all reach it, and all three mean the same thing to the
+/// person reading it.
+fn too_deep_diag(start: usize, len: usize) -> Diagnostic {
+    bad_help(start, len, "expression is nested too deeply", "split it into several `let` statements")
+}
+
+/// The span of the first node deeper than `MAX_EXPR_DEPTH`, or `None`.
+///
+/// The parser's own counter caps *nesting*: each `(` or unary costs a level. A
+/// long flat chain such as `1 + 1 + ...` has no nesting to cap and is still one
+/// tree level per operator, and every later pass (checker, formatter,
+/// interpreter, drop) walks that tree by recursion, so the tree depth is what
+/// has to be bounded and not only the nesting. The walk here is iterative: a
+/// check that could itself overflow would be no check at all.
+fn too_deep(e: &Expr<'_>) -> Option<Span> {
+    let mut stack: Vec<(&Expr<'_>, usize)> = vec![(e, 1)];
+    while let Some((e, d)) = stack.pop() {
+        if d > MAX_EXPR_DEPTH {
+            return Some(e.span);
+        }
+        let next = d + 1;
+        match &e.kind {
+            ExprKind::Unary(_, a) | ExprKind::Try(a) => stack.push((a, next)),
+            ExprKind::Binary(_, a, b) => {
+                stack.push((a, next));
+                stack.push((b, next));
+            }
+            ExprKind::Call(_, args) => stack.extend(args.iter().map(|a| (a, next))),
+            ExprKind::List(items) => stack.extend(items.iter().map(|a| (a, next))),
+            ExprKind::Map(entries) => {
+                for (k, v) in entries {
+                    stack.push((k, next));
+                    stack.push((v, next));
+                }
+            }
+            ExprKind::Int(_)
+            | ExprKind::Float(_)
+            | ExprKind::Str(_)
+            | ExprKind::Bool(_)
+            | ExprKind::OptNone
+            | ExprKind::Null
+            | ExprKind::Ident(_) => {}
+        }
+    }
+    None
+}
+
 pub fn parse_expr<'a>(text: &'a str, base: usize) -> Result<Expr<'a>, Diagnostic> {
     let toks = lex(text, base)?;
     let mut p = P { toks, pos: 0, end: base + text.len(), depth: 0 };
@@ -200,6 +248,14 @@ pub fn parse_expr<'a>(text: &'a str, base: usize) -> Result<Expr<'a>, Diagnostic
             ));
         }
         return Err(bad(t.start, t.len, "unexpected token after expression"));
+    }
+    if let Some(span) = too_deep(&e) {
+        return Err(bad_help(
+            span.start,
+            span.len.clamp(1, 8),
+            "expression is nested too deeply",
+            "split it into several `let` statements",
+        ));
     }
     Ok(e)
 }
@@ -250,12 +306,7 @@ impl<'a> P<'a> {
         self.depth += 1;
         if self.depth > MAX_EXPR_DEPTH {
             let (st, ln) = self.here();
-            return Err(bad_help(
-                st,
-                ln,
-                "expression is nested too deeply",
-                "split it into several `let` statements",
-            ));
+            return Err(too_deep_diag(st, ln));
         }
         Ok(())
     }
@@ -269,9 +320,20 @@ impl<'a> P<'a> {
 
     fn expr_inner(&mut self, min: u8) -> Result<Expr<'a>, Diagnostic> {
         let mut lhs = self.unary()?;
+        // `1 + 1 + ...` builds one tree level per operator and never nests, so
+        // `enter` cannot see it. Left to run, the tree is as deep as the source
+        // is long, and the pass that walks or drops it overflows the stack. Cap
+        // the chain where the tree is still being built, so the tree that has
+        // to be dropped on this error path stays shallow.
+        let mut chain = 0usize;
         while let Some((op, prec)) = self.binop() {
             if prec < min.max(1) {
                 break;
+            }
+            chain += 1;
+            if chain > MAX_EXPR_DEPTH {
+                let (st, ln) = self.here();
+                return Err(too_deep_diag(st, ln));
             }
             self.pos += 1;
             let rhs = self.expr(prec + 1)?;
@@ -298,8 +360,15 @@ impl<'a> P<'a> {
             return Ok(Expr { kind: ExprKind::Unary(op, Box::new(inner)), span });
         }
         let mut e = self.primary()?;
+        let mut chain = 0usize;
         while self.is_op("?") {
             let (pst, pln) = self.here();
+            // Each `?` is another tree level, for the same reason as a binary
+            // chain: it never nests, so the nesting counter never sees it.
+            chain += 1;
+            if chain > MAX_EXPR_DEPTH {
+                return Err(too_deep_diag(pst, pln));
+            }
             self.pos += 1;
             let span = join(e.span, Span { start: pst, len: pln });
             e = Expr { kind: ExprKind::Try(Box::new(e)), span };

@@ -6,7 +6,7 @@ what changed and what to do about it.
 
 ## 0.2.2 - unreleased
 
-Summary: Relative paths resolve against the directory of the `.md` file instead of the working directory, and a route that calls a slow host no longer stalls the server.
+Summary: Relative paths resolve against the directory of the `.md` file instead of the working directory, a route that calls a slow host no longer stalls the server, and an expression too deep to walk is a diagnostic instead of a crash.
 
 An access grant must not change meaning depending on where the process was
 started, and it did: `fs_read: ["data/**"]` and `read_file("data/ok.txt")` both
@@ -28,6 +28,14 @@ inside a call: one slow host held the request's interpreter slot for the
 client's own 30 s timeout, and a route that called back into the same server
 never returned at all. The call now waits no longer than the request budget
 (2 s by default), so the slot comes back and every other request is answered.
+
+A long flat expression is refused before anything walks it. `1 + 1 + ...` a
+hundred thousand terms long never nests, so the parser's nesting cap never saw
+it, and 0.2.1's line about a flat expression "checking" was not true: `midad
+check` overflowed its stack and exited 134. The tree depth is the number that is
+bounded now, one level per operator, in the parser where the tree is still being
+built, so the file is an `E0100` diagnostic and the tree that has to be dropped
+on that path stays shallow. A chain inside the limit is unaffected.
 
 ## 0.2.1 - 2026-12-06
 
