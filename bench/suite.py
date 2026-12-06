@@ -4,7 +4,7 @@
 Three timed runs each, median reported, and the printed output of the three
 implementations is compared so a fast-but-wrong result cannot slip in.
 """
-import os, statistics, subprocess, tempfile, time
+import argparse, json, os, statistics, subprocess, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "bench", "workloads")
@@ -16,6 +16,10 @@ NAMES = ["loops", "strcat", "splitjoin", "lists", "maps", "json", "fib", "heavy"
 # and Go/Node still run, so the comparison stays honest and gets labelled
 NO_INTERP = {"heavy"}
 REPS = 3
+# One vCPU, three runs, median: the spread between the fastest and slowest run
+# is what says whether two numbers are different at all. Printed next to every
+# row and written into the JSON record CI keeps.
+ARGS = None
 
 
 def run_once(cmd):
@@ -28,16 +32,28 @@ def run_once(cmd):
 
 
 def main():
+    global ARGS
+    ap = argparse.ArgumentParser(description="run every bench/workloads program under midad, Go and Node")
+    ap.add_argument("--json", metavar="PATH", help="write the medians, the range and the spread as JSON")
+    ap.add_argument("--reps", type=int, default=REPS, help="timed runs per implementation (default %d)" % REPS)
+    ap.add_argument("--only", action="append", metavar="NAME", help="run only this workload (repeatable)")
+    ARGS = ap.parse_args()
+    names = [n for n in NAMES if not ARGS.only or n in ARGS.only]
+    unknown = [n for n in (ARGS.only or []) if n not in NAMES]
+    if unknown:
+        raise SystemExit("no such workload: %s (have: %s)" % (", ".join(unknown), ", ".join(NAMES)))
+    reps = ARGS.reps
+
     print("building Go binaries")
     go_bins = {}
-    for n in NAMES:
+    for n in names:
         out = os.path.join(BIN, n)
         subprocess.run(["go", "build", "-o", out, os.path.join(WORK, n + ".go")], check=True)
         go_bins[n] = out
 
     print("building midad native programs")
     nat_bins = {}
-    for n in NAMES:
+    for n in names:
         out = os.path.join(BIN, "nat-" + n)
         r = subprocess.run([MIDAD, "build", "--native-all", "--backend", "cranelift", os.path.join(WORK, n + ".md"), "-o", out],
                            capture_output=True, text=True)
@@ -48,7 +64,7 @@ def main():
 
     print("building midad programs through the C backend")
     c_bins = {}
-    for n in NAMES:
+    for n in names:
         out = os.path.join(BIN, "c-" + n)
         r = subprocess.run([MIDAD, "build", "--native-all", "--backend", "c",
                             os.path.join(WORK, n + ".md"), "-o", out],
@@ -59,7 +75,7 @@ def main():
             print("  C backend refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:110]))
 
     rows = []
-    for n in NAMES:
+    for n in names:
         cmds = {
             "go": go_bins[n],
             "node": ["node", os.path.join(WORK, n + ".js")],
@@ -70,32 +86,48 @@ def main():
             cmds["c"] = [c_bins[n]]
         if n not in NO_INTERP:
             cmds["midad"] = [MIDAD, "run", os.path.join(WORK, n + ".md")]
-        outs, times = {}, {}
+        outs, times, spread = {}, {}, {}
         for lang, cmd in cmds.items():
             ts = []
-            for _ in range(REPS):
+            for _ in range(reps):
                 ms, out = run_once(cmd)
                 ts.append(ms)
                 outs[lang] = out
             times[lang] = statistics.median(ts)
+            lo, hi = min(ts), max(ts)
+            spread[lang] = {"median_ms": round(times[lang], 3), "min_ms": round(lo, 3),
+                            "max_ms": round(hi, 3),
+                            "spread_pct": round((hi - lo) / times[lang] * 100, 1) if times[lang] else 0.0}
         same = len(set(outs.values())) == 1
-        rows.append((n, times, same, outs))
+        rows.append((n, times, same, outs, spread))
         nat = ("native %7.1f ms | " % times["native"]) if "native" in times else "native    n/a    | "
         ccol = ("c %7.1f ms | " % times["c"]) if "c" in times else "c    n/a       | "
         interp = ("midad %8.1f ms | " % times["midad"]) if "midad" in times else "midad    skipped   | "
-        print("%-10s %s%s%sgo %7.1f ms | node %7.1f ms | same output: %s"
-              % (n, interp, nat, ccol, times["go"], times["node"], same))
+        print("%-10s %s%s%sgo %7.1f ms (spread %4.1f%%) | node %7.1f ms (spread %4.1f%%) | same output: %s"
+              % (n, interp, nat, ccol, times["go"], spread["go"]["spread_pct"],
+                 times["node"], spread["node"]["spread_pct"], same))
 
     print("\n| workload | midad interpreter | midad native (Cranelift) | midad native (C) | Go | Node |")
     print("| --- | --- | --- | --- | --- | --- |")
-    for n, t, same, _ in rows:
+    for n, t, same, _, _sp in rows:
         f = lambda k: ("%.0f ms" % t[k]) if k in t else "n/a"
         print("| %s | %s | %s | %s | %s | %s |"
               % (n, f("midad"), f("native"), f("c"), f("go"), f("node")))
     print()
-    for n, t, same, outs in rows:
+    for n, t, same, outs, _sp in rows:
         if not same:
             print("OUTPUT MISMATCH in %s: %r" % (n, outs))
+
+    if ARGS.json:
+        record = {
+            "reps": reps,
+            "cpu_count": os.cpu_count(),
+            "workloads": {n: {"same_output": same, "runs": sp} for n, _t, same, _o, sp in rows},
+        }
+        with open(ARGS.json, "w") as f:
+            json.dump(record, f, indent=2, sort_keys=True)
+            f.write("\n")
+        print("wrote %s" % ARGS.json)
 
 
 if __name__ == "__main__":
