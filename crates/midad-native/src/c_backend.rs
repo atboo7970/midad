@@ -171,6 +171,9 @@ struct Emitter<'a> {
     loops: Vec<(String, usize)>,
     /// Counter for block marks.
     marks: usize,
+    /// Whether to emit the loop budget: a shared library a server calls is
+    /// bounded, a program built into an executable is not.
+    budget: bool,
     /// The return type of the function being emitted, and whether the code
     /// being emitted is inside a function at all (`exec` and commands are
     /// `main`, which returns an int and never needs the epilogue).
