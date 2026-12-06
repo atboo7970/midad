@@ -4,27 +4,12 @@
 //! change the files by a byte. Regenerate with `python3 bench/score.py` and
 //! commit the result.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::Command;
 
 /// The repository root, two levels above this crate.
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-/// A shallow clone answers `git log -- <path>` with the tip, not with the
-/// commit that last touched the file, so the dated stamps in the page cannot be
-/// reproduced there. CI checks out with full history for this reason.
-fn is_shallow(root: &Path) -> bool {
-    match Command::new("git")
-        .arg("-C")
-        .arg(root)
-        .args(["rev-parse", "--is-shallow-repository"])
-        .output()
-    {
-        Ok(out) => String::from_utf8_lossy(&out.stdout).trim() == "true",
-        Err(_) => false,
-    }
 }
 
 #[test]
@@ -34,10 +19,6 @@ fn scoreboard_matches_its_generator() {
         // A packaged crate carries no `docs/`.
         return;
     }
-    if is_shallow(&root) {
-        eprintln!("skipping: this is a shallow clone, so the dated stamps cannot be reproduced");
-        return;
-    }
     let out = match Command::new("python3")
         .arg(root.join("bench/score.py"))
         .arg("--check")
@@ -45,20 +26,10 @@ fn scoreboard_matches_its_generator() {
         .output()
     {
         Ok(out) => out,
-        Err(err) => {
-            eprintln!("skipping: python3 is not available ({err})");
-            return;
-        }
+        // No skip: a check that quietly passes when it could not run is the
+        // hole this test exists to close.
+        Err(err) => panic!("this check runs the generator, which is Python: {err}"),
     };
-    if out.status.code() == Some(2) {
-        // The generator could not run its live probes, so this checkout cannot
-        // reproduce the Safety score and comparing would be a coin toss.
-        eprintln!(
-            "skipping: {}",
-            String::from_utf8_lossy(&out.stdout).trim()
-        );
-        return;
-    }
     assert!(
         out.status.success(),
         "the scoreboard is stale: run `python3 bench/score.py` and commit the result\n---\n{}{}",
