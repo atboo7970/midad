@@ -146,6 +146,19 @@ header.top {
 .brand { display: inline-flex; align-items: center; gap: 10px; border: 0; }
 .brand svg.wordmark { display: block; height: 15px; width: auto; color: var(--ink); }
 .brand svg.mark { display: block; height: 32px; width: auto; color: var(--ink); }
+
+/* the landing header's mark builds itself on load: the frame draws, the M resolves,
+   the stem cuts, and the dot lands last and settles. 840ms, then it is the static
+   mark with nothing left running. The docs header and the 404 never carry this. */
+.brand svg.mark-load .frame{stroke-dasharray:101 100;animation:mark-draw 300ms cubic-bezier(.22,.61,.24,1) both}
+.brand svg.mark-load .m{transform-box:view-box;transform-origin:70px 30px;animation:mark-rise 260ms cubic-bezier(.22,.61,.24,1) 150ms both}
+.brand svg.mark-load .stem{transform-box:view-box;transform-origin:155px 28px;animation:mark-grow 190ms cubic-bezier(.22,.61,.24,1) 330ms both}
+.brand svg.mark-load .dot{transform-box:view-box;transform-origin:156px 92px;animation:mark-drop 190ms cubic-bezier(.5,0,.9,.55) 560ms both,mark-settle 90ms cubic-bezier(.2,.8,.3,1) 750ms both}
+@keyframes mark-draw{from{stroke-dashoffset:100}to{stroke-dashoffset:0}}
+@keyframes mark-rise{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+@keyframes mark-grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+@keyframes mark-drop{from{opacity:0;transform:translateY(-30px)}30%{opacity:1}to{opacity:1;transform:none}}
+@keyframes mark-settle{from{transform:scale(1.14,.86)}to{transform:none}}
 .brand > span { display: inline-flex; align-items: center; gap: 8px; }
 svg .accent { fill: var(--accent); }
 .brand .docs {
@@ -701,6 +714,7 @@ tbody tr,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .brand svg.mark-load .frame, .brand svg.mark-load .m, .brand svg.mark-load .stem, .brand svg.mark-load .dot { animation: none; }
   ::view-transition-old(root),
   ::view-transition-new(root) {
     animation: none !important;

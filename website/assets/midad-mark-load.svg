@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 128" width="208" height="128" role="img" aria-label="midad">
+  <title>midad</title>
+  <style>
+    /* The mark builds in the order it means: the frame closes, the M resolves,
+       the stem cuts, and the semicolon's dot lands last and settles. Nothing
+       spins, nothing bounces, nothing sweeps. 840 ms, then it is the static
+       mark and stays there. */
+    .frame {
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 15;
+      stroke-linejoin: miter;
+      stroke-linecap: butt;
+      stroke-dasharray: 101 100;
+      stroke-dashoffset: 0;
+      animation: draw 300ms cubic-bezier(.22,.61,.24,1) both;
+    }
+    .m {
+      fill: currentColor;
+      transform-box: view-box;
+      transform-origin: 70px 30px;
+      animation: rise 260ms cubic-bezier(.22,.61,.24,1) 150ms both;
+    }
+    .stem {
+      fill: currentColor;
+      transform-box: view-box;
+      transform-origin: 155px 28px;
+      animation: grow 190ms cubic-bezier(.22,.61,.24,1) 330ms both;
+    }
+    .dot {
+      fill: currentColor;
+      transform-box: view-box;
+      transform-origin: 156px 92px;
+      animation: drop 190ms cubic-bezier(.5,0,.9,.55) 560ms both,
+                 settle 90ms cubic-bezier(.2,.8,.3,1) 750ms both;
+    }
+    @keyframes draw   { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+    @keyframes rise   { from { opacity: 0; transform: translateY(9px); } to { opacity: 1; transform: none; } }
+    @keyframes grow   { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+    @keyframes drop   { from { opacity: 0; transform: translateY(-30px); } 30% { opacity: 1; } to { opacity: 1; transform: none; } }
+    @keyframes settle { from { transform: scale(1.14,.86); } to { transform: none; } }
+    @media (prefers-reduced-motion: reduce) {
+      .frame, .m, .stem, .dot { animation: none; }
+    }
+  </style>
+  <path class="frame" pathLength="100" d="M104 7.5 H180.5 L200.5 27.5 V100.5 L180.5 120.5 H27.5 L7.5 100.5 V27.5 L27.5 7.5 H104 Z"/>
+  <path class="m" d="M30 98 V30 H50 L70 55 L90 30 H110 V98 H90 V59 L78 71 H62 L50 59 V98 Z"/>
+  <path class="stem" d="M145 28 H165 V44 L145 68 Z"/>
+  <circle class="dot" cx="156" cy="92" r="12"/>
+</svg>

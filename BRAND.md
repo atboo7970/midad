@@ -46,6 +46,18 @@ and the size of the dot:
 gap is one clear row and the dot is 5 px, at 14 px one row and 4 px, and the
 shape goes back to reading as a bar with a period under it.
 
+## Motion
+
+`assets/midad-mark-load.svg` is the mark building itself on page load, one
+file, CSS keyframes, no script. It tells the story the mark already tells: the
+frame closes, the M resolves, the stem cuts, and the dot lands last and
+settles. 840 ms, and it stops on the static mark with nothing left running.
+Nothing spins, nothing bounces, nothing sweeps.
+
+`prefers-reduced-motion: reduce` removes the animation and leaves the finished
+mark. The CLI spinner is the same idea in the terminal: the mark drawn once,
+and only the semicolon's dot breathing while a build runs.
+
 ## Colour
 
 - Ink `#14161a` on paper, cream `#F4F1EA` on navy `#171A1E`.
