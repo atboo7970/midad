@@ -315,6 +315,7 @@ NAV = [
         ("handbook/database.md", "The database layer"),
         ("handbook/errors.md", "Errors and diagnostics"),
         ("handbook/layout.md", "Project layout"),
+        ("handbook/performance.md", "Measured performance"),
     ]),
     ("Reference", [
         ("reference/index.md", "Reference home"),
