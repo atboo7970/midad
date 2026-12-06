@@ -61,6 +61,71 @@ test that shows it.
   replacing them, and `random.hex` stops the program when `/dev/urandom` cannot be
   read instead of returning something that only looks random.
 
+## What a pinned artifact passes, measured
+
+A release is an artifact, not a commit, so this is what two pinned artifacts
+did when they were run. Both are the `x86_64-unknown-linux-gnu` archive from
+the release page, unpacked in an empty directory and checked against its
+`.sha256` before anything else:
+
+- `v0.2.0`, sha256 `226e7451699eb9bfb206bff6064a61a9c0708095933e075142086e318d3367c8`
+- `v0.2.1`, sha256 `9aafeec894dfe50f99dd4d4d5dc6c8a015026fb6785cf5082dd9180b225938b2`
+
+The gates, and what each artifact did:
+
+| gate | 0.2.0 | 0.2.1 |
+| --- | --- | --- |
+| archive hash matches its `.sha256` | pass | pass |
+| `midad --version` prints the release | pass | pass |
+| `midad new demo`, then `midad check demo/main.md` | pass | pass |
+| `midad run demo/main.md` serves, `/` and `/health` answer 200 | pass | pass |
+| ci on the tagged commit, before the release was published | failed (see below) | passed, run 47605347453 |
+| adversarial permission corpus, 39 cases | 25 pass, 14 gaps | 24 pass, 7 gaps, 1 stale case |
+
+The corpus is a directory per attack under the audit bundle's
+`midad-attacks/cases/`, each with a `case.sh` that exits 0 when the permission
+model held and 1 when it was bypassed; `MIDAD=<binary> ./run.sh` runs them all.
+A case that is known to fail carries a `KNOWN` marker so the suite stays green
+without hiding it. It is not in this repository yet. It lands under
+`security/permissions/` with `run.sh` in CI, and these numbers move with it.
+
+The gaps 0.2.1 closed, by case: `10_fs_dir_grant_symlinked_dir` (a directory
+grant whose directory is a symlink), `13_native_read_symlink` and
+`14`'s read half (a native build following a symlink at a granted path),
+`15_static_root_filesystem` (`static:` is a filesystem read), `17_db_attach_escape`
+and `32_db_symlink_path` (a `db` grant is one file, and `ATTACH` is refused),
+`23_recursion_abort` and `25_checker_stack_overflow` (a depth limit that could
+never fire against the real stack).
+
+The gaps still open in 0.2.1, by case:
+
+- `12_import_outside_project_root`: an import that leaves the project root
+  loads; only `W007` warns.
+- `14_native_write_symlink`: the case fails inside its own native build, so it
+  proves nothing either way until that build is fixed.
+- `24_compiled_handler_no_budget`: a compiled handler with an endless loop
+  wedges the server; there is no fuel and no deadline on the native path.
+- `26_broken_pipe_panic`: `print` to a closed stdout panics instead of
+  returning a diagnostic.
+- `27_cwd_relative_grant`: a relative grant resolves against the process's
+  working directory, not the program's.
+- `28_persist_symlink_read`: `persist:` reads through a symlink out of the
+  granted path.
+- `33_http_get_in_route_wedges`: an `http_get` inside a handler blocks the
+  interpreter slot and every other request stalls.
+
+One case fails on 0.2.1 that passed on 0.2.0, and it is the fixture rather than
+the model: `16_static_traversal` serves `static: "./pub"` with only a `listen`
+grant, which `E0305` now refuses, so the case cannot fetch even a normal file.
+It needs `fs_read: ["./pub"]` before it means anything again.
+
+On the process gate: 0.2.0's tag `ce09b29` had a failing `ci` run, at the step
+that checks the published page is the export of `site.md`, and the release was
+published at 02:20:14Z before that run finished. That was found by the
+independent review of the 0.2.0 artifact and is recorded here rather than
+re-run. 0.2.1 was tagged only after `ci` and `pages` reported success on the
+exact commit it points at.
+
 ## Not checked, or not built
 
 - **No coverage-guided fuzzing.** `fuzz_lite.rs`, `fuzz_mutate.rs` and
