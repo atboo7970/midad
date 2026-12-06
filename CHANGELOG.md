@@ -6,6 +6,25 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- The C backend compiles a typed local that takes a map value. `let s = 0;`
+  is a C `long`, and `s = get(m, k)` assigned a boxed value into it without
+  unboxing, so `cc` refused the whole program ("incompatible type for argument
+  1 of 'mx_rel_v'"). A group-by over a map could not be compiled at all; it now
+  unboxes into the local's declared type, and a typed `return` does the same.
+  Two tests in `crates/midad-native/tests/c_backend.rs` compare the compiled
+  output with the interpreter.
+- The benchmark suite has a `db` workload: a group-by over 200,000 generated
+  records with two aggregates and an ordered report, the CPU side of a query.
+  Measured here, medians of three: interpreter 269 ms, Cranelift 22 ms, C
+  backend 13 ms, Rust 14 ms, Go 10 ms, Node 37 ms. midad loses to Go on this
+  shape and the table in BENCHMARKS.md says so.
+- The benchmark suite can measure a server. `bench/workloads/routes.*` answers
+  `GET /k/:id` in midad, Go and Node, and `bench/suite.py` starts each one,
+  sends 2,000 requests over one keep-alive connection and times them, comparing
+  the last response body the way it compares printed output. Measured here,
+  medians of three: midad compiled handlers 118.3 ms, interpreter 123.5 ms, Go
+  120.9 ms, Node 299.2 ms. Rust and the C backend are `n/a`: neither has an HTTP
+  server to measure, and a hand-rolled socket would be a different workload.
 - The benchmark suite has a Rust column. `bench/rust` is one binary with a
   workload per argument (loops, fib, strcat, splitjoin, lists, maps), built with
   `cargo build --release` and run by `bench/suite.py` next to Go and Node; a

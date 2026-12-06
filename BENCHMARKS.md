@@ -1255,6 +1255,69 @@ POST `/links/:id` with the same 300 KB body, where the handler answers `"<id>|<q
 
 midad is last by a wide margin and the cause is structural, not a hot loop: midad hands the handler a parsed body, so it parses 300 KB of JSON before the handler runs even when the handler only measures the body. The other three read the body as bytes and never parse it. The interpreter does not have this problem (it parses the body lazily from `body_raw` on first use), so the compiled path is the one that needs the fix. Until it lands, a compiled handler that only measures or forwards a large body is the wrong tool, and this file should not be read as claiming otherwise.
 
+## A group-by over 200,000 records (Dec 6)
+
+`bench/workloads/db.*` is the second workload shaped like real work: 200,000
+records generated deterministically in the program, a string key per record
+(`"r" + str(i % 97)`), two aggregates (a sum and a count) per key, then a report
+over the 97 keys in key order. It is the CPU side of a query, not a database:
+there is no storage engine and no I/O, so this number says what the grouping
+and the map costs and nothing about reading a disk.
+
+Medians of three runs, one vCPU, every implementation printing the same bytes:
+
+| interpreter | Cranelift | C backend | Rust | Go | Node |
+|---|---|---|---|---|---|
+| 269 ms | 22 ms | 13 ms | 14 ms | 10 ms | 37 ms |
+
+midad loses here and the table says so: Go is 2.2x faster than the compiled
+(Cranelift) path and 1.3x faster than the C backend. The shape is two map
+operations per record on a string key, which is where midad's `put`/`get` and
+its key hashing still cost more than Go's map. It is the first workload in the
+suite where the compiled path is behind both Go and Rust.
+
+This workload also found a defect: the C backend could not compile it at all.
+`let s = 0` is a C `long`, and `s = get(sums, key)` assigned a boxed `MxVal`
+into it without unboxing, so `cc` refused the program with "incompatible type
+for argument 1 of 'mx_rel_v'". The fix unboxes into the local's own type (and
+the same on a typed `return`), and two tests in
+`crates/midad-native/tests/c_backend.rs` now pin it: one is this group-by, one
+is a function that returns a map value from a `: number` function.
+
+## Routes answered over HTTP, in the suite (Dec 6)
+
+`bench/workloads/routes.*` is the first workload in the suite that answers HTTP
+instead of printing a result: one route, `GET /k/:id`, which reads the path
+parameter and the query and answers a JSON string. `bench/suite.py` starts each
+server on a free port, warms it with 200 requests, then times 2,000 requests
+over one keep-alive connection and stops it. Go (`net/http`) and Node (`http`)
+do the same work; the last response body has to match in all three, and it does.
+The interpreter column is the same midad program with `--no-native-handlers`, so
+the two midad rows are the same route compiled and interpreted.
+
+2,000 requests, medians of three runs, one vCPU, this box:
+
+| implementation | median | per request | spread |
+|---|---|---|---|
+| midad, compiled handlers (default) | 118.3 ms | 59.2 µs | 1.0% |
+| midad, interpreter | 123.5 ms | 61.8 µs | 2.6% |
+| Go | 120.9 ms | 60.5 µs | 1.2% |
+| Node | 299.2 ms | 150 µs | 14.8% |
+
+What this says and what it does not: midad compiled is 2.2% ahead of Go and
+2.5x ahead of Node on this route, and the spread is small enough that the order
+is real. But compiled and interpreted are only 4% apart, which is the tell that
+one connection at a time is measuring the client and the round trip more than
+the server: the request never queues, so the work a compiled handler saves has
+nowhere to show up. A throughput number (concurrent connections, or a load
+generator on another core) is the measurement that would separate them, and this
+box has one core, so it is not in this table.
+
+Rust is `n/a` here and stays that way: `std` has no HTTP server, and a hand
+rolled `TcpListener` that skipped HTTP parsing would be a number for different
+work. The C backend is `n/a` too, because it builds a standalone program rather
+than a server.
+
 ## What CI records, and what it does not
 
 `.github/workflows/bench.yml` runs the same suite on a shared GitHub runner every
