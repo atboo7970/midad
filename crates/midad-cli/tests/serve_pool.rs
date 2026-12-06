@@ -31,11 +31,32 @@ impl Drop for Guard {
     }
 }
 
-fn free_port() -> u16 {
-    let l = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let p = l.local_addr().expect("addr").port();
-    drop(l);
-    p
+/// The address the server actually bound, read back from the line it prints.
+///
+/// The child is given port 0, so the operating system picks the port at bind
+/// time and the child reports it. Asking the OS for a free port and then handing
+/// the number to a child leaves a window in which another test binds that port
+/// first, and the connect then fails with ConnectionRefused at random: the test
+/// fails for no reason a reader can see, and rerunning teaches the habit of
+/// ignoring red. Do not "simplify" this back to a `free_port()` helper.
+fn bound_addr(stderr_log: &std::path::Path) -> SocketAddr {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_secs(15) {
+        if let Ok(text) = std::fs::read_to_string(stderr_log) {
+            if let Some(rest) = text.split("listening on http://").nth(1) {
+                if let Some(word) = rest.split_whitespace().next() {
+                    if let Ok(addr) = word.parse::<SocketAddr>() {
+                        return addr;
+                    }
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    panic!(
+        "the server never said which address it bound; its stderr was: {}",
+        std::fs::read_to_string(stderr_log).unwrap_or_default()
+    );
 }
 
 fn wait_ready(addr: SocketAddr, within: Duration) -> bool {
@@ -65,8 +86,11 @@ fn request(addr: SocketAddr, method: &str, path: &str, content_type: &str, body:
 }
 
 fn start(tag: &str, route_src: &str) -> (Guard, SocketAddr) {
-    let port = free_port();
+    // Port 0: the OS picks the port when the child binds, and the child prints
+    // the address it got. See `bound_addr`.
+    let port = 0;
     let d = tmp(tag);
+    let errlog = d.join("stderr.log");
     let file = d.join("main.md");
     let src = format!("---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  listen: [\"127.0.0.1:{port}\"]\n---\n\n{route_src}\n");
     std::fs::write(&file, src).expect("write");
@@ -77,11 +101,11 @@ fn start(tag: &str, route_src: &str) -> (Guard, SocketAddr) {
         .arg("--listen")
         .arg(format!("127.0.0.1:{port}"))
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
+        .stderr(Stdio::from(std::fs::File::create(&errlog).expect("log file")))
         .spawn()
         .expect("spawn");
     let guard = Guard(child);
-    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().expect("addr");
+    let addr = bound_addr(&errlog);
     assert!(wait_ready(addr, Duration::from_secs(15)), "the server never accepted a connection");
     (guard, addr)
 }

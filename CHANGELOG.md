@@ -45,6 +45,11 @@ version a program declares in its frontmatter, not the release; the index now
 states the release version, substituted from the workspace `Cargo.toml` at build
 time as the install page does, and says what 0.1 means.
 
+Fix: `midad run --listen 127.0.0.1:0` now prints the port it bound instead of
+printing `0`. The port the operating system chose is what a client can reach, and
+the line is how a caller that asked for 0 finds the server. Nothing about the
+language changed.
+
 ## 0.2.2 - 2026-12-06
 
 Security: a directory grant let a symlink write out of it, and 0.2.0 and 0.2.1
