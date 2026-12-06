@@ -84,6 +84,8 @@ jobs:
           # GitHub Pages serves this directory at the base path the app is built
           # for (midad.dev, at its root), so the routes go to the artifact root as they are
           cp -r website/app/dist/app/browser/. deploy/
+          # anything dropped into website/app/public/ ships with the site untouched,
+          # including a search-engine verification file at the root
       - name: which commit the site came from
         run: echo "docs generated from $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/configure-pages@v5

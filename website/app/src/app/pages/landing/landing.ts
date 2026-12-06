@@ -11,12 +11,20 @@ import { BenchmarkTable, BenchRow } from '../../components/benchmark-table/bench
 import { Reveal } from '../../core/reveal';
 import { Seo } from '../../core/seo';
 import landing from '../../../content/landing.json';
+import navData from '../../../content/nav.json';
 
 interface Region {
   heading: string;
   list: string;
   note: string;
 }
+
+interface NavGroup {
+  title: string;
+  items: { href: string; label: string }[];
+}
+
+const NAV = (navData as unknown as { nav: NavGroup[] }).nav;
 
 const DATA = landing as unknown as {
   title: string;
@@ -44,6 +52,7 @@ export class Landing {
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly version = DATA.version;
+  readonly nav = NAV;
   readonly headers = DATA.measured.headers;
   readonly rows = DATA.measured.rows;
   readonly limits = DATA.limits;

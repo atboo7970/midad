@@ -968,10 +968,29 @@ class Builder:
     def write_root_files(self, pages):
         urls = [(SITE_URL + "/", SITE_DATE)] + [(page_url(p.src), p.lastmod) for p in pages]
         (self.root / "sitemap.xml").write_text(sitemap_xml(urls))
+        self.write_indexnow_key()
         (self.root / "robots.txt").write_text(robots_txt())
         (self.root / "llms.txt").write_text(llms_txt(pages))
         (self.root / "llms-full.txt").write_text(llms_full(self, pages))
         self.write_app_crawler_files()
+
+    def write_indexnow_key(self):
+        """The IndexNow key file, at the root of the site it belongs to.
+
+        The key is one line in website/indexnow.txt, committed once: the file
+        the crawler fetches has to answer the same key across deploys, so it is
+        copied from the repository and never generated here.
+        """
+        source = ROOT / "website" / "indexnow.txt"
+        if not source.exists():
+            return
+        key = source.read_text().strip()
+        if not key:
+            return
+        (self.root / f"{key}.txt").write_text(key)
+        public = APP_DIR / "public"
+        public.mkdir(parents=True, exist_ok=True)
+        (public / f"{key}.txt").write_text(key)
 
     def write_app_crawler_files(self):
         """The same crawler files, in the URL shape the app serves.

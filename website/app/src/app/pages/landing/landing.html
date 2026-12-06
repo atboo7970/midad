@@ -3,7 +3,21 @@
 
   <div class="wrap">
     <div class="grid">
-      <div class="hero reveal" appReveal [innerHTML]="hero"></div>
+      <div class="left">
+        <div class="hero reveal" appReveal [innerHTML]="hero"></div>
+        <nav class="docindex reveal" appReveal aria-label="The documentation">
+          @for (group of nav; track group.title) {
+            <div class="grp">
+              <div class="grp-title">{{ group.title }}</div>
+              <ul>
+                @for (item of group.items; track item.href) {
+                  <li><a [href]="item.href">{{ item.label }}</a></li>
+                }
+              </ul>
+            </div>
+          }
+        </nav>
+      </div>
       <div class="term">
         <div class="bar" [innerHTML]="bars[0]"></div>
         <pre><code [innerHTML]="code"></code></pre>
