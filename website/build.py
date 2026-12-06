@@ -370,6 +370,7 @@ NAV = [
     ]),
     ("Status", [
         ("limits.md", "What does not work yet"),
+        ("readiness.md", "Readiness score"),
         ("security.md", "What is checked, and what is not"),
     ]),
 ]
@@ -377,13 +378,15 @@ NAV = [
 GENERATED = {
     "reference/types.md", "reference/builtins.md", "reference/operators.md",
     "reference/layout.md", "reference/diagnostics.md", "cli/index.md",
-    "limits.md", "security.md", "releases/index.md",
+    "limits.md", "readiness.md", "security.md", "releases/index.md",
 } | set(RELEASE_SOURCES)
 
 # Pages that are a repository file rendered as it is. They are generated in the
 # sense that the build writes them, but nothing came out of `midad spec`, so the
 # caption says what the source really is.
-REPO_DOCS = {"limits.md": "docs/LIMITS.md", "security.md": "docs/SECURITY.md"}
+REPO_DOCS = {"limits.md": "docs/LIMITS.md",
+             "readiness.md": "docs/READINESS-SCORE.md",
+             "security.md": "docs/SECURITY.md"}
 
 SPEC_CAPTION = "generated from midad spec --json at build time; not edited by hand"
 
@@ -901,6 +904,8 @@ class Builder:
         self.generated["cli/index.md"] = page_cli(self.midad.usage())
         self.generated["limits.md"] = page_limits(ROOT / "docs" / "LIMITS.md", codes, spec)
         self.generated["security.md"] = page_security(ROOT / "docs" / "SECURITY.md")
+        self.generated["readiness.md"] = page_repo_doc(
+            ROOT / "docs" / "READINESS-SCORE.md", "docs/READINESS-SCORE.md")
         self.generated["releases/index.md"] = page_releases(CHANGELOG_RELEASES)
         for release in CHANGELOG_RELEASES:
             self.generated[f"releases/{release_slug(release['version'])}.md"] = page_release(release)
@@ -1242,6 +1247,7 @@ class Builder:
             "reference/diagnostics.md": "Diagnostic codes",
             "cli/index.md": "Command overview",
             "limits.md": "What does not work yet",
+            "readiness.md": "Readiness score",
             "security.md": "What is checked, and what is not",
         }[src]
 
@@ -1262,6 +1268,7 @@ class Builder:
             "reference/diagnostics.md": "Every diagnostic code, from midad explain.",
             "cli/index.md": "Every midad subcommand, the flags each one takes, and the exit codes the binary returns.",
             "limits.md": "The honest list of what midad does not do yet, rendered from docs/LIMITS.md.",
+            "readiness.md": "One 0-100 score for how ready midad is to launch: six dimensions with published criteria, and the measurement behind every point.",
             "security.md": "The security record: what is checked and how, what three pinned releases did when they were run, and what has not been checked at all, rendered from docs/SECURITY.md.",
         }[src]
 
@@ -1290,7 +1297,7 @@ class Builder:
         desc = esc_attr(page.description)
         url = page_url(src)
         facts = page.facts_html
-        limits_note = ("" if src == "limits.md" else
+        limits_note = ("" if src in ("limits.md", "readiness.md") else
                        '<aside class="limits-note">This page describes what works. '
                        f'What does not work yet is on <a href="{rel_href(src, "limits.html")}">'
                        'one page</a>.</aside>')
@@ -1899,7 +1906,12 @@ softened, reordered or left out.</div>
 
 
 def page_security(path):
-    """docs/SECURITY.md, rendered as it is, the way limits is.
+    """docs/SECURITY.md, rendered as it is, the way limits is."""
+    return page_repo_doc(path, "docs/SECURITY.md")
+
+
+def page_repo_doc(path, name):
+    """A repository document, rendered as it is.
 
     The file is the record, so the page must not soften or reorder it. Links that
     point at repository files become links to those files on GitHub; a link to a
@@ -1915,7 +1927,7 @@ def page_security(path):
     md = markdown.Markdown(extensions=["extra", "sane_lists"])
     body = md.convert(text)
     return f"""<div class="banner"><span class="badge">from the repository</span>
-This page is <code>docs/SECURITY.md</code> rendered as it is at build time. Nothing is
+This page is <code>{name}</code> rendered as it is at build time. Nothing is
 softened, reordered or left out.</div>
 {body}
 """

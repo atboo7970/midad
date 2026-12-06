@@ -1,0 +1,130 @@
+{
+  "measured_at": "2026-12-06T11:14:53Z",
+  "sources": [
+    "https://api.github.com/repos/mdexec/midad",
+    "https://api.github.com/repos/mdexec/midad/releases",
+    "https://api.github.com/repos/mdexec/midad/contributors",
+    "https://crates.io/api/v1/crates/midad"
+  ],
+  "github": {
+    "repo": "mdexec/midad",
+    "stars": 0,
+    "forks": 0,
+    "watchers": 0,
+    "open_issues": 3,
+    "contributors_outside_owner": 0,
+    "contributors": [
+      {
+        "login": "elbayoumi",
+        "commits": 811
+      }
+    ]
+  },
+  "release": {
+    "latest": "v0.2.2",
+    "published_at": "2026-12-06T09:13:14Z",
+    "assets": [
+      {
+        "name": "midad-aarch64-apple-darwin.tar.gz",
+        "downloads": 2
+      },
+      {
+        "name": "midad-aarch64-apple-darwin.tar.gz.sha256",
+        "downloads": 2
+      },
+      {
+        "name": "midad-aarch64-unknown-linux-gnu.tar.gz",
+        "downloads": 2
+      },
+      {
+        "name": "midad-aarch64-unknown-linux-gnu.tar.gz.sha256",
+        "downloads": 2
+      },
+      {
+        "name": "midad-x86_64-apple-darwin.tar.gz",
+        "downloads": 2
+      },
+      {
+        "name": "midad-x86_64-apple-darwin.tar.gz.sha256",
+        "downloads": 2
+      },
+      {
+        "name": "midad-x86_64-unknown-linux-gnu.tar.gz",
+        "downloads": 4
+      },
+      {
+        "name": "midad-x86_64-unknown-linux-gnu.tar.gz.sha256",
+        "downloads": 3
+      }
+    ],
+    "downloads_all_releases": 139
+  },
+  "crates": {
+    "midad": {
+      "downloads": 15,
+      "recent_downloads": 15,
+      "versions": [
+        "0.2.2",
+        "0.2.1",
+        "0.2.0",
+        "0.1.2",
+        "0.1.1"
+      ],
+      "reverse_deps": 0,
+      "reverse_dep_crates": [],
+      "url": "https://crates.io/api/v1/crates/midad"
+    },
+    "midad-core": {
+      "downloads": 40,
+      "recent_downloads": 40,
+      "versions": [
+        "0.2.2",
+        "0.2.1",
+        "0.2.0",
+        "0.1.2",
+        "0.1.1"
+      ],
+      "reverse_deps": 2,
+      "reverse_dep_crates": [
+        "midad",
+        "midad-native"
+      ],
+      "url": "https://crates.io/api/v1/crates/midad-core"
+    },
+    "midad-rt": {
+      "downloads": 40,
+      "recent_downloads": 40,
+      "versions": [
+        "0.2.2",
+        "0.2.1",
+        "0.2.0",
+        "0.1.2",
+        "0.1.1"
+      ],
+      "reverse_deps": 1,
+      "reverse_dep_crates": [
+        "midad-native"
+      ],
+      "url": "https://crates.io/api/v1/crates/midad-rt"
+    },
+    "midad-native": {
+      "downloads": 31,
+      "recent_downloads": 31,
+      "versions": [
+        "0.2.2",
+        "0.2.1",
+        "0.2.0",
+        "0.1.2",
+        "0.1.1"
+      ],
+      "reverse_deps": 1,
+      "reverse_dep_crates": [
+        "midad"
+      ],
+      "url": "https://crates.io/api/v1/crates/midad-native"
+    }
+  },
+  "npm": {
+    "published": false
+  }
+}

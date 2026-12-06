@@ -47,6 +47,7 @@ exiting. The same file can be a script, a CLI tool and a web app.
 <a href="tour/index.md"><strong>Take the tour</strong><span>One program, built in steps, with the real output at each step.</span></a>
 <a href="handbook/types.md"><strong>Read the handbook</strong><span>Types, control flow, functions, modules, permissions, routes, SQLite, diagnostics.</span></a>
 <a href="reference/builtins.md"><strong>Look something up</strong><span>Every builtin, every diagnostic code, the operators and the layout rules, generated from the compiler.</span></a>
+<a href="readiness.md"><strong>See how ready it is</strong><span>One score out of 100 across six dimensions, with the measurement and the source behind every point.</span></a>
 </div>
 
 ## What this documentation is built from
@@ -67,4 +68,6 @@ midad is version 0.1. The language has no structs, no generics, no closures, no
 package manager, and its lists and maps are untyped. The compiler is moving
 fast, and some of what you might expect is missing. The
 <a href="limits.md">limits page</a> is the repository's own list, rendered
-unedited, and it is the one to read before you trust anything here.
+unedited, and it is the one to read before you trust anything here. The
+<a href="readiness.md">readiness score</a> is the same picture as one number,
+with the working shown.
