@@ -300,10 +300,13 @@ fn output_field(rt: &mut Runtime) -> Option<(&'static str, serde_json::Value)> {
 /// The diagnostic table, embedded in the binary.
 ///
 /// `midad explain CODE` reads the same rows `docs/DIAGNOSTICS.md` shows, so the
-/// answer a model gets and the answer a person reads cannot drift: there is one
-/// table, and it is the document. The table is also what `tests/codes.rs`
-/// compares against the codes the compiler emits, in both directions.
-const DIAGNOSTIC_TABLE: &str = include_str!("../../../docs/DIAGNOSTICS.md");
+/// answer a model gets and the answer a person reads cannot drift. The document
+/// is the source: `src/diagnostics.md` is a byte-identical copy of it, because a
+/// published crate can only embed files inside its own package, and
+/// `tests/diagnostics_sync.rs` fails if the copy and the document differ. The
+/// table is also what `tests/codes.rs` compares against the codes the compiler
+/// emits, in both directions.
+const DIAGNOSTIC_TABLE: &str = include_str!("diagnostics.md");
 
 /// One row of the table: code, severity, message template, and the fix the
 /// checker attaches.
