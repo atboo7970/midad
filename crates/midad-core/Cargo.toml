@@ -18,7 +18,7 @@ serde_yaml = "0.9"
 serde_json = "1"
 thiserror = "2"
 libloading = "0.8"
-midad-net = { path = "../midad-net", version = "0.2.1", features = ["client"] }
+midad-net = { path = "../midad-net", version = "0.2.2", features = ["client"] }
 
 [lints]
 workspace = true
