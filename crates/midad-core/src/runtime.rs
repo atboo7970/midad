@@ -1,6 +1,7 @@
 //! Tree-walking interpreter. The static checker (`check`) must pass first;
 //! the runtime still re-checks types dynamically and enforces permissions.
 use std::borrow::Cow;
+use std::io::Write;
 use std::sync::Arc;
 use crate::ast::*;
 use crate::check::{fs_ok_runtime, has_perm, perm_ok};
@@ -103,6 +104,12 @@ pub struct Runtime<'a> {
     pub fuel: u64,
     /// When set, `print` appends here instead of writing to stdout.
     pub capture: Option<String>,
+    /// Set once stdout stops accepting bytes, which is what a closed pipe does.
+    /// Later prints are dropped instead of panicking: a program whose consumer
+    /// exited early (`midad run prog.md | head`) ends quietly, the way `cat` and
+    /// `grep` do, and any state the program still has to flush at exit is not
+    /// lost to an abort.
+    out_closed: bool,
     dirty: bool,
     /// Payload for a `?` propagation in flight (None value or Err value).
     pending: Option<Value>,
@@ -248,6 +255,7 @@ impl<'a> Runtime<'a> {
             state: HashMap::new(),
             fuel: u64::MAX,
             capture: None,
+            out_closed: false,
             dirty: false,
             pending: None,
             max_depth: 128,
@@ -1713,7 +1721,22 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         buf.push_str(&line);
                         buf.push('\n');
                     }
-                    None => println!("{line}"),
+                    None => {
+                        if !self.out_closed {
+                            // println! panics when the write fails, and a pipe
+                            // whose reader is gone is the ordinary way that
+                            // happens. Write, and treat a closed pipe as the
+                            // end of the output rather than an error.
+                            let mut out = std::io::stdout().lock();
+                            if let Err(e) = writeln!(out, "{line}") {
+                                if e.kind() == std::io::ErrorKind::BrokenPipe {
+                                    self.out_closed = true;
+                                } else {
+                                    return bad(&format!("cannot write to stdout: {e}"));
+                                }
+                            }
+                        }
+                    }
                 }
                 Ok(Value::Null)
             }
