@@ -20,7 +20,7 @@ import re
 import sys
 
 MIN_WORDS = 120
-BASE = "/midad/"
+BASE = "/"
 
 
 def visible_text(source: str) -> str:
@@ -81,7 +81,7 @@ def urls_of(root: pathlib.Path) -> tuple[set[str], list[str]]:
 def link_problems(pages: list[pathlib.Path], root: pathlib.Path) -> list[str]:
     """Every internal link resolves to a page that exists, in the one public shape.
 
-    Every page carries <base href="/midad/">, so a relative link resolves
+    Every page carries <base href="/">, so a relative link resolves
     against the base path, not against the page. Either way the target has to be
     a directory that was prerendered, and it must not carry .html: two shapes
     for one page is what this gate exists to catch.

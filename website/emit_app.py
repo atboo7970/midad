@@ -211,9 +211,9 @@ def landing_of(source):
     def tidy(fragment):
         if not fragment:
             return ""
-        fragment = fragment.replace('href="docs/limits.html"', 'href="/midad/docs/limits/"')
-        fragment = fragment.replace('href="docs/"', 'href="/midad/docs/"')
-        fragment = fragment.replace('href="./"', 'href="/midad/"')
+        fragment = fragment.replace('href="docs/limits.html"', 'href="/docs/limits/"')
+        fragment = fragment.replace('href="docs/"', 'href="/docs/"')
+        fragment = fragment.replace('href="./"', 'href="/"')
         return fragment.strip()
 
     head = find(root, lambda n: n.tag == "head")

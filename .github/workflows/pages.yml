@@ -73,7 +73,7 @@ jobs:
         run: python3 website/build.py --midad target/release/midad
       - name: prerender every route
         working-directory: website/app
-        run: npx ng build --base-href /midad/
+        run: npx ng build --base-href /
       - name: one URL shape for every page link
         run: python3 website/finalize.py website/app/dist/app/browser
       - name: the prerendered pages must stand on their own, and agree on one URL shape
@@ -82,7 +82,7 @@ jobs:
         run: |
           mkdir -p deploy
           # GitHub Pages serves this directory at the base path the app is built
-          # for (/midad/), so the prerendered routes go to its root as they are
+          # for (midad.dev, at its root), so the routes go to the artifact root as they are
           cp -r website/app/dist/app/browser/. deploy/
       - name: which commit the site came from
         run: echo "docs generated from $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"

@@ -25,7 +25,7 @@ export class Seo {
     this.set('og:title', full, true);
     this.set('og:description', page.description, true);
     this.set('og:url', page.canonical, true);
-    this.set('og:image', 'https://mdexec.github.io/midad/assets/og-image.png', true);
+    this.set('og:image', 'https://midad.dev/assets/og-image.png', true);
     this.set('twitter:card', 'summary', true);
     this.set('twitter:title', full, true);
     this.set('twitter:description', page.description, true);

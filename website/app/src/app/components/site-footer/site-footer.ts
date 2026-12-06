@@ -6,7 +6,7 @@ import { ChangeDetectionStrategy, Component, input } from '@angular/core';
   template: `
     <footer>
       <span>midad {{ version() }} &middot; MIT</span>
-      <a href="/midad/docs/limits/">Known limits</a>
+      <a href="/docs/limits/">Known limits</a>
     </footer>
   `,
 })

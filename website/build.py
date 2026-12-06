@@ -70,7 +70,7 @@ except ImportError:  # pragma: no cover - the message is the point
     sys.exit("build.py needs the `markdown` package: pip install -r website/requirements.txt")
 
 SITE_NAME = "midad"
-SITE_URL = "https://mdexec.github.io/midad"
+SITE_URL = "https://midad.dev"
 DOCS_URL = SITE_URL + "/docs"
 REPO = "https://github.com/mdexec/midad"
 RELEASES = REPO + "/releases"
@@ -984,7 +984,7 @@ class Builder:
         public.mkdir(parents=True, exist_ok=True)
 
         def app_shape(text):
-            text = re.sub(r'(https://mdexec\.github\.io/midad/docs/[^)"<\s]*?)\.html',
+            text = re.sub(r'(https://midad\.dev/docs/[^)"<\s]*?)\.html',
                           r'\1/', text)
             # a page named index is its directory's URL, not a child of it
             return text.replace("/index/", "/")

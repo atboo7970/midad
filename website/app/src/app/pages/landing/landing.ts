@@ -63,7 +63,7 @@ export class Landing {
       title: DATA.title,
       fullTitle: DATA.title,
       description: DATA.description,
-      canonical: 'https://mdexec.github.io/midad/',
+      canonical: 'https://midad.dev/',
       jsonld: DATA.jsonld,
     });
   }

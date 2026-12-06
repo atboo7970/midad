@@ -2,10 +2,10 @@
 """Put every internal page link into the one public URL shape.
 
 Two things make the prerendered HTML disagree with the URLs the pages actually
-have. Angular writes a router link as /midad/docs/handbook/types, without the
+have. Angular writes a router link as /docs/handbook/types, without the
 slash the directory needs. And a link written relative to the page it sits on
 ("check/", "../explain/") is resolved by the browser against <base href>, not
-against the page, so from /midad/docs/cli/ it lands on /midad/check/ and 404s.
+against the page, so from /docs/cli/ it lands on /check/ and 404s.
 
 So: a page link becomes an absolute path under the base path, with a trailing
 slash and no index.html, computed from where the page really is. Assets
@@ -20,7 +20,7 @@ import posixpath
 import re
 import sys
 
-BASE = "/midad/"
+BASE = "/"
 LINK = re.compile(r'(href=")([^"]+)(")')
 
 
