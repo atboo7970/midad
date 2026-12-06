@@ -1,0 +1,76 @@
+# Contributing to midad
+
+midad is a Markdown file that is also a program: fenced code blocks with
+`midad:` frontmatter, run by an interpreter or compiled to a native binary. This
+file is what a change has to satisfy before it lands.
+
+## Build and test
+
+```sh
+cargo build --workspace
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --features midad/native-handlers
+cargo clippy --workspace --all-targets --features midad/native-handlers -- -D warnings
+```
+
+All four run before every push, and CI runs them again. The `native-handlers`
+variant compiles route handlers to C, which is a different code path; a change
+that only builds in one variant is a broken change.
+
+`cargo build -p midad-rt` is a separate artifact: a new runtime symbol is an
+undefined reference at link time until the staticlib is rebuilt, and that error
+reads exactly like a codegen bug.
+
+## Rules
+
+- **No `unwrap` or `expect` outside tests.** The workspace denies both
+  (`unwrap_used`, `expect_used` in `Cargo.toml`). A test file may carry
+  `#![allow(clippy::expect_used)]`.
+- **A new builtin is written once per engine that claims it, and tested on each
+  of them.** `crates/midad-native/tests/four_paths.rs` runs the same program
+  through the interpreter, Cranelift, the C backend and the native binary and
+  compares bytes. A builtin that lands in one engine and not another is the most
+  common defect in this repository. `eval/coverage_cranelift.py` reports which
+  builtins each backend builds and which it refuses.
+- **A native backend refuses what it cannot do exactly, by name.** Refusing is
+  correct; approximating is not. `docs/LIMITS.md` lists what each backend
+  refuses.
+- **Benchmarks are measured, never estimated.** Same session, interleaved with
+  the comparison program, median of three, on one vCPU. State the losses in the
+  same table as the wins. A claim that a number improved needs the before and
+  after numbers from the same session.
+- **A doc claim that a test can check belongs in a test.** The permission list,
+  the stale sentences and the link targets are held by
+  `crates/midad-cli/tests/docs_claims.rs`. If you write a sentence that a test
+  could check, add it there.
+- **Changelog discipline.** A user-visible change gets an `## Unreleased` bullet
+  in the same commit, written for someone using the tool rather than someone
+  reading the diff. Published entries are dated snapshots: never rewrite one, add
+  a new bullet that supersedes it.
+- **Sprints.** Work is logged in `docs/SPRINTS.md` with what was measured before
+  and after.
+
+## Where things live
+
+| Path | What |
+| --- | --- |
+| `crates/midad-core` | parser, checker, interpreter, permission model, SQLite |
+| `crates/midad-cli` | the `midad` binary: `check`, `run`, `build`, `fmt`, `explain`, `spec`, `ast`, `vendor`, `new`, and the server behind `midad run --listen` |
+| `crates/midad-native` | Cranelift backend, C backend, the C runtime header |
+| `crates/midad-rt` | the runtime a compiled binary links: values, strings, HTTP, JSON |
+| `crates/midad-bench` | the benchmark programs |
+| `docs/` | the spec, the limits, the security model, the review and the sprint log |
+| `eval/` | the task set, the reference solutions, the coverage report |
+
+## Docs
+
+`docs/README.md` is the map. `docs/LIMITS.md` is the honest list of what does not
+work, and it is meant to stay honest: a limit that stops being true is a bug in
+the docs, not a stale detail. `docs/SECURITY.md` says what is checked and what is
+not. Do not describe the project as audited.
+
+## Reporting a bug
+
+A program that does not run, the output you expected, the output you got, and the
+`midad --version`. For a wrong answer on a compiled path, say which backend.

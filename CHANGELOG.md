@@ -6,6 +6,18 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- The documentation now matches the code in the eight places where it did not,
+  and a test keeps it that way. `README.md` says how a `native-handlers` build
+  serves routes instead of calling HTTP interpreter-only, and lists `db` and `ai`
+  with the other permissions; `docs/READINESS.md` records `db.*` on the C path,
+  one interpreter for a `state:` program, and `MIDAD_REQUEST_LOG`; `docs/SECURITY.md`
+  says the audit job runs but cannot fail the build; `EVAL.md` points at the two
+  runs that were made; `docs/REVIEW.md` has the current `serve.rs` size and marks
+  M1, M4 and M5 resolved. `crates/midad-cli/tests/docs_claims.rs` checks the
+  permission list against `Permissions` in `ast.rs`, refuses the stale sentences
+  by name, and fails on a relative link that goes nowhere. New: `CONTRIBUTING.md`,
+  `docs/RELEASING.md`, and `docs/README.md` as the map of the 27 pages in `docs/`.
+
 - A compiled binary's `http_get` checks the address before it fetches. The native
   runtime resolves the URL's host and refuses any non-public address (loopback,
   private, link-local, multicast, unique-local, v4-mapped equivalents) with the

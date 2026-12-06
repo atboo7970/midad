@@ -249,9 +249,12 @@ every iteration is a tree walk. The worst of that is `fib`, which is call-shaped
 loops closed from 238x to 122x this week, calls have not been touched yet.
 
 Rows under about 3 ms are mostly process startup, so do not read them as
-throughput. The compiled columns cannot yet cover a server: both native backends
-refuse routes and commands, so HTTP is interpreter-only today. Nothing here
-claims the interpreter is faster than Go.
+throughput. The default build serves on the interpreter. A `--features
+native-handlers` build compiles named route handlers to C and calls them through
+the request arena, which is what the server rows in [BENCHMARKS.md](BENCHMARKS.md)
+measure; a program with a `state:` block, and anything the C backend refuses by
+name, still runs on the interpreter. Nothing here claims the interpreter is
+faster than Go.
 
 Measured on a single vCPU sandbox, three runs each, median, whole process,
 against Go 1.26.6 and Node v22.23.5 doing identical work. Full method, raw
@@ -340,14 +343,17 @@ machine, not the program.
 ## Security model
 
 - Permissions are declared per program (`fs_read`, `fs_write`, `net`, `env`,
-  `listen`, `ffi`, `eval`) and enforced twice: statically by `midad check`, then
-  at runtime.
+  `listen`, `db`, `ffi`, `ai`, `eval`) and enforced twice: statically by
+  `midad check`, then at runtime.
 - Native builds refuse wildcard grants, because the compiled runtime has no
   permission table to consult.
 - Static file serving refuses `..` and symlink escapes; routes run under a step
   budget and a per-request time budget.
-- Errors carry spans and never panic. Fuzzing and stress testing are in progress
-  and their results will be published here when they exist.
+- A program fault is an error with a span, not a panic: the interpreter reports
+  it and keeps the process alive. A native build stops the process on a trap
+  rather than unwinding across the C boundary, by design. Fuzzing and stress
+  testing are in progress and their results will be published here when they
+  exist.
 
 **No third-party security audit has been performed.** The review in
 [docs/REVIEW.md](docs/REVIEW.md) was written by the authors of this project, and
