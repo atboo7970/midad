@@ -4,6 +4,8 @@
 
 <p align="center">A Markdown file that runs.</p>
 
+<p align="center"><strong>Documentation:</strong> <a href="https://mdexec.github.io/midad/">https://mdexec.github.io/midad/</a></p>
+
 <p align="center">
   <a href="https://mdexec.github.io/midad/">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
