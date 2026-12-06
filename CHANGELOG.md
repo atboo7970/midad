@@ -6,6 +6,19 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- The server has a header read timeout and a connection ceiling. A request whose
+  headers have not arrived within 10 s is closed (`header_read_timeout` on hyper's
+  http1 builder, which also bounds an idle keep-alive connection), and a
+  connection past `MIDAD_MAX_CONNECTIONS` (4096 by default) is answered
+  `503 Service Unavailable` and closed immediately instead of being queued, so a
+  client that opens sockets one byte at a time cannot hold a task and a file
+  descriptor each. Both limits have an environment override so the tests can
+  drive them in a second rather than ten. Tests:
+  `a_half_sent_request_is_closed_by_the_header_timeout` and
+  `past_the_connection_ceiling_the_next_one_gets_503` in
+  `crates/midad-cli/tests/serve_limits.rs`. `tokio` gains the `io-util` feature
+  for the 503 write.
+
 - A single file read or write is capped at 16 MiB, the ceiling `http_get`
   already puts on a body. The cap is checked with `metadata().len()` before the
   read and again on what came back, so a file that grows mid-read is still
