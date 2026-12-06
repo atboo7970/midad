@@ -72,7 +72,11 @@ def audit(path: pathlib.Path) -> list[str]:
     headings = re.findall(r"<h[23][^>]*>", body)
     toc_el = re.search(r"<app-on-page-toc\b[^>]*>(.*?)</app-on-page-toc>", source, re.S)
     if toc_el is not None and len(headings) >= 3:
-        entries = len(re.findall(r'<li[^>]*>\s*<a [^>]*href="#', toc_el.group(1)))
+        # A toc entry's href is the page's own address plus the fragment once
+        # finalize.py has run, because <base href="/"> would send a bare
+        # "#id" to the landing page. Count both shapes: what is being checked
+        # is that the entries are in the HTML at all.
+        entries = len(re.findall(r'<li[^>]*>\s*<a [^>]*href="[^"]*#', toc_el.group(1)))
         if entries < 3:
             problems.append(f"{len(headings)} headings but {entries} entries in the "
                             "prerendered On this page list")
