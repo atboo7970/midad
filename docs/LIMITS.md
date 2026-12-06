@@ -132,19 +132,21 @@ by name.
   The hostname pin has no offline test (it needs a name that resolves to a local
   address); the literal, redirect, status and refusal paths are tested against a
   local server in `tests/http_client.rs`.
-- **The native runtime's `http_get` shells out to `curl`, and checks and pins the
-  address first.** It passes `-q --noproxy '*' --proto =http,https`, so `~/.curlrc`
-  and the proxy environment are ignored, and it refuses any URL whose host
-  resolves to a non-public address before the request is made. It has no
-  exception list: a native program has no permission table (see below), so it
-  cannot tell a host the program named from one it did not, and a compiled binary
-  refuses every private address even when the interpreter would allow a granted
-  one. The checked address is pinned with `--resolve`, so curl connects to the
-  address that was checked rather than to a second DNS answer. A machine without
-  `curl` gets a named error rather than a silent `None`. The rules are
-  `crates/midad-net`, the same crate the interpreter asks, so the two cannot
-  drift apart. Test: `a_compiled_binary_refuses_a_private_address` in
-  `four_paths.rs`.
+- **The native runtime's `http_get` is the interpreter's client, with a stricter
+  address rule.** `crates/midad-net` holds the one client: in-process (`ureq` with
+  rustls), so a host needs nothing installed, and the proxy environment and
+  `~/.curlrc` are never read. It refuses any URL whose host resolves to a
+  non-public address, with no exception list: a native program has no permission
+  table (see below), so it cannot tell a host the program named from one it did
+  not, and it refuses every private address even when the interpreter would allow
+  a granted one. The checked address is pinned through the client's resolver, so a
+  second DNS answer cannot swap it. A redirect is not followed, because a hop
+  cannot be re-checked without a permission table; the interpreter follows up to
+  three, each one re-checked. Cost, measured on one stripped static binary: a
+  program that never calls `http_get` is 900,472 bytes, the same program with one
+  `http_get` call is 5,071,056 bytes, so the client costs about 4.2 MB and only a
+  program that fetches pays it. Test:
+  `a_compiled_binary_refuses_a_private_address` in `four_paths.rs`.
 
 ## Request parsing
 

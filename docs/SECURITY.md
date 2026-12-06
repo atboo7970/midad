@@ -29,16 +29,18 @@ test that shows it.
   rather than queued. Tests: `a_half_sent_request_is_closed_by_the_header_timeout`
   and `past_the_connection_ceiling_the_next_one_gets_503` in
   `crates/midad-cli/tests/serve_limits.rs`.
-- **A compiled binary checks the address it fetches.** `midad_rt_http_get`
-  resolves the host, refuses any non-public address before running `curl`, pins
-  the checked address with `--resolve`, ignores the proxy environment, and
-  answers a named error when `curl` is absent, so the SSRF guard is no longer
-  interpreter-only. The rules are one crate, `midad-net`, which the interpreter
-  asks with the program's `net` grants and a native build asks with no grant list
-  at all, so it is stricter there: it refuses every private address rather than
-  the ones the program did not name. Test:
+- **A compiled binary checks the address it fetches, with the interpreter's own
+  client.** `midad-net` holds both the rules and the client, so there is one
+  `http_get` in the workspace: the interpreter asks it with the program's `net`
+  grants, a native build asks it with no grant list at all. `midad_rt_http_get`
+  resolves the host, refuses any non-public address before the request, and pins
+  the checked address through the resolver, so a second DNS answer cannot swap it
+  between the check and the connection. It is stricter than the interpreter,
+  because with no permission table it refuses every private address rather than
+  the ones the program did not name, and it does not follow a redirect at all.
+  Nothing has to be installed on the host: the client is in the binary. Test:
   `a_compiled_binary_refuses_a_private_address` in `four_paths.rs`, and the rules
-  themselves in `crates/midad-net/src/lib.rs`.
+  and the client in `crates/midad-net/src/lib.rs`.
 - **A single file read or write is capped at 16 MiB.** The cap is checked before
   the read and again on what came back, going over it is a named runtime error,
   and the native paths carry the same message. A route that reads a path it did
