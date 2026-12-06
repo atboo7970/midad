@@ -127,8 +127,8 @@ difference is how the request map is built: a map literal compiles to one call
 over pre-hashed slots and constant strings, while a server building the request
 field by field does seven inserts into three maps with a fresh string per key and
 value. That construction costs about 1.4 us per request by subtraction, which is
-why an older version of this table reported 84 ms for a row it described as the
-server's construction but measured the literal one. Both rows are here now.
+why an older version of this table had one compiled row: it described the
+server's construction and measured the literal one. Both rows are here now.
 
 Node is far ahead on both boxes: a request here is three maps and five strings,
 and V8's object literals are the cheapest allocation in the table.
