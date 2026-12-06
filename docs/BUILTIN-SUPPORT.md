@@ -98,9 +98,17 @@ call site. `none` means no grant is needed in any backend.
 
 - `yes` means the probe built and ran with the arguments it used, not that every
   overload or value type is covered.
-- `http_get` builds in Cranelift, but a native program has no permission table, so
-  the `net` grant is not what is enforced there; `docs/LIMITS.md` describes the
-  native behaviour.
+- `http_get` in a native build enforces the `net` grant when the program is built,
+  not when it runs, and that is measured, not assumed. A program with no `net` grant
+  is refused by the checker before any backend runs: `E0300: http_get on
+  "https://example.com/" is not permitted: missing net permission`, the same for
+  `--native-all` and for `--native-all --backend cranelift`, so no binary is made
+  and no request goes out. A computed URL needs `net: ["*"]`, and a native build
+  refuses `net: ["*"]` by name: `a native build cannot enforce net: ["*"]: grant
+  exact paths or hosts, or run the program interpreted`. So a native program can
+  only carry a literal URL that was checked against the grant when it was built,
+  and there is no run-time table because there is nothing left to check. The
+  interpreter with `net: ["*"]` makes the request.
 - The C backend has no run-time `db` grant check of its own: `mx_db_open` in
   `c_runtime.h` opens the path it is given. What covers it is refusal: a native
   build refuses a directory grant for `db` by name, and the static checker refuses
