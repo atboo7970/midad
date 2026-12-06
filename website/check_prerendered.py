@@ -14,12 +14,14 @@ Exit status is non-zero and every problem is listed, the same way build.py does.
 from __future__ import annotations
 
 import html
+import json
 import pathlib
 import posixpath
 import re
 import sys
 
 MIN_WORDS = 120
+NOT_FOUND = "404.html"
 BASE = "/"
 
 
@@ -117,6 +119,46 @@ def link_problems(pages: list[pathlib.Path], root: pathlib.Path) -> list[str]:
     return problems
 
 
+def not_found_problems(root: pathlib.Path, locs: set[str]) -> list[str]:
+    """The 404 page GitHub Pages serves at every unknown path.
+
+    It is not a documentation page: it must not be indexed, it cannot own a
+    canonical (one file answers every wrong address), and its only job is to
+    lead a reader back. So it is checked for the way out, not for an article.
+    """
+    page = root / NOT_FOUND
+    if not page.is_file():
+        return ["is missing from the output: GitHub Pages would answer every unknown path with its own page"]
+    source = page.read_text()
+    problems: list[str] = []
+
+    if not re.search(r"<title>(.*?)</title>", source, re.S):
+        problems.append("no <title>")
+    h1s = re.findall(r"<h1[^>]*>(.*?)</h1>", source, re.S)
+    if len(h1s) != 1:
+        problems.append(f"{len(h1s)} <h1> elements, expected one")
+    if not re.search(r'<meta name="robots" content="noindex"', source):
+        problems.append("no robots noindex: an error page must not be indexed")
+    if re.search(r'<link rel="canonical"', source):
+        problems.append("declares a canonical, but one file answers every unknown path")
+
+    nav = pathlib.Path(__file__).resolve().parent / "app/src/content/nav.json"
+    if nav.exists():
+        for group in json.loads(nav.read_text())["nav"]:
+            for item in group["items"]:
+                if f'href="{item["href"]}"' not in source:
+                    problems.append(f"does not link to {item['href']}: the way back is incomplete")
+
+    if any(loc.rstrip("/").endswith("/" + NOT_FOUND) for loc in locs):
+        problems.append("is listed in sitemap.xml")
+
+    words = len(visible_text(source).split())
+    if words < 60:
+        problems.append(f"{words} words with scripts stripped, expected 60: this page has to explain itself")
+
+    return problems
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         sys.exit("usage: check_prerendered.py <browser output dir>")
@@ -147,7 +189,9 @@ def main() -> int:
             elif locs and canonical not in locs:
                 problems.append(f"{page.relative_to(root)}: canonical {canonical} is not in sitemap.xml")
 
-    problems.extend(link_problems(pages, root))
+    extra = [root / NOT_FOUND] if (root / NOT_FOUND).is_file() else []
+    problems.extend(link_problems(pages + extra, root))
+    problems.extend(f"{NOT_FOUND}: {problem}" for problem in not_found_problems(root, locs))
 
     if problems:
         print(f"{len(problems)} problems in {len(pages)} prerendered pages:", file=sys.stderr)
@@ -158,6 +202,7 @@ def main() -> int:
     print(f"{len(pages)} prerendered pages, every one readable with scripts off")
     print(f"{len(locs)} sitemap URLs, every canonical among them, one shape")
     print("every internal link lands on a prerendered page, no .html, no bare path")
+    print(f"{NOT_FOUND} leads back into the docs, carries no canonical and stays out of the sitemap")
     return 0
 
 
