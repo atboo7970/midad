@@ -26,9 +26,11 @@ hyper-util = { version = "0.1", features = ["tokio"] }
 libloading = { version = "0.8", optional = true }
 
 [features]
-# Run route handlers as compiled native code: `midad run --native-handlers`.
-# Off by default; it needs a C compiler at run time and loads a library it
-# builds, so it is opt in.
+# Route handlers run as compiled native code: the default for a program that
+# serves. `--no-native-handlers` turns it off for one run. It needs a C compiler
+# at run time, and a machine without one falls back to the interpreter with one
+# line on stderr rather than failing to serve.
+default = ["native-handlers"]
 native-handlers = ["dep:libloading"]
 
 [lints]
