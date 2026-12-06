@@ -77,6 +77,24 @@ header.site{position:sticky;top:0;z-index:20;background:var(--paper);border-bott
 .theme{display:inline-flex;align-items:center;padding:4px 6px}
 .theme svg{width:14px;height:14px}
 
+/* the rest is website/app/src/landing.css without its .landing scope:
+   the export and the app render the same markup, so they share the rules */
+.wrap{display:block;max-width:var(--max);margin:0 auto;padding:0 20px}
+html[lang="ar"] body{font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif;line-height:1.85}
+html[lang="ar"] h1, html[lang="ar"] h2{font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif}
+html[lang="en"] .ar, html[lang="ar"] .en{display:none!important}
+header.site{position:sticky;top:0;z-index:20;background:var(--paper);border-bottom:1px solid var(--rule)}
+.nav{display:flex;align-items:center;gap:14px;min-height:var(--h);flex-wrap:wrap}
+.brand{border:0;display:inline-flex;align-items:center;gap:8px}
+.brand svg{height:15px;width:auto;display:block;color:var(--ink)}
+.tag{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--muted);border:1px solid var(--rule);padding:1px 5px}
+.spacer{flex:1}
+.nav a.link{border:0;color:var(--muted);font-family:var(--mono);font-size:11.5px;letter-spacing:.09em;text-transform:uppercase}
+.nav a.link:hover{color:var(--ink)}
+.lang, .theme{background:none;border:1px solid var(--rule-2);border-radius:2px;color:var(--muted);font-family:var(--mono);font-size:11.5px;padding:4px 8px;cursor:pointer;line-height:1.2}
+.lang:hover, .theme:hover{color:var(--ink);border-color:var(--muted)}
+.theme{display:inline-flex;align-items:center;padding:4px 6px}
+.theme svg{width:14px;height:14px}
 .grid{display:grid;grid-template-columns:minmax(0,1fr) 620px;border-bottom:1px solid var(--rule)}
 .hero{padding:22px 24px 22px 0;border-right:1px solid var(--rule)}
 h1{font-size:30px;line-height:1.15;margin:0 0 8px}
@@ -89,22 +107,19 @@ h1{font-size:30px;line-height:1.15;margin:0 0 8px}
 .cta a:hover{border-color:var(--accent);color:var(--accent)}
 .cta a.p{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .hero p.after{font-size:12.5px;color:var(--body);margin:0 0 10px;max-width:60ch}
-
 .term{display:flex;flex-direction:column;min-width:0;background:var(--panel)}
 .term .bar{display:flex;gap:14px;justify-content:space-between;padding:6px 12px;border-bottom:1px solid var(--rule);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
-.term pre{margin:0;padding:10px 12px;overflow:auto;font-size:11.5px;line-height:1.6;color:var(--body);max-height:250px}
+.term pre{margin:0;padding:10px 12px;overflow:auto;font-size:11.5px;line-height:1.6;color:var(--body)}
 .term pre.out{max-height:none;border-top:1px solid var(--rule)}
 .cmd{color:var(--accent)}
 .dim{color:var(--muted)}
-.s{color:var(--tok-s)}.k{color:var(--tok-k)}.n{color:var(--tok-n)}.t{color:var(--tok-t)}.c{color:var(--tok-c);font-style:italic}
-
 .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--rule)}
 .cols>section{padding:16px 20px 18px 0;border-right:1px solid var(--rule);min-width:0}
 .cols>section:last-child{border-right:0;padding-right:0}
-h2{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 8px;font-weight:400;color:var(--muted)}
+h2{font-family:var(--mono);font-size:12.5px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 10px;font-weight:600;color:var(--ink);padding-top:18px;border-top:1px solid var(--rule-2)}
 .tbl{width:100%;border-collapse:collapse;font-size:11.5px}
 .tbl th{text-align:right;padding:4px 8px;color:var(--muted);font-weight:400;font-size:10px;letter-spacing:.1em;text-transform:uppercase;border-bottom:1px solid var(--rule-2)}
-.tbl th:first-child,.tbl td:first-child{text-align:left;padding-left:0}
+.tbl th:first-child, .tbl td:first-child{text-align:left;padding-left:0}
 .tbl td{text-align:right;padding:4px 8px;border-bottom:1px solid var(--rule);color:var(--body)}
 .tbl td.w{color:var(--ink)}
 .tbl td.loss{color:var(--accent-2)}
@@ -112,29 +127,93 @@ h2{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:
 .tbl caption{caption-side:bottom;text-align:left;font-size:10.5px;color:var(--muted);padding-top:6px}
 ul.tight{margin:0;padding-left:14px}
 ul.tight li{margin:2px 0;font-size:12px}
+ul.rows{list-style:none;margin:0;padding:0}
+ul.rows li{padding:9px 0;border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.45}
+ul.rows li:last-child{border-bottom:0;padding-bottom:0}
+ul.rows .lim{display:block;color:var(--ink)}
+ul.rows .qual{display:block;margin-top:3px;color:var(--muted);font-size:11.5px}
+ul.inst{list-style:none;margin:0;padding:0}
+ul.inst li{padding:10px 0;border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.5}
+ul.inst li:last-child{border-bottom:0;padding-bottom:0}
+ul.inst li.prose{color:var(--body)}
+ul.inst pre{margin:0;padding:7px 9px;background:var(--panel);border:1px solid var(--rule);overflow-x:auto;white-space:pre;font-size:11.5px;line-height:1.4;color:var(--ink);-webkit-overflow-scrolling:touch}
+ul.inst pre code{background:none;padding:0;font-size:inherit}
+ul.inst .note{display:block;margin-top:5px;font-size:11px;line-height:1.5;color:var(--muted)}
+.tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tblwrap .tbl{min-width:320px}
 .note{font-size:11.5px;color:var(--muted);margin:8px 0 0}
-footer{border-top:1px solid var(--rule);margin-top:0;padding:12px 0 40px;color:var(--muted);font-size:11px}
+footer{display:block;width:100%;max-width:none;border-top:1px solid var(--rule);margin-top:0;padding:12px 0 40px;color:var(--muted);font-size:11px}
 footer .row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 footer a{border:0;color:var(--muted)}
 footer a:hover{color:var(--ink);text-decoration:underline}
-
 @media (max-width:1100px){
-  .grid{grid-template-columns:minmax(0,1fr)}
-  .hero{border-right:0;padding-right:0}
-  .term{border-top:1px solid var(--rule)}
-  .term pre{max-height:none}
-  .cols{grid-template-columns:1fr}
-  .cols>section{border-right:0;border-bottom:1px solid var(--rule);padding-right:0}
-  .cols>section:last-child{border-bottom:0}
-  .nav a.link{display:none}
+.grid{grid-template-columns:minmax(0,1fr)}
+.hero{border-right:0;padding-right:0}
+.term{border-top:1px solid var(--rule)}
+.term pre{max-height:none}
+.cols{grid-template-columns:1fr}
+.cols>section{border-right:0;border-bottom:1px solid var(--rule);padding-right:0}
+.cols>section:last-child{border-bottom:0}
+.nav a.link{display:none}
 }
 @media (max-width:640px){
-  .wrap{padding:0 14px}
-  h1{font-size:24px}
-  .kv{grid-template-columns:1fr;gap:1px}
-  .kv dt{padding-top:6px}
-  .term pre{font-size:11px}
+.wrap{padding:0 14px}
+h1{font-size:27px;line-height:1.12}
+.kv{grid-template-columns:1fr;gap:1px}
+.kv dt{padding-top:6px}
+.term pre{font-size:11px}
+body{font-size:13px}
+h2{font-size:12px;padding-top:16px}
+.cols>section{padding:0 0 20px}
+ul.rows li, ul.inst li{font-size:12.5px}
+ul.inst pre{font-size:11px}
 }
+body{min-height:100dvh}
+
+/* the code panel runs: the program is written a line at a time, then its
+   output arrives. A clip stepped once per line, so nothing reflows and the
+   markup the build writes is what the browser gets. */
+.term pre code{display:block}
+.term.run pre:not(.out) code{animation:term-type var(--code-dur,800ms) steps(var(--lines,24),end) both}
+.term.run pre.out code{animation:term-type var(--out-dur,400ms) steps(var(--out-lines,6),end) both;animation-delay:var(--out-delay,900ms)}
+@keyframes term-type{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0 0 0 0)}}
+@media (prefers-reduced-motion: reduce){
+.term pre code{animation:none !important}
+}
+
+/* the left column: the claim, then the whole documentation underneath it, so
+   the column is not a void at 1440. Three columns of links, dense, no cards. */
+.left{display:flex;flex-direction:column;min-width:0;border-right:1px solid var(--rule);padding:0 24px 0 0}
+.left .hero{border-right:0;padding-right:0}
+.docindex{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 20px;border-top:1px solid var(--rule);padding:14px 0 18px;margin-top:auto}
+.docindex .grp{min-width:0;padding-top:6px}
+.docindex .grp-title{font-family:var(--mono);font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:5px}
+.docindex ul{list-style:none;margin:0;padding:0}
+.docindex li{font-size:11.5px;line-height:1.6}
+.docindex a{border:0;color:var(--body)}
+.docindex a:hover{color:var(--ink);text-decoration:underline}
+@media (max-width:1100px){
+.left{border-right:0;padding-right:0}
+.docindex{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:640px){
+.docindex{grid-template-columns:1fr;gap:0}
+.docindex .grp{padding-top:10px}
+}
+
+/* the phone reads hero, the program, measured, limits, install, then the
+   whole index at the end: the links do not stand between the reader and the
+   thing he came for */
+@media (max-width:1100px){
+.wrap{display:flex;flex-direction:column}
+.grid, .left{display:contents}
+.hero{order:1}
+.term{order:2;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.cols{order:3}
+.docindex{order:4;border-top:1px solid var(--rule);margin-top:0;padding:16px 0 22px}
+footer{order:5}
+}
+
 </style>
 </head>
 <body>
@@ -226,6 +305,7 @@ whole units per order: 120
 <div class="cols" id="measured">
   <section>
     <h2><span class="en">measured, one vCPU</span><span class="ar" lang="ar">قياسات، معالج افتراضي واحد</span></h2>
+    <div class="tblwrap">
     <table class="tbl">
       <thead><tr><th>workload</th><th>interp</th><th>cranelift</th><th>C</th><th>Go</th></tr></thead>
       <tbody>
@@ -240,29 +320,32 @@ whole units per order: 120
       </tbody>
       <caption><span class="en">ms, whole process, median of three, 2026-12-04. green = fastest, amber = slower than Go. The interpreter is 50-100x slower on the loop workloads.</span><span class="ar" lang="ar">بالمللي ثانية، للعملية كاملة، الوسيط لثلاث تشغيلات، 2026-12-04. الأخضر الأسرع، والكهرماني أبطأ من Go. المفسِّر أبطأ 50 إلى 100 مرة في اختبارات الحلقات.</span></caption>
     </table>
+    </div>
   </section>
   <section id="limits">
     <h2><span class="en">what it does not do</span><span class="ar" lang="ar">ما لا يفعله بعد</span></h2>
-    <ul class="tight">
-      <li><span class="en">no package manager, registry or version resolution</span><span class="ar" lang="ar">لا مدير حزم ولا سجل ولا حل إصدارات</span></li>
-      <li><span class="en">lists and maps are untyped: an element is <code>any</code></span><span class="ar" lang="ar">القوائم والخرائط بلا أنواع: العنصر <code dir="ltr">any</code></span></li>
-      <li><span class="en">no types of your own, no generics, no closures</span><span class="ar" lang="ar">لا أنواع خاصة، ولا عامة، ولا إغلاقات</span></li>
-      <li><span class="en">native builds refuse routes, commands and foreign calls by name</span><span class="ar" lang="ar">البناء الأصلي يرفض المسارات والأوامر والاستدعاءات الخارجية بالاسم</span></li>
-      <li><span class="en">the native runtime never frees memory</span><span class="ar" lang="ar">بيئة التشغيل الأصلية لا تحرّر الذاكرة</span></li>
-      <li><span class="en">map key order differs between the interpreter and C</span><span class="ar" lang="ar">ترتيب مفاتيح الخريطة يختلف بين المفسِّر وC</span></li>
-      <li><span class="en">no known users</span><span class="ar" lang="ar">لا مستخدمون معروفون</span></li>
+    <ul class="rows">
+      <li><span class="lim"><span class="en">no package manager, registry or version resolution</span><span class="ar" lang="ar">لا مدير حزم ولا سجل ولا حل إصدارات</span></span></li>
+      <li><span class="lim"><span class="en">lists and maps are untyped</span><span class="ar" lang="ar">القوائم والخرائط بلا أنواع</span></span><span class="qual"><span class="en">an element is <code>any</code></span><span class="ar" lang="ar">العنصر <code dir="ltr">any</code></span></span></li>
+      <li><span class="lim"><span class="en">no types of your own, no generics, no closures</span><span class="ar" lang="ar">لا أنواع خاصة، ولا عامة، ولا إغلاقات</span></span></li>
+      <li><span class="lim"><span class="en">native builds refuse routes, commands and foreign calls by name</span><span class="ar" lang="ar">البناء الأصلي يرفض المسارات والأوامر والاستدعاءات الخارجية بالاسم</span></span></li>
+      <li><span class="lim"><span class="en">the native runtime never frees memory</span><span class="ar" lang="ar">بيئة التشغيل الأصلية لا تحرّر الذاكرة</span></span></li>
+      <li><span class="lim"><span class="en">map key order differs between the interpreter and C</span><span class="ar" lang="ar">ترتيب مفاتيح الخريطة يختلف بين المفسِّر وC</span></span></li>
+      <li><span class="lim"><span class="en">no known users</span><span class="ar" lang="ar">لا مستخدمون معروفون</span></span></li>
     </ul>
     <p class="note"><span class="en">The full list is <a href="/docs/limits/">docs/limits</a>, rendered from docs/LIMITS.md at build time.</span><span class="ar" lang="ar">القائمة الكاملة في <a href="/docs/limits/">docs/limits</a>، مولَّدة من docs/LIMITS.md وقت البناء.</span></p>
   </section>
   <section id="install">
     <h2><span class="en">install</span><span class="ar" lang="ar">التثبيت</span></h2>
-    <ul class="tight">
-      <li><code>cargo install midad</code> &nbsp;<span class="en">from crates.io</span><span class="ar" lang="ar">من crates.io</span></li>
-      <li><code>brew install mdexec/tap/midad</code></li>
-      <li><span class="en">archives for Linux (x86-64, arm64) and macOS (Apple silicon, Intel) on the <a href="https://github.com/mdexec/midad/releases/tag/v0.2.0">v0.2.0 release</a>, each with a <code>.sha256</code></span><span class="ar" lang="ar">أرشيفات Linux (x86-64 وarm64) وmacOS (Apple silicon وIntel) على <a href="https://github.com/mdexec/midad/releases/tag/v0.2.0">إصدار v0.2.0</a>، ومع كل أرشيف <code dir="ltr">.sha256</code></span></li>
-      <li><span class="en">or from source: <code>git clone https://github.com/mdexec/midad &amp;&amp; cd midad &amp;&amp; cargo build --release</code></span><span class="ar" lang="ar">أو من المصدر: <code dir="ltr">git clone https://github.com/mdexec/midad &amp;&amp; cd midad &amp;&amp; cargo build --release</code></span></li>
-      <li><span class="en">the C backend needs <code>cc</code>; the interpreter needs nothing</span><span class="ar" lang="ar">واجهة C تحتاج <code dir="ltr">cc</code>؛ والمفسِّر لا يحتاج شيئاً</span></li>
-      <li><span class="en">Cranelift links <code>libmidad_rt.a</code>. The 0.2.1 archives and <code>cargo install</code> carry the binary without it: build one with <code>cargo build -p midad-rt --release</code> and point <code>MIDAD_RT_A</code> at it</span><span class="ar" lang="ar">تربط واجهة Cranelift الملف <code dir="ltr">libmidad_rt.a</code>. ولا يأتي هذا الملف مع أرشيفات الإصدار 0.2.1 ولا مع <code dir="ltr">cargo install</code>: ابنِه بالأمر <code dir="ltr">cargo build -p midad-rt --release</code> ثم اضبط <code dir="ltr">MIDAD_RT_A</code> على مساره</span></li>
+    <ul class="inst">
+      <li><pre><code>cargo install midad</code></pre><span class="note"><span class="en">from crates.io</span><span class="ar" lang="ar">من crates.io</span></span></li>
+      <li><pre><code>brew install mdexec/tap/midad</code></pre></li>
+      <li class="prose"><span class="en">Archives for Linux (x86-64, arm64) and macOS (Apple silicon, Intel) on the <a href="https://github.com/mdexec/midad/releases/tag/v0.2.1">v0.2.1 release</a>, each with a <code>.sha256</code>.</span><span class="ar" lang="ar">أرشيفات Linux (x86-64 وarm64) وmacOS (Apple silicon وIntel) على <a href="https://github.com/mdexec/midad/releases/tag/v0.2.1">إصدار v0.2.1</a>، ومع كل أرشيف <code dir="ltr">.sha256</code>.</span></li>
+      <li><pre><code>git clone https://github.com/mdexec/midad \
+  &amp;&amp; cd midad \
+  &amp;&amp; cargo build --release</code></pre><span class="note"><span class="en">or from source</span><span class="ar" lang="ar">أو من المصدر</span></span></li>
+      <li class="prose"><span class="en">The C backend needs <code>cc</code>; the interpreter needs nothing.</span><span class="ar" lang="ar">واجهة C تحتاج <code dir="ltr">cc</code>؛ والمفسِّر لا يحتاج شيئاً.</span></li>
+      <li class="prose"><span class="en">Cranelift links <code>libmidad_rt.a</code>. The 0.2.1 archives and <code>cargo install</code> carry the binary without it: build one with <code>cargo build -p midad-rt --release</code> and point <code>MIDAD_RT_A</code> at it.</span><span class="ar" lang="ar">تربط واجهة Cranelift الملف <code dir="ltr">libmidad_rt.a</code>. ولا يأتي هذا الملف مع أرشيفات الإصدار 0.2.1 ولا مع <code dir="ltr">cargo install</code>: ابنِه بالأمر <code dir="ltr">cargo build -p midad-rt --release</code> ثم اضبط <code dir="ltr">MIDAD_RT_A</code> على مساره.</span></li>
     </ul>
   </section>
 </div>

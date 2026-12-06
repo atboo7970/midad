@@ -46,7 +46,7 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--rule)}
 .landing .cols>section{padding:16px 20px 18px 0;border-right:1px solid var(--rule);min-width:0}
 .landing .cols>section:last-child{border-right:0;padding-right:0}
-.landing h2{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 8px;font-weight:400;color:var(--muted)}
+.landing h2{font-family:var(--mono);font-size:12.5px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 10px;font-weight:600;color:var(--ink);padding-top:18px;border-top:1px solid var(--rule-2)}
 .landing .tbl{width:100%;border-collapse:collapse;font-size:11.5px}
 .landing .tbl th{text-align:right;padding:4px 8px;color:var(--muted);font-weight:400;font-size:10px;letter-spacing:.1em;text-transform:uppercase;border-bottom:1px solid var(--rule-2)}
 .landing .tbl th:first-child, .landing .tbl td:first-child{text-align:left;padding-left:0}
@@ -57,6 +57,20 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .tbl caption{caption-side:bottom;text-align:left;font-size:10.5px;color:var(--muted);padding-top:6px}
 .landing ul.tight{margin:0;padding-left:14px}
 .landing ul.tight li{margin:2px 0;font-size:12px}
+.landing ul.rows{list-style:none;margin:0;padding:0}
+.landing ul.rows li{padding:9px 0;border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.45}
+.landing ul.rows li:last-child{border-bottom:0;padding-bottom:0}
+.landing ul.rows .lim{display:block;color:var(--ink)}
+.landing ul.rows .qual{display:block;margin-top:3px;color:var(--muted);font-size:11.5px}
+.landing ul.inst{list-style:none;margin:0;padding:0}
+.landing ul.inst li{padding:10px 0;border-bottom:1px solid var(--rule);font-size:12.5px;line-height:1.5}
+.landing ul.inst li:last-child{border-bottom:0;padding-bottom:0}
+.landing ul.inst li.prose{color:var(--body)}
+.landing ul.inst pre{margin:0;padding:7px 9px;background:var(--panel);border:1px solid var(--rule);overflow-x:auto;white-space:pre;font-size:11.5px;line-height:1.4;color:var(--ink);-webkit-overflow-scrolling:touch}
+.landing ul.inst pre code{background:none;padding:0;font-size:inherit}
+.landing ul.inst .note{display:block;margin-top:5px;font-size:11px;line-height:1.5;color:var(--muted)}
+.landing .tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.landing .tblwrap .tbl{min-width:320px}
 .landing .note{font-size:11.5px;color:var(--muted);margin:8px 0 0}
 .landing footer{display:block;width:100%;max-width:none;border-top:1px solid var(--rule);margin-top:0;padding:12px 0 40px;color:var(--muted);font-size:11px}
 .landing footer .row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
@@ -74,10 +88,15 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 }
 @media (max-width:640px){
 .landing .wrap{padding:0 14px}
-.landing h1{font-size:24px}
+.landing h1{font-size:27px;line-height:1.12}
 .landing .kv{grid-template-columns:1fr;gap:1px}
 .landing .kv dt{padding-top:6px}
 .landing .term pre{font-size:11px}
+.landing{font-size:13px}
+.landing h2{font-size:12px;padding-top:16px}
+.landing .cols>section{padding:0 0 20px}
+.landing ul.rows li, .landing ul.inst li{font-size:12.5px}
+.landing ul.inst pre{font-size:11px}
 }
 .landing{min-height:100dvh}
 
@@ -110,4 +129,17 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 @media (max-width:640px){
 .landing .docindex{grid-template-columns:1fr;gap:0}
 .landing .docindex .grp{padding-top:10px}
+}
+
+/* the phone reads hero, the program, measured, limits, install, then the
+   whole index at the end: the links do not stand between the reader and the
+   thing he came for */
+@media (max-width:1100px){
+.landing > .wrap{display:flex;flex-direction:column}
+.landing .grid, .landing .left{display:contents}
+.landing .hero{order:1}
+.landing .term{order:2;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.landing .cols{order:3}
+.landing .docindex{order:4;border-top:1px solid var(--rule);margin-top:0;padding:16px 0 22px}
+.landing footer{order:5}
 }
