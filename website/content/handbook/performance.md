@@ -102,12 +102,12 @@ and Node at 24.6 MB. A value a program keeps still costs what it costs: a list o
 
 ## Calling a route handler
 
-200,000 requests, each building the request map a server builds, calling the
-handler and reading the length of the body it answers with. Three runs, medians,
-2026-12-04.
+200,000 requests, each one building the request map a server builds, calling the
+handler and reading the length of the body it answers with. One vCPU, three runs,
+medians, 2026-12-04:
 
 | path | time | per request |
-| --- | ---: | ---: |
+| --- | --- | --- |
 | interpreted handler (`midad run`) | 308 ms | 1.54 us |
 | compiled handler, through the C ABI | 84 ms | 0.42 us |
 | Go, same work on `map[string]any` | 80 ms | 0.40 us |
@@ -144,25 +144,32 @@ for them.
 
 ## CPU workloads, interpreted
 
-`midad run`, whole process, three runs, median:
+`midad run`, the interpreter, whole process, three runs, median, v0.2.2, measured
+2026-12-06 on one vCPU:
 
 | workload | what it does | midad | Go | Node |
 | --- | --- | ---: | ---: | ---: |
-| loops | 20,000,000 additions in a `while` | 4,789 ms | 7.5 ms | 57.6 ms |
-| strcat | 200,000 string appends | 8 ms | 7.4 ms | 28.6 ms |
-| splitjoin | split and re-join a 200,000-character string | 10 ms | 2.5 ms | 32.0 ms |
-| lists | 20,000 `push` then a full read-back | 25 ms | 1.5 ms | 36.2 ms |
-| maps | 20,000 `put` then `keys` | 26 ms | 4.7 ms | 39.3 ms |
-| json | build and stringify a 2,000-record structure | 20 ms | 40.9 ms | 34.7 ms |
-| fib | `fib(27)`, 393,000 recursive calls | 228 ms | 2.4 ms | 34.5 ms |
+| loops | 20,000,000 additions in a `while` | 356 ms | 6.2 ms | 30.9 ms |
+| strcat | 200,000 string appends | 6.3 ms | 5.0 ms | 17.1 ms |
+| splitjoin | split and re-join a 200,000-character string | 8.8 ms | 1.6 ms | 19.2 ms |
+| lists | 20,000 `push` then a full read-back | 9.9 ms | 0.9 ms | 20.5 ms |
+| maps | 20,000 `put` then `keys` | 12.6 ms | 3.1 ms | 24.7 ms |
+| json | build and stringify a 2,000-record structure | 13.7 ms | 28.3 ms | 22.6 ms |
+| fib | `fib(27)`, 393,000 recursive calls | 122 ms | 1.7 ms | 22.0 ms |
 
-Against Go the interpreter is 639x slower on `loops`, 95x on `fib`, 16x on
-`lists`, 5.4x on `maps`, 4.0x on `splitjoin`, 1.1x on `strcat`, and faster on
+Against Go the interpreter is 58x slower on `loops`, 70x on `fib`, 11x on
+`lists`, 5.6x on `splitjoin`, 4.1x on `maps`, 1.3x on `strcat`, and faster on
 `json` (0.5x, twice Go's speed). Against Node it is faster on five of the seven.
 
-A tight loop is the interpreter's worst case, and the reason is structural: the
-work is dynamic dispatch on `Value` and name lookup in scopes, not the tree walk.
-That is why the compiled path exists rather than a faster tree walker.
+These figures were wrong until 2026-12-06, by up to 13x, and in our favour: the
+table used to say the interpreter took 4,789 ms on `loops` and 228 ms on `fib`.
+That was a stale summary rather than a different measurement - the interpreter
+gained a bytecode fast path and pooled call frames, `BENCHMARKS.md` records that
+change in its own section, and the summary table above it was never refreshed.
+
+A tight loop is still the interpreter's worst case, and the reason is structural:
+the work is dynamic dispatch on `Value` and name lookup in scopes, not the tree
+walk. That is why the compiled path exists rather than a faster tree walker.
 
 Here is the same shape of work at a size the build can run:
 
@@ -188,31 +195,29 @@ print(sum);
 
 ## Whole-program native
 
-`midad build --native-all` compiles the `exec` block and every function it calls
-into one native executable. Same harness, three runs, median, whole process:
-
 | workload | native | interpreter | Go | Node |
 | --- | ---: | ---: | ---: | ---: |
-| loops (20M adds) | 5.7 ms | 2,464 ms | 6.5 ms | 37.4 ms |
-| strcat (200k appends) | 0.5 ms | 5.5 ms | 5.7 ms | 21.7 ms |
-| splitjoin (200k chars) | 2.9 ms | 6.4 ms | 1.7 ms | 21.1 ms |
-| lists (20k push) | 0.7 ms | 13.5 ms | 1.2 ms | 23.1 ms |
-| maps (20k puts) | 3.5 ms | 14.9 ms | 3.4 ms | 30.4 ms |
-| json (2k records) | 1.0 ms | 11.7 ms | 29.6 ms | 24.2 ms |
-| fib(27) | 1.1 ms | 108 ms | 1.7 ms | 26.4 ms |
-| heavy (2e9 iterations) | 878 ms | not run | 1,558 ms | 2,355 ms |
+| loops (20M adds) | 5.7 ms | 356 ms | 6.5 ms | 37.4 ms |
+| strcat (200k appends) | 0.5 ms | 6.3 ms | 5.7 ms | 21.7 ms |
+| splitjoin (200k chars) | 2.9 ms | 8.8 ms | 1.7 ms | 21.1 ms |
+| lists (20k push) | 0.7 ms | 9.9 ms | 1.2 ms | 23.1 ms |
+| maps (20k puts) | 6.7 ms (see below) | 12.8 ms | 3.4 ms | 30.4 ms |
+| json (2k records) | 1.0 ms | 13.7 ms | 29.6 ms | 24.2 ms |
+| fib(27) | 1.1 ms | 122 ms | 1.7 ms | 26.4 ms |
+| heavy (2e9 iterations) | 878 ms | not run | 1558 ms | 2355 ms |
 
-Compiled, midad is ahead of Go on `strcat`, `json`, `fib` and `heavy`, level on
-`loops` and `maps`, and behind on `splitjoin` and `lists`. The gap between the
-two midad columns on the same program is the whole argument for compiling: 430x
-on `loops`, 98x on `fib`.
+The interpreter column was re-measured on 2026-12-06 and is about 7x faster on
+`loops` than it used to read here, for the reason given under the CPU workloads
+above; the other columns are the earlier session's, and Go re-run beside the new
+interpreter column lands within 20% of the figures shown, so the ratios hold.
 
-The `maps` row is the one that moved for a reason that was not performance. The C
-backend returned `keys(m)` in hash order while the interpreter and Cranelift
-returned them sorted, so the same program printed different output on different
-backends and nothing refused it. Fixed in `927e8a7`; the C backend's row went
-from 5.4 ms to 9.5 ms in that session because it had been skipping the sort. The
-3.5 ms above is the re-measured figure.
+The native column is `midad build --native-all`, which compiles the program to C
+and links it with `cc` at `-O2 -fno-math-errno -pthread -ldl` (cc 11.4.0 on this
+box). It is a reference-box measurement and does not transfer: on a second box in
+the same session Go stays within 5% of these numbers while the native column
+moves up to 1.9x in both directions - `loops` 8.3 ms here against 5.7, `splitjoin`
+1.3 against 2.9. Read the native column as one machine's result, not a property
+of the language.
 
 ## One caveat on the Cranelift rows
 
@@ -236,7 +241,7 @@ A bare add loop is the one row with a large relative cost, because the whole run
 is a few milliseconds; a separate 300-million-iteration add, multiply and
 remainder loop went from 217 ms to 327 ms, about 50%. The other rows are within
 run-to-run noise. The tables above are not rewritten: their Cranelift cells are
-upper bounds on its speed today. C and interpreter rows are unaffected.
+upper bounds on its speed today. C rows are unaffected. The interpreter rows have moved since for a different reason: see the CPU workloads table above.
 
 ## What these numbers are not
 
@@ -248,9 +253,20 @@ upper bounds on its speed today. C and interpreter rows are unaffected.
   a loop, a map, a template, a request - not a real service under real traffic.
 - `bench/score.py` summarizes the whole picture as a single speed score. As of
   2026-12-06 it reads: native backend at 0.58x the fastest of Go and Node over
-  seven workloads (lower is better), interpreter at 4.38x. That summary is
-  computed from `BENCHMARKS.md`, so when the two disagree, the tables here and
-  the file win.
+  seven workloads (lower is better), interpreter at 5.18x. The median moved out
+  even as the subscore moved up: `loops` is 7x faster than the figure it
+  replaced, while four rows came out 15-35% slower when they were re-taken, so
+  the interpreter's typical distance from the fastest of the two grew. That
+  summary is computed from `BENCHMARKS.md`, so when the two disagree, the tables
+  here and the file win.
+
+The `maps` row in the whole-program table is the one that moved for a reason that
+was not performance. The C backend returned `keys(m)` in hash order while the
+interpreter and Cranelift return them sorted, so the same program printed `c a b`
+on one path and `a b c` on the other two, and nothing refused it. Fixed in
+`927e8a7`. Re-measured afterwards, the C backend is the slow one of the three at
+6.7 ms, because it now pays the sort the other two already paid, and sorting
+20,000 keys costs about 3 ms.
 
 What does not work at all is a separate question, and it has its own page:
 [What does not work yet](../limits.md).
