@@ -53,6 +53,31 @@ jobs:
           (cd site && ../target/release/midad run site.md export)
           git diff --exit-code -- site/index.html
 
+  # The eval harness has to keep working even when nobody runs it by hand, and
+  # the reference solutions are the only part of it that needs no model: if they
+  # stop passing, the tasks or the language changed under the harness. The
+  # coverage numbers are printed with them, so every push records what each
+  # backend covers.
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: build midad
+        run: cargo build --release -p midad
+      - name: reference solutions pass on both languages
+        run: python3 eval/run.py --refs --lang midad python --out "$RUNNER_TEMP/results.json"
+      - name: what each backend covers
+        run: |
+          {
+            echo '### builtin coverage'
+            echo '```'
+            python3 eval/coverage_cranelift.py --midad target/release/midad --backend cranelift
+            python3 eval/coverage_cranelift.py --midad target/release/midad --backend c
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
   # The release workflow ships macOS builds and the Linux job never ran on one.
   # `continue-on-error` is on until the first runs show whether the suite is
   # clean there: a macOS-only failure is reported, not hidden, and the flag is

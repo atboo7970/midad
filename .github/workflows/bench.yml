@@ -1,0 +1,65 @@
+name: bench
+
+# The numbers in BENCHMARKS.md come from one vCPU, measured by hand, interleaved
+# with Go and Node in the same session. A shared runner cannot reproduce those,
+# so this job does not publish numbers and does not gate on them: it runs the
+# same suite on a fixed image, records every median with the range it came from,
+# and keeps the record as an artifact. What it is for is the trend, and a spread
+# wide enough to say the numbers cannot be compared.
+on:
+  workflow_dispatch:
+    inputs:
+      reps:
+        description: timed runs per implementation
+        default: "3"
+      only:
+        description: one workload name, or empty for all of them
+        default: ""
+  schedule:
+    - cron: "41 2 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: Swatinem/rust-cache@v2
+      - name: build midad
+        run: cargo build --release -p midad
+      - name: the suite, with the range behind every median
+        env:
+          REPS: ${{ inputs.reps || '3' }}
+          ONLY: ${{ inputs.only }}
+        run: |
+          set -euo pipefail
+          args=(--json "$RUNNER_TEMP/bench.json" --reps "$REPS")
+          if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
+          python3 bench/suite.py "${args[@]}" | tee "$RUNNER_TEMP/bench.txt"
+      - name: summary
+        if: always()
+        run: |
+          {
+            echo "### bench suite on a shared runner (trend only, not a published number)"
+            echo '```'
+            cat "$RUNNER_TEMP/bench.txt" 2>/dev/null || echo "the suite did not finish"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/bench.json
+            ${{ runner.temp }}/bench.txt
+          if-no-files-found: warn
