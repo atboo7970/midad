@@ -78,6 +78,12 @@ jobs:
         run: python3 website/finalize.py website/app/dist/app/browser
       - name: the prerendered pages must stand on their own, and agree on one URL shape
         run: python3 website/check_prerendered.py website/app/dist/app/browser
+      # The HTML can be complete and the page still blank: the reveal layer hides
+      # a section and brings it back on scroll, so a page can ship its text and
+      # render nothing. This drives Chrome over the built site at a phone and a
+      # desktop viewport and fails when a reader would see an empty page.
+      - name: every page must be visible with scripts on
+        run: node website/check_visible.mjs website/app/dist/app/browser
       - name: assemble the site GitHub Pages serves
         run: |
           mkdir -p deploy
