@@ -650,16 +650,20 @@ class Builder:
         page.toc = build_toc(md.toc_tokens)
 
     def extract_blocks(self, page):
-        text = page.raw
+        # `page_md` and not `text`: every branch below reads and writes local
+        # names, and one of them writing `text` silently replaced the page's
+        # Markdown with a repository file, so the last line of this method
+        # appended that file's tail to the page body.
+        page_md = page.raw
         fragments = []
         out = []
         pos = 0
         pending_expect = None
-        blocks = list(FENCE.finditer(text))
+        blocks = list(FENCE.finditer(page_md))
         idx = 0
         while idx < len(blocks):
             m = blocks[idx]
-            out.append(text[pos:m.start()])
+            out.append(page_md[pos:m.start()])
             info = m.group(2).strip()
             code = m.group(3)
             info_parts = info.split()
@@ -716,9 +720,12 @@ class Builder:
                 if not src.is_file():
                     fragments.append(self.fail(page, f"no such repository file: {arg}"))
                 else:
-                    text = src.read_text()
-                    (page.work / src.name).write_text(text)
-                    fragments.append(code_block(text, "midad", title=arg))
+                    # The repository file's own text, never `page_md`: writing it
+                    # into a name this method later slices put the file's tail into
+                    # the page body (issue #14).
+                    source = src.read_text()
+                    (page.work / src.name).write_text(source)
+                    fragments.append(code_block(source, "midad", title=arg))
             elif kind == "file":
                 name = arg
                 target = page.work / name
@@ -736,7 +743,7 @@ class Builder:
             out.append(f"\n\n@@BLOCK{len(fragments) - 1}@@\n\n")
             pos = blocks[idx].end()
             idx += 1
-        out.append(text[pos:])
+        out.append(page_md[pos:])
         return "".join(out), fragments
 
     # -- examples ----------------------------------------------------------
@@ -2433,10 +2440,29 @@ def absolute_links(text, src):
     return MD_LINK.sub(fix, text)
 
 
+LIB_FENCE = re.compile(r"^(`{3,})lib[ \t]+(\S+)[ \t]*\n\1[ \t]*$", re.S | re.M)
+
+
+def expand_lib_fences(md):
+    """A `lib` fence has no body in the page source; the file it names is the body.
+
+    llms-full.txt is the page's own Markdown, so without this the six module pages
+    reached a model as an empty code block where the module should be.
+    """
+
+    def repl(m):
+        src = ROOT / m.group(2)
+        if not src.is_file():
+            return m.group(0)
+        return "%smidad\n%s\n%s" % (m.group(1), src.read_text().rstrip("\n"), m.group(1))
+
+    return LIB_FENCE.sub(repl, md)
+
+
 def page_markdown(page):
     if page.generated:
         return html_to_text(page.body_html, page_url(page.src))
-    return absolute_links(page.raw.strip(), page.src)
+    return absolute_links(expand_lib_fences(page.raw.strip()), page.src)
 
 
 def table_cell(text):
