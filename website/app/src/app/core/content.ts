@@ -25,7 +25,7 @@ export interface Crumb {
 }
 
 export interface Block {
-  type: 'html' | 'code' | 'output' | 'callout' | 'table' | 'list' | 'facts';
+  type: 'html' | 'code' | 'output' | 'callout' | 'table' | 'list' | 'facts' | 'playground';
   html?: string;
   lang?: string;
   filename?: string;

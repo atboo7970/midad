@@ -91,6 +91,29 @@ the gates exist for.
 - The search index is fetched lazily, one shard per section, and the first paint
   needs only the manifest.
 
+## 6. The playground
+
+`/docs/playground/` runs a program in the reader's browser. It is the one place
+on the site that ships code which executes a program, and it keeps the rules
+above:
+
+- The interpreter is `crates/midad-core` compiled to `wasm32-unknown-unknown` by
+  `crates/midad-wasm`, built at deploy time by `website/playground/build.sh` and
+  written to `website/app/public/playground/`, which is generated and never
+  committed. Nothing reads the module while the site builds, so the prerender is
+  still plain HTML and a reader without JavaScript still gets the prose.
+- A run happens in a Web Worker the page creates for it and kills when it ends,
+  so a program that loops forever cannot freeze the page and one that crashes
+  the interpreter cannot leave state behind.
+- What a run may do is decided in `midad-core::sandbox`, the same code the
+  server's `eval_source` builtin uses, and the page states the limits it
+  enforces rather than leaving them to be discovered.
+- Two checks run before a deploy: `website/playground/check.mjs` runs the module
+  in Node against programs whose answers are known, and
+  `website/playground/check-page.mjs` drives the built page in Chrome, presses
+  Run and reads the output pane. Both are steps in `pages.yml`, and the second
+  keeps the screenshot it took.
+
 ## Keeping this honest
 
 This file describes the build as it is. When a change makes one of these

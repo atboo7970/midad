@@ -4,6 +4,25 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## Unreleased
+
+The playground: the interpreter builds for WebAssembly and runs a program in the
+browser, on the site at `/docs/playground/`. Nothing about the language changed
+for it - the module is built from the same `midad-core`, and a build with no
+operating system under it refuses `db.open`, a `native:` library and `http_get`
+by name instead of dropping them.
+
+Two behaviour changes in the sandbox behind that page, which is also what the
+`eval_source` builtin runs. `midad run` is untouched: it does not go through the
+sandbox.
+
+- A structural warning no longer refuses the program: the sandbox runs it and
+  reports the warning, which is what `midad run` has always done. Before, one
+  warning and the snippet did not run at all.
+- A program with `imports:` is refused. Before, the import was silently missing
+  and the program ran as if it had not asked for it, which is a wrong answer
+  that looks like a right one.
+
 ## 0.2.2 - 2026-12-06
 
 Security: a directory grant let a symlink write out of it, and 0.2.0 and 0.2.1

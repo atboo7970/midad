@@ -28,6 +28,9 @@
           @case ('table') {
             <app-data-table [html]="block.html || ''" />
           }
+          @case ('playground') {
+            <app-playground />
+          }
           @default {
             <app-html-block [html]="block.html || ''" />
           }

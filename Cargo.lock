@@ -778,6 +778,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "midad-wasm"
+version = "0.2.2"
+dependencies = [
+ "midad-core",
+ "serde_json",
+]
+
+[[package]]
 name = "miette"
 version = "7.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

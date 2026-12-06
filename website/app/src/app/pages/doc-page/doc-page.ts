@@ -11,6 +11,7 @@ import { CodeBlock } from '../../components/code-block/code-block';
 import { Callout } from '../../components/callout/callout';
 import { DataTable } from '../../components/data-table/data-table';
 import { HtmlBlock } from '../../components/html-block/html-block';
+import { Playground } from '../../components/playground/playground';
 import { SiteFooter } from '../../components/site-footer/site-footer';
 
 export const pageResolver: ResolveFn<PageData> = (route) =>
@@ -20,7 +21,7 @@ export const pageResolver: ResolveFn<PageData> = (route) =>
   selector: 'app-doc-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [SiteHeader, SidebarTree, OnPageToc, Breadcrumbs, CodeBlock, Callout, DataTable,
-            HtmlBlock, SiteFooter, RouterLink, Reveal],
+            HtmlBlock, Playground, SiteFooter, RouterLink, Reveal],
   templateUrl: './doc-page.html',
   styles: `:host { display: contents; }`,
 })
