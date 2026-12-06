@@ -187,3 +187,97 @@ fn a_directory_grant_that_is_a_symlink_covers_nothing() {
     assert!(err.contains("denied"), "{err}");
     assert_eq!(read_at(&d, "data/", "data/in.txt").as_deref(), Ok("inside\n"));
 }
+
+/// A dangling symlink is the one shape a lexical check lets through: the link
+/// has no target to resolve, so the path stays inside the grant when it is read
+/// as text while the write lands wherever the link points. A write must not
+/// create a file outside the granted directory through it.
+#[cfg(unix)]
+#[test]
+fn a_dangling_symlink_inside_the_directory_cannot_carry_a_write_out() {
+    let d = scratch("dangling");
+    let outside = d.join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir");
+    let planted = outside.join("planted.txt");
+    std::os::unix::fs::symlink(&planted, d.join("data/dangling.txt")).expect("symlink");
+    let base = d.to_str().expect("utf8");
+    let g = format!("\"{base}/data/\"");
+    let exec = format!("let p = \"{base}/\" + \"data/dangling.txt\";\nprint(str(write_file(p, \"x\")));");
+    let r = run(&program("", &g, &exec));
+    assert!(
+        !planted.exists(),
+        "a dangling symlink carried a write outside the grant: {r:?}"
+    );
+    match r {
+        Err(e) => assert!(e.contains("denied"), "{e}"),
+        Ok(o) => assert_eq!(o, "false\n"),
+    }
+}
+
+/// The read side of the same shape. A dangling link has nothing to read, so a
+/// read is refused rather than served, and a link whose target exists is refused
+/// by the resolution the directory branch already does.
+#[cfg(unix)]
+#[test]
+fn a_dangling_symlink_inside_the_directory_cannot_serve_a_read_out() {
+    let d = scratch("danglingread");
+    let outside = d.join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir");
+    std::fs::write(outside.join("secret.txt"), "OUTSIDE").expect("w");
+    std::os::unix::fs::symlink(outside.join("missing.txt"), d.join("data/dangling.txt"))
+        .expect("symlink");
+    let e = read_at(&d, "data/", "data/dangling.txt").expect_err("must be denied");
+    assert!(e.contains("denied"), "{e}");
+}
+
+/// A symlink in the middle of a path inside the granted directory. Its parent
+/// resolves through the link to a directory outside the grant, so the write is
+/// refused whether or not the directory it points at exists yet.
+#[cfg(unix)]
+#[test]
+fn a_symlink_in_the_middle_of_a_path_cannot_carry_a_write_out() {
+    let d = scratch("middlelink");
+    let outside = d.join("outside");
+    std::fs::create_dir_all(&outside).expect("mkdir");
+    std::os::unix::fs::symlink(&outside, d.join("data/mid")).expect("symlink");
+    let base = d.to_str().expect("utf8");
+    let g = format!("\"{base}/data/\"");
+    let exec = format!("let p = \"{base}/\" + \"data/mid/new.txt\";\nprint(str(write_file(p, \"x\")));");
+    let r = run(&program("", &g, &exec));
+    assert!(!outside.join("new.txt").exists(), "a middle symlink carried a write out: {r:?}");
+    match r {
+        Err(e) => assert!(e.contains("denied"), "{e}"),
+        Ok(o) => assert_eq!(o, "false\n"),
+    }
+    // the same shape pointing at a directory that does not exist yet
+    std::fs::remove_file(d.join("data/mid")).expect("unlink");
+    std::os::unix::fs::symlink(d.join("nowhere"), d.join("data/mid")).expect("symlink");
+    let r = run(&program("", &g, &exec));
+    assert!(!d.join("nowhere/new.txt").exists(), "a dangling middle symlink carried a write out: {r:?}");
+    assert!(r.is_err() || r.as_deref() == Ok("false\n"), "{r:?}");
+}
+
+/// A grant whose own parent is a symlink still names the real directory: the
+/// write lands inside it, and a path that climbs out of it is refused.
+#[cfg(unix)]
+#[test]
+fn a_grant_under_a_symlinked_parent_covers_only_the_real_directory() {
+    let d = scratch("linkparent");
+    let real = d.join("real/sub");
+    std::fs::create_dir_all(&real).expect("mkdir");
+    let elsewhere = d.join("elsewhere");
+    std::fs::create_dir_all(&elsewhere).expect("mkdir");
+    std::os::unix::fs::symlink(d.join("real"), d.join("plink")).expect("symlink");
+    let base = d.to_str().expect("utf8");
+    let g = format!("\"{base}/plink/sub/\"");
+    let inside = format!("let p = \"{base}/\" + \"plink/sub/in.txt\";\nprint(str(write_file(p, \"ok\")));");
+    assert_eq!(run(&program("", &g, &inside)).as_deref(), Ok("true\n"));
+    assert_eq!(std::fs::read_to_string(real.join("in.txt")).expect("read back"), "ok");
+    let out = format!("let p = \"{base}/\" + \"plink/sub/../../elsewhere/evil.txt\";\nprint(str(write_file(p, \"x\")));");
+    let r = run(&program("", &g, &out));
+    assert!(!elsewhere.join("evil.txt").exists(), "climbed out of the grant: {r:?}");
+    match r {
+        Err(e) => assert!(e.contains("denied"), "{e}"),
+        Ok(o) => assert_eq!(o, "false\n"),
+    }
+}
