@@ -109,6 +109,8 @@ line, and the bytes are exactly what you wrote.
 
 A hole the map does not bind is `E0241` when the map is written out at the call
 site; pass a map held in a variable and the holes go unchecked.
+The rules that bite, including what a native build refuses, are on
+[HTML templates](templates.md).
 
 ## Handler routes
 

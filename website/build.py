@@ -307,6 +307,7 @@ NAV = [
         ("handbook/modules.md", "Modules and imports"),
         ("handbook/permissions.md", "Permissions and the frontmatter"),
         ("handbook/routes.md", "Routes and serving"),
+        ("handbook/templates.md", "HTML templates"),
         ("handbook/database.md", "The database layer"),
         ("handbook/errors.md", "Errors and diagnostics"),
         ("handbook/layout.md", "Project layout"),
