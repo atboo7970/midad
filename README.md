@@ -114,7 +114,7 @@ somewhere else without handing it your whole machine.
 ## Install
 
 Prebuilt binaries are attached to
-[v0.2.2](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
+[v0.2.3](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
 next to it:
 
 | archive | what it needs |
@@ -129,7 +129,7 @@ numbers above are read off the binaries with `readelf --version-info`, not
 assumed. On macOS, `brew install midadlang/tap/midad` installs the same prebuilt
 binary from [midadlang/homebrew-tap](https://github.com/midadlang/homebrew-tap); its
 `Formula/midad.rb` carries the version and the four checksums of the release it
-was last updated for (0.2.2). `packaging/homebrew/midad.rb` in this repo is the
+was last updated for (0.2.3). `packaging/homebrew/midad.rb` in this repo is the
 template that update is made from.
 
 Or build from source: Rust (stable) and `cc`, about a minute. Go and Node are
@@ -370,7 +370,7 @@ it is not an audit. Treat this as pre-1.0 software.
 
 ## Status and roadmap
 
-Status: **early, not production-ready.** The tree is at 0.2.2, and 0.2.2 is the
+Status: **early, not production-ready.** The tree is at 0.2.3, and 0.2.3 is the
 last release. The language is settled enough to write real programs; the tooling
 and the native backend are still filling in.
 
