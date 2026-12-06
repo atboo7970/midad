@@ -6,9 +6,10 @@ what changed and what to do about it.
 
 ## 0.2.1 - 2026-12-06
 
-Security fixes. Every one of these is a way a program got something its
-`permissions:` block did not name; 0.2.0 is public and carries all of them, so
-this release exists before any other work.
+Security fixes. Most of these are a way a program got something its
+`permissions:` block did not name, and two are a program or one request taking
+the process down; 0.2.0 is public and carries all of them, so this release
+exists before any other work.
 
 - `static:` is a filesystem read, so it needs an `fs_read` grant that covers the
   directory it serves, or `*` (E0305). `static: "/"` with only a `listen` grant
@@ -24,6 +25,16 @@ this release exists before any other work.
 - A symlink at a granted path whose target does not exist yet is refused too,
   for `fs_write` as well as for reads: resolving the target failed, and the
   fallback then compared the link against itself.
+- Recursion stops at a depth the stack can hold. The depth limit was 10,000
+  against a stack that holds a few hundred debug frames, so it could never
+  fire: a self-recursive program died with "has overflowed its stack" and exit
+  134, and one request to a route that recursed took the whole server with it.
+  The limit and the stack are one number now, the refusal names the limit and
+  the flag that raises it, and a server sizes each worker's stack the same way,
+  so a recursive handler answers with a diagnostic and the process keeps
+  serving. Compiled handlers are not covered yet: their recursion runs on the C
+  stack with no counter. A long flat expression no longer overflows the
+  checker's stack either; it checks.
 - docs/SCOREBOARD.md is recounted from the repository: 91 error codes (89
   asserted), 561 tests, and a total of 86/100 rather than the stale 84.
 
