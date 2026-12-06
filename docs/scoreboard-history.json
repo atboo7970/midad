@@ -112,22 +112,6 @@
   "note": "native: 16-byte values, cheaper split, faster map growth, thin LTO; six of eight workloads now ahead of Go"
  },
  {
-  "date": "2026-12-03 22:10",
-  "total": 83,
-  "areas": {
-   "Language features": 85,
-   "Checker": 92,
-   "Backends": 100,
-   "Tests": 71,
-   "Docs": 77,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 94,
-   "Distribution readiness": 100
-  },
-  "note": ""
- },
- {
   "date": "2026-12-03 22:12",
   "total": 74,
   "areas": {
@@ -240,55 +224,7 @@
   "note": ""
  },
  {
-  "date": "2026-12-03 23:15",
-  "total": 78,
-  "areas": {
-   "Language features": 87,
-   "Checker": 80,
-   "Backends": 85,
-   "Tests": 86,
-   "Docs": 78,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 94,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
   "date": "2026-12-03 23:16",
-  "total": 78,
-  "areas": {
-   "Language features": 87,
-   "Checker": 82,
-   "Backends": 85,
-   "Tests": 86,
-   "Docs": 78,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 94,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-03 23:16",
-  "total": 78,
-  "areas": {
-   "Language features": 87,
-   "Checker": 82,
-   "Backends": 85,
-   "Tests": 86,
-   "Docs": 78,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 94,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-03 23:28",
   "total": 78,
   "areas": {
    "Language features": 87,
@@ -352,70 +288,6 @@
   "note": ""
  },
  {
-  "date": "2026-12-03 23:50",
-  "total": 84,
-  "areas": {
-   "Language features": 87,
-   "Checker": 100,
-   "Backends": 100,
-   "Tests": 86,
-   "Docs": 92,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 99,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-03 23:51",
-  "total": 84,
-  "areas": {
-   "Language features": 87,
-   "Checker": 100,
-   "Backends": 100,
-   "Tests": 86,
-   "Docs": 92,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 99,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-03 23:53",
-  "total": 84,
-  "areas": {
-   "Language features": 87,
-   "Checker": 100,
-   "Backends": 100,
-   "Tests": 86,
-   "Docs": 92,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 99,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-04 00:08",
-  "total": 84,
-  "areas": {
-   "Language features": 87,
-   "Checker": 100,
-   "Backends": 100,
-   "Tests": 86,
-   "Docs": 92,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 99,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
   "date": "2026-12-04 00:34",
   "total": 82,
   "areas": {
@@ -464,39 +336,7 @@
   "note": ""
  },
  {
-  "date": "2026-12-04 00:55",
-  "total": 84,
-  "areas": {
-   "Language features": 89,
-   "Checker": 99,
-   "Backends": 100,
-   "Tests": 86,
-   "Docs": 94,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 99,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
   "date": "2026-12-04 00:56",
-  "total": 84,
-  "areas": {
-   "Language features": 89,
-   "Checker": 100,
-   "Backends": 100,
-   "Tests": 86,
-   "Docs": 94,
-   "LLM-writability": 55,
-   "Speed": 73,
-   "Safety": 99,
-   "Distribution readiness": 60
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-04 01:07",
   "total": 84,
   "areas": {
    "Language features": 89,
@@ -560,54 +400,6 @@
   "note": ""
  },
  {
-  "date": "2026-12-06 08:29",
-  "total": 86,
-  "areas": {
-   "Language features": 93,
-   "Checker": 99,
-   "Backends": 85,
-   "Tests": 96,
-   "Docs": 100,
-   "LLM-writability": 55,
-   "Speed": 72,
-   "Safety": 70,
-   "Distribution readiness": 100
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-06 08:34",
-  "total": 86,
-  "areas": {
-   "Language features": 93,
-   "Checker": 99,
-   "Backends": 85,
-   "Tests": 96,
-   "Docs": 100,
-   "LLM-writability": 55,
-   "Speed": 72,
-   "Safety": 70,
-   "Distribution readiness": 100
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-06 08:37",
-  "total": 86,
-  "areas": {
-   "Language features": 93,
-   "Checker": 99,
-   "Backends": 85,
-   "Tests": 96,
-   "Docs": 100,
-   "LLM-writability": 55,
-   "Speed": 72,
-   "Safety": 70,
-   "Distribution readiness": 100
-  },
-  "note": ""
- },
- {
   "date": "2026-12-06 08:50",
   "total": 88,
   "areas": {
@@ -622,85 +414,5 @@
    "Distribution readiness": 100
   },
   "note": "Safety 70 -> 94: the four refusal probes were not run in that checkout, so the score before this row was 24 low. The language did not change."
- },
- {
-  "date": "2026-12-06 08:56",
-  "total": 88,
-  "areas": {
-   "Language features": 93,
-   "Checker": 99,
-   "Backends": 85,
-   "Tests": 96,
-   "Docs": 100,
-   "LLM-writability": 55,
-   "Speed": 72,
-   "Safety": 94,
-   "Distribution readiness": 100
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-06 09:00",
-  "total": 88,
-  "areas": {
-   "Language features": 93,
-   "Checker": 99,
-   "Backends": 85,
-   "Tests": 96,
-   "Docs": 100,
-   "LLM-writability": 55,
-   "Speed": 72,
-   "Safety": 94,
-   "Distribution readiness": 100
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-06 09:43",
-  "total": 88,
-  "areas": {
-   "Language features": 93,
-   "Checker": 99,
-   "Backends": 85,
-   "Tests": 96,
-   "Docs": 100,
-   "LLM-writability": 55,
-   "Speed": 72,
-   "Safety": 94,
-   "Distribution readiness": 100
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-06 09:53",
-  "total": 88,
-  "areas": {
-   "Language features": 93,
-   "Checker": 99,
-   "Backends": 85,
-   "Tests": 96,
-   "Docs": 100,
-   "LLM-writability": 55,
-   "Speed": 72,
-   "Safety": 94,
-   "Distribution readiness": 100
-  },
-  "note": ""
- },
- {
-  "date": "2026-12-06 12:12",
-  "total": 88,
-  "areas": {
-   "Language features": 93,
-   "Checker": 99,
-   "Backends": 85,
-   "Tests": 96,
-   "Docs": 100,
-   "LLM-writability": 55,
-   "Speed": 72,
-   "Safety": 94,
-   "Distribution readiness": 100
-  },
-  "note": ""
  }
 ]
