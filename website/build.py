@@ -141,9 +141,11 @@ def app_links(html, src):
         else:
             if "." in page.rsplit("/", 1)[-1]:
                 return m.group(0)      # a real file, not a page
-        # the page tree the app serves lives under docs/, and the route does too
-        target = posixpath.normpath("docs/" + (here / page).as_posix())
-        rel = os.path.relpath(target, str(base)).replace(os.sep, "/")
+        # resolve the link in the source tree, then ask where that page is served:
+        # documentation goes to /docs/, a release goes to /releases/
+        source = posixpath.normpath((here / page).as_posix())
+        target = app_route_of(source + ".md" if source != "index" else "index.md").strip("/")
+        rel = os.path.relpath(target or ".", str(base)).replace(os.sep, "/")
         if rel == ".":
             rel = "./"
         elif not rel.endswith("/"):

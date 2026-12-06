@@ -70,7 +70,7 @@ export class Content {
   /** One page, loaded on demand: the route pays for its own content only. */
   async page(route: string): Promise<PageData> {
     const key =
-      route.replace(/^\/docs\/?/, '').replace(/\/$/, '').replace(/\//g, '-') || 'index';
+      route.replace(/^\//, '').replace(/^docs\/?/, '').replace(/\/$/, '').replace(/\//g, '-') || 'index';
     const load = PAGE_LOADERS[key];
     if (!load) throw new Error(`no content for ${route} (looked for ${key})`);
     return (await load()).default as PageData;
