@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "backtrace-ext"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "537beee3be4a18fb023b570f80e3ae28003db9167a751266b259926e25539d50"
 dependencies = [
@@ -715,7 +715,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "midad"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -733,11 +733,11 @@ dependencies = [
 
 [[package]]
 name = "midad-bench"
-version = "0.2.1"
+version = "0.2.2"
 
 [[package]]
 name = "midad-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "libloading",
  "midad-net",
@@ -750,7 +750,7 @@ dependencies = [
 
 [[package]]
 name = "midad-native"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -764,14 +764,14 @@ dependencies = [
 
 [[package]]
 name = "midad-net"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "ureq",
 ]
 
 [[package]]
 name = "midad-rt"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "midad-net",
  "serde_json",
@@ -1370,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "windows-link"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f0805222e57f7521d6a62e36fa9163bc891acd422f971defe97d64e70d0a4fe5"
 
