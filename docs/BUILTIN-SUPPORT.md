@@ -15,13 +15,13 @@ if these rows disagree with it.
 
 | measured | count |
 | --- | ---: |
-| builtins in the table | 71 |
-| C builds | 48 |
-| C refuses by name | 18 |
-| C refuses, Cranelift builds (the documented fallback) | 3 |
-| Cranelift builds | 29 |
-| Cranelift refuses by name | 42 |
-| probe refused by the checker | 2 |
+| builtins in the table | 72 |
+| C builds | 54 |
+| C refuses by name | 14 |
+| C refuses, Cranelift builds (the documented fallback) | 4 |
+| Cranelift builds | 34 |
+| Cranelift refuses by name | 38 |
+| cells that are a probe error rather than an answer | 0 |
 
 How to read a cell:
 
@@ -50,11 +50,11 @@ call site. `none` means no grant is needed in any backend.
 | `crypto.sha256` | ok | no, refused | yes | none |
 | `db.begin` | ok | no, refused | yes | none |
 | `db.close` | ok | no, refused | yes | none |
-| `db.commit` | probe refused by the checker | no, refused | probe refused by the checker | none |
+| `db.commit` | ok | no, refused | yes | none |
 | `db.exec` | ok | no, refused | yes | none |
 | `db.open` | ok | no, refused | yes | `db` plus the run-time path check |
 | `db.query` | ok | no, refused | yes | none |
-| `db.rollback` | probe refused by the checker | no, refused | probe refused by the checker | none |
+| `db.rollback` | ok | no, refused | yes | none |
 | `del` | ok | no, refused | yes | none |
 | `env.get` | ok | no, refused | no, refused | `env` |
 | `eval_source` | ok | no, refused | no, refused | `eval` |
@@ -67,7 +67,7 @@ call site. `none` means no grant is needed in any backend.
 | `has` | ok | yes | yes | none |
 | `hex.decode` | ok | no, refused | yes | none |
 | `hex.encode` | ok | no, refused | yes | none |
-| `html` | error: × E0254: no `html:a` block in thi | no, refused | no, refused | none |
+| `html` | ok | yes | yes | none |
 | `http_get` | ok | yes | no in C, Cranelift yes | `net` |
 | `idiv` | ok | yes | yes | none |
 | `int` | ok | yes | yes | none |
@@ -82,11 +82,12 @@ call site. `none` means no grant is needed in any backend.
 | `json.at` | ok | no, refused | no, refused | none |
 | `json.parse` | ok | no, refused | no, refused | none |
 | `json.stringify` | ok | no, refused | no, refused | none |
-| `json_get` | error: × E0230: type mismatch: expected  | no, refused | no, refused | none |
+| `json_get` | ok | yes | yes | none |
 | `keys` | ok | yes | yes | none |
 | `len` | ok | yes | yes | none |
+| `lower` | ok | yes | no in C, Cranelift yes | none |
 | `print` | ok | yes | yes | none |
-| `push` | error: × E0260: `push(...)` changes its  | no, refused | no, refused | none |
+| `push` | ok | yes | yes | none |
 | `put` | ok | yes | yes | none |
 | `random.hex` | ok | no, refused | yes | none |
 | `read_file` | ok | yes | yes | `fs_read`, run-time path check |
@@ -94,8 +95,8 @@ call site. `none` means no grant is needed in any backend.
 | `replace` | ok | yes | yes | none |
 | `respond` | ok | no, refused | yes | none |
 | `respond_html` | ok | no, refused | yes | none |
-| `set_at` | error: × E0260: `set_at(...)` changes it | no, refused | no, refused | none |
-| `sort` | error: × E0260: `sort(...)` changes its  | no, refused | no, refused | none |
+| `set_at` | ok | yes | yes | none |
+| `sort` | ok | no, refused | no, refused | none |
 | `split` | ok | yes | yes | none |
 | `starts_with` | ok | yes | yes | none |
 | `str` | ok | yes | yes | none |
