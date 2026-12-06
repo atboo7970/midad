@@ -2333,6 +2333,99 @@ def jsonld(builder, page):
 
 # The facts block. Every reference page carries it, so a model that lands on
 # any of them has the quotable facts without following a link.
+def _bench_tables(section):
+    """The markdown tables in one section of BENCHMARKS.md, as rows of cells."""
+    tables, rows = [], []
+    for line in section.splitlines():
+        if line.startswith("|"):
+            cells = [c.strip() for c in line.strip().strip("|").split("|")]
+            if all(set(c) <= set("-: ") for c in cells):
+                continue
+            rows.append(cells)
+        elif rows:
+            tables.append(rows)
+            rows = []
+    if rows:
+        tables.append(rows)
+    return tables
+
+
+def _row(table, needle, column=-1):
+    """The last cell of the row whose first cell contains `needle`, with its unit."""
+    for cells in table[1:]:
+        if cells and needle in cells[0]:
+            parts = cells[column].split()
+            number = "".join(ch for ch in parts[0] if ch.isdigit() or ch == ".")
+            unit = parts[1] if len(parts) > 1 else ""
+            try:
+                return float(number), unit
+            except ValueError:
+                return None
+    return None
+
+
+def _us(row):
+    """A measured time in microseconds, whatever unit the cell was written in."""
+    value, unit = row
+    return value * 1000 if unit == "ms" else value
+
+
+def bench_facts():
+    """The speed sentence in the sidebar, read out of BENCHMARKS.md at build time.
+
+    A hand-written copy of these numbers is a number that can be published after
+    the file has moved on, so the build reads the two tables it quotes and gives
+    up on the numbers rather than guess if either table is not where it expects.
+    """
+    path = ROOT / "BENCHMARKS.md"
+    cite = f'<a href="{REPO}/blob/main/BENCHMARKS.md">BENCHMARKS.md</a>'
+    fallback = (f"Measured speed: the numbers, the method and the losses are in {cite}; "
+                "this build could not read them out of the file.")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return fallback
+
+    def section(heading, end):
+        start = text.find(heading)
+        if start < 0:
+            return ""
+        stop = text.find(end, start)
+        return text[start:stop if stop > 0 else len(text)]
+
+    template = section("### After the render-path allocation fix", "\n## ")
+    handler = section("## A route handler through the C ABI", "\n## ")
+    template_tables = _bench_tables(template)
+    handler_tables = _bench_tables(handler)
+    if not template_tables or len(handler_tables) < 2:
+        return fallback
+
+    t, first, second = template_tables[0], handler_tables[0], handler_tables[1]
+    cranelift = _row(t, "Cranelift backend")
+    c_backend = _row(t, "C backend")
+    go = _row(t, "Go ")
+    node = _row(t, "Node ")
+    interp = _row(first, "interpreted handler")
+    compiled = _row(first, "map literal")
+    go_first = _row(first, "Go, same work")
+    go_second = _row(second, "Go, same work")
+    if None in (cranelift, c_backend, go, node, interp, compiled, go_first, go_second):
+        return fallback
+    ratio = _us(interp) / _us(compiled)
+
+    return (
+        "Measured speed: on the repository's benchmarks, one 1-vCPU machine, a "
+        f"50-row table template rendered 200,000 times took {cranelift[0]:.0f} ms with the "
+        f"Cranelift backend and {c_backend[0]:.0f} ms with the C backend, against {go[0]:.0f} ms "
+        f"for Go and {node[0]:.0f} ms for Node. A compiled route handler answered 200,000 "
+        f"requests in {_us(compiled):.2f} us each against {_us(interp):.2f} us for the "
+        f"interpreter on the same work, {ratio:.1f}x, while Go read {_us(go_first):.2f} us "
+        f"on that box and {_us(go_second):.2f} us on another, so how close that row sits "
+        f"to Go follows the machine. {cite} has the method, the losses and the workloads "
+        "behind each number."
+    )
+
+
 def facts_block():
     return f"""<aside class="facts">
 <div class="group-title">Facts about midad</div>
@@ -2344,12 +2437,7 @@ documentation, and the fenced blocks are the code.</dd>
 <dt>How it runs</dt><dd>The same file runs in the interpreter (<code>midad run</code>), or
 compiles ahead of time to a native executable through a C backend or a Cranelift backend
 (<code>midad build --native-all</code>). There is no runtime to install.</dd>
-<dt>Measured speed</dt><dd>On the repository's benchmarks, one 1-vCPU machine: a 50-row table
-template rendered 200,000 times took 93 ms with the Cranelift backend and 131 ms with the C
-backend, against 147 ms for Go and 171 ms for Node. A route answering 33.7 KB of JSON took
-136.5 us per request, against 85.5 us for Go, 211.6 us for Node and 325.4 us for Rust.
-<a href="{REPO}/blob/main/BENCHMARKS.md">BENCHMARKS.md</a> has the method, the losses and the
-workloads behind each number.</dd>
+<dt>Measured speed</dt><dd>{bench_facts()}</dd>
 <dt>License</dt><dd>MIT.</dd>
 <dt>Source</dt><dd><a href="{REPO}">{REPO}</a></dd>
 </dl>
