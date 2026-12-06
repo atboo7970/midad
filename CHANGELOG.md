@@ -23,6 +23,22 @@ sandbox.
   and the program ran as if it had not asked for it, which is a wrong answer
   that looks like a right one.
 
+Documentation: a readiness score for the language, at
+`docs/READINESS-SCORE.md` and on the site under Status. One number out of 100
+across six dimensions with fixed weights (install and run 15, documentation 15,
+tests and CI 15, the language surface 20, tooling 15, ecosystem 20), each built
+from checks that print what they measured and the file they measured it in.
+`bench/readiness.py` regenerates it, `--check` fails when the committed page and
+the generator disagree, and a CI step runs that check, so the number cannot
+drift away from the tree. External counts (stars, downloads, dependents) live in
+`docs/readiness-external.json` with the URL each came from and the date it was
+read; `--online` refreshes them. Nothing about the language changed.
+
+Documentation: the docs index said "midad is version 0.1". 0.1 is the language
+version a program declares in its frontmatter, not the release; the index now
+states the release version, substituted from the workspace `Cargo.toml` at build
+time as the install page does, and says what 0.1 means.
+
 ## 0.2.2 - 2026-12-06
 
 Security: a directory grant let a symlink write out of it, and 0.2.0 and 0.2.1

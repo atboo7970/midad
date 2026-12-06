@@ -34,6 +34,7 @@ do yet. When a page and the code disagree, the code wins and the page is a bug.
 | [SECURITY.md](SECURITY.md) | What is checked, what is not, and what is refused by name |
 | [REVIEW.md](REVIEW.md) | The code review, finding by finding, with what is still open |
 | [SCOREBOARD.md](SCOREBOARD.md) | The scoreboard, and `scoreboard-history.json` behind it |
+| [READINESS-SCORE.md](READINESS-SCORE.md) | The readiness score: one number for launch, six dimensions, and every measurement behind it |
 | [friction-log.md](friction-log.md) | What got in the way while writing real programs |
 
 ## Plans and work in progress
