@@ -45,6 +45,13 @@ jobs:
         run: |
           cargo build --release
           python3 bench/examples_parity.py --check
+      - name: the permission corpus holds
+        # The adversarial suite that found the holes 0.2.1 fixed. A case known to
+        # fail carries a KNOWN marker, so the suite stays green without hiding the
+        # gap, and a case that starts passing prints FIXED and asks for its marker
+        # to be deleted. docs/SECURITY.md records what the pinned releases did.
+        run: MIDAD=target/release/midad sh security/permissions/run.sh
+
       - name: the published page is the export of site.md
         # index.html is committed because Pages serves files, not programs. It
         # has to be what `midad run site.md export` writes, or the deployed page

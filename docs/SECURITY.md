@@ -82,12 +82,15 @@ The gates, and what each artifact did:
 | ci on the tagged commit, before the release was published | failed (see below) | passed, run 47605347453 |
 | adversarial permission corpus, 39 cases | 25 pass, 14 open | 24 pass, 7 that now hold, 7 open, 1 stale fixture |
 
-The corpus is a directory per attack under the audit bundle's
-`midad-attacks/cases/`, each with a `case.sh` that exits 0 when the permission
-model held and 1 when it was bypassed; `MIDAD=<binary> ./run.sh` runs them all.
-A case that is known to fail carries a `KNOWN` marker so the suite stays green
-without hiding it. It is not in this repository yet. It lands under
-`security/permissions/` with `run.sh` in CI, and these numbers move with it.
+The corpus is a directory per attack in
+[../security/permissions/](../security/permissions/), each with a `case.sh` that
+exits 0 when the permission model held and 1 when it was bypassed;
+`MIDAD=<binary> ./run.sh` runs them all, and `ci` runs it on every push. A case
+that is known to fail carries a `KNOWN` marker so the suite stays green without
+hiding it. The two columns above are the suite as the releases shipped. In the
+tree today the seven markers the 0.2.1 fixes made obsolete are gone and
+`16_static_traversal` has its grant, so the suite reports 32 pass, 7 open and
+0 failing.
 
 Every case is counted once below, so the two columns add up to 39:
 
