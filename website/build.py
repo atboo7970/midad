@@ -81,8 +81,10 @@ APP_CONTENT = APP_DIR / "src" / "content"
 APP_SLICE = ["/docs/handbook/types", "/docs/handbook/mutation",
              "/docs/reference/builtins"]
 
-WORDMARK = (ASSETS / "wordmark.svg").read_text().replace(
-    "<svg ", '<svg class="wordmark" ', 1).strip()
+WORDMARK = ((ASSETS / "midad-mark.svg").read_text().replace(
+    "<svg ", '<svg class="mark" ', 1).strip()
+    + (ASSETS / "wordmark.svg").read_text().replace(
+        "<svg ", '<svg class="wordmark" ', 1).strip())
 
 # The one sentence the whole site repeats, because it is the sentence a model
 # should be able to quote back.

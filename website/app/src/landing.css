@@ -17,6 +17,9 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .nav{display:flex;align-items:center;gap:14px;min-height:var(--h);flex-wrap:wrap}
 .landing .brand{border:0;display:inline-flex;align-items:center;gap:8px}
 .landing .brand svg{height:15px;width:auto;display:block;color:var(--ink)}
+.landing .brand svg.mark{height:24px}
+.landing .brand>span{display:inline-flex;align-items:center;gap:8px}
+.landing svg .accent{fill:var(--accent)}
 .landing .tag{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--muted);border:1px solid var(--rule);padding:1px 5px}
 .landing .spacer{flex:1}
 .landing .nav a.link{border:0;color:var(--muted);font-family:var(--mono);font-size:11.5px;letter-spacing:.09em;text-transform:uppercase}
@@ -52,8 +55,8 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .tbl th:first-child, .landing .tbl td:first-child{text-align:left;padding-left:0}
 .landing .tbl td{text-align:right;padding:4px 8px;border-bottom:1px solid var(--rule);color:var(--body)}
 .landing .tbl td.w{color:var(--ink)}
-.landing .tbl td.loss{color:var(--accent-2)}
-.landing .tbl td.best{color:var(--accent)}
+.landing .tbl td.loss{color:var(--worse)}
+.landing .tbl td.best{color:var(--best)}
 .landing .tbl caption{caption-side:bottom;text-align:left;font-size:10.5px;color:var(--muted);padding-top:6px}
 .landing ul.tight{margin:0;padding-left:14px}
 .landing ul.tight li{margin:2px 0;font-size:12px}

@@ -19,7 +19,7 @@ def ttf(spec, slug):
 
 
 def main():
-    paper, ink, muted, rule, accent = "#FBFAF6", "#16181B", "#6B6F77", "#E0DCD1", "#A83E1E"
+    paper, ink, muted, rule, accent = "#FBFAF6", "#16181B", "#6B6F77", "#E0DCD1", "#A8571B"
     W, H = 1200, 630
     img = Image.new("RGB", (W, H), paper)
     d = ImageDraw.Draw(img)

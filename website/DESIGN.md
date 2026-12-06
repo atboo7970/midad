@@ -21,13 +21,16 @@ request at runtime:
 Both under the SIL Open Font License, shipped with the fonts as
 `OFL-plex.txt`.
 
-One accent: `#1d7a44` in light, `#79d493` in dark. It marks the primary action,
-the current item, and the fastest column in a table. It is never a background
-for a section and never decorative.
+One accent: amber, `#a8571b` in light and `#e0a25c` in dark. It is the brand and
+the interaction colour: the primary action, links, focus, the current item,
+selection, the search highlight and the terminal prompt. It is never a
+background for a section and never decorative.
 
-A second colour, amber (`#a8571b` / `#e0a25c`), exists for one job: a number
-that is worse than Go. A reader who only sees two colours should be able to read
-the table's verdict without reading the caption.
+Green (`#1d7a44` / `#79d493`) means one thing and only one: the fastest column in
+the benchmark table. A number that is worse than Go takes red (`#b3261e` /
+`#ff8a80`). A reader who only sees the table should be able to read its verdict
+without reading the caption, and amber never appears there, so it never competes
+with the verdict.
 
 ## Type scale
 
@@ -60,8 +63,9 @@ dark.
 | `--body` | `#2c3036` | `#aeb4ab` |
 | `--muted` | `#6d7278` | `#6f766c` |
 | `--rule` | `#e2ded4` | `#232725` |
-| `--accent` | `#1d7a44` | `#79d493` |
-| `--accent-2` | `#a8571b` | `#e0a25c` |
+| `--accent` | `#a8571b` | `#e0a25c` |
+| `--best` | `#1d7a44` | `#79d493` |
+| `--worse` | `#b3261e` | `#ff8a80` |
 
 Code has its own five: `--tok-k` keyword, `--tok-s` string, `--tok-n` number,
 `--tok-t` type, `--tok-c` comment. Nothing else is coloured.

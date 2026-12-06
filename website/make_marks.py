@@ -113,19 +113,32 @@ def main():
     (ASSETS / "wordmark.svg").write_text(svg + "\n")
     print("wordmark.svg", len(svg), f"viewBox 0 0 {w:.0f} {h:.0f}")
 
-    # The mark: the m alone, drawn from the same outlines, for the favicon.
-    d_m, _ = wordmark(serif, "m", tracking=0, size=1000)
-    mx0, my0, mx1, my1 = tight(d_m, serif, "m", 0, 1000)
-    pad = 40
-    mw = (mx1 - mx0) + pad * 2
-    mh = (my1 - my0) + pad * 2
-    side = max(mw, mh)
+    # The mark: the approved M with a semicolon, two cuts, written rather than
+    # drawn. The outlines come from the brand asset set at assets/, one file
+    # each, so the site and the README ship the same mark. The serif wordmark
+    # above is untouched: the pairing is the lockup.
+    full = (ROOT / "assets" / "midad-mark.svg").read_text().strip()
+    small = (ROOT / "assets" / "midad-mark-small.svg").read_text().strip()
+    (ASSETS / "midad-mark.svg").write_text(full + "\n")
+    (ASSETS / "midad-mark-small.svg").write_text(small + "\n")
+    print("midad-mark.svg", len(full), "midad-mark-small.svg", len(small))
+
+    # The favicon: the bare cut on the navy tile, because inside a tile the
+    # tile is the frame, and the dot is dropped below 24px. One file, literal
+    # colours, since a favicon has no stylesheet to read a class from.
+    side, ink, cream, amber = 758, "#171A1E", "#F4F1EA", "#F2B03C"
+    mw, mh = 147.0, 82.0
+    scale = (side * 0.70) / mw
+    tx = (side - mw * scale) / 2 - 24 * scale
+    ty = (side - mh * scale) / 2 - 22 * scale
+    body = small[small.index(">") + 1 : small.rindex("</svg>")]
+    body = body.replace('class="accent"', 'fill="%s"' % amber)
     mark = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side:.0f} {side:.0f}" '
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side} {side}" '
         f'role="img" aria-label="midad">'
-        f'<rect width="{side:.0f}" height="{side:.0f}" rx="{side*0.16:.0f}" fill="#171A1E"/>'
-        f'<g transform="translate({-mx0 + (side-mw)/2:.1f} {1000*0.72 - my1 + (side-mh)/2:.1f})" '
-        f'fill="#F4F1EA"><path d="{d_m}"/></g></svg>'
+        f'<rect width="{side}" height="{side}" rx="{side*0.16:.0f}" fill="{ink}"/>'
+        f'<g transform="translate({tx:.1f} {ty:.1f}) scale({scale:.4f})" fill="{cream}">'
+        f'{body}</g></svg>'
     )
     (ASSETS / "favicon.svg").write_text(mark + "\n")
     print("favicon.svg", len(mark))

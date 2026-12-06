@@ -99,7 +99,9 @@ def nav_groups() -> list[dict]:
 def shell_parts(source: str) -> tuple[str, str]:
     """The wordmark and the before-first-paint theme script, taken from a page
     the app itself rendered, so the 404 cannot fall out of step with them."""
-    wordmark = re.search(r'<svg class="wordmark".*?</svg>', source, re.S)
+    wordmark = re.search(r'<svg class="mark".*?</svg>\s*<svg class="wordmark".*?</svg>', source, re.S)
+    if not wordmark:
+        wordmark = re.search(r'<svg class="wordmark".*?</svg>', source, re.S)
     theme = re.search(r"<script>\s*/\* before first paint.*?</script>", source, re.S)
     if not wordmark or not theme:
         sys.exit("a prerendered page has no wordmark or no theme script")
