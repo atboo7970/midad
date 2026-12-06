@@ -23,9 +23,11 @@ impl<'a> Emitter<'a> {
             ("html", 1) | ("html", 2) => Cty::Str,
             ("split", 2) => Cty::List,
             ("join", 2) => Cty::Str,
-            ("push", 2) => Cty::List,
+            ("push", 2) | ("set_at", 3) | ("remove_at", 2) => Cty::List,
             ("at", 2) => Cty::Val,
             ("put", 3) => Cty::Map,
+            ("del", 2) => Cty::Map,
+            ("substr", 3) => Cty::Str,
             ("get", 2) => Cty::Val,
             ("keys", 1) => Cty::List,
             ("json_get", 2) => Cty::Val,
@@ -223,6 +225,32 @@ impl<'a> Emitter<'a> {
             "at" => {
                 self.require(args, 0, Cty::List, "at")?;
                 format!("mx_at({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            // The list and map builtins the interpreter covers and this backend
+            // did not: the same calls in the same order, so a program that
+            // edits a list or drops a key runs here too.
+            "set_at" => {
+                self.require(args, 0, Cty::List, "set_at")?;
+                self.require(args, 1, Cty::Int, "set_at")?;
+                let vt = self.ty(&args[2])?;
+                let v = self.expr(&args[2])?;
+                format!("mx_set_at({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
+            }
+            "remove_at" => {
+                self.require(args, 0, Cty::List, "remove_at")?;
+                self.require(args, 1, Cty::Int, "remove_at")?;
+                format!("mx_remove_at({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "del" => {
+                self.require(args, 0, Cty::Map, "del")?;
+                self.require(args, 1, Cty::Str, "del")?;
+                format!("mx_del({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            "substr" => {
+                self.require(args, 0, Cty::Str, "substr")?;
+                self.require(args, 1, Cty::Int, "substr")?;
+                self.require(args, 2, Cty::Int, "substr")?;
+                format!("mx_substr({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, self.expr(&args[2])?)
             }
             "put" => {
                 self.require(args, 0, Cty::Map, "put")?;
