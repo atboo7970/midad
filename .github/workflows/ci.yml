@@ -97,7 +97,11 @@ jobs:
   test-macos:
     runs-on: macos-latest
     steps:
+      # Full history for the same reason as the Linux job: the scoreboard check
+      # dates each measurement from the commit that last touched the artifact.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
