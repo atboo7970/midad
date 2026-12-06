@@ -13,4 +13,10 @@ description = "Where a midad program may connect: the address rules the interpre
 [lints]
 workspace = true
 
+[features]
+# The HTTP client. The address rules above need no dependencies; a caller that
+# actually fetches turns this on.
+client = ["dep:ureq"]
+
 [dependencies]
+ureq = { version = "2", default-features = false, features = ["tls"], optional = true }
