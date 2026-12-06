@@ -88,8 +88,8 @@ $ python3 eval/coverage_cranelift.py --midad target/release/midad
 
 | verdict | cranelift | C |
 |---|---|---|
-| builds | 31 | 46 |
-| refused by name | 31 | 16 |
+| builds | 31 | 51 |
+| refused by name | 31 | 11 |
 | not measured (needs a `permissions:` grant or an `html:` template) | 10 | 10 |
 
 Pass `--backend c` to the script to measure the other one. What Cranelift
@@ -99,10 +99,9 @@ still refuses, by family: the number parsers (`int.parse` `float.parse`
 `respond_html`), `db.*`, `crypto.*` with `hex.*` and `random.hex`, and
 `time.*`.
 
-The C backend refuses a different and smaller set: `set_at` `remove_at` `del`
-`sort` `starts_with` `substr` `upper` `lower` `json.parse` `json.at`
-`json.stringify` `crypto.pbkdf2_sha256` and `time.iso` `time.date` `time.parse`
-`time.add_days`. Two of those are principled rather than missing: `upper` and
+The C backend refuses a different and smaller set: `sort` `upper` `lower`
+`json.parse` `json.at` `json.stringify` `crypto.pbkdf2_sha256` and `time.iso`
+`time.date` `time.parse` `time.add_days`. Two of those are principled rather than missing: `upper` and
 `lower` need a Unicode case table the C runtime does not carry, and a refusal
 is better than a wrong answer. The rest are gaps to close.
 
