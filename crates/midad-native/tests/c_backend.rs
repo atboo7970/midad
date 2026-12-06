@@ -276,6 +276,55 @@ while (j < len(ks)) {
 }
 
 #[test]
+fn a_typed_local_takes_a_map_value_unboxed() {
+    // `let s = 0` is a C `long`; `s = get(m, k)` hands it a boxed `MxVal`.
+    // The backend emitted the assignment without unboxing and cc refused the
+    // program ("incompatible type for argument 1 of 'mx_rel_v'"), so a group-by
+    // over a map could not be compiled at all. Found by the `db` benchmark.
+    let body = r#"```exec
+let sums = {};
+let i = 0;
+while (i < 1000) {
+  let key = "r" + str(i % 7);
+  let amount = (i * 7) % 1000;
+  let s = 0;
+  if (has(sums, key)) { s = get(sums, key); }
+  sums = put(sums, key, s + amount);
+  i = i + 1;
+}
+let k = 0;
+while (k < 7) {
+  let key = "r" + str(k);
+  let s = 0;
+  if (has(sums, key)) { s = get(sums, key); }
+  print(key + "=" + str(s));
+  k = k + 1;
+}
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "r0=71497\nr1=71498\nr2=71499\nr3=71500\nr4=71501\nr5=71502\nr6=70503\n");
+}
+
+#[test]
+fn a_typed_return_takes_a_map_value_unboxed() {
+    // The same unbox on the way out: a function declared `: number` that
+    // returns a map value stored the boxed value in a `long` in its epilogue.
+    let body = r#"```fn
+function pick(m: map, k: string): number {
+  return get(m, k);
+}
+```
+
+```exec
+let m = {};
+m = put(m, "a", 41);
+print(str(pick(m, "a") + 1));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "42\n");
+}
+
+#[test]
 fn str_of_a_list_is_refused_with_the_native_message() {
     // Before this, the C backend emitted `mx_to_str(list)`, cc failed with a
     // type mismatch, and the person compiling a program got a compiler error
