@@ -25,13 +25,19 @@ if these rows disagree with it.
 
 How to read a cell:
 
+- `ok`: the interpreter ran the program and printed what it was asked for.
 - `yes`: the program built and ran.
 - `no, refused`: the build refused the construct by name.
 - `no in C, Cranelift yes`: the C backend refused the program by name and
   `--native-all` built it with Cranelift instead, which is the documented fallback.
-- `probe refused by the checker`: the language refused the probe program itself, so
-  the backend was never reached. A gap in the probe, not a support answer; only
-  `db.commit` and `db.rollback`, whose probe has no open transaction.
+- `probe refused by the checker`: not a verdict, an error in the probe. The
+  language refused the probe program itself, so no backend was ever reached, and
+  the cell carries the compiler message instead of a result. There are none in
+  this table: every builtin has a minimal program the checker accepts, including
+  `db.commit` and `db.rollback`, whose probe opens a database and begins a
+  transaction first. A cell that carries a compiler message is a probe error, and
+  the count above counts those cells; if one appears, the probe is wrong rather
+  than the backend.
 
 The check column is the permission that applies in the interpreter, from
 `capability()` in `crates/midad-core/src/check.rs` and the run-time check at the
