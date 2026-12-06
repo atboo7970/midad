@@ -250,6 +250,27 @@ def speed_numbers():
     return {r["_row"]: {k: v for k, v in r.items() if k != "_row"} for r in best}
 
 
+def probe_binary():
+    """The `midad` the refusal probes run, wherever cargo put it.
+
+    The score must not depend on which directory a build landed in: the same
+    tree scored 70 in one checkout and 94 in another because this looked only
+    at `target/release`. `CARGO_TARGET_DIR` is honoured first, then the two
+    profile directories inside the tree.
+    """
+    candidates = []
+    target_dir = os.environ.get("CARGO_TARGET_DIR")
+    if target_dir:
+        candidates.append(os.path.join(target_dir, "release", "midad"))
+        candidates.append(os.path.join(target_dir, "debug", "midad"))
+    candidates.append(os.path.join(ROOT, "target", "release", "midad"))
+    candidates.append(os.path.join(ROOT, "target", "debug", "midad"))
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
 def safety_probes():
     """Build four small programs with the default backend and run them.
 
@@ -257,15 +278,16 @@ def safety_probes():
     crash, a silent wrong number, or a program that prints and continues is a
     failure. This is a live check, not a count of source lines.
     """
-    binary = os.path.join(ROOT, "target", "release", "midad")
+    binary = probe_binary()
     cases = [
         ("division by zero", "let a = 10;\nlet b = 0;\nprint(a / b);\n", "division by zero"),
         ("integer overflow", "let m = 9223372036854775807;\nprint(m + 1);\n", "integer overflow"),
         ("int of a bad string", 'print(int("abc"));\n', "not an integer"),
         ("int of a huge float", "print(int(9007199254740993.0 * 100000.0));\n", "out of range"),
     ]
-    if not os.path.exists(binary):
-        return None, ["probes not run: no target/release/midad binary in this checkout"]
+    if binary is None:
+        return None, ["probes not run: no midad binary in this checkout or in "
+                      "CARGO_TARGET_DIR; build one with `cargo build --release`"]
     tmp = tempfile.mkdtemp(prefix="midad-probe-")
     passed, notes = 0, []
     for name, body, want in cases:
@@ -622,6 +644,11 @@ def normalize(text):
 
 def check(text, history):
     """Fail when the committed files are not what this run would write."""
+    if "probes not run" in text:
+        print("cannot check: the four refusal probes did not run, so the Safety "
+              "score in this checkout is not the one on the page. Build a binary "
+              "with `cargo build --release` first.")
+        return 2
     ok = True
     committed = ""
     if os.path.exists(DOC):
@@ -658,7 +685,12 @@ def main():
     total_now = total(areas)
 
     history = json.load(open(HISTORY, encoding="utf-8")) if os.path.exists(HISTORY) else []
-    prev = history[-1] if history else None
+    # A check compares against the page a run produced, so it looks one row back:
+    # the last row is the one that run appended.
+    if args.check and len(history) > 1:
+        prev = history[-2]
+    else:
+        prev = history[-1] if history else None
     delta = None if prev is None else total_now - prev["total"]
 
     def arrow(name):
