@@ -814,33 +814,38 @@ the same integer.
 
 The speedup cannot be measured here: this sandbox has one vCPU. What can be
 measured is what the parallel form costs when there is nothing to gain, and
-that is the number below. Same program both ways, `bench/workloads/heavy.md`
-against `bench/workloads/heavy_par.md`, C backend, `cc -O2`, whole process, min
-of three runs, one vCPU:
+that is the number below. Four programs, all in the tree, all printing `3428571430`: `heavy.md` (constant
+bound, in `main`), `heavy_bound.md` (the bound in a variable), `heavy_fn.md` (the
+loop and its bound inside a function) and `heavy_par.md` (the `par` form). Built
+through the C backend at `-O2` and timed with `bench/rusage.c`, which reports the
+child's own peak RSS:
 
+```sh
+for f in heavy heavy_bound heavy_fn heavy_par; do
+  midad build --native-all --backend c bench/workloads/$f.md -o /tmp/$f
+done
+cc -O2 -o /tmp/rusage bench/rusage.c
+for f in heavy heavy_bound heavy_fn; do /tmp/rusage /tmp/$f; done
+MIDAD_THREADS=1 /tmp/rusage /tmp/heavy_par
+MIDAD_THREADS=8 /tmp/rusage /tmp/heavy_par
+```
 
-> One-off measurement on a one-vCPU sandbox, 2026-12-03. The first and last rows come from `bench/workloads/heavy.md` and `bench/workloads/heavy_par.md`; the three `while` variants between them were written for this measurement and were not kept in the tree, so this table cannot be reproduced as it stands and makes no claim that it can.
+Three runs each, 2026-12-06, one vCPU, whole process:
 
 | form | wall time | peak RSS |
 | --- | --- | --- |
-| `while` loop, constant bound, in `main` | 725-730 ms | 1.38 MB |
-| `while` loop, runtime bound, in `main` | 803-828 ms | 1.50 MB |
-| `while` loop, runtime bounds, in a function | 727-729 ms | 1.38 MB |
-| `par`, `MIDAD_THREADS=1` | 968-1013 ms | 1.76 MB |
-| `par`, `MIDAD_THREADS=8` | 1076-1091 ms | 1.89 MB |
+| `while` loop, constant bound, in `main` | 1,555-1,559 ms | 1.34 MB |
+| `while` loop, runtime bound, in `main` | 1,555-1,582 ms | 1.34 MB |
+| `while` loop, runtime bounds, in a function | 1,660-1,665 ms | 1.28-1.30 MB |
+| `par`, `MIDAD_THREADS=1` | 1,764-1,770 ms | 1.59 MB |
+| `par`, `MIDAD_THREADS=8` | 1,771-1,777 ms | 1.72 MB |
 
-Every form prints `3428571430`. A `par` loop of 1000 iterations costs 0.34 ms
-end to end, so thread creation, the job array and the join are not where the
-difference lives.
-
-**The 33% is not explained yet, and it is not thread overhead.** A hand-written
-C equivalent of the same worker (job struct, `pthread_create`, the same loop
-body, `cc -O2 -pthread`) runs in 796-799 ms both inline and on a thread, and the
-generated worker's loop body is byte-for-byte the same as the serial function's.
-So the cost is not in the loop, not in the codegen of the loop, and not in
-starting the thread. It is recorded here as an open question rather than
-explained away, and it is larger than the "single-digit percent" that
-`docs/RESOURCES.md` expected before this was built.
+This box runs the whole table about twice as slowly as the one the first version
+used (1,555 ms here against 727 ms there for the same program), so only the
+ratios travel. The `par` form costs 13% more than the plain `while` loop at one
+thread and 14% more at eight, against the 33% the 3 December run recorded. The
+earlier figure is kept in this history rather than deleted, but it does not
+reproduce today, and the smaller number is the one to quote.
 
 What this does not say: anything about speedup on more than one core. The only
 honest statement about that is that it has not been measured.
