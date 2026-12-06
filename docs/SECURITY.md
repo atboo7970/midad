@@ -30,6 +30,13 @@ test that shows it.
 - **A bad request does not take the server down.** A body over the limit answers
   413, a handler that fails answers 500, a full worker pool answers 503, and the
   process keeps serving.
+- **An outbound call cannot hold the server.** `http_get` inside a route waits no
+  longer than the request budget (2 s), so a slow or absent host costs one
+  request instead of the process, and a route that calls back into its own
+  server answers instead of deadlocking. Tests:
+  `a_slow_host_holds_one_request_and_not_the_server` and
+  `a_route_that_calls_back_into_the_server_answers_instead_of_deadlocking` in
+  `crates/midad-cli/tests/serve_http_get.rs`.
 - **A slow client cannot hold a connection forever.** A request whose headers
   have not arrived within 10 s is closed (`header_read_timeout`, overridable with
   `MIDAD_HEADER_TIMEOUT_MS`), and a connection past the ceiling

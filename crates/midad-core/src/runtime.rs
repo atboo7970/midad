@@ -1575,7 +1575,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             "http_get" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Str(u) => Ok(match http_get_follow(u, &perms.net, span, &self.prog.dir)? {
+                    Value::Str(u) => Ok(match http_get_with_deadline(u, &perms.net, span, &self.prog.dir, self.deadline)? {
                         Some(s) => Value::Option(Some(Box::new(Value::Str(s)))),
                         None => Value::Option(None),
                     }),
@@ -2205,6 +2205,35 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
 /// checked against the `net` grant, so a granted host cannot bounce the request
 /// to a host the program was never given.
 const MAX_REDIRECTS: usize = 3;
+
+/// `http_get` bounded by the request deadline when the program runs under one.
+///
+/// The fetch blocks, and a blocking call on the worker's thread cannot be
+/// interrupted, so the request waits for it only as long as its own budget
+/// allows and then answers. Without this the deadline was checked between
+/// interpreter steps, which never happens inside the call: one slow or absent
+/// host held the slot for the client's own 30 s timeout, and a route that called
+/// back into the same server never returned at all.
+fn http_get_with_deadline(url: &str, net: &[String], span: Span, dir: &std::path::Path, deadline: Option<std::time::Instant>) -> R<Option<String>> {
+    let Some(deadline) = deadline else {
+        return http_get_follow(url, net, span, dir);
+    };
+    let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+    if remaining.is_zero() {
+        return rt(span, format!("`http_get` on \"{url}\" ran out of time before the request could be made"));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let target = url.to_string();
+    let grants = net.to_vec();
+    let base = dir.to_path_buf();
+    let _worker = std::thread::spawn(move || {
+        let _ = tx.send(http_get_follow(&target, &grants, span, &base));
+    });
+    match rx.recv_timeout(remaining) {
+        Ok(r) => r,
+        Err(_) => rt(span, format!("`http_get` on \"{url}\" did not answer within the request budget")),
+    }
+}
 
 fn http_get_follow(url: &str, net: &[String], span: Span, dir: &std::path::Path) -> R<Option<String>> {
     let mut current = url.to_string();

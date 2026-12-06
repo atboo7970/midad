@@ -6,7 +6,7 @@ what changed and what to do about it.
 
 ## 0.2.2 - unreleased
 
-Summary: Relative grants and relative file paths now resolve against the directory of the `.md` file instead of the directory the process was started in.
+Summary: Relative paths resolve against the directory of the `.md` file instead of the working directory, and a route that calls a slow host no longer stalls the server.
 
 An access grant must not change meaning depending on where the process was
 started, and it did: `fs_read: ["data/**"]` and `read_file("data/ok.txt")` both
@@ -21,6 +21,13 @@ asks for the absolute path instead of compiling a check that would mean
 something else.
 
 Nothing changes for a program that already used absolute paths.
+
+A route that calls out no longer holds the server. `http_get` blocks, and the
+per-request deadline was checked between interpreter steps, which never happens
+inside a call: one slow host held the request's interpreter slot for the
+client's own 30 s timeout, and a route that called back into the same server
+never returned at all. The call now waits no longer than the request budget
+(2 s by default), so the slot comes back and every other request is answered.
 
 ## 0.2.1 - 2026-12-06
 
