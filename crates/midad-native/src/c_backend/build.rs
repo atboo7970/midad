@@ -340,7 +340,7 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
             .collect();
         let _ = writeln!(
             em.out,
-            "static {} {}({}) {{",
+            "static {} {}_impl({}) {{",
             ret.unwrap_or(Cty::Int).c(),
             c_fn_name(f.name),
             if ps.is_empty() { "void".to_string() } else { ps.join(", ") }
@@ -367,6 +367,21 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
             let _ = writeln!(em.out, "  return {};", zero_of(r));
         }
         em.out.push_str("}\n\n");
+        // Every call goes through a counter, not the C stack: a recursive
+        // function stops with the same diagnostic the interpreter gives
+        // instead of overflowing the stack and aborting the process. The body
+        // keeps its own name plus `_impl` so the recursion inside it lands here.
+        let args: Vec<String> = f.params.iter().map(|(n, _)| (*n).to_string()).collect();
+        let call = format!("{}_impl({})", c_fn_name(f.name), args.join(", "));
+        let decl = format!("static {} {}({})", ret.unwrap_or(Cty::Int).c(), c_fn_name(f.name), if ps.is_empty() { "void".to_string() } else { ps.join(", ") });
+        match ret {
+            Some(r) => {
+                let _ = writeln!(em.out, "{decl} {{ mx_enter(); {} mx_out = {call}; mx_leave(); return mx_out; }}\n", r.c());
+            }
+            None => {
+                let _ = writeln!(em.out, "{decl} {{ mx_enter(); (void){call}; mx_leave(); return 0; }}\n");
+            }
+        }
     }
 
     // the exec block becomes main; a library has neither

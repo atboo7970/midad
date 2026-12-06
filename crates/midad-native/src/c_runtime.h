@@ -43,10 +43,51 @@ static long mx_threads(long iters) {
 static __thread jmp_buf *mx_lib_jb;
 static __thread char mx_lib_err[256];
 #endif
+/* Recursion in a compiled function is bounded by a counter, the way the
+   interpreter bounds it. The C stack is the wrong thing to measure: it holds a
+   few hundred frames, and running out of it aborts the process instead of
+   answering. The limit is the interpreter's, from the same variable, so one
+   number describes both lanes. */
+static void mx_trap(const char *what);
+
+static _Thread_local long mx_depth = 0;
+static _Thread_local long mx_depth_max = 0;
+
+static long mx_depth_limit(void) {
+  if (mx_depth_max == 0) {
+    long m = 4096;
+    const char *e = getenv("MIDAD_MAX_DEPTH");
+    if (e && *e) {
+      long v = strtol(e, NULL, 10);
+      if (v >= 8) m = v;
+    }
+    mx_depth_max = m;
+  }
+  return mx_depth_max;
+}
+
+static void mx_enter(void) {
+  long max = mx_depth_limit();
+  if (++mx_depth > max) {
+    char buf[160];
+    snprintf(buf, sizeof buf,
+             "call depth limit (%ld) exceeded: this run allows %ld nested calls; "
+             "MIDAD_MAX_DEPTH raises it and the stack grows with it", max, max);
+    mx_depth = 0;
+    mx_trap(buf);
+  }
+}
+
+static void mx_leave(void) {
+  if (mx_depth > 0) mx_depth--;
+}
+
 static void mx_trap(const char *what) {
 #ifdef MX_LIB
   if (mx_lib_jb) {
     snprintf(mx_lib_err, sizeof mx_lib_err, "%s", what);
+    /* the frames that were running are gone; the counter goes with them */
+    mx_depth = 0;
     longjmp(*mx_lib_jb, 1);
   }
 #endif

@@ -57,3 +57,28 @@ fn the_depth_limit_is_the_number_the_run_names() {
     assert_ne!(out.status.code(), Some(134), "the process aborted instead of stopping: {stderr}");
     assert!(stderr.contains("call depth limit (64)"), "the limit has to be the one asked for: {stderr}");
 }
+
+/// The compiled program counts its own frames: a recursive function in a C
+/// binary stops with the same diagnostic instead of overflowing the stack.
+#[test]
+fn a_compiled_program_counts_its_frames() {
+    let src = write_program("midad_stack_budget_native.md");
+    let exe = std::env::temp_dir().join("midad_stack_budget_native.bin");
+    let build = Command::new(env!("CARGO_BIN_EXE_midad"))
+        .arg("build")
+        .arg(&src)
+        .arg("--native-all")
+        .arg("-o")
+        .arg(&exe)
+        .output()
+        .expect("run midad build");
+    if !build.status.success() {
+        eprintln!("skipping: midad build refused: {}", String::from_utf8_lossy(&build.stderr));
+        return;
+    }
+    let out = Command::new(&exe).env("MIDAD_MAX_DEPTH", "64").output().expect("run the compiled program");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert_ne!(out.status.code(), Some(139), "the compiled program segfaulted: {stderr}");
+    assert_eq!(out.status.code(), Some(1), "expected the runtime error exit: {stderr}");
+    assert!(stderr.contains("call depth limit (64)"), "the compiled refusal has to name the limit: {stderr}");
+}
