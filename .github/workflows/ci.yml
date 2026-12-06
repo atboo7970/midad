@@ -12,7 +12,12 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
+      # Full history: `bench/score.py` dates each measurement from the commit
+      # that last touched the artifact, and a shallow clone answers with the
+      # tip instead, so `--check` would compare two different pages.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
