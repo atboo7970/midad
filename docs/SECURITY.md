@@ -22,6 +22,17 @@ test that shows it.
 - **A bad request does not take the server down.** A body over the limit answers
   413, a handler that fails answers 500, a full worker pool answers 503, and the
   process keeps serving.
+- **A slow client cannot hold a connection forever.** A request whose headers
+  have not arrived within 10 s is closed (`header_read_timeout`, overridable with
+  `MIDAD_HEADER_TIMEOUT_MS`), and a connection past the ceiling
+  (`MIDAD_MAX_CONNECTIONS`, 4096 by default) is answered 503 and closed at once
+  rather than queued. Tests: `a_half_sent_request_is_closed_by_the_header_timeout`
+  and `past_the_connection_ceiling_the_next_one_gets_503` in
+  `crates/midad-cli/tests/serve_limits.rs`.
+- **A single file read or write is capped at 16 MiB.** The cap is checked before
+  the read and again on what came back, going over it is a named runtime error,
+  and the native paths carry the same message. A route that reads a path it did
+  not choose cannot take the process down by finding a big file there.
 - **A native backend refuses rather than miscompiles.** Anything the C backend
   cannot do exactly (a wildcard permission, a `persist:` program, `upper`/`lower`,
   a `par`-free subset it does not cover) is refused by name at build time. The
