@@ -745,7 +745,6 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "thiserror",
- "ureq",
 ]
 
 [[package]]
@@ -765,6 +764,9 @@ dependencies = [
 [[package]]
 name = "midad-net"
 version = "0.1.2"
+dependencies = [
+ "ureq",
+]
 
 [[package]]
 name = "midad-rt"

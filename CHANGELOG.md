@@ -6,6 +6,19 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- One `http_get`, in `midad-net`, and no `curl` in a compiled program. The client
+  (in-process, `ureq` with rustls) moved out of the interpreter into the same
+  crate as the address rules, so the interpreter and a compiled binary now run the
+  same request code: same 16 MiB body cap, same 30 s timeout, same refusal for a
+  non-public address, same pin through the resolver. `midad-core` no longer
+  depends on `ureq` itself, and `midad-rt` no longer shells out to `curl`, so a
+  compiled program that calls `http_get` needs nothing installed on the host. It
+  still does not follow a redirect, because a native build has no permission table
+  to re-check a hop against. Cost, measured on one stripped static binary: a
+  program that never calls `http_get` is 900,472 bytes, the same program with one
+  call is 5,071,056 bytes, so the client is about 4.2 MB and only a program that
+  fetches pays it.
+
 - One copy of the address rules, in a new crate. `crates/midad-net` holds the
   decision about where `http_get` may connect: the private-address test, the URL
   split, the interpreter's `net` exception, and the pin for the address that was
