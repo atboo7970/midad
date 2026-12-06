@@ -1,0 +1,200 @@
+#![allow(clippy::expect_used)]
+
+//! The documentation claims that a test can check.
+//!
+//! Every finding in `docs/REVIEW.md` about the docs was the same shape: a
+//! sentence that was true when it was written and quietly stopped being true.
+//! Prose cannot be tested, but a list of permission names, a link target and a
+//! handful of sentences can, so those are held here. When a claim below becomes
+//! false, this test fails with the file and the sentence.
+
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn read(rel: &str) -> String {
+    let p = root().join(rel);
+    std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+}
+
+/// The permission names the code actually has, read from the struct the
+/// frontmatter deserializes into.
+fn permissions_in_code() -> BTreeSet<String> {
+    let src = read("crates/midad-core/src/ast.rs");
+    let start = src
+        .find("pub struct Permissions {")
+        .expect("ast.rs has a Permissions struct");
+    let body = &src[start..];
+    let end = body.find("\n}").expect("Permissions struct ends");
+    let mut out = BTreeSet::new();
+    for line in body[..end].lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("pub ") {
+            if let Some(name) = rest.split(':').next() {
+                let name = name.trim();
+                if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    out.insert(name.to_string());
+                }
+            }
+        }
+    }
+    assert!(out.len() >= 5, "parsed too few permissions: {out:?}");
+    out
+}
+
+/// The permission names the README's security model lists.
+fn permissions_in_readme() -> BTreeSet<String> {
+    let readme = read("README.md");
+    let start = readme
+        .find("Permissions are declared per program (")
+        .expect("README still has a permission list");
+    let rest = &readme[start..];
+    let open = rest.find('(').expect("list opens");
+    let close = rest.find(')').expect("list closes");
+    rest[open + 1..close]
+        .split(',')
+        .map(|n| n.trim().trim_matches('`').to_string())
+        .filter(|n| !n.is_empty())
+        .collect()
+}
+
+#[test]
+fn the_readme_lists_every_permission_the_code_has() {
+    let code = permissions_in_code();
+    let docs = permissions_in_readme();
+    assert_eq!(
+        docs, code,
+        "README security model and Permissions in ast.rs disagree"
+    );
+}
+
+/// Sentences that were true once. Each entry is the file, the sentence that must
+/// not come back, and what is true instead, so a failure explains itself.
+const STALE: &[(&str, &str, &str)] = &[
+    (
+        "README.md",
+        "HTTP is interpreter-only",
+        "a --features native-handlers build compiles route handlers to C",
+    ),
+    (
+        "docs/READINESS.md",
+        "Nothing is logged per request",
+        "MIDAD_REQUEST_LOG=1 logs a line per request",
+    ),
+    (
+        "docs/READINESS.md",
+        "the C backend refuses those builtins by name",
+        "db.* works on the C path, with a differential test",
+    ),
+    (
+        "docs/SECURITY.md",
+        "No dependency audit has been run",
+        "a cargo audit job runs in CI, advisory only",
+    ),
+    (
+        "EVAL.md",
+        "no LLM was run",
+        "bench/llm runs are written up in docs/LLM-EVAL.md",
+    ),
+];
+
+#[test]
+fn no_doc_claims_something_the_code_stopped_doing() {
+    let mut bad = Vec::new();
+    for (file, sentence, truth) in STALE {
+        if read(file).contains(sentence) {
+            bad.push(format!("{file} still says {sentence:?}; {truth}"));
+        }
+    }
+    assert!(bad.is_empty(), "stale doc claims:\n{}", bad.join("\n"));
+}
+
+/// Every relative link in the docs and the README points at a file that exists.
+/// A moved page is the cheapest way for docs to start lying.
+#[test]
+fn every_relative_link_resolves() {
+    let mut files = vec![
+        "README.md".to_string(),
+        "EVAL.md".to_string(),
+        "CHANGELOG.md".to_string(),
+        "CONTRIBUTING.md".to_string(),
+    ];
+    let docs = root().join("docs");
+    let mut names: Vec<_> = std::fs::read_dir(&docs)
+        .expect("docs directory")
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.ends_with(".md"))
+        .collect();
+    names.sort();
+    for n in names {
+        files.push(format!("docs/{n}"));
+    }
+
+    let mut broken = Vec::new();
+    for rel in &files {
+        let text = read(rel);
+        let dir = Path::new(rel).parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        for target in link_targets(&text) {
+            if target.starts_with("http://")
+                || target.starts_with("https://")
+                || target.starts_with("mailto:")
+                || target.starts_with('#')
+                || target.is_empty()
+            {
+                continue;
+            }
+            let path = target.split('#').next().unwrap_or("");
+            if path.is_empty() {
+                continue;
+            }
+            let resolved = if path.starts_with('/') {
+                root().join(path.trim_start_matches('/'))
+            } else {
+                root().join(&dir).join(path)
+            };
+            if !resolved.exists() {
+                broken.push(format!("{rel}: {target}"));
+            }
+        }
+    }
+    assert!(broken.is_empty(), "links that go nowhere:\n{}", broken.join("\n"));
+}
+
+fn link_targets(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i + 1 < bytes.len() {
+        if bytes[i] == b']' && bytes[i + 1] == b'(' {
+            let mut j = i + 2;
+            let mut depth = 1;
+            while j < bytes.len() {
+                if bytes[j] == b'(' {
+                    depth += 1;
+                } else if bytes[j] == b')' {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                j += 1;
+            }
+            if j <= bytes.len() {
+                out.push(text[i + 2..j].trim().to_string());
+            }
+            i = j;
+        }
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn the_link_scanner_finds_what_it_should() {
+    let found = link_targets("see [a](b.md) and [c](https://x.example/y) and ![i](img/p.png)");
+    assert_eq!(found, vec!["b.md", "https://x.example/y", "img/p.png"]);
+}
