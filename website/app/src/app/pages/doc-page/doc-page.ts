@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, OnInit, inject, input } from '@angular/core';
 import { ResolveFn, RouterLink } from '@angular/router';
 import { Content, PageData } from '../../core/content';
+import { Reveal } from '../../core/reveal';
 import { Seo } from '../../core/seo';
 import { SiteHeader } from '../../components/site-header/site-header';
 import { SidebarTree } from '../../components/sidebar-tree/sidebar-tree';
@@ -19,7 +20,7 @@ export const pageResolver: ResolveFn<PageData> = (route) =>
   selector: 'app-doc-page',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [SiteHeader, SidebarTree, OnPageToc, Breadcrumbs, CodeBlock, Callout, DataTable,
-            HtmlBlock, SiteFooter, RouterLink],
+            HtmlBlock, SiteFooter, RouterLink, Reveal],
   templateUrl: './doc-page.html',
   styles: `:host { display: contents; }`,
 })

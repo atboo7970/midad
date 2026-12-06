@@ -1,7 +1,14 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  ElementRef,
+  afterNextRender,
+  inject,
+} from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
 import { LandingHeader } from '../../components/landing-header/landing-header';
 import { BenchmarkTable, BenchRow } from '../../components/benchmark-table/benchmark-table';
+import { Reveal } from '../../core/reveal';
 import { Seo } from '../../core/seo';
 import landing from '../../../content/landing.json';
 
@@ -28,12 +35,13 @@ const DATA = landing as unknown as {
 @Component({
   selector: 'app-landing',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [LandingHeader, BenchmarkTable],
+  imports: [LandingHeader, BenchmarkTable, Reveal],
   templateUrl: './landing.html',
 })
 export class Landing {
   private readonly sanitizer = inject(DomSanitizer);
   private readonly seo = inject(Seo);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly version = DATA.version;
   readonly headers = DATA.measured.headers;
@@ -50,6 +58,7 @@ export class Landing {
   readonly footer = this.safe(DATA.footer);
 
   constructor() {
+    afterNextRender(() => this.run());
     this.seo.apply({
       title: DATA.title,
       fullTitle: DATA.title,
@@ -57,6 +66,36 @@ export class Landing {
       canonical: 'https://mdexec.github.io/midad/',
       jsonld: DATA.jsonld,
     });
+  }
+
+  /**
+   * The code panel runs: the program is written a line at a time, then its
+   * output arrives, then the interpreter / C / Cranelift line under it.
+   *
+   * The reveal is a clip on the code element, stepped once per line, so the
+   * markup and the prerendered HTML are untouched and nothing reflows. It only
+   * happens when the reader has not asked for reduced motion; without it the
+   * panel is simply already there.
+   */
+  private run(): void {
+    const term = this.host.nativeElement.querySelector<HTMLElement>('.term');
+    if (!term) return;
+    if (!window.matchMedia('(prefers-reduced-motion: no-preference)').matches) return;
+    const code = term.querySelector<HTMLElement>('pre:not(.out) code');
+    const output = term.querySelector<HTMLElement>('pre.out code');
+    const lines = (element: HTMLElement | null): number => {
+      const text = (element?.textContent ?? '').replace(/\n$/, '');
+      return text ? text.split('\n').length : 0;
+    };
+    const codeLines = lines(code);
+    const outLines = lines(output);
+    const perLine = 26;
+    term.style.setProperty('--lines', String(codeLines));
+    term.style.setProperty('--out-lines', String(outLines));
+    term.style.setProperty('--code-dur', `${Math.max(codeLines * perLine, 200)}ms`);
+    term.style.setProperty('--out-dur', `${Math.max(outLines * perLine, 160)}ms`);
+    term.style.setProperty('--out-delay', `${codeLines * perLine + 140}ms`);
+    term.classList.add('run');
   }
 
   private safe(html: string): SafeHtml {

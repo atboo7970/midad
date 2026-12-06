@@ -80,3 +80,14 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .term pre{font-size:11px}
 }
 .landing{min-height:100dvh}
+
+/* the code panel runs: the program is written a line at a time, then its
+   output arrives. A clip stepped once per line, so nothing reflows and the
+   markup the build writes is what the browser gets. */
+.landing .term pre code{display:block}
+.landing .term.run pre:not(.out) code{animation:term-type var(--code-dur,800ms) steps(var(--lines,24),end) both}
+.landing .term.run pre.out code{animation:term-type var(--out-dur,400ms) steps(var(--out-lines,6),end) both;animation-delay:var(--out-delay,900ms)}
+@keyframes term-type{from{clip-path:inset(0 0 100% 0)}to{clip-path:inset(0 0 0 0)}}
+@media (prefers-reduced-motion: reduce){
+.landing .term pre code{animation:none !important}
+}

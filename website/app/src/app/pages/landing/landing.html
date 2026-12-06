@@ -3,7 +3,7 @@
 
   <div class="wrap">
     <div class="grid">
-      <div class="hero" [innerHTML]="hero"></div>
+      <div class="hero reveal" appReveal [innerHTML]="hero"></div>
       <div class="term">
         <div class="bar" [innerHTML]="bars[0]"></div>
         <pre><code [innerHTML]="code"></code></pre>
@@ -13,16 +13,16 @@
     </div>
 
     <div class="cols" id="measured">
-      <section>
+      <section appReveal class="reveal">
         <h2 [innerHTML]="measuredHeading"></h2>
         <app-benchmark-table [headers]="headers" [rows]="rows" [caption]="captionText" />
       </section>
-      <section id="limits">
+      <section id="limits" appReveal class="reveal">
         <h2 [innerHTML]="limits.heading"></h2>
         <div [innerHTML]="limits.list"></div>
         <p class="note" [innerHTML]="limits.note"></p>
       </section>
-      <section id="install">
+      <section id="install" appReveal class="reveal">
         <h2 [innerHTML]="install.heading"></h2>
         <div [innerHTML]="install.list"></div>
       </section>
