@@ -865,6 +865,11 @@ class Builder:
             page = Page(src, self)
             page.title = code
             page.body_html = rewrite_links(body)
+            # Every other generated page gets its table of contents here, in the
+            # same pass that rewrites its headings; this loop is the one place a
+            # generated page is built without it, and it is why a code page with
+            # three sections shipped an empty On this page list.
+            page.headings, page.toc = toc_from_generated_html(page.body_html)
             page.generated = True
             page.description = code_description(code, row)
             pages.append(page)
