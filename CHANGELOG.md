@@ -4,7 +4,7 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
-## 0.2.2 - unreleased
+## 0.2.2 - 2026-12-06
 
 Security: a directory grant let a symlink write out of it, and 0.2.0 and 0.2.1
 shipped that. `fs_write: ["data/"]` and `db: ["data/"]` decided a target that
@@ -25,6 +25,19 @@ standing at the persisted name made the program load its state from any file it
 could read, and `persist()` wrote `<path>.tmp`, a name no grant covers, so a
 symlink standing there carried the write outside the grant. Both are refused now,
 with the same messages the file grants use. 0.2.0 and 0.2.1 have this too.
+
+A route answered by a compiled handler had no budget, and 0.2.0 and 0.2.1
+shipped that. A named handler runs as native code, and the 50M steps and 2 second
+deadline that bound an interpreted request never reached it: one request to a
+handler whose loop does not end ran forever, held the runtime every other request
+waits for, and kept a core busy while the server answered nothing. The compiled
+path now spends the same steps from the same two numbers the server sets for the
+interpreter, one per loop iteration, checked every 1024 iterations, and the
+request answers `500` with the budget error an interpreted loop gives while the
+server goes on serving. It does not bound a handler that is blocked inside an
+external call, and `docs/LIMITS.md` says so where the budget is described. If you
+serve a named handler on 0.2.0 or 0.2.1, one request could stop your server;
+upgrade.
 
 `midad run` prints the warnings `midad check` prints. The project lints ran only
 in `check`, so a program whose import left the project root (W007) ran with no
