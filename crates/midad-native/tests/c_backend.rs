@@ -340,6 +340,56 @@ print(str(starts_with("midad", "dad")));
 }
 
 #[test]
+fn list_and_map_edits_match_the_interpreter() {
+    // set_at, remove_at, del and substr were refused by the C backend, so a
+    // program that edits a list or drops a key ran on the other two paths and
+    // not here. The edits are in place, the way the interpreter's own list
+    // edits are when the argument is a bare variable (`in_place_kind` in
+    // vm.rs): `remove_at(l, 0)` shortens `l` as well as answering the shorter
+    // list. The map half runs sixty keys through every-third deletion, which is
+    // the backward-shift path in `mx_del` rather than a single empty slot.
+    let body = r#"```exec
+let l = [1, 2, 3];
+l = set_at(l, 1, 9);
+print(str(at(l, 0)) + "," + str(at(l, 1)) + "," + str(at(l, 2)));
+let r = remove_at(l, 0);
+print(str(len(r)) + ":" + str(at(r, 0)) + "," + str(at(r, 1)));
+print(str(len(l)));
+let m = {};
+m = put(m, "a", 1);
+m = put(m, "b", 2);
+m = del(m, "a");
+print(str(has(m, "a")) + "," + str(has(m, "b")) + "," + str(len(keys(m))));
+print(substr("midad", 1, 3));
+print(substr("midad", 4, 10));
+print(substr("midad", 10, 2));
+print(substr("héllo", 1, 2));
+let big = {};
+let i = 0;
+while (i < 60) {
+  big = put(big, "k" + str(i), i);
+  i = i + 1;
+}
+let j = 0;
+while (j < 60) {
+  if (j % 3 == 0) { big = del(big, "k" + str(j)); }
+  j = j + 1;
+}
+let missing = 0;
+let found = 0;
+let k = 0;
+while (k < 60) {
+  if (has(big, "k" + str(k))) { found = found + 1; } else { missing = missing + 1; }
+  k = k + 1;
+}
+print(str(len(keys(big))) + " " + str(found) + " " + str(missing));
+print(str(int(unwrap_or(get(big, "k1"), "0"))) + "," + str(int(unwrap_or(get(big, "k59"), "0"))));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "1,9,3\n2:9,3\n2\nfalse,true,1\nida\nd\n\nél\n40 40 20\n1,59\n");
+}
+
+#[test]
 fn str_of_a_list_is_refused_with_the_native_message() {
     // Before this, the C backend emitted `mx_to_str(list)`, cc failed with a
     // type mismatch, and the person compiling a program got a compiler error
