@@ -6,6 +6,24 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- `midad new` writes a project `midad check .` accepts again. `routes/health.md`
+  holds handlers and mounts nothing, which the layout rule refused with E0403
+  even though mounting from the entry is the only form that serves (a route
+  block in an imported file is E0316). E0403 now fires only when a `routes/`
+  file mounts no route *and* no route in the program names one of its handlers.
+  `crates/midad-cli/tests/new_project.rs` runs `midad new` and then
+  `midad check` through the real binary, which is the path that had drifted.
+- `null` is a value of its own again, not an alias for the empty option.
+  `type_of(null)` is `null`, `print(null)` is `null`, `is_null(null)` is true,
+  `is_none(null)` is a runtime refusal, JSON `null` parses to it and round-trips
+  as `null`. The empty option is `None` and only `None`. The C backend compiles
+  the literal; Cranelift refuses it by name for now. Before this, `null` and
+  `None` were the same value, `type_of` said `option`, and `is_null` was false
+  for both, so `is_null` on a JSON null answered the opposite of its name.
+- `midad ast` no longer panics when its output meets a closed pipe
+  (`midad ast big.md | head`). The dump goes through the same lossy writer as
+  the other commands instead of `println!`, which panics on EPIPE.
+
 - **Breaking (0.2.0): the mutation rule.** `push`, `set_at`, `sort` and
   `remove_at` now always change their first argument and no longer answer a new
   container. `push(l, v)`, `set_at(l, i, v)` and `sort(l)` answer nothing, so

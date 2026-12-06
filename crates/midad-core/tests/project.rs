@@ -1111,11 +1111,16 @@ fn two_files_with_one_module_name_are_refused() {
 /// hands people a project their own tool refuses.
 #[test]
 fn the_canonical_project_passes_the_layout_rules() {
+    // The shape `midad new` writes and the docs describe: handlers live in
+    // `routes/`, and the entry mounts them. A route block in an imported file is
+    // E0316 (it would not be served), so mounting from the entry is the only
+    // canonical form. `crates/midad-cli/tests/new_project.rs` runs the same
+    // check through the real binary.
     let t = temp("layout-canonical");
     write(
         &t.0,
         "routes/health.md",
-        "---\nmidad: \"0.1\"\nmodule: health\n---\n\n```fn\nfunction check(req: any): any {\n  return respond(200, \"ok\", []);\n}\n```\n\n```route:GET /health health.check\n```\n",
+        "---\nmidad: \"0.1\"\nmodule: health\n---\n\n```fn\nfunction check(req: any): any {\n  return respond(200, \"ok\", []);\n}\n```\n",
     );
     write(
         &t.0,

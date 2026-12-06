@@ -401,6 +401,21 @@ fn merge_into<'a>(into: &mut Program<'a>, from: Program<'a>, diags: &mut Vec<Dia
 /// outside the project directory.
 pub fn lint(sources: &Sources, root: &Path) -> Vec<Diagnostic> {
     let mut out = Vec::new();
+    // Every handler a route names, from every file: `route:GET / health.check`
+    // names `health.check`. A file under `routes/` that mounts nothing is the
+    // canonical shape (handlers live there, the entry mounts them), so it is
+    // only an error when nothing names one of its functions.
+    let mut named_handlers: BTreeSet<&str> = BTreeSet::new();
+    for (i, _) in sources.files.iter().enumerate() {
+        for line in sources.text(i).lines() {
+            let t = line.trim_start();
+            let Some(rest) = t.strip_prefix("```route:") else { continue };
+            let rest = rest.trim_end_matches('`').trim();
+            if let Some(name) = rest.split_whitespace().last() {
+                named_handlers.insert(name);
+            }
+        }
+    }
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     // Two files claiming one module name make every import of it a guess, and
     // the guess is invisible until the wrong one runs.
@@ -471,11 +486,25 @@ pub fn lint(sources: &Sources, root: &Path) -> Vec<Diagnostic> {
                     );
                 }
                 if !mounts && first == "routes" {
-                    let shown = rel.display().to_string();
-                    out.push(
-                        Diagnostic::new("E0403", format!("`{shown}` is under `routes/` but mounts no route"), f.start, 1)
-                            .help("move it to `lib/` if it is code the handlers call, or add a `route:METHOD /path name` block if it is a handler"),
-                    );
+                    // The canonical project puts handlers in `routes/` and mounts
+                    // them from the entry, so "mounts no route" alone is not the
+                    // mistake. The mistake is a handler file nothing names.
+                    let declared: Vec<&str> = text
+                        .lines()
+                        .filter_map(|l| l.trim_start().strip_prefix("function "))
+                        .filter_map(|rest| rest.split(['(', ' ']).next())
+                        .collect();
+                    let used = declared.iter().any(|name| {
+                        let qualified = format!("{}.{}", front.module, name);
+                        named_handlers.contains(qualified.as_str()) || named_handlers.contains(*name)
+                    });
+                    if !used {
+                        let shown = rel.display().to_string();
+                        out.push(
+                            Diagnostic::new("E0403", format!("`{shown}` is under `routes/` but mounts no route and no route names one of its handlers"), f.start, 1)
+                                .help("move it to `lib/` if it is code the handlers call, or add a `route:METHOD /path name` block in the entry file if it is a handler"),
+                        );
+                    }
                 }
             }
         }
@@ -620,7 +649,7 @@ impl<'x, 'a> Renamer<'x, 'a> {
                 self.expr(l);
                 self.expr(r);
             }
-            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::OptNone => {}
+            ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Str(_) | ExprKind::Bool(_) | ExprKind::OptNone | ExprKind::Null => {}
         }
     }
 

@@ -387,7 +387,7 @@ fn spec(args: &[String]) -> ExitCode {
         "third_party": "vendor/",
         "rules": [
             "a file that mounts a `route:` block lives in routes/ or is the entry (E0402)",
-            "a file under routes/ mounts a route (E0403)",
+            "a file under routes/ mounts a route, or a route in the entry names one of its handlers (E0403)",
             "one `module:` per file, unique across the project (E0404)",
         ],
     });
@@ -843,7 +843,10 @@ fn main() -> ExitCode {
                 eprintln!("{warnings} warning(s)");
             }
             if cmd == "ast" {
-                println!("{prog:#?}");
+                // The debug dump of a large program is megabytes, so it is the
+                // one output here that reliably meets a closed pipe (`| head`).
+                // print_lossy ignores the write error instead of panicking.
+                print_lossy(&format!("{prog:#?}\n"));
             } else if sources.files.len() > 1 {
                 println!("{path}: ok ({} files)", sources.files.len());
             } else {
