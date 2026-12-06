@@ -23,6 +23,25 @@ what changed and what to do about it.
 - `midad ast` no longer panics when its output meets a closed pipe
   (`midad ast big.md | head`). The dump goes through the same lossy writer as
   the other commands instead of `println!`, which panics on EPIPE.
+- `midad run` has a limit now. A program that does not serve stops after 120
+  seconds or 10 billion steps, whichever comes first, and the refusal names the
+  limit and the way past it: `R0001: time budget exhausted: this run stops
+  after 120 second(s); pass --no-limit to let it run as long as it needs`.
+  Before this, fuel was `u64::MAX` and there was no deadline, so a runaway
+  `while` loop pinned a core until someone killed it, while an HTTP request on
+  the same program was bounded. A program that serves (routes, or a granted
+  `listen` address) is exempt, because it is meant to keep running, and a
+  request keeps its own 50M-step and 2-second budget. Every bench and eval
+  invocation passes `--no-limit`, so no published number changed meaning.
+  Tests: `crates/midad-cli/tests/run_budget.rs`; `docs/LIMITS.md` says the same
+  thing.
+- `midad spec` describes the language the code has. `respond` printed two
+  parameters where the runtime takes three, and the header printed "midad 0.1"
+  while `midad --version` printed 0.2.0, because it was a literal. It now prints
+  the binary version and names the frontmatter key separately as
+  `language_version`, in both the JSON object and the text header. `put` and
+  `del` are marked `"mutates": true`, which they are. Tests:
+  `crates/midad-cli/tests/spec.rs`.
 
 - **Breaking (0.2.0): the mutation rule.** `push`, `set_at`, `sort` and
   `remove_at` now always change their first argument and no longer answer a new
