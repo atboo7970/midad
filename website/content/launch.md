@@ -11,6 +11,11 @@ fenced blocks are the code. `midad check` type-checks every block before
 anything runs. `midad run` executes the file. `midad build --native-all`
 compiles the typed subset to a native binary.
 
+<figure class="video-embed">
+  <iframe src="https://www.youtube-nocookie.com/embed/GVWy9hwtpIE" title="One Markdown file is the whole program — midad" loading="lazy" allowfullscreen></iframe>
+</figure>
+
+
 ````
 ---
 midad: "0.1"

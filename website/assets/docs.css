@@ -395,6 +395,11 @@ kbd {
 
 article pre { margin: 0; max-width: 100%; overflow-x: auto; }
 
+/* The launch post's video: the 16:9 box exists before the frame loads, so
+   nothing moves when YouTube answers. */
+.video-embed { margin: 18px 0 22px; }
+.video-embed iframe { display: block; width: 100%; aspect-ratio: 16 / 9; height: auto; border: 0; }
+
 figure.code {
   position: relative;
   margin: 0 0 14px;
