@@ -1228,7 +1228,7 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
                 rt.route_backend = Some(Box::new(n));
             }
             Err(e) if native_handlers == Some(true) => {
-                return bail(rep, e.to_string(), None, 1);
+                return bail(rep, format!("--native-handlers: {e}"), None, 1);
             }
             Err(e) => eprintln!("midad: route handlers stay interpreted: {e}"),
         }

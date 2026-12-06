@@ -116,14 +116,14 @@ pub fn load(prog: &Program<'_>) -> Result<NativeRoutes, String> {
         v
     };
     if handlers.is_empty() {
-        return Err("--native-handlers: no route in this program names a `handler:`, so there is nothing to compile".to_string());
+        return Err("no route in this program names a function to compile, so there is nothing to compile".to_string());
     }
     let dir = std::env::temp_dir().join(format!("midad-native-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("--native-handlers: cannot create {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let ext = if cfg!(target_os = "macos") { "dylib" } else { "so" };
     let path = dir.join(format!("handlers.{ext}"));
     let path_str = path.display().to_string();
-    let built = midad_native::c_backend::build_library_c(prog, &path_str).map_err(|e| format!("--native-handlers: {e}"));
+    let built = midad_native::c_backend::build_library_c(prog, &path_str).map_err(|e| format!("{e}"));
     let loaded = built.and_then(|()| open(&path, &handlers));
     // The mapping stays valid after the file is unlinked.
     let _ = std::fs::remove_dir_all(&dir);
@@ -134,13 +134,13 @@ fn open(path: &std::path::Path, handlers: &[&str]) -> Result<NativeRoutes, Strin
     // SAFETY: the library is the one this process just compiled from the
     // program it is about to serve. Loading runs only the C runtime's
     // constructors (statistics hooks), which touch nothing outside it.
-    let lib = unsafe { Library::new(path) }.map_err(|e| format!("--native-handlers: cannot load the compiled handlers: {e}"))?;
+    let lib = unsafe { Library::new(path) }.map_err(|e| format!("cannot load the compiled handlers: {e}"))?;
     // SAFETY (every `sym` below): the names and signatures are the ones
     // `c_lib.h` and the route wrappers in `c_backend.rs` define, and the
     // pointers are only used while `_lib` keeps the library mapped.
     fn sym<T: Copy>(lib: &Library, name: &str) -> Result<T, String> {
         let s: libloading::Symbol<'_, T> =
-            unsafe { lib.get(name.as_bytes()) }.map_err(|e| format!("--native-handlers: the compiled handlers lack `{name}`: {e}"))?;
+            unsafe { lib.get(name.as_bytes()) }.map_err(|e| format!("the compiled handlers lack `{name}`: {e}"))?;
         Ok(*s)
     }
     let mut calls = HashMap::new();
