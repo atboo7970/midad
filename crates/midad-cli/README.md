@@ -13,4 +13,4 @@ Native executables: the C backend needs a C compiler (`cc`). The Cranelift backe
 release archives, which ship it.
 
 Status, measured numbers and what does not work yet: https://github.com/mdexec/midad
-Site: https://mdexec.github.io/midad/ . MIT licensed.
+Site: https://midad.dev/ . MIT licensed.

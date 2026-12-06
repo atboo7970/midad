@@ -10,7 +10,7 @@ These are the questions that come up when someone meets midad for the first
 time. Every answer is a fact from the repository at the commit this site was
 built from, and each one names the page or the file that has the detail. The
 same questions are in the machine-readable index at
-[llms.txt](https://mdexec.github.io/midad/llms.txt).
+[llms.txt](https://midad.dev/llms.txt).
 
 ## What is midad?
 

@@ -4,10 +4,10 @@
 
 <p align="center">A Markdown file that runs.</p>
 
-<p align="center"><strong>Documentation:</strong> <a href="https://mdexec.github.io/midad/">https://mdexec.github.io/midad/</a></p>
+<p align="center"><strong>Documentation:</strong> <a href="https://midad.dev/">https://midad.dev/</a></p>
 
 <p align="center">
-  <a href="https://mdexec.github.io/midad/">Website</a> ·
+  <a href="https://midad.dev/">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#the-language">The language</a> ·
   <a href="#performance">Performance</a> ·

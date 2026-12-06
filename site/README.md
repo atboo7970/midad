@@ -1,7 +1,7 @@
 # midad site
 
 The landing page, deployed by `.github/workflows/pages.yml` to
-https://mdexec.github.io/midad/ on every push to `main` that touches this folder.
+https://midad.dev/ on every push to `main` that touches this folder.
 
 - `landing.html` is the page. One file: no build step, no external fonts or images. It carries both
   languages (English and Arabic, with right-to-left layout); a few lines of inline
