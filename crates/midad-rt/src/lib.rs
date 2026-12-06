@@ -669,15 +669,15 @@ pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
     i64::from(std::fs::write(&p, c).is_ok())
 }
 
-/// Check the address the URL names, and return the `--resolve` pin for it.
+/// Check the address the URL names, and return the pin the client must use.
 ///
 /// The rules are `midad-net`'s, the same ones the interpreter applies, with no
 /// exception list: a compiled binary carries no permission table, so it cannot
 /// tell a host the program named from one it did not, and refusing every private
 /// address is the only answer that cannot be widened. The pin is what closes the
-/// window between the check and the connection: curl connects to the address that
-/// was checked, not to a second DNS answer.
-fn checked_pin(u: &str) -> Option<String> {
+/// window between the check and the connection: the client connects to the
+/// address that was checked, not to a second DNS answer.
+fn checked_pin(u: &str) -> Option<midad_net::Pin> {
     match midad_net::plan_with(u, midad_net::Policy::PublicOnly) {
         Ok(pin) => pin,
         Err(midad_net::Refusal::NoHost) => None,
@@ -688,38 +688,18 @@ fn checked_pin(u: &str) -> Option<String> {
 }
 
 /// HTTP GET the URL body into a new owned block; empty string on failure.
-/// The address is checked and pinned first (see `checked_pin`), the proxy
-/// environment is ignored so a compiled binary talks to the host it named, and
-/// a machine without `curl` says so instead of answering "the request failed".
+///
+/// The address is checked and pinned first (see `checked_pin`), then the request
+/// goes through `midad-net`'s in-process client, the same client the interpreter
+/// uses: nothing has to be installed on the host, the proxy environment is
+/// ignored, and a redirect is not followed, because a native program has no
+/// permission table and a hop cannot be re-checked.
 #[no_mangle]
 pub extern "C" fn midad_rt_http_get(url: i64) -> i64 {
     let u = block_to_string(url);
     let pin = checked_pin(&u);
-    // `--` ends option parsing: a URL that starts with `-` must never reach
-    // curl as a flag. No `-L`: a native program has no permission table, so a
-    // redirect hop cannot be re-checked and redirects are not followed at all.
-    let mut cmd = std::process::Command::new("curl");
-    cmd.args([
-        "-q",
-        "--noproxy",
-        "*",
-        "-fsS",
-        "--proto",
-        "=http,https",
-        "--max-filesize",
-        "16777216",
-        "--max-time",
-        "30",
-    ]);
-    if let Some(pin) = &pin {
-        cmd.args(["--resolve", pin]);
-    }
-    let out = cmd.arg("--").arg(&u).output();
-    match out {
-        Ok(o) if o.status.success() => alloc_block(&o.stdout),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => runtime_fail(
-            "`http_get` needs `curl` on PATH: this machine has none, so a compiled program cannot make the request",
-        ),
+    match midad_net::fetch_once(&u, pin.as_ref()) {
+        Some((status, _location, body)) if (200..300).contains(&status) => alloc_block(body.as_bytes()),
         _ => midad_rt_opt_none(),
     }
 }
