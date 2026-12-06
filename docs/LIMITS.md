@@ -246,8 +246,22 @@ instead of only where its data happens to be in scope. What they do not have:
   and 2 seconds. `MIDAD_RUN_BUDGET_MS` sets the deadline in milliseconds.
 - **A native program has no step budget and no deadline.** `midad build
   --native-all` produces a program that runs until it returns or the operating
-  system stops it; a compiled route handler inside `midad run` is bounded only by
-  the request budget, not by the run budget.
+  system stops it.
+- **A compiled route handler served by `midad run` gets the request budget the
+  interpreter gets**: the same 50M steps and the same 2 second deadline, from the
+  same two numbers in the server (`REQUEST_FUEL` and `REQUEST_BUDGET_MS`), not
+  the 120 second run budget. It spends one step per loop iteration and checks the
+  numbers every 1024 iterations, so a loop that never ends answers `500` with
+  `step budget exhausted (possible infinite loop)` and the server goes on serving
+  the next request. Two things that budget does not cover:
+  - **A handler blocked inside an external call is not bounded by it.** The check
+    happens between loop iterations, so a slow `http_get`, a database query or a
+    write to a stalled pipe holds its worker for as long as the call takes; the
+    interpreter's deadline interrupts a builtin between steps, a compiled handler
+    cannot.
+  - **A `par` worker thread takes the whole request budget, not a share of it**,
+    so a call whose `par` body loops can spend the budget once per worker thread.
+    Each thread is still bounded; the total for the request is not.
 - **Blocking builtins block a runtime thread.**
 - **`ai:intent` blocks only run their `fallback:`**; there is no LLM provider in
   this build.
