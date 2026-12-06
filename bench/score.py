@@ -89,6 +89,16 @@ def read(p):
     return open(p, encoding="utf-8", errors="replace").read()
 
 
+def repo_is_shallow():
+    """True when this clone has no history, so a date cannot be read off it."""
+    try:
+        r = subprocess.run(["git", "-C", ROOT, "rev-parse", "--is-shallow-repository"],
+                           capture_output=True, text=True)
+        return r.stdout.strip() == "true"
+    except Exception:
+        return False
+
+
 def artifact_stamp(path):
     """When the artifact at `path` was last measured, as `" as of <sha> <date>"`.
 
@@ -97,6 +107,8 @@ def artifact_stamp(path):
     because a score with no date on it reads as a claim about today.
     """
     rel = os.path.relpath(path, ROOT)
+    if repo_is_shallow():
+        return " (no history: shallow clone)"
     try:
         import subprocess
         r = subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%h %cs", "--", rel],
@@ -644,6 +656,10 @@ def normalize(text):
 
 def check(text, history):
     """Fail when the committed files are not what this run would write."""
+    if repo_is_shallow():
+        print("cannot check: this clone has no history, so the dated stamps cannot be "
+              "reproduced. Run `git fetch --unshallow` first.")
+        return 2
     if "probes not run" in text:
         print("cannot check: the four refusal probes did not run, so the Safety "
               "score in this checkout is not the one on the page. Build a binary "
@@ -748,6 +764,12 @@ def main():
             cells.append("-" if v is None else str(v))
         out.append("| %s | %s | %s |" % (h["date"], h["total"], " | ".join(cells)))
     out.append("")
+    noted = [h for h in rows if h.get("note")]
+    if noted:
+        out.append("What moved, and why:\n")
+        for h in noted:
+            out.append("- %s: %s" % (h["date"], h["note"]))
+        out.append("")
     out.append("## Caveats\n")
     out.append("- Speed is measured on one vCPU in a sandbox, min of several interleaved "
                "runs. Absolute milliseconds are not portable; only the ratio to another "
