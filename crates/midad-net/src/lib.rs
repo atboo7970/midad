@@ -1,11 +1,12 @@
-//! Where `http_get` may connect.
+//! Where `http_get` may connect, and how it fetches.
 //!
 //! Two things in this workspace fetch a URL: the interpreter (`midad-core`) and
 //! the runtime inside a compiled binary (`midad-rt`). They have different
-//! permission models, and for a while they had two copies of these rules, which
-//! drifted: the interpreter checked addresses and the compiled binary did not.
-//! This crate is the one copy. `plan` decides, both of them ask it, and neither
-//! can loosen a rule the other enforces.
+//! permission models, and for a while they had two copies of the rules and two
+//! clients, which drifted: the interpreter checked addresses and followed
+//! redirects, the compiled binary did neither. This crate is the one copy of
+//! both. `plan` decides, `client::fetch_once` fetches, and neither caller can
+//! loosen a rule the other enforces.
 //!
 //! The rules:
 //! - A private, loopback, link-local or otherwise non-public address is refused.
@@ -14,9 +15,9 @@
 //!   `"*"` never allows a private address.
 //! - A compiled binary has no permission table, so it cannot tell a host the
 //!   program named from one it did not: it refuses every private address.
-//! - The checked address comes back as a pin (`curl --resolve` for a native
-//!   binary, the client's resolver for the interpreter), so a second DNS answer
-//!   cannot swap the address between the check and the connection.
+//! - The checked address comes back as a `Pin` and the client resolves the host
+//!   to it, so a second DNS answer cannot swap the address between the check and
+//!   the connection.
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs};
 
 /// True for an address that is not a public unicast address.
@@ -93,15 +94,40 @@ pub enum Policy<'a> {
     PublicOnly,
 }
 
+/// The address that was checked, so the client connects to it and not to a
+/// second DNS answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pin {
+    /// The host as written in the URL, without brackets.
+    pub host: String,
+    pub port: u16,
+    pub addr: IpAddr,
+}
+
+impl Pin {
+    /// `host:port` as a client names the connection it is making.
+    pub fn netloc(&self) -> String {
+        if self.host.contains(':') {
+            format!("[{}]:{}", self.host, self.port)
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
+    /// The socket the request must go to.
+    pub fn socket(&self) -> SocketAddr {
+        SocketAddr::new(self.addr, self.port)
+    }
+}
+
 /// Decide whether `url` may be fetched by a program with these `net` grants.
-/// `Ok(Some(arg))` is a `--resolve` value that pins the checked address;
-/// `Ok(None)` needs no pin (an IP literal).
-pub fn plan(url: &str, net: &[String]) -> Result<Option<String>, Refusal> {
+pub fn plan(url: &str, net: &[String]) -> Result<Option<Pin>, Refusal> {
     plan_with(url, Policy::Grants(net))
 }
 
-/// `plan`, for either kind of caller.
-pub fn plan_with(url: &str, policy: Policy<'_>) -> Result<Option<String>, Refusal> {
+/// `plan`, for either kind of caller. `Ok(None)` is a URL whose host is an IP
+/// literal that needs no pin: there is nothing to resolve.
+pub fn plan_with(url: &str, policy: Policy<'_>) -> Result<Option<Pin>, Refusal> {
     let (scheme, host, port, auth) = authority(url).ok_or(Refusal::NoHost)?;
     let net: &[String] = match policy {
         Policy::Grants(net) => net,
@@ -138,11 +164,81 @@ pub fn plan_with(url: &str, policy: Policy<'_>) -> Result<Option<String>, Refusa
         return Ok(None);
     }
     let a = chosen.ok_or_else(|| Refusal::Denied(format!("`{host}` has no address")))?;
-    let ip = match a.ip() {
-        IpAddr::V6(v) => format!("[{v}]"),
-        IpAddr::V4(v) => v.to_string(),
-    };
-    Ok(Some(format!("{host}:{port}:{ip}")))
+    Ok(Some(Pin { host, port, addr: a.ip() }))
+}
+
+/// The largest body `http_get` returns.
+pub const MAX_BODY: u64 = 16 * 1024 * 1024;
+
+/// How long one request may take.
+pub const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[cfg(feature = "client")]
+pub use client::{absolute_location, fetch_once};
+
+/// The one HTTP client. In-process: no `curl` binary on the host, no proxy
+/// environment variables, no `~/.curlrc`.
+#[cfg(feature = "client")]
+pub mod client {
+    use std::io::Read;
+
+    use crate::{Pin, MAX_BODY, TIMEOUT};
+
+    /// Answers every lookup for the checked host with the address `plan`
+    /// already validated, so DNS cannot answer differently between the check
+    /// and the connection.
+    struct Pinned {
+        netloc: String,
+        addr: std::net::SocketAddr,
+    }
+
+    impl ureq::Resolver for Pinned {
+        fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
+            if netloc.eq_ignore_ascii_case(&self.netloc) {
+                Ok(vec![self.addr])
+            } else {
+                std::net::ToSocketAddrs::to_socket_addrs(netloc).map(|i| i.collect())
+            }
+        }
+    }
+
+    /// One request, no redirect following: the status, the `location` header and
+    /// the body. `None` for any failure, a body over the cap, or a 4xx/5xx.
+    pub fn fetch_once(url: &str, pin: Option<&Pin>) -> Option<(u16, String, String)> {
+        let mut b = ureq::AgentBuilder::new().redirects(0).timeout(TIMEOUT).user_agent("midad");
+        if let Some(p) = pin {
+            b = b.resolver(Pinned { netloc: p.netloc(), addr: p.socket() });
+        }
+        let resp = match b.build().get(url).call() {
+            Ok(r) => r,
+            Err(ureq::Error::Status(c, r)) if (300..400).contains(&c) => r,
+            Err(_) => return None,
+        };
+        let status = resp.status();
+        let location = resp.header("location").unwrap_or("").to_string();
+        let mut buf = Vec::new();
+        resp.into_reader().take(MAX_BODY + 1).read_to_end(&mut buf).ok()?;
+        if buf.len() as u64 > MAX_BODY {
+            return None;
+        }
+        Some((status, location, String::from_utf8_lossy(&buf).into_owned()))
+    }
+
+    /// A `location` header as an absolute URL. curl did this for us; the
+    /// in-process client leaves it to the caller. Only absolute and
+    /// root-relative forms are followed, anything else ends the chain.
+    pub fn absolute_location(base: &str, loc: &str) -> Option<String> {
+        let lower = loc.to_ascii_lowercase();
+        if lower.starts_with("http://") || lower.starts_with("https://") {
+            return Some(loc.to_string());
+        }
+        if loc.starts_with('/') && !loc.starts_with("//") {
+            let (scheme, rest) = base.split_once("://")?;
+            let host = rest.split(['/', '?', '#']).next()?;
+            return Some(format!("{scheme}://{host}{loc}"));
+        }
+        None
+    }
 }
 
 #[cfg(test)]
@@ -192,5 +288,15 @@ mod tests {
     #[test]
     fn a_url_without_a_host_is_no_host() {
         assert_eq!(plan("not a url", &[]), Err(Refusal::NoHost));
+    }
+
+    #[test]
+    fn a_public_literal_needs_no_pin_and_a_pin_names_its_socket() {
+        assert_eq!(plan_with("http://8.8.8.8/x", Policy::PublicOnly), Ok(None));
+        let pin = Pin { host: "example.com".to_string(), port: 8080, addr: "8.8.8.8".parse().expect("ip") };
+        assert_eq!(pin.netloc(), "example.com:8080");
+        assert_eq!(pin.socket(), "8.8.8.8:8080".parse().expect("socket"));
+        let v6 = Pin { host: "::1".to_string(), port: 443, addr: "::1".parse().expect("ip") };
+        assert_eq!(v6.netloc(), "[::1]:443");
     }
 }
