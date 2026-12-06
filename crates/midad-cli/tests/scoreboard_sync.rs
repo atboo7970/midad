@@ -32,7 +32,9 @@ fn scoreboard_matches_its_generator() {
     };
     assert!(
         out.status.success(),
-        "the scoreboard is stale: run `python3 bench/score.py` and commit the result\n---\n{}{}",
+        "the scoreboard is stale, or this checkout cannot be checked (a shallow clone has no \
+history to date the numbers with: run `git fetch --unshallow`), or the release binary the \
+refusal probes need is missing: run `python3 bench/score.py` and commit the result\n---\n{}{}",
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );

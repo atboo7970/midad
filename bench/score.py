@@ -108,7 +108,12 @@ def artifact_stamp(path):
     """
     rel = os.path.relpath(path, ROOT)
     if repo_is_shallow():
-        return " (no history: shallow clone)"
+        # Never a placeholder. A stamp that says "no history" in the place a
+        # date goes is a page that cannot tell a reader when the number was
+        # measured, and `main` refuses to run on a clone like this anyway.
+        raise RuntimeError(
+            "cannot date %s: this clone has no history. Run `git fetch --unshallow` "
+            "first." % rel)
     try:
         import subprocess
         r = subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%h %cs", "--", rel],
@@ -726,6 +731,17 @@ def main():
     ap.add_argument("--note", default="")
     args = ap.parse_args()
 
+    # A page written here would carry a stamp in the place a date goes, and the
+    # run could not check what it wrote. Refuse before anything is rendered or
+    # written: a shallow clone is a checkout that cannot know when a number was
+    # measured, and guessing is the one thing this file exists to avoid.
+    if repo_is_shallow():
+        print("cannot %s: this clone has no history, so the dated stamps cannot be "
+              "reproduced. Run `git fetch --unshallow` first."
+              % ("check the scoreboard" if args.check else "write the scoreboard"),
+              file=sys.stderr)
+        return 2
+
     f = collect()
     docs, doc_lines = doc_stats()
     areas = area_scores(f, docs, doc_lines, speed_numbers())
@@ -846,8 +862,13 @@ def main():
         # The page must be what the next run would write, byte for byte. One
         # pass is enough now that the arrows compare against the right row, but
         # a second pass is cheap and a stale page that passes silently is not.
-        if check(text, history) != 1:
+        rc = check(text, history)
+        if rc == 0:
             return 0
+        if rc != 1:
+            # 2 is "the page could not be checked", not "the page is fine".
+            # The page is on disk, but nothing has confirmed it reproduces.
+            return rc
         print("pass %d left the page stale; rewriting against the row it just "
               "appended" % (attempt + 1), file=sys.stderr)
     print("the scoreboard did not converge in three passes; the page is stale. "

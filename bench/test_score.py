@@ -10,6 +10,7 @@ built on it could not pass `scoreboard_matches_its_generator`.
 
 import importlib.util
 import os
+import sys
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,6 +62,43 @@ class Convergence(unittest.TestCase):
 
         self.assertFalse(moved_second)
         self.assertEqual(prev_first, prev_second)
+
+
+class ShallowClone(unittest.TestCase):
+    """A clone with no history cannot date a number, so it must not write one.
+
+    The write path used to put " (no history: shallow clone)" where the date
+    goes, write the page and exit 0: a page whose numbers carry a stamp that is
+    not a date, from a run that reported success. Refusing is the only honest
+    outcome, and the check the Rust test runs stays strict because of it.
+    """
+
+    def setUp(self):
+        self.orig = score.repo_is_shallow
+        score.repo_is_shallow = lambda: True
+
+    def tearDown(self):
+        score.repo_is_shallow = self.orig
+
+    def test_a_stamp_is_never_invented(self):
+        with self.assertRaises(RuntimeError):
+            score.artifact_stamp(os.path.join(score.ROOT, "BENCHMARKS.md"))
+
+    def test_the_generator_refuses_to_write(self):
+        argv = sys.argv
+        sys.argv = ["score.py"]
+        try:
+            self.assertEqual(score.main(), 2)
+        finally:
+            sys.argv = argv
+
+    def test_the_generator_refuses_to_check(self):
+        argv = sys.argv
+        sys.argv = ["score.py", "--check"]
+        try:
+            self.assertEqual(score.main(), 2)
+        finally:
+            sys.argv = argv
 
 
 if __name__ == "__main__":
