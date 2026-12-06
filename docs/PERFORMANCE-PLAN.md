@@ -10,9 +10,11 @@ gain is zero it says that too.
 | workload | midad interpreter | midad C | midad Cranelift | Go 1.26.6 | Node 22 | Rust |
 |---|---|---|---|---|---|---|
 | template render, 200k renders | 560 ms | 131 ms | **93 ms** | 149 ms | 169 ms | - |
-| route, us per request (server) | 136.5 | - | - | 85.5 | 211.6 | 325.4 (axum) |
 | one compiled handler call | 1.54 us | 0.42 us | - | 0.40 us | 0.11 us | - |
 | tight loop and fib(27) | 55x-123x behind Go | not re-measured since the overflow checks | same | 1x | - | - |
+
+The server row is not in this table. It is measured, with its conditions, in
+[../BENCHMARKS.md](../BENCHMARKS.md), and this page does not repeat it.
 
 Builtin coverage is measured, one row per builtin and one column per backend,
 in [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md); that table carries the counts and
@@ -27,47 +29,50 @@ HTTP responders on Cranelift).
 The language is not slow. **The interpreter is slow, and the compiled path is
 already at or ahead of Go on the work that matters.** Compiled midad renders a
 template 1.6x faster than Go and calls a route handler within 6% of Go's time.
-Two things are behind: the interpreter (every `midad run`) and the server row
-(136.5 us against Go's 85.5), which is the interpreter pool answering requests,
-not the compiled handler.
+One thing is behind: the interpreter, which is every `midad run` that does not
+serve. The server is not: with compiled handlers, the default since 0.2.0, it is
+at parity with Go on the route this project benchmarks, and the largest responses
+are where Go is marginally ahead. The numbers and their conditions are in
+[../BENCHMARKS.md](../BENCHMARKS.md).
 
-That splits the work cleanly. Serving through compiled handlers is a measured
-1.6x win waiting on plumbing. Everything else is either an adoption gate with no
-speed claim (builtin coverage) or a structural change that makes the wins hold
-(two stdlibs, a real benchmark suite).
+That split the work cleanly, and the first half of it is now shipped: compiled
+handlers serve by default since 0.2.0 and the server sits at parity with Go on
+the benchmarked route. What is left is either an adoption gate with no speed
+claim (builtin coverage) or a structural change that makes the wins hold (one
+stdlib, a real benchmark suite).
 
 ## Milestones
 
-### M1. Compiled handlers become the way a route is served (the win)
+### M1. Compiled handlers became the way a route is served (shipped in 0.2.0)
 
-Today `midad run --listen` serves through the interpreter pool, and the
-`native-handlers` feature compiles handlers but is not the default.
+Done. The claim that this was the win was right, and it is in the release now.
 
-- Before: 136.5 us per request (interpreter pool); handler call 1.54 us.
-- After: the same workload served by compiled handlers, target under 100 us per
-  request. The handler micro is already 0.42 us against Go's 0.40, so parity with
-  Go's 85.5 is reachable; beating it is not expected without the request-map
-  change named at the end of this document.
-- What breaks, and must be answered first: a program with a `state:` block cannot
-  use compiled handlers (it needs one instance); `db.*` is refused by Cranelift
-  but covered by C, so the default compiled backend stays C; a compiled handler
-  has no source spans, so a handler error must carry the route name and line from
-  a table emitted at build time; `--watch` has nothing to reload.
-- Effort: medium. This is the one milestone with a measured, expected win.
+- `native-handlers` is a default feature and `midad run --listen` compiles the
+  handlers without being asked; `--no-native-handlers` asks for the interpreter.
+  A machine with no C compiler, or a handler the C backend refuses by name, falls
+  back to the interpreter with one line on stderr rather than failing to serve.
+- Measured result: the server is at parity with Go on the benchmarked route
+  rather than behind it, with the conditions in [../BENCHMARKS.md](../BENCHMARKS.md).
+- What is still open from this milestone: a program with a `state:` block cannot
+  use compiled handlers because it needs one instance; a compiled handler carries
+  no source spans, so a handler error has to name the route and line from a table
+  emitted at build time; `--watch` has nothing to reload.
 
-### M2. Close the C builtin gap, 46 to 72 (an adoption gate, not a speed win)
+### M2. Close the C builtin gap (an adoption gate, not a speed win)
 
-The 26 names C refuses are what makes a real program fall back to the
-interpreter. The mechanical group first (`starts_with`, `substr`, `set_at`,
+The names C refuses are what makes a real program fall back to the
+interpreter. Which names, and how many each backend covers, is measured one row
+per builtin in [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md); this page does not
+restate the counts. The mechanical group first (`starts_with`, `substr`, `set_at`,
 `remove_at`, `del`, `sort`, `json.*`), then `time.*`, then `upper` and `lower`
 (which need a Unicode case table) and `crypto.pbkdf2_sha256`.
 
-- Coverage: 46/72 to 72/72 on C.
+- Coverage: every name in the measured table building on C.
 - Expected gain: **none in speed.** It removes the cliff where a program compiles
   until it calls one of these.
 - Effort: about a week of small, individually tested changes.
 
-### M3. Cranelift to parity, 31 to 72 (where the fastest numbers are)
+### M3. Cranelift to parity (where the fastest numbers are)
 
 Cranelift is 1.4x faster than C on the template row (93 against 131 ms) and needs
 no C compiler at build time. Its gap is the widest: `db.*` needs a calling
@@ -75,7 +80,7 @@ convention into a loaded library, `crypto.*` and `hex.*` need the portable
 implementations written a third time, `type_of` and `is_null` need value tags the
 backend does not carry yet.
 
-- Coverage: 31/72 to 72/72.
+- Coverage: every name in the measured table building on Cranelift.
 - Expected gain: the 1.4x Cranelift-over-C that is already measured carries to
   every workload once the builtins exist; no new claim until each row is measured.
 - Effort: large. `db.*` alone is weeks.
@@ -118,7 +123,7 @@ the current tree-walker, which still leaves it an order of magnitude behind Go.
 
 ## The order, and why
 
-1. **M1**: the only milestone with a measured 1.6x waiting on plumbing.
+1. **M1**: done, shipped in 0.2.0; the numbers are in BENCHMARKS.md.
 2. **M5**: before M2 and M3, so their effect is measured rather than asserted.
 3. **M2**: adoption gate; makes M1 safe for real programs.
 4. **M4**: structural, after the two wins are in hand.

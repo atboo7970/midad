@@ -28,21 +28,31 @@ is estimated and nothing is extrapolated from a different machine.
 > they were taken in other sessions, so their Cranelift cells are upper bounds
 > on its speed. C backend and interpreter rows are unaffected.
 
-## GET /big with the request arena on by default (Dec 5)
+## GET /big, compiled handlers, one vCPU (Dec 6)
 
-Compiled handler (`midad run --native-handlers`), one vCPU, one keep-alive connection, 1000 requests per round, three rounds, every server restarted between rounds, all four servers measured in the same session and interleaved round by round. The route builds 500 maps of five fields (an int, `"item-" + str(i)`, a float, a two-item list, a bool) and answers 33,781 bytes of JSON; the Go, Node and Rust programs do the same work and answer the same bytes.
+Compiled handler (`midad run --listen`, the default since 0.2.0), one vCPU, both
+servers on the same box, alternating which one starts first each round, both
+restarted between rounds, 1 s warm-up, 4 s per measurement, the tree's own
+`bench/hosted/loadgen.c` as the client. Go 1.26.6 built from
+`bench/hosted/servers.go` with `go build` and no flags: default mux, default
+GOMAXPROCS, which is 1 on this box, the same payload and the same fields. Zero
+errors in 56 measurements.
 
-| server | us/req, three rounds | median |
-|---|---|---|
-| midad, arena | 136.0 / 136.5 / 137.3 | 136.5 |
-| midad, `MIDAD_ARENA=0` | 186.0 / 188.3 / 186.0 | 186.0 |
-| Go (net/http) | 84.9 / 85.5 / 86.7 | 85.5 |
-| Node (http) | 182.3 / 211.6 / 224.5 | 211.6 |
-| Rust (axum) | 325.3 / 325.4 / 328.2 | 325.4 |
+| response | connections | rounds | midad req/s min / median / max | Go req/s min / median / max | midad / Go |
+|---|---|---|---|---|---|
+| 500 items, 33,781 bytes | 1 | 10 | 8261 / 8428 / 8557 | 7649 / 7746 / 7796 | 1.09 |
+| 500 items, 33,781 bytes | 8 | 10 | 7868 / 8197 / 8597 | 7610 / 7682 / 7750 | 1.07 |
+| 50 items, 3,281 bytes | 1 | 4 | 49212 / 49785 / 50917 | 45303 / 45712 / 45737 | 1.09 |
+| 5,000 items, 347,781 bytes | 1 | 4 | 678 / 707 / 714 | 719 / 741 / 744 | 0.95 |
 
-The arena is 27% on this route. Where the remaining 137 us goes, measured on the same program in the same session: a route that builds the same 500 maps and answers `{"n":500}` instead of the list answers in 61.0 us/req with the arena (111.0 without), so building is 61 and writing the 33,781 bytes of JSON is about 75. Go does both in 85. The next target is the writer.
+The shape is a lower per-request cost in midad and a slightly cheaper large body
+in Go, so the sign of the difference follows the response size. Read this as
+comparable to Go on this route, not as a win.
 
-The 300 KB POST route (parse 5000 objects, answer two fields) goes the other way with the arena, about 6%: 1388.6 / 1411.9 us/req with `MIDAD_ARENA=0`, 1476.5 / 1495.6 with it. That route is still ahead of the other three as measured in the session before this one (midad 1385, Rust 1599, Node 1644, Go 3773).
+Two limits on what it says. One vCPU gives Go's runtime nothing to parallelise,
+so this measures per-request cost only, not throughput on a machine with cores.
+And Node and Rust were not re-measured in this session, so this section carries
+no numbers for them.
 
 ## Method
 

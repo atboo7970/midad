@@ -687,6 +687,23 @@ def check(text, history):
     return 0 if ok else 1
 
 
+def dedupe(history):
+    """Drop a row that repeats the one before it.
+
+    A row exists to show movement. Two rows with the same total and the same
+    areas say nothing a single row does not, and they make the page claim the
+    score was taken more often than it moved. A row carrying a note is kept: the
+    note is the reason it was written.
+    """
+    out = []
+    for h in history:
+        if (out and out[-1]["total"] == h["total"]
+                and out[-1].get("areas") == h.get("areas") and not h.get("note")):
+            continue
+        out.append(h)
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
@@ -700,13 +717,20 @@ def main():
     now = datetime.datetime.now().astimezone()
     total_now = total(areas)
 
-    history = json.load(open(HISTORY, encoding="utf-8")) if os.path.exists(HISTORY) else []
-    # A check compares against the page a run produced, so it looks one row back:
-    # the last row is the one that run appended.
-    if args.check and len(history) > 1:
-        prev = history[-2]
-    else:
-        prev = history[-1] if history else None
+    raw_history = json.load(open(HISTORY, encoding="utf-8")) if os.path.exists(HISTORY) else []
+    history = dedupe(raw_history)
+    # The page is a function of the history: the last row is the measurement this
+    # page was written for, and the row before it is what the arrows compare
+    # against. A run appends a row only when the score moved, so a rerun with
+    # nothing changed leaves both files byte-identical instead of filling the
+    # table with rows that say the same thing.
+    areas_now = {k: v[0] for k, v in areas.items()}
+    row_now = {"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now, "areas": areas_now}
+    if args.note:
+        row_now["note"] = args.note
+    score_moved = not history or history[-1]["total"] != total_now or history[-1].get("areas") != areas_now
+    history_moved = len(history) != len(raw_history)
+    prev = history[-2] if len(history) > 1 else (history[-1] if history else None)
     delta = None if prev is None else total_now - prev["total"]
 
     def arrow(name):
@@ -752,11 +776,7 @@ def main():
     out.append("## History\n")
     out.append("| date | total | " + " | ".join(WEIGHTS) + " |")
     out.append("| --- | ---: | " + " | ".join("---:" for _ in WEIGHTS) + " |")
-    if args.check:
-        rows = history
-    else:
-        rows = history + [{"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now,
-                           "areas": {k: v[0] for k, v in areas.items()}}]
+    rows = history if args.check or not score_moved else history + [row_now]
     for h in rows:
         cells = []
         for k in WEIGHTS:
@@ -786,13 +806,21 @@ def main():
         return 0
     if args.check:
         return check(text, history)
+    # The page also carries a provenance stamp and the counts it measures, so
+    # "did the score move" is not enough to decide whether it needs writing: if
+    # the bytes on disk already say what this run would write, leave them alone.
+    on_disk = open(DOC, encoding="utf-8").read() if os.path.exists(DOC) else ""
+    if not score_moved and not history_moved and on_disk == text:
+        print("nothing to write: the page already says this (%d/100)" % total_now)
+        return 0
     open(DOC, "w", encoding="utf-8").write(text)
-    history.append({"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now,
-                    "areas": {k: v[0] for k, v in areas.items()}, "note": args.note})
+    if score_moved:
+        history.append(row_now)
     with open(HISTORY, "w", encoding="utf-8") as f:
         json.dump(history, f, indent=1)
         f.write("\n")
-    print("wrote docs/SCOREBOARD.md and docs/scoreboard-history.json: %d/100" % total_now)
+    print("wrote docs/SCOREBOARD.md and docs/scoreboard-history.json: %d/100%s"
+          % (total_now, "" if score_moved else " (no new history row: the score did not move)"))
     return 0
 
 

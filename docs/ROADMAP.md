@@ -184,5 +184,7 @@ What that means concretely, in the order the work goes:
    the diff a model needs. Measured, on the same day, with the prompts and the
    transcripts kept so a later run compares like with like.
 
-Speed stays in the same queue, not behind this: the /big route is still 2.5x
-slower than Go on this box, and the structural writer change is the open item.
+Speed stays in the same queue, not behind this: on the benchmarked route the
+compiled server is at parity with Go rather than behind it (conditions and the
+table in [../BENCHMARKS.md](../BENCHMARKS.md)), and the open items there are the
+interpreter and the cost of a very large response body.

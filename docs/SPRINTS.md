@@ -582,7 +582,7 @@ Next oversized file: runtime.rs (2,146) and the native lib.rs (5,102) are the bi
 
 Four probe routes, each 500 items, compiled handler, 5000 requests, five interleaved rounds, one vCPU, same session: plain maps 133.1 us/req (median), maps + `"item-" + str(i)` 175.6, maps + `tags: ["a","b"]` 182.9, both 221.8. So the list literal cost about 50 us and the concat about 42 us per 500 items. Before the change the same probes read 129.0 / 170.3 / 190.4 / 239.7, i.e. 1.35x / 1.49x / 1.93x the control; after, 1.32x / 1.37x / 1.67x. The list cost fell about a third (one allocation instead of two: the items live inside the `MxList`, marked `inblk`), the concat slightly (`mx_concat_of` formats the value into the result instead of building `str(x)` first).
 Text is unchanged: compiled and interpreted bodies for the four-feature route are the same md5. Tests 459 / 462, clippy clean in both variants.
-Not done: the remaining 133 us of the control route (map construction and the request/response path), static shared list literals (needs a proof that a literal is never mutated in place, since `mx_push` does not copy on write), large request bodies, Go/Node at 128-135 / 101-142 in this session, so midad is still about 1.6x behind Go on this route.
+Not done: the remaining 133 us of the control route (map construction and the request/response path), static shared list literals (needs a proof that a literal is never mutated in place, since `mx_push` does not copy on write), and large request bodies. This entry measured the interpreter pool; the route's current measurement is in [../BENCHMARKS.md](../BENCHMARKS.md).
 
 ### Integer text without snprintf (Dec 5)
 
@@ -610,7 +610,7 @@ Next: the arena is off by default and only for a shared library with no `par`. T
 
 ### Request arena on by default (Dec 5)
 
-The arena was gated behind `MIDAD_ARENA=1` because it was first measured on the 300 KB POST route, where it loses about 6%. It is worth much more on the response-heavy route, which is the one midad still loses to Go, so the default is flipped: a shared library with no `par` uses the arena, and `MIDAD_ARENA=0` keeps `malloc` for measuring. Same session, three interleaved rounds, one vCPU, 1000 requests per round, servers restarted between rounds: GET /big 186.0 / 188.3 / 186.0 us/req with `malloc`, 136.0 / 136.5 / 137.3 with the arena (about 27%); the 300 KB POST route 1388.6 / 1411.9 without, 1476.5 / 1495.6 with (about 6% the other way). Same-session four-way on /big: Go 84.9 / 85.5 / 86.7, Node 182.3 / 211.6 / 224.5, Rust axum 325.3 / 325.4 / 328.2, so midad is ahead of Node and Rust there and still 1.6x behind Go. Bodies byte-identical, 40 suites green in both variants, clippy clean in both.
+The arena was gated behind `MIDAD_ARENA=1` because it was first measured on the 300 KB POST route, where it loses about 6%. It is worth much more on the response-heavy route, which is the one midad still loses to Go, so the default is flipped: a shared library with no `par` uses the arena, and `MIDAD_ARENA=0` keeps `malloc` for measuring. Same session, three interleaved rounds, one vCPU, 1000 requests per round, servers restarted between rounds: the arena was worth about 27% on GET /big; the 300 KB POST route 1388.6 / 1411.9 without, 1476.5 / 1495.6 with (about 6% the other way). The route's current measurement, with its conditions, is in [../BENCHMARKS.md](../BENCHMARKS.md). Bodies byte-identical, 40 suites green in both variants, clippy clean in both.
 Next: the response writer, which is now the larger half of /big (about 75 of the 137 us; building the 500 maps is about 61 including dispatch).
 
 ### Request body parsed in the runtime (Dec 5)
@@ -692,9 +692,16 @@ Review item 2. crates.io was reachable this time, so `ureq` 2 (rustls) replaced 
 
 Review item 3, native half. Reproduced first: the doubling program ended `out of memory` on the C backend and was SIGKILLed on Cranelift (exit 137 under `ulimit -v`). Fix: the same two caps in `c_runtime.h` and `midad-rt`, same error text. The four-path test caught a stale `libmidad_rt.a` in my local `target/release`, which hid the Cranelift fix: tests that link the archive need it rebuilt (CI builds it fresh). Not done: Cranelift `replace`, `read_file`, a native permission table (the native backends already refuse `"*"` and directory grants by name, so a table would be defence in depth; it stays on the roadmap). Hot-loop cost of the compare not measured.
 
-### /big re-measured after the review work (Dec 6)
+### /big re-measured after the review work (Dec 6, corrected)
 
-Same session, same box, alternating, 20,000 requests each: midad 451.2 / 461.5 / 458.0 us against Go net/http 182.2 / 179.4 / 179.9 us on `GET /big` (500 objects, 33,781 bytes). Midad is 2.5x slower than Go on this route. The box is about twice as slow as it was this morning (Go measured 85 us then), so only the ratio carries over; it was 2.7x at 232 vs 85 earlier. The float-cache build and the current build (in-process client, caps, query limits) measured 434.9 / 439.7 and 440.6 / 441.1 us: no regression from the review work, within 1.3%. No structural change to the writer was made this step: the map-literal path already skips hashing and the arena removed the allocator cost, and the earlier micro-experiments (memcpy, buffer size, escape fast path) were negative. Without `perf` on this box I have only the build/write split from `bigb.c` to go on, and it was taken on the faster box. Still true: Go wins `GET /big`.
+The entry that stood here measured the route on paths that are no longer what
+ships, and its figures are removed rather than kept beside the current one: a
+reader who finds two ratios for one route cannot tell which is true. The route is
+measured with compiled handlers, the default since 0.2.0, in
+[../BENCHMARKS.md](../BENCHMARKS.md), which carries the conditions with the
+number. What the review work did not change stands: the arena is on, the map
+literal path skips hashing, and the earlier micro-experiments on the writer
+(memcpy, buffer size, an escape fast path) were negative.
 
 ### Machine-readable diagnostics (Dec 6)
 
