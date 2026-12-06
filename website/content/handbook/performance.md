@@ -173,7 +173,7 @@ so this page gives no numbers for them.
 | json | build and stringify a 2,000-record structure | 13.7 ms | 28.3 ms | 22.6 ms |
 | fib | `fib(27)`, 393,000 recursive calls | 122 ms | 1.7 ms | 22.0 ms |
 
-Against Go the interpreter is 58x slower on `loops`, 70x on `fib`, 11x on
+Against Go the interpreter is 57x slower on `loops`, 72x on `fib`, 11x on
 `lists`, 5.6x on `splitjoin`, 4.1x on `maps`, 1.3x on `strcat`, and faster on
 `json` (0.5x, twice Go's speed). Against Node it is faster on five of the seven.
 
