@@ -10,6 +10,7 @@ no model has midad in its training data.
 
 It refuses to run if the brief has changed since it was frozen.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -18,22 +19,28 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 BRIEF = os.path.join(REPO, "docs", "LLM-BRIEF.md")
-FROZEN_BRIEF_SHA256 = open(os.path.join(HERE, "frozen.sha256")).read().split()[0]
+FROZEN_FILE = "frozen.sha256"
 
 
 def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--template", default="task_prompt.txt")
+    ap.add_argument("--out", default="prompts")
+    ap.add_argument("--frozen", default="frozen.sha256")
+    a = ap.parse_args()
     task = json.load(open(os.path.join(HERE, "task.json")))
-    template = open(os.path.join(HERE, "task_prompt.txt")).read()
+    template = open(os.path.join(HERE, a.template)).read()
     brief = open(BRIEF).read()
+    frozen = open(os.path.join(HERE, a.frozen)).read().split()[0]
     got = hashlib.sha256(brief.encode()).hexdigest()
-    if got != FROZEN_BRIEF_SHA256:
+    if got != frozen:
         sys.exit(
             "docs/LLM-BRIEF.md changed since the pre-registration was frozen:\n"
-            f"  frozen {FROZEN_BRIEF_SHA256}\n  now    {got}\n"
+            f"  frozen {frozen}\n  now    {got}\n"
             "The eval is frozen; do not edit the brief until the result is published."
         )
     for model in task["models"]:
-        outdir = os.path.join(HERE, "prompts", model["id"])
+        outdir = os.path.join(HERE, a.out, model["id"])
         os.makedirs(outdir, exist_ok=True)
         for lang in task["languages"]:
             text = template.replace("{LANG}", task["language_names"][lang])

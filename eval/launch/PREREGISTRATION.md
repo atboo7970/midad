@@ -184,3 +184,33 @@ every cell and it asks for the same thing of every model.
 
 Nothing else changed. The task, the expected output, the scoring rule, the
 extraction rule and the model list are as registered above.
+
+## Amendment 2, before any cell of run 2 was run
+
+Run 1 is recorded in commit `1915f09` and is not changed by this amendment. Run
+2 repeats the same task, the same scoring rule, the same expected output and the
+same models. Exactly two things changed, both before the first run-2 cell:
+
+1. **The brief.** `docs/LLM-BRIEF.md` now prints the frontmatter block verbatim,
+   as the actual first bytes of a file, with the real field names. Before this,
+   the brief said only that a program "must start with YAML frontmatter that
+   declares the format version" and pointed at `brief/evens.md`, a file a model
+   reading a pasted brief does not have. All three run-1 midad misses were at
+   line 1 because of that. Nothing else in the brief was rewritten.
+
+2. **The capture.** The last line of the prompt no longer asks for a fenced code
+   block. Every language, identically, is asked to write the complete file
+   between a line reading exactly `FILE-BEGIN` and a line reading exactly
+   `FILE-END`, with nothing outside those two lines. Reason: a midad program is
+   itself fenced Markdown, so a chat interface that renders Markdown renders the
+   program instead of showing it. Run 1 lost one `exec` fence tag and had
+   underscores escaped, in the midad cell only. Sentinels remove that, and the
+   instruction is the same shape for all four languages, so it cannot favour one.
+
+Extraction for run 2: the file is whatever sits between the sentinel lines. If a
+reply carries no sentinels, the run-1 extraction rule is used and the cell is
+flagged `sentinel_fallback` in `results2.json`, so nothing is silently scored
+under a rule that did not apply.
+
+Frozen inputs for run 2 are in `frozen-run2.sha256`. `frozen.sha256` still holds
+the run-1 digests and is what `gen_prompts.py` checks by default.

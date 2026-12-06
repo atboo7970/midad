@@ -1,0 +1,17 @@
+Write a complete, runnable program in Go that prints a report about this sentence:
+
+The quick brown fox jumps over the lazy dog. The dog barks; the fox runs. A quick fox is a happy fox.
+
+Definitions:
+1. The sentence is split into words on single spaces.
+2. Any leading or trailing '.' ',' or ';' characters are removed from each word.
+3. Words are compared and printed in lowercase.
+4. The report is exactly these lines and nothing else:
+   words <how many words there are>
+   distinct <how many different words there are>
+   top <word> <count>
+   with one "top" line for each of the three most frequent words, most frequent first, ties broken alphabetically (a before b). If there are fewer than three different words, print one "top" line for each of them.
+
+The sentence must be a literal inside the program: do not read standard input, a file, or the network.
+
+Write the complete file between a line reading exactly FILE-BEGIN and a line reading exactly FILE-END. Put nothing outside those two lines: no markdown fence, no explanation, no example output.

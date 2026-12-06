@@ -9,6 +9,16 @@ implementation.
 An midad program is a Markdown file. It must start with YAML frontmatter that
 declares the format version; a plain Markdown file without it is never executed.
 
+These are the exact first bytes of the file. `midad` is the format version and
+`module` is this file's own name; both are required. Pick any name for the
+module.
+
+```
+---
+midad: "0.1"
+module: evens
+```
+
 A complete, runnable program is [brief/evens.md](brief/evens.md); read it
 first. It has the frontmatter, a `fn` block and an `exec` block.
 

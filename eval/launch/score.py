@@ -75,9 +75,26 @@ def run(cmd, path, timeout=120):
     return r.returncode, r.stdout, r.stderr
 
 
-def score_cell(task, model_id, lang, reply):
+def extract_sentinels(reply):
+    """Run 2: the file is whatever sits between the sentinel lines."""
+    i = reply.find("FILE-BEGIN")
+    j = reply.find("FILE-END")
+    if i < 0 or j < 0 or j <= i:
+        return None
+    body = reply[i + len("FILE-BEGIN"):j]
+    return body.strip("\n").rstrip() + "\n"
+
+
+def score_cell(task, model_id, lang, reply, sentinel=False):
     ext = task["ext"][lang]
-    code = extract(reply, lang)
+    fallback = False
+    if sentinel:
+        code = extract_sentinels(reply)
+        if code is None:
+            code = extract(reply, lang)
+            fallback = True
+    else:
+        code = extract(reply, lang)
     codedir = os.path.join(HERE, "code", model_id)
     os.makedirs(codedir, exist_ok=True)
     path = os.path.join(codedir, f"{lang}.{ext}")
@@ -112,6 +129,7 @@ def score_cell(task, model_id, lang, reply):
         "stderr": stderr[-400:],
         "code_path": os.path.relpath(path, HERE),
         "bytes": len(code),
+        "sentinel_fallback": fallback,
     }
 
 
@@ -119,6 +137,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--responses", default=os.path.join(HERE, "responses"))
     ap.add_argument("--out", default=os.path.join(HERE, "results.json"))
+    ap.add_argument("--sentinel", action="store_true", help="run 2 extraction: between FILE-BEGIN and FILE-END")
     ap.add_argument("--refs", action="store_true", help="score ref/ as if it were a model called 'reference'")
     a = ap.parse_args()
 
@@ -128,8 +147,9 @@ def main():
     if a.refs:
         for lang in task["languages"]:
             src = os.path.join(HERE, "ref", f"{task['task_id']}.{task['ext'][lang]}")
-            reply = "```\n" + open(src).read() + "\n```\n"
-            rows.append(score_cell(task, "reference", lang, reply))
+            body = open(src).read()
+            reply = ("FILE-BEGIN\n" + body + "\nFILE-END\n") if a.sentinel else ("```\n" + body + "\n```\n")
+            rows.append(score_cell(task, "reference", lang, reply, a.sentinel))
     else:
         for model in task["models"]:
             for lang in task["languages"]:
@@ -138,7 +158,7 @@ def main():
                     rows.append({"model": model["id"], "lang": lang, "checks": None, "correct": None,
                                  "reason": "no reply saved", "stdout": "", "stderr": "", "code_path": "", "bytes": 0})
                     continue
-                rows.append(score_cell(task, model["id"], lang, open(path).read()))
+                rows.append(score_cell(task, model["id"], lang, open(path).read(), a.sentinel))
 
     json.dump({"task": task["task_id"], "expected_stdout": task["expected_stdout"], "rows": rows},
               open(a.out, "w"), indent=1)
