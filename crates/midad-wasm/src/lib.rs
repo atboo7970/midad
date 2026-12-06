@@ -53,8 +53,13 @@ pub extern "C" fn midad_alloc(len: usize) -> *mut u8 {
 }
 
 /// Run one program. `fuel` is the step budget, `budget_ms` the wall clock.
+///
+/// # Safety
+///
+/// `src_ptr` must point at `src_len` initialised bytes in this module's memory:
+/// the buffer `midad_alloc` returned for that same length, filled by the caller.
 #[no_mangle]
-pub extern "C" fn midad_run(src_ptr: *const u8, src_len: usize, fuel: f64, budget_ms: f64) -> i32 {
+pub unsafe extern "C" fn midad_run(src_ptr: *const u8, src_len: usize, fuel: f64, budget_ms: f64) -> i32 {
     // SAFETY: `src_ptr` is the pointer `midad_alloc` returned for a buffer of at
     // least `src_len` bytes, and the page wrote exactly that many bytes into it.
     let bytes = unsafe { std::slice::from_raw_parts(src_ptr, src_len) };

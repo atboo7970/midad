@@ -52,7 +52,7 @@ pub fn run(source: &str, fuel: u64, budget_ms: u64, max_output: usize) -> Sandbo
             .name("midad-sandbox".to_string())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || run_inner(&owned, fuel, budget_ms, max_output));
-        return match spawned {
+        match spawned {
             Ok(h) => match h.join() {
                 Ok(r) => r,
                 Err(_) => SandboxResult {
@@ -68,10 +68,12 @@ pub fn run(source: &str, fuel: u64, budget_ms: u64, max_output: usize) -> Sandbo
                 error: "could not start the sandbox".to_string(),
                 diagnostics: Vec::new(),
             },
-        };
+        }
     }
     #[cfg(target_arch = "wasm32")]
-    run_inner(source, fuel, budget_ms, max_output)
+    {
+        run_inner(source, fuel, budget_ms, max_output)
+    }
 }
 
 fn run_inner(source: &str, fuel: u64, budget_ms: u64, max_output: usize) -> SandboxResult {
