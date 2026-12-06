@@ -74,8 +74,11 @@ and `midad check` says so with a diagnostic instead of running it.
 - **One file, one program.** Documentation and code cannot drift apart, because
   they are the same artifact.
 - **No panics on bad input.** Type errors, overflow, division by zero and bad
-  indexes are runtime errors carrying a source span. The interpreter has a step
-  budget, so a runaway loop stops instead of hanging the process.
+  indexes are runtime errors carrying a source span. An HTTP request runs under
+  a 50M-step budget and a 2-second wall-clock budget, so a runaway route answers
+  an error instead of hanging the server. A plain `midad run` has neither: its
+  `exec` block and its commands run until they finish, so an infinite loop there
+  runs forever.
 - **Capabilities are explicit.** File, network, process and listen access is
   granted per program in the frontmatter and checked before the program runs,
   then again at runtime. There is no ambient authority.
@@ -121,8 +124,11 @@ next to it:
 
 The two floors differ because the jobs build on different runner images; the
 numbers above are read off the binaries with `readelf --version-info`, not
-assumed. There is no Homebrew tap yet: `packaging/homebrew/midad.rb` is a
-template whose checksums only a release can fill.
+assumed. On macOS, `brew install mdexec/tap/midad` installs the same prebuilt
+binary from [mdexec/homebrew-tap](https://github.com/mdexec/homebrew-tap); its
+`Formula/midad.rb` carries the version and the four checksums of the release it
+was last updated for (0.1.2). `packaging/homebrew/midad.rb` in this repo is the
+template that update is made from.
 
 Or build from source: Rust (stable) and `cc`, about a minute. Go and Node are
 only needed for the benchmark suite.
@@ -353,8 +359,8 @@ machine, not the program.
 - A program fault is an error with a span, not a panic: the interpreter reports
   it and keeps the process alive. A native build stops the process on a trap
   rather than unwinding across the C boundary, by design. Fuzzing and stress
-  testing are in progress and their results will be published here when they
-  exist.
+  testing live in the tree (`crates/midad-core/tests/fuzz_*.rs`, plus the
+  server tests); their findings are not published yet.
 
 **No third-party security audit has been performed.** The review in
 [docs/REVIEW.md](docs/REVIEW.md) was written by the authors of this project, and
@@ -362,8 +368,9 @@ it is not an audit. Treat this as pre-1.0 software.
 
 ## Status and roadmap
 
-Status: **0.1, early, not production-ready.** The language is settled enough to
-write real programs; the tooling and the native backend are still filling in.
+Status: **early, not production-ready.** The tree is at 0.2.0 and 0.1.2 is the
+last release. The language is settled enough to write real programs; the tooling
+and the native backend are still filling in.
 
 Done:
 
@@ -383,15 +390,15 @@ Done:
 
 Next:
 
-- Native coverage for `split`/`join` and `keys` (string-valued lists), plus
-  `state` blocks, routes and commands
+- Native coverage for a route written with an inline body, and for the rest of
+  the Cranelift builtin set (`docs/NATIVE.md` counts it)
 - Fuzzing on the parser, checker and JSON path; Miri or a sanitizer run; server
   stress tests
 - `try`/`catch` or a `result` channel for the remaining fallible builtins
 - String interpolation
 - A real `ai:intent` provider, behind the same permission model
 - Typed collections, records, `test` blocks, structured diagnostics, a sandbox,
-  whole-heap limits, an in-process HTTP client: [docs/ROADMAP.md](docs/ROADMAP.md)
+  whole-heap limits: [docs/ROADMAP.md](docs/ROADMAP.md)
 
 ## Documentation
 

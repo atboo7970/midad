@@ -38,7 +38,7 @@ what a person reads here.
 
 - `ok` is true when there are no errors. Warnings do not change it, and they do
   not change the exit code.
-- Every diagnostic has all ten fields. A field that does not apply is `null`,
+- Every diagnostic has all eleven fields. A field that does not apply is `null`,
   never absent, so a reader can rely on the shape instead of guessing. Field
   order in the printed object is alphabetical and is not part of the contract.
 - `file`, `line`, `column`, `end_line` and `end_column` are 1-based and point at
@@ -79,9 +79,9 @@ caller reads one shape from every command:
 ```
 
 - `phase` says how far the command got: `load` (reading the project), `check`
-  (type-check and lint), `backend` (compiling), `execute` (running) or
-  `serving` (a server started). A failure leaves `phase` at the step that
-  failed.
+  (type-check and lint), `backend` (compiling), `execute` (running), `serving`
+  (a server started) or `done` (the command finished). A failure leaves `phase`
+  at the step that failed.
 - `build` adds `out`, the artifact it wrote, and `backend`: `c`, `cranelift` or
   `bundle`. `run` adds `output`, the program's own `print` output, and
   `command_name` when a declared command ran.
@@ -172,7 +172,7 @@ at the call site and carries its own advice.
 | `E0255` | error | a `before` block runs before a route, and this program has no routes | add a `route:` block, or move this code into `exec` |
 | `E0256` | error | route handler `{}` is not a function in this program | a handler must be declared in a `fn` block and imported if it lives in a library |
 | `E0257` | error | route handler `{}` must take one map and return a map | write `function it(req: map): map { ... return respond(status, body); }` |
-| `E0300` | error | `eval_source` requires `eval: true` under `permissions:` | add `eval: true` in the frontmatter; the evaluated code gets no permissions of its own |
+| `E0300` | error | `{name}` is not permitted: missing `{cap}` permission (E0300 has one message per refusal: this one, a computed target that needs a grant, and `eval_source` without `eval: true`) | add the missing grant under `permissions:` in the frontmatter, or use a literal target |
 | `E0301` | error | native library `{}` requires the `ffi` permission | add `ffi: ["{}"]` under `permissions:` in the frontmatter |
 | `E0302` | error | ai:intent `{}` requires `ai: true` in permissions | add `ai: true` under `permissions:` in the frontmatter |
 | `E0303` | error | routes require the `listen` permission | add `listen: ["127.0.0.1:8080"]` under `permissions:` in the frontmatter |
@@ -196,7 +196,9 @@ at the call site and carries its own advice.
 | `E0402` | error | `{}` mounts a route but is not under `routes/` | move it to `routes/{}.md`, or move its `route:` blocks into the entry file if it is meant to be the entry's own handler |
 | `E0403` | error | `{}` is under `routes/` but mounts no route and no route names one of its handlers | move it to `lib/` if it is code the handlers call, or add a `route:METHOD /path name` block in the entry file if it is a handler |
 | `E0404` | error | two files declare the module `{}` | rename this one's `module:` to something else and update the imports that name it; `{}` already uses that name |
+| `W001` | warning | `{}` has no `midad.toml`; using `{}` as the entry | add a `midad.toml` with `[project]` and `entry = "main.md"`, or pass the entry file explicitly |
 | `W002` | warning | import `{imp}` reaches outside the project directory | keep a project's files inside its own directory; an import that climbs out is a dependency that will not travel with the project |
+| `W003` | warning | {} has changed since it was vendored from {}: run `midad vendor {}` to refresh it, or delete {}/.vendor if you meant to fork it | run `midad vendor` to copy the current files, or change the program to match the vendored ones |
 | `W004` | warning | module `{}` does not match the file name `{stem}` | name the module `{want}` so a reader can find a file by its module name |
 | `W005` | warning | function `{shown}` is not snake_case | write `{}` |
 | `W006` | warning | state `{shown}` is not snake_case | write `{}` |

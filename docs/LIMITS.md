@@ -41,7 +41,9 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
 The C backend (`midad build --native-all`, the default when `cc` exists) covers a
 subset and refuses the rest by name rather than miscompiling it:
 
-- routes, commands, FFI
+- FFI
+- a route written with an inline body (a route answered by a named handler does
+  compile; see "A native build cannot serve HTTP" below)
 - `read_file` and the other blocking builtins
 - `eval_source`
 - assigning a different type to an existing variable
@@ -121,7 +123,7 @@ by name.
   `"*"` never allows one. A program that needs a local service names it in
   `net` as an IP literal or `localhost` (`"http://127.0.0.1:8080"`). The checked
   address is pinned for the request, so DNS cannot answer differently between
-  the check and the connection. curl runs with `-q`, so `~/.curlrc` is ignored.
+  the check and the connection.
 - **`http_get` is an in-process client** (`ureq` with rustls). There is no `curl`
   to install, proxy environment variables and `~/.curlrc` are not read, and the
   checked address is pinned through the client's resolver. Redirects are followed
@@ -154,8 +156,10 @@ by name.
   a field name over 256 bytes or a query value over 4,096 bytes is a 400. A `%`
   not followed by two hex digits, or escapes that decode to non-UTF-8, is a 400
   (it used to stay literal). A repeated name keeps the last value.
-- `HEAD` runs the matching `GET` route and sends no body, unless the program
-  declares its own `HEAD` route. Header size and count are hyper's defaults.
+- `HEAD` runs the matching `GET` route and sends no body. A program cannot
+  declare a `HEAD` route: the five methods a route may name are GET, POST, PUT,
+  PATCH and DELETE, and `route:HEAD` is `E0170`. Header size and count are
+  hyper's defaults.
 
 ## Native builds and `persist:`
 
@@ -218,8 +222,9 @@ instead of only where its data happens to be in scope. What they do not have:
 - **A runtime error aborts the program** with a span, not a resumable error.
   `result` is a value you build yourself; nothing in the runtime produces one
   except your own code.
-- **No step budget in native programs**; the interpreter has one, HTTP requests
-  get 50M steps.
+- **No step budget in native programs or in `midad run`**; an HTTP request runs
+  under 50M steps and a 2-second wall-clock budget, and the `sandbox` API takes a
+  budget of its own. An `exec` block with an infinite loop runs forever.
 - **Blocking builtins block a runtime thread.**
 - **`ai:intent` blocks only run their `fallback:`**; there is no LLM provider in
   this build.
@@ -263,7 +268,6 @@ instead of only where its data happens to be in scope. What they do not have:
 - WebAssembly target, JS target, mobile targets.
 - A language server, editor integration, or a real formatter beyond `midad fmt`.
 - Incremental builds; every `--native-all` build calls `cc` on the whole program.
-- A license file: all rights reserved until one is chosen.
 
 ## Directory grants
 
@@ -300,9 +304,10 @@ one that matters, and a native build refuses it. The message is "a native build 
 `fs_read: ["*"]`: grant exact paths or hosts, or run the program interpreted".
 
 The same rule reaches one level up: a computed target such as
-`read_file(path)` needs `"*"` to pass the static checker (`E0300`), so a program
-that reads a path chosen at runtime runs interpreted only. A literal path is
-what compiles. `examples/sales_report.md` is the worked example.
+`read_file(path)` passes the static checker only with `"*"` or a directory
+grant (`E0300`), and a native build refuses both, so a program that reads a path
+chosen at runtime runs interpreted only. A literal path is what compiles.
+`examples/sales_report.md` is the worked example.
 
 ## A native build cannot serve HTTP
 

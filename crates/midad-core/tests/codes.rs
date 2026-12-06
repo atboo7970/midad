@@ -32,6 +32,12 @@ fn codes_in(dir: &Path, out: &mut BTreeSet<String>) {
             let lit = &after[..end];
             if is_code(lit) {
                 out.insert(lit.to_string());
+            } else if let Some((head, _)) = lit.split_once([':', ' ']) {
+                // `"W001: ... has no midad.toml"` names a code and its message in
+                // one literal; the code still has to be in the table.
+                if is_code(head) {
+                    out.insert(head.to_string());
+                }
             }
             rest = &after[end..];
         }
@@ -47,7 +53,11 @@ fn every_emitted_code_is_documented() {
     let root = repo_root();
     let doc = std::fs::read_to_string(root.join("docs/DIAGNOSTICS.md")).expect("docs/DIAGNOSTICS.md");
     let mut found = BTreeSet::new();
+    // The core crate emits most codes; the CLI emits the project warnings
+    // (`W001`, `W003`) and its own runtime failure code, so scanning core alone
+    // left those out of the table and out of this check.
     codes_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+    codes_in(&root.join("crates/midad-cli/src"), &mut found);
     assert!(found.len() > 50, "the scan found only {} codes, so it is broken", found.len());
     let missing: Vec<&String> = found.iter().filter(|c| !doc.contains(&format!("`{c}`"))).collect();
     assert!(missing.is_empty(), "emitted but not in docs/DIAGNOSTICS.md: {missing:?}");
@@ -59,6 +69,7 @@ fn every_documented_code_is_emitted() {
     let doc = std::fs::read_to_string(root.join("docs/DIAGNOSTICS.md")).expect("docs/DIAGNOSTICS.md");
     let mut found = BTreeSet::new();
     codes_in(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut found);
+    codes_in(&root.join("crates/midad-cli/src"), &mut found);
     let mut stale: Vec<String> = Vec::new();
     for line in doc.lines() {
         let Some(row) = line.strip_prefix("| `") else { continue };

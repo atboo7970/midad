@@ -147,13 +147,14 @@ Every one of these needs its capability granted in the frontmatter; without it
     ---
 
 A grant names an exact path. A call whose target is computed (a path from a
-function argument, say) needs the wildcard `"*"` granted explicitly, and the
-runtime checks the target again on every call. A `net` grant names a scheme and
-host and covers every path under it, not another host.
+function argument, say) needs the wildcard `"*"` or a directory grant such as
+`fs_read: ["data/"]`, and the runtime checks the resolved target again on every
+call. A `net` grant names a scheme and host and covers every path under it, not
+another host.
 
     write_file("out.txt", "some text");       // boolean
     read_file("out.txt");                     // option: None on failure
-    http_get("https://example.com");          // option, via curl, 30s cap
+    http_get("https://example.com");          // option, in-process client, 30s cap
     json_get(text, "title");                  // option, from json *text*
     json.parse(text);                         // the parsed value, None on bad json
 
@@ -209,7 +210,8 @@ A route whose body would be one call can name its handler instead, which is how
 a library offers a route the entry file mounts: `route:GET /items api.list`, with
 `function list(req: map): map` declared in `api`.
 
-`req` is a map of `method`, `path`, `params`, `query`, `headers` and `body`.
+`req` is a map of `method`, `path`, `params`, `query`, `headers`, `body` and
+`ctx` (the map a `before` block's declarations are copied into).
 `state` lives for the process; what a `before` block declares lives for one
 request and is in scope for the route. A route body must return a response: one
 that falls off the end is `E0210`, not an empty 200.
@@ -273,7 +275,7 @@ There is no package manager. A library is a directory of `.md` files that import
 each other, and using it means copying it into your project:
 
     $ midad vendor ~/src/midad-web --into lib/web
-    4 files vendored into lib/web from ~/src/midad-web
+    8 files vendored into lib/web from ~/src/midad-web
 
 That copies the `.md` files and writes `lib/web/.vendor`, a fingerprint of each
 file and the path it came from. `midad check` reads it back:

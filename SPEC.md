@@ -1,8 +1,12 @@
 # midad language specification, version 0.1 (draft)
 
 Status: parser, static checker, tree-walking interpreter, HTTP server, formatter
-and bundler are implemented. A Cranelift-based native backend for the typed
-subset is in progress (crates/midad-native). No bytecode VM exists.
+and bundler are implemented. Two native backends compile a typed subset: one
+that emits C and builds it with `cc` (the default for `--native-all`), and a
+Cranelift one (crates/midad-native). A bytecode executor for a small subset of
+blocks sits in front of the tree walker as an optimisation
+(`crates/midad-core/src/vm.rs`); it is not a second language definition, and the
+tree walker remains the interpreter of record.
 
 ## 1. Principles
 
@@ -14,12 +18,14 @@ subset is in progress (crates/midad-native). No bytecode VM exists.
 2. Prose and ordinary code fences (` ```rust `, etc.) are documentation. The
    runtime ignores them.
 3. Only fences whose info string is `state`, `exec`, `fn`, `types`,
-   `native:NAME`, `ai:intent`, `route:METHOD PATH`, `command:NAME` or
+   `native:NAME`, `ai:intent`, `before`, `route:METHOD PATH`, `command:NAME` or
    `html:NAME` are code.
 4. Everything is deny-by-default. Capabilities must be declared in the
    frontmatter and are checked statically.
-5. Every diagnostic carries a byte span into the original `.md` file, so
-   line and column refer to the Markdown source.
+5. Every diagnostic that points at a place carries a byte span into the
+   original `.md` file, so line and column refer to the Markdown source. A
+   whole-project warning with no single place (a vendored copy that changed,
+   `W003`) carries no position instead of a made-up one.
 6. The surface syntax is TypeScript-like (`let`/`const`, `function f(x:
    number): number`, braces, `;`), so both humans and language models can
    reuse what they already know.
@@ -147,9 +153,10 @@ cannot be read or does not exist, `E0312` two imported files taking the same
 alias, `E0313` an import that is not a `.md` file, `E0314` an imported file that
 is not a program, `E0318` an alias that is not a name or that a builtin already
 uses. A name declared twice in one file is `E0200`.
-`E0315`, `E0316` and `E0317` report an imported file that carries an `exec`
-block, routes or commands: those are dropped, and a file that looks like it runs
-and silently does not is the one outcome worth refusing outright.
+`E0315`, `E0316`, `E0317` and `E0319` report an imported file that carries an
+`exec` block, routes, commands or a `before` block: those are dropped, and a file
+that looks like it runs and silently does not is the one outcome worth refusing
+outright.
 
 Diagnostics keep pointing at the file they came from: the checker reports the
 imported file's own path, line and column.
@@ -174,7 +181,7 @@ see one program and know nothing about imports.
 
 | Node | Source | Notes |
 | --- | --- | --- |
-| `FrontmatterConfig` | YAML header | `midad`, `module`, `entry`, `dependencies`, `permissions`. Unknown keys are errors. |
+| `FrontmatterConfig` | YAML header | `midad` (or the older `mdx`), `module`, `entry`, `persist`, `static`, `dependencies`, `imports`, `permissions`. Unknown keys are errors. |
 | `StateDeclaration` | `state` block | typed, constant initializer |
 | `TypeDecl` | `types` block | alias or interface; recorded for tooling, not yet resolved by the checker |
 | `FunctionBlock` | `fn` block | name, typed params, return type, statements |
@@ -221,7 +228,7 @@ Frontmatter `permissions:` (all default to empty/false):
 permissions:
   fs_read:  ["config.txt"]     # literal paths, a directory ("data/" or "data/**"), or "*"
   fs_write: []
-  net:      []                    # reserved; no network builtins exist yet
+  net:      []                    # hosts `http_get` may reach: a scheme and host, and every path under it
   env:      ["HOME"]
   ffi:      ["libm.so"]
   ai:       true
@@ -234,7 +241,9 @@ Static rules, enforced by `midad check`:
 
 - `fs.read`, `fs.write`, `http.get`, `env.get` with a literal target must match
   an entry (or `"*"`) of the matching permission list. (`E0300`)
-- A computed (non-literal) target requires an explicit `"*"`. (`E0300`)
+- A computed (non-literal) target requires an explicit `"*"` or, for
+  `fs_read` and `fs_write`, a directory grant such as `"data/"`; the runtime
+  then checks the resolved path against that directory. (`E0300`)
 - Route blocks need `listen`; `persist` needs matching fs permissions. (`E0303`, `E0304`)
 - A `native:` block needs its `lib` in `ffi`. (`E0301`)
 - An `ai:intent` block needs `ai: true`. (`E0302`)
@@ -254,10 +263,13 @@ once `ffi` is granted, the callee runs with the process's full rights.
 
 E0001 not an midad file, E0002-E0005 frontmatter, E0100 expression syntax,
 E0110-E0111 names/function declarations, E0120-E0182 block syntax,
-E0165 missing `;`, E0200-E0203 duplicates, E0210 missing return,
+E0165 missing `;`, E0200-E0204 duplicates (E0204 is a route defined twice),
+E0210 missing return,
 E0220-E0222 entry point, E0230-E0234 types (E0234 const assignment),
 E0235 `break`/`continue` outside a loop,
-E0240-E0243 names/calls, E0251-E0257 `html:` templates, `before` blocks and route handlers,
+E0240-E0243 names/calls, E0245-E0250 `?` and `par`,
+E0251-E0257 `html:` templates, `before` blocks and route handlers,
+E0260 using the result of an in-place call (7.1),
 E0300-E0304 permissions, E0310-E0319 imports, modules and projects,
 E0341-E0346 function names passed to `fn` parameters (6.2).
 
@@ -347,9 +359,14 @@ model reading the spec sees the flag without reading this section.
   does, and reports `integer overflow` for the one pair that cannot be divided.
   `%` keeps its meaning, and it truncates with the quotient.
 - Integer overflow, division by zero, bad index, wrong dynamic type: runtime
-  error with a span, never a panic. Each statement/call spends step budget; HTTP
-  requests get 50M steps.
-- HTTP: one lock around the interpreter, so route bodies run one at a time.
+  error with a span, never a panic. An HTTP request runs under a 50M-step budget
+  and a 2-second wall-clock budget; `midad run` and a compiled binary have no
+  step budget.
+- HTTP: one interpreter instance per core, each behind its own lock, so a
+  CPU-bound route holds one instance and the others keep answering; a request
+  that finds every instance busy gets 503. A program with a `state` block, or one
+  served by native handlers, runs a single instance. `MIDAD_WORKERS` overrides the
+  count; 1 turns the pool off.
 - HTTP: `before` blocks run on every matched request, in source order, in the
   scope the route body then runs in; a `return respond(...)` in one answers the
   request. A path no route matches never runs them.
@@ -360,7 +377,9 @@ model reading the spec sees the flag without reading this section.
   `get(get(req, "ctx"), "name")`. A body is parsed as JSON, or as a map when its
   content-type is `application/x-www-form-urlencoded` (an HTML form).
 - `ai:intent` runs only `fallback:` (no LLM provider exists in this build).
-- `midad build` bundles the interpreter with the source; it is not a compiler.
+- `midad build` with no flag bundles the interpreter with the source; it is not
+  a compiler. `--native` compiles one function and `--native-all` compiles the
+  whole program, to C or to Cranelift.
 
 ## 8. Design goals vs current state (honest)
 
@@ -371,17 +390,18 @@ model reading the spec sees the flag without reading this section.
 | No null | Not met. `null` exists. Plan: remove it, add option/result values. |
 | Explicit errors | Partly. `Result<T,E>` and `Option<T>` keep their kind (so `?` is checked inside them) but the payload types are not tracked. |
 | Immutable by default | Partial. `const` enforced statically; locals default to `let` in existing code. |
-| Capability model | Met statically and at runtime (fs, env, ffi, ai, listen). |
+| Capability model | Met statically and at runtime (fs_read, fs_write, net, env, ffi, ai, listen, db). |
 | Faster than Go / safer than Rust | Not met and not claimed. See BENCHMARKS.md. |
-| Native code | In progress: Cranelift backend for all-`number` functions (AOT/JIT, no external toolchain). |
+| Native code | Met for a typed subset, two ways: a C backend (whole-program AOT, needs `cc`) and a Cranelift backend (AOT and JIT, no external toolchain). The C backend refuses a construct it does not cover by name and falls back to Cranelift. |
 | Multi-file projects | Met. `imports:` merges declarations before checking; `midad.toml` names the entry; imported permissions never flow. |
 | HTML output | A `html:NAME` block renders escaped HTML from a Pug-style indentation template (`html("NAME")`, or `html("NAME", {"k": v})` to bind the holes). `if`/`else` and `for name in list` work inside a template, with indentation as the nesting and only a boolean as a condition. No partials. All three backends render a template that branches or loops: the interpreter runs the instruction list, the C backend emits it as C, and Cranelift emits it as blocks. A native loop binds a string, number or float, since the native subset has no dynamic values. |
-| Small static binary | 3.5 MB static musl x86_64 builds. Other targets untested. |
+| Small binary | Partly. The interpreter is one binary with nothing to install: `cargo build --release` from this tree is 11,825,240 bytes on x86_64 Linux, dynamically linked against glibc. A whole-program native build of a small program is about 17 KB. The release workflow builds four targets (gnu x86_64 and aarch64, darwin x86_64 and aarch64); it builds no static or musl binary, and no other target is tested. |
 
 ## 9. Roadmap (not built)
 
-1. Native backend: extend the Cranelift path beyond all-`number` functions
-   (floats, booleans, strings), then AOT to a standalone executable.
+1. Native backend: widen the Cranelift builtin set beyond its current coverage
+   (docs/NATIVE.md counts it). Whole-program AOT to a standalone executable is
+   built, through the C backend.
 2. Result/option types, remove `null`, package dependencies (local file
    imports are built; `dependencies:` is still parsed and unused).
 3. Optional secondary backend: JS/Bun output target. Not a foundation.
