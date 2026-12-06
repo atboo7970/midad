@@ -687,7 +687,9 @@ def main():
     open(DOC, "w", encoding="utf-8").write(text)
     history.append({"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now,
                     "areas": {k: v[0] for k, v in areas.items()}, "note": args.note})
-    json.dump(history, open(HISTORY, "w", encoding="utf-8"), indent=1)
+    with open(HISTORY, "w", encoding="utf-8") as f:
+        json.dump(history, f, indent=1)
+        f.write("\n")
     print("wrote docs/SCOREBOARD.md and docs/scoreboard-history.json: %d/100" % total_now)
     return 0
 
