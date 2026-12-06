@@ -1,0 +1,110 @@
+# Builtin support by backend
+
+Measured, not read off the source. For every builtin the interpreter dispatches
+(`call_other` in `crates/midad-core/src/runtime.rs`) one minimal program was
+written, run interpreted, built with `--native-all` (the C backend, with its
+documented fallback to Cranelift), and built with `--native-all --backend
+cranelift` (Cranelift, no fallback), then run.
+
+How to read a cell:
+
+- `yes`: the program built and ran.
+- `no, refused`: the build refused the construct by name.
+- `no in C, Cranelift yes`: the C backend refused the program by name and
+  `--native-all` built it with Cranelift instead, which is the documented fallback.
+- `probe refused by the checker`: the language refused the probe program itself, so
+  the backend was never reached. A gap in the probe, not a support answer; only
+  `db.commit` and `db.rollback`, whose probe has no open transaction.
+
+The check column is the permission that applies in the interpreter, from
+`capability()` in `crates/midad-core/src/check.rs` and the run-time check at the
+call site. `none` means no grant is needed in any backend.
+
+| builtin | interpreter | Cranelift | C | check |
+| --- | --- | --- | --- | --- |
+| `Err` | ok | no, refused | yes | none |
+| `Ok` | ok | yes | yes | none |
+| `Some` | ok | yes | yes | none |
+| `at` | ok | yes | yes | none |
+| `chars` | ok | yes | yes | none |
+| `contains` | ok | yes | yes | none |
+| `crypto.hmac_sha256` | ok | no, refused | yes | none |
+| `crypto.pbkdf2_sha256` | ok | no, refused | no, refused | none |
+| `crypto.sha256` | ok | no, refused | yes | none |
+| `db.begin` | ok | no, refused | yes | none |
+| `db.close` | ok | no, refused | yes | none |
+| `db.commit` | probe refused by the checker | no, refused | probe refused by the checker | none |
+| `db.exec` | ok | no, refused | yes | none |
+| `db.open` | ok | no, refused | yes | `db` plus the run-time path check |
+| `db.query` | ok | no, refused | yes | none |
+| `db.rollback` | probe refused by the checker | no, refused | probe refused by the checker | none |
+| `del` | ok | no, refused | yes | none |
+| `env.get` | ok | no, refused | no, refused | `env` |
+| `eval_source` | ok | no, refused | no, refused | `eval` |
+| `float` | ok | no, refused | yes | none |
+| `float.parse` | ok | no, refused | yes | none |
+| `float_or` | ok | no, refused | yes | none |
+| `fs.read` | ok | no, refused | no, refused | `fs_read`, run-time path check |
+| `fs.write` | ok | no, refused | no, refused | `fs_write`, run-time path check |
+| `get` | ok | yes | yes | none |
+| `has` | ok | yes | yes | none |
+| `hex.decode` | ok | no, refused | yes | none |
+| `hex.encode` | ok | no, refused | yes | none |
+| `html` | error: × E0254: no `html:a` block in thi | no, refused | no, refused | none |
+| `http_get` | ok | yes | no in C, Cranelift yes | `net` |
+| `idiv` | ok | yes | yes | none |
+| `int` | ok | yes | yes | none |
+| `int.parse` | ok | no, refused | yes | none |
+| `int_or` | ok | no, refused | yes | none |
+| `is_err` | ok | yes | yes | none |
+| `is_none` | ok | yes | yes | none |
+| `is_null` | ok | no, refused | yes | none |
+| `is_ok` | ok | yes | yes | none |
+| `is_some` | ok | yes | yes | none |
+| `join` | ok | yes | yes | none |
+| `json.at` | ok | no, refused | no, refused | none |
+| `json.parse` | ok | no, refused | no, refused | none |
+| `json.stringify` | ok | no, refused | no, refused | none |
+| `json_get` | error: × E0230: type mismatch: expected  | no, refused | no, refused | none |
+| `keys` | ok | yes | yes | none |
+| `len` | ok | yes | yes | none |
+| `print` | ok | yes | yes | none |
+| `push` | error: × E0260: `push(...)` changes its  | no, refused | no, refused | none |
+| `put` | ok | yes | yes | none |
+| `random.hex` | ok | no, refused | yes | none |
+| `read_file` | ok | yes | yes | `fs_read`, run-time path check |
+| `remove_at` | ok | no, refused | yes | none |
+| `replace` | ok | yes | yes | none |
+| `respond` | ok | no, refused | yes | none |
+| `respond_html` | ok | no, refused | yes | none |
+| `set_at` | error: × E0260: `set_at(...)` changes it | no, refused | no, refused | none |
+| `sort` | error: × E0260: `sort(...)` changes its  | no, refused | no, refused | none |
+| `split` | ok | yes | yes | none |
+| `starts_with` | ok | yes | yes | none |
+| `str` | ok | yes | yes | none |
+| `substr` | ok | yes | yes | none |
+| `time.add_days` | ok | no, refused | no, refused | none |
+| `time.date` | ok | no, refused | no, refused | none |
+| `time.iso` | ok | no, refused | no, refused | none |
+| `time.now` | ok | no, refused | no, refused | none |
+| `time.parse` | ok | no, refused | no, refused | none |
+| `trim` | ok | yes | yes | none |
+| `type_of` | ok | no, refused | yes | none |
+| `unwrap_or` | ok | yes | yes | none |
+| `upper` | ok | yes | no in C, Cranelift yes | none |
+| `write_file` | ok | yes | no in C, Cranelift yes | `fs_write`, run-time path check |
+
+## Limits of this table
+
+- `yes` means the probe built and ran with the arguments it used, not that every
+  overload or value type is covered.
+- `http_get` builds in Cranelift, but a native program has no permission table, so
+  the `net` grant is not what is enforced there; `docs/LIMITS.md` describes the
+  native behaviour.
+- The C backend has no run-time `db` grant check of its own: `mx_db_open` in
+  `c_runtime.h` opens the path it is given. What covers it is refusal: a native
+  build refuses a directory grant for `db` by name, and the static checker refuses
+  a literal outside the grant. Directory grants for `fs_write` are refused the same
+  way by both native backends.
+- The native columns say whether the program builds, not which grant it enforces at
+  run time. Only the check column names the interpreter permission.
