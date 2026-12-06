@@ -1,10 +1,10 @@
 # Changes
 
-midad is pre-0.1 and breaking changes are cheapest now, so they are made
+midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
-## Unreleased
+## 0.2.0 - 2026-12-06
 
 - `midad new` writes a project `midad check .` accepts again. `routes/health.md`
   holds handlers and mounts nothing, which the layout rule refused with E0403
