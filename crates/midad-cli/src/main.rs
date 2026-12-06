@@ -1151,7 +1151,7 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
         }
     };
     let mut listen_override: Option<String> = None;
-    let mut native_handlers = false;
+    let mut native_handlers: Option<bool> = None;
     let mut positional: Vec<String> = vec![];
     let mut i = 0;
     while i < flags.len() {
@@ -1159,7 +1159,10 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
             listen_override = flags.get(i + 1).cloned();
             i += 2;
         } else if flags[i] == "--native-handlers" {
-            native_handlers = true;
+            native_handlers = Some(true);
+            i += 1;
+        } else if flags[i] == "--no-native-handlers" {
+            native_handlers = Some(false);
             i += 1;
         } else if flags[i] == "--json" {
             i += 1;
@@ -1208,22 +1211,32 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
         }
         return done(rep.take(), "execute", fields, None, 0);
     }
-    if native_handlers {
+    // A program that serves gets compiled route handlers unless it says
+    // otherwise. The flag was opt-in while the backend was new; the interpreter
+    // is several times slower on the same route, and a compiled handler is what
+    // the server rows in BENCHMARKS.md measure. A build without a C compiler, or
+    // a handler the C backend refuses by name, falls back to the interpreter
+    // with one line on stderr instead of failing to serve. Asking for it
+    // explicitly still fails loudly, because then the caller meant it.
+    let serving = listen_override.is_some() || !prog.front.permissions.listen.is_empty();
+    let want_native = native_handlers.unwrap_or(serving);
+    if want_native {
         #[cfg(all(feature = "native-handlers", unix))]
         match native_routes::load(prog) {
             Ok(n) => {
                 eprintln!("midad: route handlers run as native code: {}", n.names().join(", "));
                 rt.route_backend = Some(Box::new(n));
             }
-            Err(e) => {
+            Err(e) if native_handlers == Some(true) => {
                 return bail(rep, e.to_string(), None, 1);
             }
+            Err(e) => eprintln!("midad: route handlers stay interpreted: {e}"),
         }
         #[cfg(not(all(feature = "native-handlers", unix)))]
-        {
+        if native_handlers == Some(true) {
             return bail(
                 rep,
-                "--native-handlers: this build of midad does not include it (install with `cargo install midad --features native-handlers`; Unix only)".to_string(),
+                "--native-handlers: this build of midad does not include it (build with the `native-handlers` feature; Unix only)".to_string(),
                 None,
                 1,
             );
