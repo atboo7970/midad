@@ -46,7 +46,7 @@
       <h2 [innerHTML]="updatesHeading"></h2>
       <ul class="rel">
         @for (item of updates; track item.href) {
-          <li><a [href]="item.href"><span class="ver">{{ item.version }}</span><span class="date">{{ item.date }}</span><span class="line">{{ item.line }}</span></a></li>
+          <li><a [href]="item.href"><span class="relver">{{ item.version }}</span><span class="reldate">{{ item.date }}</span><span class="line">{{ item.line }}</span></a></li>
         }
       </ul>
       <p class="note"><a href="/releases/">{{ updatesMore }}</a></p>

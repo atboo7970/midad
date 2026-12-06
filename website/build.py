@@ -259,8 +259,15 @@ def changelog_releases():
     out = []
     for i, head in enumerate(heads):
         end = heads[i + 1].start() if i + 1 < len(heads) else len(text)
+        body = text[head.end():end].strip("\n")
+        summary = None
+        for line in body.splitlines():
+            found = re.match(r"^Summary:\s*(.+?)\s*$", line)
+            if found:
+                summary = found.group(1)
+                break
         out.append({"version": head.group(1), "date": head.group(2),
-                    "body": text[head.end():end].strip("\n")})
+                    "summary": summary, "body": body})
     return out
 
 
@@ -1622,32 +1629,35 @@ def updates_of(count=3):
     items = []
     for release in CHANGELOG_RELEASES[:count]:
         slug = release_slug(release["version"])
-        line = first_line_of(release["body"], limit=200)
-        if len(line) > 110:
-            cut = line[:110].rsplit(" ", 1)[0].rstrip(".,;:")
-            line = cut + "…"
         items.append({
             "version": release["version"],
             "date": release["date"],
-            "line": line,
+            "line": release["summary"] or "",
             "href": f"/releases/{slug}/",
         })
     return items
 
 
 def updates_html(items):
-    """The section, in the same shape the app renders: heading, rows, one link."""
-    rows = "\n".join(
-        f'      <li><a href="{item["href"]}"><span class="ver">{item["version"]}</span>'
-        f'<span class="date">{item["date"]}</span>'
-        f'<span class="line">{esc(item["line"])}</span></a></li>'
-        for item in items)
+    """The section, in the same shape the app renders: heading, rows, one link.
+
+    A row carries the summary the changelog wrote for that release, and only
+    the version and the date when it wrote none. Nothing is cut to fit.
+    """
+    rows = []
+    for item in items:
+        line = (f'<span class="line">{esc(item["line"])}</span>'
+                if item["line"] else "")
+        rows.append(
+            f'      <li><a href="{item["href"]}">'
+            f'<span class="relver">{item["version"]}</span>'
+            f'<span class="reldate">{item["date"]}</span>{line}</a></li>')
     return (
         '<!-- updates:begin: written by build.py from CHANGELOG.md, do not edit -->\n'
         '<section id="updates" class="updates">\n'
         '  <h2><span class="en">updates</span><span class="ar" lang="ar">آخر التحديثات</span></h2>\n'
         '  <ul class="rel">\n'
-        f'{rows}\n'
+        + "\n".join(rows) + '\n'
         '  </ul>\n'
         '  <p class="note"><a href="/releases/"><span class="en">Every release, with the changelog entry it came from</span>'
         '<span class="ar" lang="ar">كل الإصدارات، مع مدخل السجل الذي جاءت منه</span></a></p>\n'

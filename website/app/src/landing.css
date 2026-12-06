@@ -75,8 +75,8 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .updates{order:5;border-top:1px solid var(--rule);padding:16px 0 22px}
 .landing .updates ul.rel{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 20px}
 .landing .updates li a{display:block;border:0;padding:2px 0 10px}
-.landing .updates .ver{font-family:var(--mono);font-size:12.5px;color:var(--ink)}
-.landing .updates .date{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--muted);margin-left:8px}
+.landing .updates .relver{font-family:var(--mono);font-size:12.5px;color:var(--ink)}
+.landing .updates .reldate{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--muted);margin-left:8px}
 .landing .updates .line{display:block;margin-top:4px;font-size:12.5px;line-height:1.45;color:var(--body)}
 .landing footer{display:block;width:100%;max-width:none;border-top:1px solid var(--rule);margin-top:0;padding:12px 0 40px;color:var(--muted);font-size:11px}
 .landing footer .row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
