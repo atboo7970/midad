@@ -1,9 +1,14 @@
 # Releasing a version
 
-Six crates ship from this workspace: `midad-net`, `midad-rt`, `midad-core`,
-`midad-native`, `midad` (the CLI, in `crates/midad-cli`) and `midad-bench`. A
-release is one version number across all six, published in dependency order, and
-verified by installing the result on a machine that is not this one.
+Five crates ship from this workspace: `midad-net`, `midad-rt`, `midad-core`,
+`midad-native` and `midad` (the CLI, in `crates/midad-cli`). A release is one
+version number across all five, published in dependency order, and verified by
+installing the result on a machine that is not this one.
+
+`midad-bench` is not published. It is a development harness that runs the
+benchmark workloads and the Go/Node comparisons, it has no user outside this
+repository, and a public crate nobody installs is a liability rather than a
+feature. It stays in the workspace and out of the release.
 
 Nothing here runs on a guess. If a step cannot be checked, the release stops
 until it can.
@@ -53,7 +58,6 @@ cargo package --list -p midad-rt
 cargo package --list -p midad-core
 cargo package --list -p midad-native
 cargo package --list -p midad
-cargo package --list -p midad-bench
 ```
 
 `cargo package` on a crate with a path dependency only works once that
@@ -62,13 +66,11 @@ also the last chance to notice a file that should not be in the package.
 
 ## Order
 
-`midad-net` → `midad-rt` → `midad-core` → `midad-native` → `midad` →
-`midad-bench`.
+`midad-net` → `midad-rt` → `midad-core` → `midad-native` → `midad`.
 
 That is the dependency order: `midad-net` is a leaf with no dependencies at all,
 `midad-rt` depends on it, `midad-core` on it, `midad-native` on `midad-core` and
-`midad-rt`, `midad` on `midad-core` and `midad-native`, and `midad-bench` on
-`midad-core`.
+`midad-rt`, `midad` on `midad-core` and `midad-native.
 
 ```sh
 cargo publish -p midad-net
@@ -77,7 +79,6 @@ cargo publish -p midad-rt
 cargo publish -p midad-core
 cargo publish -p midad-native
 cargo publish -p midad
-cargo publish -p midad-bench
 ```
 
 The token lives in the vault and is read into a 0600 file for the command; it is

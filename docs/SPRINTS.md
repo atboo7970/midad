@@ -20,6 +20,36 @@ found here while reproducing the list: the friction the tester would hit next.
 
 Status values: `shipped`, `building`, `planned`, `not reproducible`.
 
+### 0.2.0 shipped, 0.2.1 cut for the holes in it (Dec 6)
+
+0.2.0 went out as five crates plus four release archives, tagged at `ce09b29`.
+Two things were wrong with how it went, and both are fixed in 0.2.1:
+
+- **It was published before its CI finished.** The release was created at
+  02:20:14Z while the `ci` run on `ce09b29` was still going, and that run failed
+  at "the published page is the export of site.md". A tag that races its own
+  verification tells a user the artifact is checked when it is not. From 0.2.1
+  on, the tag is created only after the `ci` run on the exact commit reports
+  success, and the run id goes in the release report.
+- **The artifact carried three live permission holes.** An independent verifier
+  reproduced them with the downloaded 0.2.0 binary, so they are facts about what
+  was published, not about main:
+
+| hole | what it did in 0.2.0 | fixed in |
+| --- | --- | --- |
+| A4 `static:` | `static: "/"` with no filesystem grant served `/etc/passwd` (1775 bytes) while `midad check` said ok | `83daf4e`, E0305 |
+| A5 `db` | a `db` grant did not bound the connection: `ATTACH DATABASE` created a database outside the granted path | `9a098ae` |
+| A3 native grants | a symlink at a granted path was followed for `fs_write` in a compiled binary | `38e0bd4` |
+| A6 directory grants | a directory grant whose directory is a symlink covered the target tree | `26e0c44` |
+
+The interpreter was correct on A3 and A6; the native backends and the `db` layer
+were not. That asymmetry is the lesson worth keeping: a rule enforced in one lane
+is not a rule, and the parity suites only compare answers, not refusals.
+
+0.2.1 also carries the recounted scoreboard (`72243fb`: 91 codes, 561 tests,
+86/100) and drops `midad-bench` from the release, because a public crate with no
+user is a liability rather than a feature.
+
 ### Cookies and sessions in the framework (Dec 5)
 
 `lib/midad-web/session.md` adds the piece issue #3 asked for next: `cookie(req, name)` parses the `Cookie` header (a value may contain `=`, so only the first one splits name from value), `set_cookie(...)` builds a `set-cookie` header with `HttpOnly` and `SameSite=Lax` always on and `Max-Age`/`Secure` when asked, `sign(secret, sid)` answers `sid.<hmac>` over `crypto.hmac_sha256`, `verify(secret, value)` answers the id or none, and `fresh(created, max_age)` checks the age through `time.now()`. The signature compare walks the whole string, and a malformed or wrongly signed cookie answers none rather than failing the request. Five tests in `crates/midad-core/tests/session.rs`, which read the module file itself.

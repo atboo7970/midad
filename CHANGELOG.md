@@ -4,6 +4,32 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.2.1 - 2026-12-06
+
+Security fixes. Every one of these is a way a program got something its
+`permissions:` block did not name; 0.2.0 is public and carries all of them, so
+this release exists before any other work.
+
+- `static:` is a filesystem read, so it needs an `fs_read` grant that covers the
+  directory it serves, or `*` (E0305). `static: "/"` with only a `listen` grant
+  served the whole machine and `midad check` said ok. **What to do:** add
+  `fs_read: ["<the directory>/"]` to the program's frontmatter.
+- A `db` grant is a file grant, decided on real paths like `fs_read`, and the
+  connection refuses `ATTACH` and `DETACH`. Before this, one line of SQL created
+  and wrote a database at any path the process could reach, and a symlink at the
+  granted path was opened as its target.
+- A native build enforces its grants at run time: a symlink standing at a
+  granted path is refused, and so is a granted directory that is a symlink. A
+  compiled binary used to follow both, while the interpreter refused them.
+- A symlink at a granted path whose target does not exist yet is refused too,
+  for `fs_write` as well as for reads: resolving the target failed, and the
+  fallback then compared the link against itself.
+- docs/SCOREBOARD.md is recounted from the repository: 91 error codes (89
+  asserted), 561 tests, and a total of 86/100 rather than the stale 84.
+
+`midad-bench` is not published with this release or any later one; it stays a
+development harness. See docs/RELEASING.md.
+
 ## 0.2.0 - 2026-12-06
 
 - `midad new` writes a project `midad check .` accepts again. `routes/health.md`

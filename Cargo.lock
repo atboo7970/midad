@@ -715,7 +715,7 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "midad"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -732,11 +732,11 @@ dependencies = [
 
 [[package]]
 name = "midad-bench"
-version = "0.2.0"
+version = "0.2.1"
 
 [[package]]
 name = "midad-core"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "libloading",
  "midad-net",
@@ -749,7 +749,7 @@ dependencies = [
 
 [[package]]
 name = "midad-native"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -763,14 +763,14 @@ dependencies = [
 
 [[package]]
 name = "midad-net"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ureq",
 ]
 
 [[package]]
 name = "midad-rt"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "midad-net",
  "serde_json",
