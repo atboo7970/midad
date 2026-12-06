@@ -60,6 +60,26 @@ interface rendered the closing `---` of the frontmatter as a horizontal rule and
 dropped it from the text. The cell cannot be scored without editing the model's
 output, which the rule forbids. It is reported as a capture loss, not a failure.
 
+## What the one real midad failure actually looked like
+
+Claude Haiku 5.5 wrote a program that looks right and is not. It used `push` as
+if it returned the list:
+
+```
+words = push(words, clean(str(w)));
+```
+
+`push` changes its first argument in place and answers nothing, so that line has
+no value to assign. `midad check` rejected it and named the fix in its message:
+"write `push(...)` as a statement of its own instead of `x = push(...)`".
+
+That is the honest shape of what this eval measures. It is not that midad is
+easier to guess. It is that when a model guesses wrong, midad's checker tells it
+what is wrong, in words, on the first run. A first attempt is scored before that
+help arrives, so the help does not count here; it is what makes the second
+attempt cheap, and it is the thing no other language in this table did for its
+own failures.
+
 ## The sentence a skeptic needs, above both tables
 
 The midad prompt carries `docs/LLM-BRIEF.md` verbatim; the Python, Go and
@@ -79,6 +99,15 @@ honest condition (no model has midad in training), and in run 1 it did not help.
   run-2 midad captures were damaged by that renderer; one was recovered by the
   tilde fence, one was not.
 - **One task, 30 lines.** Nothing here speaks to a 300-line program.
+
+## Where this lives
+
+Permanent home: **https://github.com/midadlang/midad/tree/eval/preregistration-first-try**
+The repository moved from `mdexec/midad` to the `midadlang` organisation on
+6 December 2026; the old URL redirects, but the one above is the permanent one.
+
+Raw replies are in `responses/` (run 1) and `responses2/` (run 2); extracted
+programs in `code/`; machine records in `results.json` and `results2.json`.
 
 ## What to do next
 
