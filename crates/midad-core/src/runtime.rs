@@ -97,6 +97,11 @@ pub struct RouteReply {
     pub body_json: Option<String>,
 }
 
+/// The steps one request may spend, whether it runs in the interpreter or in
+/// compiled code. The server sets this before every handler call; the compiled
+/// path spends one step per loop iteration, the interpreter one per instruction.
+pub const REQUEST_FUEL: u64 = 50_000_000;
+
 pub struct Runtime<'a> {
     pub prog: &'a Program<'a>,
     pub state: HashMap<&'a str, Value>,
