@@ -15,6 +15,10 @@ struct Ctx<'p, 'a> {
     globals: HashMap<&'a str, Type>,
     diags: Vec<Diagnostic>,
     cur_ret: Type,
+    /// True while the expression being checked is a statement of its own, where
+    /// a void result is the whole point (`push(xs, 1);`). False everywhere a
+    /// value is required, where the mutating builtins are refused (E0260).
+    stmt_pos: bool,
     /// How many `while` loops enclose the statement being checked. `break` and
     /// `continue` are only legal when this is above zero.
     loop_depth: usize,
@@ -41,6 +45,18 @@ pub const BUILTIN_NAMES: &[&str] = &[
     "time.date", "time.parse", "time.add_days", "fs.read", "fs.write", "env.get",
 ];
 
+/// The builtins that change their first argument in place. `push`, `set_at` and
+/// `sort` answer nothing, so using their result is a compile error (E0260);
+/// `remove_at` answers the element it took out.
+pub fn mutates(name: &str) -> bool {
+    matches!(name, "push" | "set_at" | "remove_at" | "sort")
+}
+
+/// The three whose result is not a value at all.
+pub fn mutates_only(name: &str) -> bool {
+    matches!(name, "push" | "set_at" | "sort")
+}
+
 pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
     Some(match name {
         "len" => (vec![&[List, Str, Map]], Int),
@@ -57,11 +73,11 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "float_or" => (vec![&[Str], &[Float, Int]], Float),
         "float" => (vec![&[Int, Float, Str]], Float),
         "print" => (vec![ALL], Void),
-        "push" => (vec![&[List], ALL], List),
+        "push" => (vec![&[List], ALL], Void),
         "at" => (vec![&[List], &[Int]], Any),
         "idiv" => (vec![&[Int], &[Int]], Int),
-        "set_at" => (vec![&[List], &[Int], ALL], List),
-        "remove_at" => (vec![&[List], &[Int]], List),
+        "set_at" => (vec![&[List], &[Int], ALL], Void),
+        "remove_at" => (vec![&[List], &[Int]], Any),
         "get" => (vec![&[Map], &[Str]], Any),
         "has" => (vec![&[Map], &[Str]], Bool),
         "put" => (vec![&[Map], &[Str], ALL], Map),
@@ -91,7 +107,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "upper" | "lower" => (vec![&[Str]], Str),
         "replace" => (vec![&[Str], &[Str], &[Str]], Str),
         "substr" => (vec![&[Str], &[Int], &[Int]], Str),
-        "sort" => (vec![&[List]], List),
+        "sort" => (vec![&[List]], Void),
         "starts_with" => (vec![&[Str], &[Str]], Bool),
         "db.open" => (vec![&[Str]], Int),
         "db.close" => (vec![&[Int]], Any),
@@ -283,7 +299,7 @@ fn module_of<'s>(full: &'s str, short: &str) -> Option<&'s str> {
 }
 
 pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
-    let mut cx = Ctx { prog, fns: HashMap::new(), globals: HashMap::new(), diags: vec![], cur_ret: Void, loop_depth: 0 };
+    let mut cx = Ctx { prog, fns: HashMap::new(), globals: HashMap::new(), diags: vec![], cur_ret: Void, stmt_pos: false, loop_depth: 0 };
     let perms = &prog.front.permissions;
 
     for n in &prog.natives {
@@ -666,7 +682,10 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     self.par_body_rules(acc, body);
                 }
                 Stmt::Call { expr, .. } => {
+                    let was = self.stmt_pos;
+                    self.stmt_pos = true;
                     self.expr(expr, scope);
+                    self.stmt_pos = was;
                 }
             }
         }
@@ -836,6 +855,10 @@ impl<'p, 'a> Ctx<'p, 'a> {
     }
 
     fn call(&mut self, e: &Expr<'a>, name: &str, args: &[Expr<'a>], scope: &mut Scope<'a>) -> Option<Type> {
+        // An argument is a value position even when the call is a statement:
+        // `push(xs, push(ys, 1))` is the inner call's result being used.
+        let stmt_pos = self.stmt_pos;
+        self.stmt_pos = false;
         let arg_types: Vec<Option<Type>> = args.iter().map(|a| self.expr(a, scope)).collect();
         // (accepts, ret) per parameter
         let (params, ret): (Vec<Vec<Type>>, Type) = if let Some(s) = self.fns.get(name) {
@@ -852,6 +875,19 @@ impl<'p, 'a> Ctx<'p, 'a> {
             self.diags.push(d);
             return None;
         };
+        self.stmt_pos = stmt_pos;
+        if mutates_only(name) && !stmt_pos {
+            self.diags.push(
+                Diagnostic::new(
+                    "E0260",
+                    format!("`{name}(...)` changes its first argument in place and answers nothing, so it has no value to use here"),
+                    e.span.start,
+                    e.span.len,
+                )
+                .help(format!("write `{name}(...)` as a statement of its own instead of `x = {name}(...)`")),
+            );
+            return Some(Any);
+        }
         if name == "html" {
             // The template language lives in `crate::html`; the only thing the
             // checker does here is type-check its interpolations in the scope

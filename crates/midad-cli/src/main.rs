@@ -353,11 +353,17 @@ fn spec(args: &[String]) -> ExitCode {
         let Some((params, ret)) = midad_core::check::builtin(name) else { continue };
         let sets: Vec<Vec<&'static str>> = params.iter().map(|set| set.iter().map(|t| t.name()).collect()).collect();
         text.push_str(&format!(
-            "  {name}({}) -> {}\n",
+            "  {name}({}) -> {}{}\n",
             sets.iter().map(|s| s.join("|")).collect::<Vec<_>>().join(", "),
-            ret.name()
+            ret.name(),
+            if midad_core::check::mutates(name) { "  (changes its first argument in place)" } else { "" }
         ));
-        builtins.push(serde_json::json!({ "name": name, "params": sets, "returns": ret.name() }));
+        builtins.push(serde_json::json!({
+            "name": name,
+            "params": sets,
+            "returns": ret.name(),
+            "mutates": midad_core::check::mutates(name),
+        }));
     }
     // The names a type annotation accepts, filtered through the parser so the
     // list cannot name a type the language does not have.

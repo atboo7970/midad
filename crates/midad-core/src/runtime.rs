@@ -775,7 +775,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         }
                         Arc::make_mut(&mut l).push(v);
                         slots[slot as usize] = Value::List(Arc::clone(&l));
-                        stack.push(Value::List(l));
+                        stack.push(Value::Null);
                     }
                 }
                 Instr::CallInPlace { call, argc, slot } => {
@@ -790,11 +790,16 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         vals.push(slots[slot as usize].clone());
                     }
                     vals.extend(rest);
-                    let out = self.call(name, vals, span)?;
+                    let (coll, val) = if want_list && fits {
+                        self.list_edit(name, vals.remove(0), vals, span)?
+                    } else {
+                        let out = self.call(name, vals, span)?;
+                        (out.clone(), out)
+                    };
                     if fits {
-                        slots[slot as usize] = out.clone();
+                        slots[slot as usize] = coll;
                     }
-                    stack.push(out);
+                    stack.push(val);
                 }
                 Instr::Call(idx, argc) => {
                     let n = argc as usize;
@@ -1116,10 +1121,19 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     if let ExprKind::Ident(vn) = first.kind {
                         let want_list = matches!(fname, "push" | "set_at" | "remove_at" | "sort");
                         let want_map = matches!(fname, "put" | "del");
+                        let kind_ok = |v: &Value| {
+                            matches!((want_list, want_map, v), (true, _, Value::List(_)) | (_, true, Value::Map(_)))
+                        };
+                        // A state variable lives outside the scopes, and the rule
+                        // says the first argument changes whatever it is, so the
+                        // write-back has to reach `self.state` too.
+                        let in_scope = scopes.iter().any(|m| m.contains_key(vn));
                         let fits = (want_list || want_map)
-                            && scopes.iter().rev().find_map(|m| m.get(vn)).is_some_and(|v| {
-                                matches!((want_list, want_map, v), (true, _, Value::List(_)) | (_, true, Value::Map(_)))
-                            });
+                            && if in_scope {
+                                scopes.iter().rev().find_map(|m| m.get(vn)).is_some_and(kind_ok)
+                            } else {
+                                self.state.get(vn).is_some_and(kind_ok)
+                            };
                         if fits {
                             // evaluate the other arguments first, so they still see the variable
                             let rest = args[1..].iter().map(|a| self.eval(a, scopes)).collect::<R<Vec<_>>>()?;
@@ -1130,18 +1144,34 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                                     break;
                                 }
                             }
+                            if taken.is_none() {
+                                if let Some(slot) = self.state.get_mut(vn) {
+                                    taken = Some(std::mem::replace(slot, Value::Null));
+                                }
+                            }
                             if let Some(t) = taken {
-                                let mut vals = Vec::with_capacity(rest.len() + 1);
-                                vals.push(t);
-                                vals.extend(rest);
-                                let out = self.call(fname, vals, e.span)?;
+                                let (coll, val) = if want_list {
+                                    self.list_edit(fname, t, rest, e.span)?
+                                } else {
+                                    let mut vals = Vec::with_capacity(rest.len() + 1);
+                                    vals.push(t);
+                                    vals.extend(rest);
+                                    let out = self.call(fname, vals, e.span)?;
+                                    (out.clone(), out)
+                                };
+                                let mut placed = false;
+                                let mut coll = coll;
                                 for m in scopes.iter_mut().rev() {
                                     if m.contains_key(vn) {
-                                        m.insert(vn, out.clone());
+                                        m.insert(vn, std::mem::replace(&mut coll, Value::Null));
+                                        placed = true;
                                         break;
                                     }
                                 }
-                                return Ok(out);
+                                if !placed {
+                                    self.state.insert(vn, coll);
+                                }
+                                return Ok(val);
                             }
                         }
                     }
@@ -1287,6 +1317,80 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             return rt(span, format!("`{name}` must return {}, got {}", f.ret.name(), out.type_name()));
         }
         Ok(out)
+    }
+
+    /// The four list builtins that change their first argument: `push`,
+    /// `set_at`, `remove_at` and `sort`.
+    ///
+    /// They always change the collection they are given, whatever the argument
+    /// looks like, and they answer unit except `remove_at`, which answers the
+    /// element it took out. The checker refuses to use the answer of `push`,
+    /// `set_at` or `sort`, so a bare `push(xs, 1)` cannot silently discard a new
+    /// list and `xs = push(xs, 1)` is a compile error rather than a no-op. The
+    /// rationale is in `docs/SPEC.md`: an optimisation that changes what a
+    /// program means depending on the shape of an argument is not allowed here.
+    ///
+    /// Returns the edited collection (which goes back into the variable's slot)
+    /// and the expression's own value.
+    fn list_edit(&mut self, name: &str, coll: Value, rest: Vec<Value>, span: Span) -> R<(Value, Value)> {
+        let Value::List(mut l) = coll else {
+            let mut vals = vec![coll];
+            vals.extend(rest);
+            let out = self.call(name, vals, span)?;
+            return Ok((Value::Null, out));
+        };
+        match name {
+            "push" => {
+                let v = rest.into_iter().next().unwrap_or(Value::Null);
+                if l.len() >= MAX_LIST_LEN {
+                    return rt(span, format!("`{name}`: list would exceed the {MAX_LIST_LEN} element limit"));
+                }
+                Arc::make_mut(&mut l).push(v);
+                Ok((Value::List(l), Value::Null))
+            }
+            "set_at" => {
+                let mut it = rest.into_iter();
+                let idx = it.next().unwrap_or(Value::Null);
+                let v = it.next().unwrap_or(Value::Null);
+                let Value::Int(i) = idx else { return rt(span, format!("`{name}`: expected (list, int, any)")) };
+                match usize::try_from(i).ok().filter(|i| *i < l.len()) {
+                    Some(i) => {
+                        Arc::make_mut(&mut l)[i] = v;
+                        Ok((Value::List(l), Value::Null))
+                    }
+                    None => rt(span, format!("`{name}`: index out of range")),
+                }
+            }
+            "remove_at" => {
+                let idx = rest.into_iter().next().unwrap_or(Value::Null);
+                let Value::Int(i) = idx else { return rt(span, format!("`{name}`: expected (list, int)")) };
+                match usize::try_from(i).ok().filter(|i| *i < l.len()) {
+                    Some(i) => {
+                        let gone = Arc::make_mut(&mut l).remove(i);
+                        Ok((Value::List(l), gone))
+                    }
+                    None => rt(span, format!("`{name}`: index out of range")),
+                }
+            }
+            "sort" => {
+                let items = Arc::make_mut(&mut l);
+                if items.iter().all(|v| matches!(v, Value::Int(_))) {
+                    items.sort_by_key(|v| if let Value::Int(i) = v { *i } else { 0 });
+                } else if items.iter().all(|v| matches!(v, Value::Str(_))) {
+                    items.sort_by(|x, y| {
+                        if let (Value::Str(x), Value::Str(y)) = (x, y) {
+                            x.cmp(y)
+                        } else {
+                            std::cmp::Ordering::Equal
+                        }
+                    });
+                } else {
+                    return rt(span, format!("`{name}`: list must hold only ints or only strings"));
+                }
+                Ok((Value::List(l), Value::Null))
+            }
+            _ => rt(span, format!("`{name}` is not a list edit")),
+        }
     }
 
     fn call(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Value> {
@@ -1592,7 +1696,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                             return bad(&format!("list would exceed the {MAX_LIST_LEN} element limit"));
                         }
                         Arc::make_mut(&mut l).push(v);
-                        Ok(Value::List(l))
+                        Ok(Value::Null)
                     }
                     _ => bad("expected list"),
                 }
@@ -1612,7 +1716,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     (Some(Value::List(mut l)), Some(Value::Int(i))) => match usize::try_from(i).ok().filter(|i| *i < l.len()) {
                         Some(i) => {
                             Arc::make_mut(&mut l)[i] = v;
-                            Ok(Value::List(l))
+                            Ok(Value::Null)
                         }
                         None => bad("index out of range"),
                     },
@@ -1624,9 +1728,12 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 match (&a[0], &a[1]) {
                     (Value::List(l), Value::Int(i)) => match usize::try_from(*i).ok().filter(|i| *i < l.len()) {
                         Some(i) => {
+                            // `remove_at` answers the element it took out. The
+                            // list itself is changed by `list_edit` when the
+                            // caller holds it; a temporary is not observable.
                             let mut l = (**l).clone();
-                            l.remove(i);
-                            Ok(Value::List(Arc::new(l)))
+                            let gone = l.remove(i);
+                            Ok(gone)
                         }
                         None => bad("index out of range"),
                     },
@@ -1816,7 +1923,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     } else {
                         return bad("list must hold only ints or only strings");
                     }
-                    Ok(Value::List(Arc::new(l)))
+                    Ok(Value::Null)
                 }
                 _ => bad("expected (list)"),
             },

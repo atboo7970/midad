@@ -3617,7 +3617,23 @@ fn build_stmts<'s, M: Module>(
                     "`par` is only supported by the C backend; run with `--backend c`".into(),
                 ));
             }
-            Stmt::Call { expr, .. } => {
+            Stmt::Call { expr, span } => {
+                // The mutation rule: `push(xs, v);` and `set_at(xs, i, v);`
+                // change `xs` and answer nothing, so the statement is exactly
+                // the assignment this backend already emits. `list_push` may
+                // hand back a fresh block when the list is shared, so the
+                // variable has to take the answer, not drop it.
+                if let ExprKind::Call("push" | "set_at", cargs) = &expr.kind {
+                    if let Some(ExprKind::Ident(var)) = cargs.first().map(|a| &a.kind) {
+                        if cx.vars.contains_key(*var) || cx.states.contains_key(*var) {
+                            let set = Stmt::Set { name: var, expr: expr.clone(), span: *span };
+                            if build_stmts(cx, std::slice::from_ref(&set), funcs, helpers, module)? {
+                                return Ok(true);
+                            }
+                            continue;
+                        }
+                    }
+                }
                 // `print(x)` is a statement: no value, straight to a runtime helper
                 if let ExprKind::Call("print", args) = &expr.kind {
                     let arg = args.first().ok_or_else(|| NativeError::Unsupported("print takes one argument".into()))?;

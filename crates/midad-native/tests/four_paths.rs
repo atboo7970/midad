@@ -211,7 +211,7 @@ fn runtime_refusals_use_one_scheme_and_the_same_message() {
 
 #[test]
 fn lists_agree() {
-    agree_where_supported("push-len", "let xs = [];\nxs = push(xs, 3);\nxs = push(xs, 1);\nxs = push(xs, 2);\nprint(str(len(xs)));\nprint(str(int(at(xs, 0)) + int(at(xs, 2))));");
+    agree_where_supported("push-len", "let xs = [];\npush(xs, 3);\npush(xs, 1);\npush(xs, 2);\nprint(str(len(xs)));\nprint(str(int(at(xs, 0)) + int(at(xs, 2))));");
     agree_where_supported("for-sum", "let xs = [10, 20, 30];\nlet t = 0;\nfor n in xs {\n  t = t + int(n);\n}\nprint(str(t));");
     agree_where_supported("split-join", "let parts = split(\"a,b,,c\", \",\");\nprint(str(len(parts)));\nprint(join(parts, \"-\"));");
     agree_where_supported("chars", "let cs = chars(\"héy\");\nprint(str(len(cs)));\nprint(join(cs, \"|\"));");
@@ -224,7 +224,7 @@ fn maps_agree() {
     agree_where_supported("put-get", "let m = {};\nm = put(m, \"a\", 1);\nm = put(m, \"b\", 2);\nm = put(m, \"a\", 5);\nprint(str(len(m)));\nprint(str(int(unwrap_or(get(m, \"a\"), 0))));\nprint(str(int(unwrap_or(get(m, \"z\"), 7))));");
     agree_where_supported("keys-sorted", "let m = {\"zebra\": 1, \"alpha\": 2, \"mike\": 3, \"al\": 4, \"Zed\": 5};\nprint(join(keys(m), \",\"));");
     agree_where_supported("string-cap", "let s = \"xxxxxxxxxxxxxxxx\";\nlet i = 0;\nwhile i < 40 {\n  s = s + s;\n  i = i + 1;\n}\nprint(str(len(s)));");
-    agree_where_supported("list-cap", "let xs = [];\nlet i = 0;\nwhile i < 5000000 {\n  xs = push(xs, i);\n  i = i + 1;\n}\nprint(str(len(xs)));");
+    agree_where_supported("list-cap", "let xs = [];\nlet i = 0;\nwhile i < 5000000 {\n  push(xs, i);\n  i = i + 1;\n}\nprint(str(len(xs)));");
     agree_where_supported("has-keys", "let m = {\"x\": 1, \"y\": 2};\nprint(str(has(m, \"x\")));\nprint(str(has(m, \"q\")));\nprint(join(keys(m), \",\"));");
 }
 

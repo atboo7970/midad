@@ -229,7 +229,7 @@ fn lists_push_at_len() {
 let xs = [];
 let i = 0;
 while (i < 5) {
-  xs = push(xs, i * 2);
+  push(xs, i * 2);
   i = i + 1;
 }
 let j = 0;
@@ -344,16 +344,16 @@ fn list_and_map_edits_match_the_interpreter() {
     // set_at, remove_at, del and substr were refused by the C backend, so a
     // program that edits a list or drops a key ran on the other two paths and
     // not here. The edits are in place, the way the interpreter's own list
-    // edits are when the argument is a bare variable (`in_place_kind` in
-    // vm.rs): `remove_at(l, 0)` shortens `l` as well as answering the shorter
-    // list. The map half runs sixty keys through every-third deletion, which is
+    // edits are: `remove_at(l, 0)` shortens `l` and answers the element it
+    // took out. The map half runs sixty keys through every-third deletion, which is
     // the backward-shift path in `mx_del` rather than a single empty slot.
     let body = r#"```exec
 let l = [1, 2, 3];
-l = set_at(l, 1, 9);
+set_at(l, 1, 9);
 print(str(at(l, 0)) + "," + str(at(l, 1)) + "," + str(at(l, 2)));
-let r = remove_at(l, 0);
-print(str(len(r)) + ":" + str(at(r, 0)) + "," + str(at(r, 1)));
+let gone = remove_at(l, 0);
+print(str(len(l)) + ":" + str(at(l, 0)) + "," + str(at(l, 1)));
+print(str(gone));
 print(str(len(l)));
 let m = {};
 m = put(m, "a", 1);
@@ -386,7 +386,7 @@ print(str(len(keys(big))) + " " + str(found) + " " + str(missing));
 print(str(int(unwrap_or(get(big, "k1"), "0"))) + "," + str(int(unwrap_or(get(big, "k59"), "0"))));
 ```"#;
     let Some(out) = run_c(body) else { return };
-    assert_eq!(out, "1,9,3\n2:9,3\n2\nfalse,true,1\nida\nd\n\nél\n40 40 20\n1,59\n");
+    assert_eq!(out, "1,9,3\n2:9,3\n1\n2\nfalse,true,1\nida\nd\n\nél\n40 40 20\n1,59\n");
 }
 
 #[test]
@@ -1050,7 +1050,7 @@ fn doubling_a_string_stops_at_the_limit_like_the_interpreter() {
 
 #[test]
 fn a_list_stops_growing_at_the_limit_like_the_interpreter() {
-    let Some((code, _out, err)) = run_c_raw("```exec\nlet xs = [];\nlet i = 0;\nwhile i < 5000000 {\n  xs = push(xs, i);\n  i = i + 1;\n}\nprint(str(len(xs)));\n```") else { return };
+    let Some((code, _out, err)) = run_c_raw("```exec\nlet xs = [];\nlet i = 0;\nwhile i < 5000000 {\n  push(xs, i);\n  i = i + 1;\n}\nprint(str(len(xs)));\n```") else { return };
     assert_ne!(code, 0);
     assert!(err.contains("list would exceed"), "{err}");
 }

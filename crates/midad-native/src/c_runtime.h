@@ -1204,16 +1204,15 @@ static MxList *mx_set_at(MxList *l, long i, MxVal v) {
   return l;
 }
 
-static MxList *mx_remove_at(MxList *l, long i) {
+static MxVal mx_remove_at(MxList *l, long i) {
   if (i < 0 || i >= l->len) mx_trap("index out of range");
-  /* In place, like `push`: the interpreter's own list edits run on the caller's
-     list when the argument is a bare variable (`in_place_kind` in vm.rs), and a
-     compiled program that copied here answered a different question. */
+  /* In place, like `push`: the list loses the slot and the caller gets the
+     value that was in it, so the reference the list held moves to the caller
+     and nothing is released here. */
   MxVal gone = l->items[i];
   for (long j = i; j + 1 < l->len; j++) l->items[j] = l->items[j + 1];
   l->len--;
-  mx_rel_v(gone);
-  return l;
+  return gone;
 }
 
 /* The three arrays one map needs come from one allocation: a server makes and

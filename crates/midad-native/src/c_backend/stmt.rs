@@ -304,15 +304,16 @@ impl<'a> Emitter<'a> {
                 self.par_work.push((k, var, acc, acc_ty, body.as_slice()));
             }
             Stmt::Call { expr, .. } => {
-                // `push(l, x)` and `put(m, k, v)` answer a new container in the
-                // interpreter, so a bare statement throws that answer away and
-                // leaves the original alone. The C runtime grows the container
-                // in place, so the same statement would change it. Refuse rather
-                // than pick one of the two meanings.
+                // `put(m, k, v)` answers a new map in the interpreter, so a bare
+                // statement throws that answer away and leaves the original
+                // alone. The C runtime grows the map in place, so the same
+                // statement would change it. Refuse rather than pick one of the
+                // two meanings. `push`, `set_at` and `sort` are statements by
+                // definition now (the mutation rule), so they are emitted.
                 if let ExprKind::Call(name, args) = &expr.kind {
-                    if matches!(*name, "push" | "put") && !args.is_empty() {
+                    if matches!(*name, "put") && !args.is_empty() {
                         return Err(NativeError::Unsupported(format!(
-                            "`{name}(...)` as a statement throws its result away, and the interpreter leaves the container unchanged; a native build grows it in place, so this refuses instead of disagreeing. Assign the result instead: `xs = {name}(xs, ...)`."
+                            "`{name}(...)` as a statement throws its result away, and the interpreter leaves the map unchanged; a native build changes it in place, so this refuses instead of disagreeing."
                         )));
                     }
                 }

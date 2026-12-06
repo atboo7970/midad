@@ -23,7 +23,7 @@ impl<'a> Emitter<'a> {
             ("html", 1) | ("html", 2) => Cty::Str,
             ("split", 2) => Cty::List,
             ("join", 2) => Cty::Str,
-            ("push", 2) | ("set_at", 3) | ("remove_at", 2) => Cty::List,
+            ("push", 2) | ("set_at", 3) | ("remove_at", 2) => Cty::Val,
             ("at", 2) => Cty::Val,
             ("put", 3) => Cty::Map,
             ("del", 2) => Cty::Map,
@@ -220,7 +220,9 @@ impl<'a> Emitter<'a> {
                 self.require(args, 0, Cty::List, "push")?;
                 let vt = self.ty(&args[1])?;
                 let v = self.expr(&args[1])?;
-                format!("mx_push({}, {})", self.expr(&args[0])?, to_val(vt, &v))
+                // `push` changes the list in place and answers nothing: the
+                // comma expression runs the call and then yields unit.
+                format!("(mx_push({}, {}), mx_none())", self.expr(&args[0])?, to_val(vt, &v))
             }
             "at" => {
                 self.require(args, 0, Cty::List, "at")?;
@@ -234,7 +236,7 @@ impl<'a> Emitter<'a> {
                 self.require(args, 1, Cty::Int, "set_at")?;
                 let vt = self.ty(&args[2])?;
                 let v = self.expr(&args[2])?;
-                format!("mx_set_at({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
+                format!("(mx_set_at({}, {}, {}), mx_none())", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
             }
             "remove_at" => {
                 self.require(args, 0, Cty::List, "remove_at")?;

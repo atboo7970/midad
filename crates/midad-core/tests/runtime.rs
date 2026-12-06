@@ -96,7 +96,7 @@ fn const_binding_works() {
 
 #[test]
 fn state_lists_maps() {
-    let out = run("```state\nitems: list = [];\ncfg: map = {\"a\": 1};\n```\n```exec\nitems = push(push(items, 1), \"x\");\ncfg = put(cfg, \"b\", [1, 2]);\nprint(json.stringify(items));\nprint(json.stringify(cfg));\nprint(str(len(keys(cfg))));\n```\n", "");
+    let out = run("```state\nitems: list = [];\ncfg: map = {\"a\": 1};\n```\n```exec\npush(items, 1);\npush(items, \"x\");\ncfg = put(cfg, \"b\", [1, 2]);\nprint(json.stringify(items));\nprint(json.stringify(cfg));\nprint(str(len(keys(cfg))));\n```\n", "");
     assert_eq!(out, Ok("[1,\"x\"]\n{\"a\":1,\"b\":[1,2]}\n2\n".to_string()));
 }
 
@@ -290,7 +290,7 @@ fn http_get_treats_a_leading_dash_as_a_url() {
 #[test]
 fn aggregate_mutation_is_in_place_but_still_by_value() {
     let out = run(
-        "```exec\nlet xs = [1];\nlet ys = xs;\nxs = push(xs, 2);\nprint(json.stringify(xs));\nprint(json.stringify(ys));\n```\n",
+        "```exec\nlet xs = [1];\nlet ys = xs;\npush(xs, 2);\nprint(json.stringify(xs));\nprint(json.stringify(ys));\n```\n",
         "",
     );
     assert_eq!(out, Ok("[1,2]\n[1]\n".to_string()));
@@ -299,7 +299,7 @@ fn aggregate_mutation_is_in_place_but_still_by_value() {
 #[test]
 fn mutating_builtin_updates_the_passed_variable() {
     let out = run(
-        "```exec\nlet xs = [3, 1, 2];\npush(xs, 9);\nprint(json.stringify(xs));\nxs = sort(xs);\nprint(json.stringify(xs));\nxs = set_at(xs, 0, 7);\nprint(json.stringify(xs));\nxs = remove_at(xs, 1);\nprint(json.stringify(xs));\nlet m = {\"a\": 1};\nm = put(m, \"b\", 2);\nprint(json.stringify(m));\nm = del(m, \"a\");\nprint(json.stringify(m));\n```\n",
+        "```exec\nlet xs = [3, 1, 2];\npush(xs, 9);\nprint(json.stringify(xs));\nsort(xs);\nprint(json.stringify(xs));\nset_at(xs, 0, 7);\nprint(json.stringify(xs));\nremove_at(xs, 1);\nprint(json.stringify(xs));\nlet m = {\"a\": 1};\nm = put(m, \"b\", 2);\nprint(json.stringify(m));\nm = del(m, \"a\");\nprint(json.stringify(m));\n```\n",
         "",
     );
     assert_eq!(
@@ -311,7 +311,7 @@ fn mutating_builtin_updates_the_passed_variable() {
 #[test]
 fn nested_and_copied_aggregate_calls_stay_correct() {
     let out = run(
-        "```exec\nlet xs = [];\nlet i = 0;\nwhile (i < 100) {\n  xs = push(xs, i);\n  i = i + 1;\n}\nlet m = {};\nlet j = 0;\nwhile (j < 100) {\n  m = put(m, \"k\" + str(j), j);\n  j = j + 1;\n}\nprint(str(len(xs)) + \" \" + str(len(keys(m))) + \" \" + str(at(xs, 99)) + \" \" + str(get(m, \"k99\")));\n```\n",
+        "```exec\nlet xs = [];\nlet i = 0;\nwhile (i < 100) {\n  push(xs, i);\n  i = i + 1;\n}\nlet m = {};\nlet j = 0;\nwhile (j < 100) {\n  m = put(m, \"k\" + str(j), j);\n  j = j + 1;\n}\nprint(str(len(xs)) + \" \" + str(len(keys(m))) + \" \" + str(at(xs, 99)) + \" \" + str(get(m, \"k99\")));\n```\n",
         "",
     );
     assert_eq!(out, Ok("100 100 99 99\n".to_string()));
@@ -324,7 +324,7 @@ fn nested_and_copied_aggregate_calls_stay_correct() {
 fn building_a_collection_is_not_quadratic() {
     let t = std::time::Instant::now();
     let out = run(
-        "```exec\nlet xs = [];\nlet i = 0;\nwhile (i < 50000) {\n  xs = push(xs, i);\n  i = i + 1;\n}\nlet m = {};\nlet j = 0;\nwhile (j < 50000) {\n  m = put(m, str(j), j);\n  j = j + 1;\n}\nprint(str(len(xs) + len(keys(m))));\n```\n",
+        "```exec\nlet xs = [];\nlet i = 0;\nwhile (i < 50000) {\n  push(xs, i);\n  i = i + 1;\n}\nlet m = {};\nlet j = 0;\nwhile (j < 50000) {\n  m = put(m, str(j), j);\n  j = j + 1;\n}\nprint(str(len(xs) + len(keys(m))));\n```\n",
         "",
     );
     let el = t.elapsed();

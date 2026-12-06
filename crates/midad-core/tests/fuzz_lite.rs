@@ -29,7 +29,7 @@ const SEEDS: &[&str] = &[
     "---\nmdx: \"0.1\"\nmodule: t\n---\n```fn\nfunction f(n: number): number {\n  return n + 1;\n}\n```\n```exec\nprint(str(f(1)));\n```\n",
     "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  listen: [\"127.0.0.1:1\"]\n---\n```route:GET /x/:id\nreturn respond(200, {\"id\": get(get(req, \"params\"), \"id\")});\n```\n",
     "---\nmdx: \"0.1\"\nmodule: t\n---\n```state\nn: number = 0;\n```\n```exec\nn = n + 1;\nprint(str(n));\n```\n",
-    "---\nmdx: \"0.1\"\nmodule: t\n---\n```exec\nlet xs = [];\nxs = push(xs, 1);\nprint(json.stringify(xs));\n```\n",
+    "---\nmdx: \"0.1\"\nmodule: t\n---\n```exec\nlet xs = [];\npush(xs, 1);\nprint(json.stringify(xs));\n```\n",
 ];
 
 const ALPHABET: &[u8] = b"{}[]()\"'`:-+*/<>=!?.,\n\t #$%&|^~_0123456789abcxyzXYZ";
