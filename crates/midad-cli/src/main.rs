@@ -1272,6 +1272,17 @@ fn run_budget() -> std::time::Duration {
 
 fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) -> ExitCode {
     let (prog, diags) = project::analyze(sources);
+    // `check` runs the project lints as well, and a lint that changes what code
+    // runs cannot be the one thing `run` leaves out: an import outside the
+    // project layout means the file that executes is not the file a reader of
+    // the project sees. Warnings still do not stop the program.
+    let root = sources
+        .files
+        .get(sources.entry)
+        .and_then(|f| f.path.parent().map(|p| p.to_path_buf()))
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let mut diags = diags;
+    diags.extend(project::lint(sources, &root));
     for d in &diags {
         match rep.as_mut() {
             Some(r) => r.diag(sources, d),
