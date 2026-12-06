@@ -166,18 +166,18 @@ pub fn net_ok(list: &[String], url: &str) -> bool {
     list.contains(&base)
 }
 
-pub fn perm_ok(cap: &str, list: &[String], target: &str) -> bool {
+pub fn perm_ok(cap: &str, list: &[String], target: &str, dir: &std::path::Path) -> bool {
     if cap == "net" {
         return net_ok(list, target);
     }
     if cap == "fs_read" || cap == "fs_write" {
-        return fs_ok_lexical(list, target);
+        return fs_ok_lexical(list, target, dir);
     }
     // A `db` grant names a database file, so it is decided on real paths the
     // same way a file grant is: `./data/app.db` and `data/app.db` are one file,
     // and a symlink standing at the granted name is not the file it points at.
     if cap == "db" {
-        return fs_ok_runtime(list, target);
+        return fs_ok_runtime(list, target, dir);
     }
     has_perm(list, target)
 }
@@ -211,7 +211,34 @@ fn plain_components(p: &str) -> Option<Vec<&str>> {
 /// `*`, or a directory grant the path sits under. It never allows a path with a
 /// `..` through a directory grant. The runtime repeats the decision on the real,
 /// canonical paths, so symlinks cannot widen it.
-pub fn fs_ok_lexical(list: &[String], target: &str) -> bool {
+/// A path as the program means it: an absolute path stands as written, and a
+/// relative one resolves against the directory of the `.md` file, so a program
+/// means the same files wherever the process was started. An empty directory (a
+/// program that did not come from a file, such as a string source in a test)
+/// means the working directory, which is what those sources always used.
+pub fn anchored(dir: &std::path::Path, p: &str) -> std::path::PathBuf {
+    let path = std::path::Path::new(p);
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    let base = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
+    base.join(path)
+}
+
+/// Every grant and the target as the program means them, then the text-level
+/// check. A relative grant is anchored exactly like a relative target, which is
+/// what makes the pair mean one directory instead of whichever one the process
+/// happened to start in.
+pub fn fs_ok_lexical(list: &[String], target: &str, dir: &std::path::Path) -> bool {
+    let target = anchored(dir, target).to_string_lossy().into_owned();
+    let list: Vec<String> = list
+        .iter()
+        .map(|g| if g == "*" { g.clone() } else { anchored(dir, g).to_string_lossy().into_owned() })
+        .collect();
+    fs_ok_lexical_inner(&list, &target)
+}
+
+fn fs_ok_lexical_inner(list: &[String], target: &str) -> bool {
     if has_perm(list, target) {
         return true;
     }
@@ -239,7 +266,19 @@ pub fn fs_ok_lexical(list: &[String], target: &str) -> bool {
 /// therefore refuses instead of reading what it points at, while a grant under
 /// a symlinked directory still works because the parent is resolved on both
 /// sides. A target that cannot be resolved is refused.
-pub fn fs_ok_runtime(list: &[String], target: &str) -> bool {
+pub fn fs_ok_runtime(list: &[String], target: &str, dir: &std::path::Path) -> bool {
+    if list.iter().any(|g| g == "*") {
+        return true;
+    }
+    let target = anchored(dir, target).to_string_lossy().into_owned();
+    let list: Vec<String> = list
+        .iter()
+        .map(|g| if g == "*" { g.clone() } else { anchored(dir, g).to_string_lossy().into_owned() })
+        .collect();
+    fs_ok_runtime_inner(&list, &target)
+}
+
+fn fs_ok_runtime_inner(list: &[String], target: &str) -> bool {
     if list.iter().any(|g| g == "*") {
         return true;
     }
@@ -502,7 +541,7 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
         }
     }
     if let Some(p) = &prog.front.persist {
-        if !has_perm(&perms.fs_read, p) || !has_perm(&perms.fs_write, p) {
+        if !has_grant(&perms.fs_read, p, &prog.dir) || !has_grant(&perms.fs_write, p, &prog.dir) {
             cx.diags.push(
                 Diagnostic::new("E0304", format!("`persist: {p}` needs both `fs_read` and `fs_write` permission for that path"), 0, 3)
                     .help(format!("add \"{p}\" to `fs_read` and `fs_write`")),
@@ -515,7 +554,8 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
         // the permission block has to name it. Without this a program that
         // declares no filesystem access could publish the whole machine with one
         // line of frontmatter.
-        let covered = perms.fs_read.iter().any(|p| p == "*" || covers_dir(p, dir));
+        let served = anchored(&prog.dir, dir).to_string_lossy().into_owned();
+        let covered = perms.fs_read.iter().any(|p| p == "*" || covers_dir(&anchored(&prog.dir, p).to_string_lossy(), &served));
         if !covered {
             // A root of `/` or `.` has no directory grant that names it, so the
             // hint asks for the wildcard instead of `//` or `./`.
@@ -549,6 +589,14 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
 
 pub fn has_perm(list: &[String], target: &str) -> bool {
     list.iter().any(|p| p == "*" || p == target)
+}
+
+/// True when one of the grants names this path, both read as the program means
+/// them: an absolute grant names itself, a relative one is anchored to the
+/// program's directory, the same way the path is.
+fn has_grant(list: &[String], target: &str, dir: &std::path::Path) -> bool {
+    let target = anchored(dir, target);
+    list.iter().any(|g| g == "*" || anchored(dir, g) == target)
 }
 
 /// True when an `fs_read` grant covers the directory a `static:` root serves.
@@ -1052,7 +1100,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
             };
             match args.first().map(|a| &a.kind) {
                 Some(ExprKind::Str(t)) => {
-                    if !perm_ok(cap, list, t) {
+                    if !perm_ok(cap, list, t, &self.prog.dir) {
                         let mut d = Diagnostic::new("E0300", format!("`{name}` on \"{t}\" is not permitted: missing `{cap}` permission"), e.span.start, e.span.len)
                             .help(format!("add `{cap}: [\"{t}\"]` under `permissions:` in the frontmatter"));
                         // The two sides for a reader that is not a person: what

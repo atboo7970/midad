@@ -269,6 +269,11 @@ pub enum TypeDeclKind<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program<'a> {
+    /// Directory of the `.md` file this program came from. Relative permission
+    /// grants and relative file paths resolve against it, so a program means the
+    /// same files wherever the process was started. Empty when the source did not
+    /// come from a file, which means the working directory.
+    pub dir: std::path::PathBuf,
     pub front: FrontmatterConfig,
     pub front_span: Span,
     pub states: Vec<StateDeclaration<'a>>,

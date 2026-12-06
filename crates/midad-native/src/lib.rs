@@ -1677,6 +1677,11 @@ pub(crate) fn reject_wildcard_grants(program: &Program<'_>) -> Result<(), Native
                 "a native build cannot enforce a directory grant in `{name}`: the native runtime has no path check of its own, so grant exact paths, or run the program interpreted"
             )));
         }
+        if name != "net" && list.iter().any(|g| !g.starts_with('/')) {
+            return Err(NativeError::Unsupported(format!(
+                "a native build cannot resolve a relative `{name}` grant: the interpreter anchors it to the program's directory and the native runtime compares the paths as written, so grant the absolute path instead"
+            )));
+        }
     }
     Ok(())
 }

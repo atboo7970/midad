@@ -276,7 +276,8 @@ impl<'a> Runtime<'a> {
             rt_.state.insert(s.name, v);
         }
         if let Some(p) = &prog.front.persist {
-            if let Ok(text) = std::fs::read_to_string(p) {
+            let persisted = crate::check::anchored(&prog.dir, p);
+            if let Ok(text) = std::fs::read_to_string(&persisted) {
                 let j: serde_json::Value = serde_json::from_str(&text)
                     .map_err(|e| RuntimeError { message: format!("cannot parse persisted state `{p}`: {e}"), span: prog.front_span })?;
                 if let Some(obj) = j.as_object() {
@@ -298,10 +299,11 @@ impl<'a> Runtime<'a> {
     /// Write state to the `persist:` file (atomic rename). No-op without `persist`.
     pub fn persist(&mut self) -> R<()> {
         let Some(p) = &self.prog.front.persist else { return Ok(()) };
+        let persisted = crate::check::anchored(&self.prog.dir, p);
         let obj: serde_json::Map<String, serde_json::Value> = self.prog.states.iter().filter_map(|s| self.state.get(s.name).map(|v| (s.name.to_string(), v.to_json()))).collect();
-        let tmp = format!("{p}.tmp");
+        let tmp = format!("{}.tmp", persisted.display());
         let text = serde_json::to_string_pretty(&serde_json::Value::Object(obj)).map_err(|e| RuntimeError { message: e.to_string(), span: self.prog.front_span })?;
-        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, p)).map_err(|e| RuntimeError { message: format!("cannot persist state to `{p}`: {e}"), span: self.prog.front_span })?;
+        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, &persisted)).map_err(|e| RuntimeError { message: format!("cannot persist state to `{p}`: {e}"), span: self.prog.front_span })?;
         self.dirty = false;
         Ok(())
     }
@@ -1542,10 +1544,11 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 need(1)?;
                 match &a[0] {
                     Value::Str(p) => {
-                        if !fs_ok_runtime(&perms.fs_read, p) {
+                        if !fs_ok_runtime(&perms.fs_read, p, &self.prog.dir) {
                             return rt(span, format!("`read_file` on \"{p}\" denied: missing `fs_read` permission"));
                         }
-                        Ok(match read_text_capped(p.as_str()) {
+                        let at = crate::check::anchored(&self.prog.dir, p).to_string_lossy().into_owned();
+                        Ok(match read_text_capped(&at) {
                             Ok(Some(s)) => Value::Option(Some(Box::new(Value::Str(s)))),
                             Ok(None) => Value::Option(None),
                             Err(e) => return rt(span, e),
@@ -1558,13 +1561,13 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 need(2)?;
                 match (&a[0], &a[1]) {
                     (Value::Str(p), Value::Str(c)) => {
-                        if !fs_ok_runtime(&perms.fs_write, p) {
+                        if !fs_ok_runtime(&perms.fs_write, p, &self.prog.dir) {
                             return rt(span, format!("`write_file` on \"{p}\" denied: missing `fs_write` permission"));
                         }
                         if c.len() as u64 > MAX_FILE_BYTES {
                             return rt(span, format!("`write_file` refused \"{p}\": {} bytes of contents is over the 16 MiB (16777216 byte) limit", c.len()));
                         }
-                        Ok(Value::Bool(std::fs::write(p.as_str(), c.as_str()).is_ok()))
+                        Ok(Value::Bool(std::fs::write(crate::check::anchored(&self.prog.dir, p), c.as_str()).is_ok()))
                     }
                     _ => bad("expected (string path, string contents)"),
                 }
@@ -1572,7 +1575,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             "http_get" => {
                 need(1)?;
                 match &a[0] {
-                    Value::Str(u) => Ok(match http_get_follow(u, &perms.net, span)? {
+                    Value::Str(u) => Ok(match http_get_follow(u, &perms.net, span, &self.prog.dir)? {
                         Some(s) => Value::Option(Some(Box::new(Value::Str(s)))),
                         None => Value::Option(None),
                     }),
@@ -2097,10 +2100,11 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 need(1)?;
                 match &a[0] {
                     Value::Str(path) => {
-                        if !crate::check::fs_ok_runtime(&perms.db, path) {
+                        if !crate::check::fs_ok_runtime(&perms.db, path, &self.prog.dir) {
                             return rt(span, format!("`db.open` on \"{path}\" denied: missing `db` permission"));
                         }
-                        match crate::db::open(path) {
+                        let at = crate::check::anchored(&self.prog.dir, path).to_string_lossy().into_owned();
+                        match crate::db::open(&at) {
                             Ok(h) => Ok(Value::Int(h)),
                             Err(e) => rt(span, e),
                         }
@@ -2167,14 +2171,15 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 };
                 let Some(Value::Str(target)) = a.first().cloned() else { return bad("first argument must be a string") };
                 let allowed = match name {
-                    "fs.read" | "fs.write" => fs_ok_runtime(list, &target),
+                    "fs.read" | "fs.write" => fs_ok_runtime(list, &target, &self.prog.dir),
                     _ => has_perm(list, &target),
                 };
                 if !allowed {
                     return rt(span, format!("`{name}` on \"{target}\" denied: missing `{what}` permission"));
                 }
+                let at = crate::check::anchored(&self.prog.dir, &target).to_string_lossy().into_owned();
                 match name {
-                    "fs.read" => match read_text_capped(&target) {
+                    "fs.read" => match read_text_capped(&at) {
                         Ok(Some(s)) => Ok(Value::Str(s)),
                         Ok(None) => rt(span, format!("cannot read `{target}`")),
                         Err(e) => rt(span, e),
@@ -2185,7 +2190,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                             if c.len() as u64 > MAX_FILE_BYTES {
                                 return rt(span, format!("`fs.write` refused \"{target}\": {} bytes of contents is over the 16 MiB (16777216 byte) limit", c.len()));
                             }
-                            Ok(Value::Bool(std::fs::write(&target, c).is_ok()))
+                            Ok(Value::Bool(std::fs::write(&at, c).is_ok()))
                         }
                         _ => bad("second argument must be a string"),
                     },
@@ -2201,10 +2206,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
 /// to a host the program was never given.
 const MAX_REDIRECTS: usize = 3;
 
-fn http_get_follow(url: &str, net: &[String], span: Span) -> R<Option<String>> {
+fn http_get_follow(url: &str, net: &[String], span: Span, dir: &std::path::Path) -> R<Option<String>> {
     let mut current = url.to_string();
     for _ in 0..=MAX_REDIRECTS {
-        if !perm_ok("net", net, &current) {
+        if !perm_ok("net", net, &current, dir) {
             return rt(span, format!("`http_get` on \"{current}\" denied: missing `net` permission"));
         }
         let pin = match crate::netguard::plan(&current, net) {

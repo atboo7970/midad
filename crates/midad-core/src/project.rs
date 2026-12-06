@@ -308,6 +308,16 @@ pub fn analyze(sources: &Sources) -> (Option<Program<'_>>, Vec<Diagnostic>) {
     let Some(mut prog) = entry_prog else {
         return (None, diags);
     };
+    // A relative grant and a relative file path in the program both mean the
+    // directory of the entry `.md` file, not whichever directory the process was
+    // started in, so the same program means the same files wherever it runs.
+    prog.dir = match sources.files.get(sources.entry) {
+        Some(f) => match std::fs::canonicalize(&f.path) {
+            Ok(p) => p.parent().map(|d| d.to_path_buf()).unwrap_or_default(),
+            Err(_) => f.path.parent().map(|d| d.to_path_buf()).unwrap_or_default(),
+        },
+        None => std::path::PathBuf::new(),
+    };
     // Namespacing happens here and nowhere else. The entry file keeps its own
     // names and only gains the qualified references to other modules; every
     // imported file has its declarations and their references renamed to

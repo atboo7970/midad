@@ -4,6 +4,24 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.2.2 - unreleased
+
+Summary: Relative grants and relative file paths now resolve against the directory of the `.md` file instead of the directory the process was started in.
+
+An access grant must not change meaning depending on where the process was
+started, and it did: `fs_read: ["data/**"]` and `read_file("data/ok.txt")` both
+resolved against the working directory, so the same program started from a
+parent directory, from a service manager or from a `--watch` run read a
+different `data/` than the one next to it. Relative grants and relative paths
+in `fs.read`, `fs.write`, `db.open` and `persist:` now resolve against the
+directory of the `.md` file, which is what `imports:` already did. Absolute
+paths are used exactly as written. A native build refuses a relative grant by
+name: its runtime compares the paths as written and cannot anchor them, so it
+asks for the absolute path instead of compiling a check that would mean
+something else.
+
+Nothing changes for a program that already used absolute paths.
+
 ## 0.2.1 - 2026-12-06
 
 Summary: Four ways a program could reach past its `permissions:` block are closed, and a runaway recursion now stops at a limit the stack can hold instead of taking the server down.

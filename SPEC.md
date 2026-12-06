@@ -226,7 +226,7 @@ Frontmatter `permissions:` (all default to empty/false):
 
 ```yaml
 permissions:
-  fs_read:  ["config.txt"]     # literal paths, a directory ("data/" or "data/**"), or "*"
+  fs_read:  ["config.txt"]     # literal paths, a directory ("data/" or "data/**"), or "*"; a relative one resolves against this file's directory
   fs_write: []
   net:      []                    # hosts `http_get` may reach: a scheme and host, and every path under it
   env:      ["HOME"]

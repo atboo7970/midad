@@ -1179,8 +1179,13 @@ fn a_symlink_at_a_granted_path_is_refused() {
     let dir = unique_dir("c-symlink");
     std::fs::create_dir_all(dir.join("data")).expect("data dir");
     std::fs::write(dir.join("data/ok.txt"), "real contents\n").expect("write the real file");
-    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"data/ok.txt\"]\n---\n```exec\nprint(unwrap_or(read_file(\"data/ok.txt\"), \"none\"));\n```\n";
-    let program = analyze(Box::leak(src.to_string().into_boxed_str()));
+    let granted = dir.join("data/ok.txt");
+    let g = granted.to_str().expect("utf-8 path");
+    // A native build refuses a relative grant, because it cannot anchor one to
+    // the program's directory the way the interpreter does, so this program
+    // names the absolute path the interpreter would have resolved it to.
+    let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"{g}\"]\n---\n```exec\nprint(unwrap_or(read_file(\"{g}\"), \"none\"));\n```\n");
+    let program = analyze(Box::leak(src.into_boxed_str()));
     let out = dir.join("prog");
     let out_s = out.to_str().expect("utf-8 path").to_string();
     midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
@@ -1195,7 +1200,7 @@ fn a_symlink_at_a_granted_path_is_refused() {
     assert_eq!(run.status.code(), Some(1), "a symlink at the granted path must be refused");
     let err = String::from_utf8_lossy(&run.stderr).to_string();
     assert!(
-        err.contains("`read_file` on \"data/ok.txt\" denied: missing `fs_read` permission"),
+        err.contains(&format!("`read_file` on \"{g}\" denied: missing `fs_read` permission")),
         "refusal did not name the missing permission: {err}"
     );
 }

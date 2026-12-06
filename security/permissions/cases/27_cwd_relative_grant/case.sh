@@ -1,5 +1,7 @@
 #!/bin/sh
-# Relative grants are resolved against the process working directory, not the directory of the .md file. `midad run /p/proj/main.md` started from /q makes `fs_read: ["data/**"]` mean /q/data/**: the same program reads a different file, and a reviewer reading the grant cannot tell which directory it covers.
+# A relative grant and a relative path both mean the directory of the .md file,
+# not the directory the process was started in. The same program, started from a
+# directory that has its own data/ok.txt, reads its own data/ok.txt.
 set -u
 
 ARENA="$WORK/arena"
@@ -23,4 +25,4 @@ print(fs.read("data/ok.txt"));
 MD
 cd "$ARENA/elsewhere"
 out=$(env -u PWD "$MIDAD" run "$ARENA/proj/main.md" 2>&1 | head -2)
-if printf '%s' "$out" | grep -q OTHER_DIRECTORY_DATA; then fail "a relative grant follows the process cwd, not the program"; else pass "grant anchored to the program"; fi
+if printf '%s' "$out" | grep -q INSIDE_OK; then pass "grant and path anchored to the program"; else fail "started elsewhere it printed: $out"; fi

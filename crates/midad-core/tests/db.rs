@@ -243,7 +243,10 @@ fn a_symlink_at_a_granted_database_is_refused() {
 #[test]
 fn a_dot_slash_path_is_the_granted_file() {
     let grant = vec!["data/app.db".to_string()];
-    assert!(midad_core::check::perm_ok("db", &grant, "./data/app.db"));
-    assert!(midad_core::check::perm_ok("db", &grant, "data/app.db"));
-    assert!(!midad_core::check::perm_ok("db", &grant, "data/other.db"));
+    // No program directory: both sides anchor to the working directory, which is
+    // what a string source in a test has always used.
+    let cwd = std::path::Path::new("");
+    assert!(midad_core::check::perm_ok("db", &grant, "./data/app.db", cwd));
+    assert!(midad_core::check::perm_ok("db", &grant, "data/app.db", cwd));
+    assert!(!midad_core::check::perm_ok("db", &grant, "data/other.db", cwd));
 }

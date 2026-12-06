@@ -264,6 +264,7 @@ pub fn parse_at(src: &str, start: usize, end: usize) -> Result<(Program<'_>, Vec
     }
 
     let mut prog = Program {
+        dir: std::path::PathBuf::new(),
         front,
         front_span,
         states: vec![],

@@ -17,6 +17,14 @@ test that shows it.
   `ai` and `listen` are checked statically against the literal argument and again
   at run time; a native build bakes the allowed paths into the binary and refuses
   a wildcard grant by name instead of enforcing something weaker.
+- **A grant means the same directory wherever the program is started.** A
+  relative grant and a relative file path both resolve against the directory of
+  the `.md` file, not the process working directory, so `fs_read: ["data/**"]`
+  covers the `data/` next to the program however a launcher starts it. Absolute
+  paths are used as written. A native build refuses a relative grant by name,
+  because its runtime compares the paths as written and cannot anchor them.
+  Case 27 in the corpus, and `a_relative_grant_reads_the_program_directory_from_anywhere`
+  in `crates/midad-cli/tests/program_dir.rs`.
 - **HTML holes escape by default.** `{{ expr }}` escapes `& < > " '`; raw output
   requires `{{! expr }}`, which is visible in the source.
 - **A bad request does not take the server down.** A body over the limit answers
