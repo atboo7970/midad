@@ -64,9 +64,10 @@ build rather than sitting here quietly wrong.
 
 ## What it is not
 
-midad is version 0.1. The language has no structs, no generics, no closures, no
-package manager, and its lists and maps are untyped. The compiler is moving
-fast, and some of what you might expect is missing. The
+midad is at {{version}}. The `0.1` in a program's frontmatter is the language
+version the parser accepts, not the release number. The language has no structs,
+no generics, no closures, no package manager, and its lists and maps are untyped.
+The compiler is moving fast, and some of what you might expect is missing. The
 <a href="limits.md">limits page</a> is the repository's own list, rendered
 unedited, and it is the one to read before you trust anything here. The
 <a href="readiness.md">readiness score</a> is the same picture as one number,

@@ -34,6 +34,11 @@ drift away from the tree. External counts (stars, downloads, dependents) live in
 `docs/readiness-external.json` with the URL each came from and the date it was
 read; `--online` refreshes them. Nothing about the language changed.
 
+Documentation: the docs index said "midad is version 0.1". 0.1 is the language
+version a program declares in its frontmatter, not the release; the index now
+states the release version, substituted from the workspace `Cargo.toml` at build
+time as the install page does, and says what 0.1 means.
+
 ## 0.2.2 - 2026-12-06
 
 Security: a directory grant let a symlink write out of it, and 0.2.0 and 0.2.1
