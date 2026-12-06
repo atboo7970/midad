@@ -669,17 +669,79 @@ pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
     i64::from(std::fs::write(&p, c).is_ok())
 }
 
+/// The host part of an `http://` or `https://` URL, without brackets or port.
+fn url_host(u: &str) -> Option<&str> {
+    let rest = u.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?;
+    let host = host.rsplit_once('@').map_or(host, |(_, h)| h);
+    if let Some(stripped) = host.strip_prefix('[') {
+        return stripped.split_once(']').map(|(h, _)| h);
+    }
+    host.split(':').next().filter(|h| !h.is_empty())
+}
+
+/// Refuse a URL whose host resolves to a non-public address.
+///
+/// This is the same rule `midad-core/src/netguard.rs` applies in the
+/// interpreter, with no exception list: a compiled binary carries no permission
+/// table, so it cannot tell a host the program named from one it did not, and
+/// refusing every private address is the only answer that cannot be widened.
+/// The two copies should become one crate; until then this one is deliberately
+/// the stricter of the two.
+fn refuse_private_host(u: &str) {
+    let Some(host) = url_host(u) else { return };
+    let mut addrs: Vec<std::net::IpAddr> = Vec::new();
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        addrs.push(ip);
+    } else {
+        use std::net::ToSocketAddrs;
+        let with_port = if u.starts_with("https://") { (host, 443) } else { (host, 80) };
+        if let Ok(resolved) = with_port.to_socket_addrs() {
+            addrs.extend(resolved.map(|a| a.ip()));
+        }
+    }
+    for ip in addrs {
+        let private = match ip {
+            std::net::IpAddr::V4(v) => {
+                v.is_loopback() || v.is_private() || v.is_link_local() || v.is_unspecified() || v.is_multicast() || v.is_broadcast()
+            }
+            std::net::IpAddr::V6(v) => {
+                if let Some(m) = v.to_ipv4_mapped() {
+                    m.is_loopback() || m.is_private() || m.is_link_local() || m.is_unspecified()
+                } else {
+                    let seg = v.segments();
+                    v.is_loopback()
+                        || v.is_unspecified()
+                        || v.is_multicast()
+                        || (seg[0] & 0xfe00) == 0xfc00
+                        || (seg[0] & 0xffc0) == 0xfe80
+                }
+            }
+        };
+        if private {
+            runtime_fail(&format!(
+                "`http_get` on \"{u}\" denied: {ip} is not a public address, and a compiled binary cannot tell a host the program named from one it did not"
+            ));
+        }
+    }
+}
+
 /// HTTP GET the URL body into a new owned block; empty string on failure.
-/// v1 shells out to curl with a 30s timeout.
+/// The address is checked first (see `refuse_private_host`), the proxy
+/// environment is ignored so a compiled binary talks to the host it named, and
+/// a machine without `curl` says so instead of answering "the request failed".
 #[no_mangle]
 pub extern "C" fn midad_rt_http_get(url: i64) -> i64 {
     let u = block_to_string(url);
+    refuse_private_host(&u);
     // `--` ends option parsing: a URL that starts with `-` must never reach
     // curl as a flag. No `-L`: a native program has no permission table, so a
     // redirect hop cannot be re-checked and redirects are not followed at all.
     let out = std::process::Command::new("curl")
         .args([
             "-q",
+            "--noproxy",
+            "*",
             "-fsS",
             "--proto",
             "=http,https",
@@ -693,6 +755,9 @@ pub extern "C" fn midad_rt_http_get(url: i64) -> i64 {
         .output();
     match out {
         Ok(o) if o.status.success() => alloc_block(&o.stdout),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => runtime_fail(
+            "`http_get` needs `curl` on PATH: this machine has none, so a compiled program cannot make the request",
+        ),
         _ => midad_rt_opt_none(),
     }
 }
