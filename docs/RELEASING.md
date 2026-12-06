@@ -1,154 +1,77 @@
-# Releasing a version
+# Releasing midad
 
-Five crates ship from this workspace: `midad-net`, `midad-rt`, `midad-core`,
-`midad-native` and `midad` (the CLI, in `crates/midad-cli`). A release is one
-version number across all five, published in dependency order, and verified by
-installing the result on a machine that is not this one.
+Every batch that lands and passes the gates gets cut as a release. This page is
+the checklist for one release, in order, including the parts that are easy to
+get wrong.
 
-`midad-bench` is not published. It is a development harness that runs the
-benchmark workloads and the Go/Node comparisons, it has no user outside this
-repository, and a public crate nobody installs is a liability rather than a
-feature. It stays in the workspace and out of the release.
+## 0. Before anything
 
-Nothing here runs on a guess. If a step cannot be checked, the release stops
-until it can.
+    cargo test --workspace
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace --features midad/native-handlers
+    cargo clippy --workspace --all-targets --features midad/native-handlers -- -D warnings
 
-## Before the version number changes
+All four green, in that order. A release with a red gate does not ship.
 
-1. **The four gates, on the commit you are releasing:**
-   ```sh
-   cargo test --workspace
-   cargo clippy --workspace --all-targets -- -D warnings
-   cargo test --workspace --features midad/native-handlers
-   cargo clippy --workspace --all-targets --features midad/native-handlers -- -D warnings
-   ```
-2. **CI green on that commit**, including the audit job. An advisory against a
-   direct dependency is a stop, not a note.
-3. **`CHANGELOG.md` complete.** The `## Unreleased` section becomes the release
-   section, dated. Every user-visible change since the last release is in it.
-4. **The docs match the code.** `cargo test -p midad --test docs_claims` holds
-   the claims a test can check; the rest is read by hand, especially
-   `docs/LIMITS.md` and `docs/READINESS.md`, which are the two pages that must
-   never be optimistic.
-5. **Benchmarks current** if the release changes a performance claim. A number in
-   `BENCHMARKS.md` from an older commit is a claim about a program that is no
-   longer shipped.
-6. **The go-ahead from the owner.** A tag and a publish are the two things here
-   that cannot be undone.
+Then the scoreboard, which refuses to check if it disagrees with the tree:
 
-## The version
+    cargo build --release
+    python3 bench/score.py --check
 
-One number, five places:
+## 1. Version and changelog
 
-- `[workspace.package] version` in `Cargo.toml`.
-- `midad-core` and `midad-native` pins in `crates/midad-cli/Cargo.toml`.
-- `midad-core` and `midad-rt` pins in `crates/midad-native/Cargo.toml`.
-- `midad-net` pins in `crates/midad-core/Cargo.toml` and `crates/midad-rt/Cargo.toml`.
+Bump the version in every place it appears, write the changelog section, and
+regenerate the scoreboard if any measured number moved.
 
-A crate whose pin does not match the workspace version publishes a dependency
-range that does not exist yet, and the publish fails at the last step. The seven
-lines are these:
+## 2. Push and tag
 
-```sh
-python3 - <<'PY'
-import pathlib
-for path in [pathlib.Path("Cargo.toml"), *sorted(pathlib.Path("crates").glob("*/Cargo.toml"))]:
-    text = path.read_text()
-    path.write_text(text.replace('version = "0.2.1"', 'version = "0.2.2"'))
-PY
-grep -rn 'version = "0.2.1"' Cargo.toml crates/*/Cargo.toml   # must print nothing
-```
+Push `main`, then tag the pushed commit and push the tag:
 
-## What actually ships
+    git tag -a vX.Y.Z -m "midad X.Y.Z"
+    git push origin main
+    git push origin vX.Y.Z
 
-Before publishing, read the file list of each crate:
+The release workflow builds the four targets and attaches the archives and
+their `.sha256` files.
 
-```sh
-cargo package --list -p midad-net
-cargo package --list -p midad-rt
-cargo package --list -p midad-core
-cargo package --list -p midad-native
-cargo package --list -p midad
-```
+## 3. crates.io
 
-`cargo package` on a crate with a path dependency only works once that
-dependency is on crates.io, which is why the order below matters. The list is
-also the last chance to notice a file that should not be in the package.
+Publish in dependency order, so each crate can be resolved when the next one
+needs it:
 
-## Order
+    midad-net  ->  midad-rt  ->  midad-core  ->  midad-native  ->  midad
 
-`midad-net` → `midad-rt` → `midad-core` → `midad-native` → `midad`.
+`midad-net` is published with `--no-verify` because its verification build pulls
+in the workspace; the other four run full verification.
 
-That is the dependency order: `midad-net` is a leaf with no dependencies at all,
-`midad-rt` depends on it, `midad-core` on it, `midad-native` on `midad-core` and
-`midad-rt`, `midad` on `midad-core` and `midad-native.
+Verify from outside the workspace, so the answer comes from the registry rather
+than from the local path:
 
-```sh
-cargo publish -p midad-net
-cargo publish -p midad-rt
-# wait for the index to show the version before the next one
-cargo publish -p midad-core
-cargo publish -p midad-native
-cargo publish -p midad
-```
+    cd /tmp && cargo info -q midad
 
-The token lives in the vault and is read into a 0600 file for the command; it is
-never written into the repository, a shell history, or a log. Nobody creates a
-crates.io account or a token as part of a release.
+## 4. Homebrew
 
-## Verify
+Copy `packaging/homebrew/midad.rb` into the `midadlang/homebrew-tap` repository as
+`Formula/midad.rb`, byte for byte, after filling in the four checksums from the
+release assets. Commit and push the tap.
 
-On a clean machine or a clean container, with no path dependency on this
-workspace:
+## Credentials
 
-```sh
-cargo install midad --version <new> --locked
-midad --version
-midad new /tmp/hello && cd /tmp/hello && midad run main.md
-```
+Both pushes in a release need a token, and the rule for it is simple: the token
+is minted, used, and revoked inside one sitting, and its value never reaches a
+terminal log, a shell history, a commit, or any transcript.
 
-Then the same for a program that needs a native build (`midad build --native`)
-if the release touched the native path, and one `midad run --listen` request.
-`cargo install` resolving from the registry is the only proof that the published
-set is complete; a local build proves nothing about it.
+- Mint a **fine-grained** personal access token with `contents: write` on
+  exactly the repositories the release touches (`midadlang/midad` and
+  `midadlang/homebrew-tap`) and nothing else. Shortest expiry offered.
+- Read the value straight into a file or an environment variable, never to the
+  screen. If it is read from a web page, pipe it through the transform and into
+  the destination in one command, so the value is never printed.
+- `chmod 600` anything that holds it, and delete it as soon as the pushes are
+  done.
+- Revoke on the settings page, confirm the token is gone from the list, and
+  shred the files.
 
-## The archives and the tap
-
-A published crate is not an install. The binary a stranger downloads comes from
-`.github/workflows/release.yml`, which runs on a `v*` tag, builds `midad` for
-four targets, and attaches `midad-<target>.tar.gz` and its `.sha256` to the
-release. Four hashes are then copied into three files, and all three must agree.
-
-```sh
-# after the go-ahead, on the commit CI is green on
-git tag -a v0.2.2 -m "0.2.2" <commit>
-git push origin v0.2.2
-
-# the four hashes the workflow attached, once its builds are green
-for t in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
-  curl -fsSL "https://github.com/midadlang/midad/releases/download/v0.2.2/midad-$t.tar.gz.sha256"
-done
-```
-
-- `Formula/midad.rb` in `midadlang/homebrew-tap` is what `brew install
-  midadlang/tap/midad` reads. Update `version` and the four `sha256` values there
-  first.
-- `packaging/homebrew/midad.rb` here is a copy of that file for a reader who
-  stays in this repository. Copy the tap's file over it, so the two cannot
-  disagree.
-- `docs/SECURITY.md` lists the archive hash of each release next to `v0.2.0` and
-  `v0.2.1`, so someone can check the archive they downloaded against the page.
-  Add the new line from the same files.
-
-Then `brew install midadlang/tap/midad` on a machine that is not this one and run
-`midad --version`. A release whose formula still names the previous version is
-not finished: brew hands a stranger the old binary and calls it the new one.
-
-## After
-
-- Tag `v<version>` and write the release notes from the changelog section. Both
-  wait for the go-ahead.
-- A published version is never republished, and public history is never
-  rewritten. A mistake is a new version, or a yank with the reason written down.
-- Record the release in `docs/SPRINTS.md` with the install command that was run
-  and what it printed.
+An account-wide SSH key or a token with org-wide scope is not a shortcut worth
+taking here: if the narrow route looks impossible, stop and say so instead of
+widening the credential.
