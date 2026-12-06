@@ -4,7 +4,7 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
-## Unreleased
+## 0.2.3 - 2026-12-06
 
 The project lives at `github.com/midadlang/midad`. The repository moved from the
 `mdexec` organisation, the tap moved with it, and the install line is now
@@ -44,6 +44,26 @@ Documentation: the docs index said "midad is version 0.1". 0.1 is the language
 version a program declares in its frontmatter, not the release; the index now
 states the release version, substituted from the workspace `Cargo.toml` at build
 time as the install page does, and says what 0.1 means.
+
+Fix: `bench/score.py` wrote a scoreboard it could not date on a shallow
+clone. On a `git clone --depth 1` the write path put " (no history: shallow
+clone)" where each measurement's date goes, wrote the page and exited 0, so a
+checkout that cannot know when a number was measured produced a page that looked
+generated. It now refuses before rendering or writing, for the write path and for
+`--check`, and says to run `git fetch --unshallow`. Nothing about the language
+changed; a contributor on a shallow clone sees why the scoreboard check cannot
+run instead of a page with a non-date in it.
+
+Benchmarks: every table in `BENCHMARKS.md` now says whether a script in the tree
+produces it. 21 of the 37 have one (`bench/suite.py`, `bench/resources.py`, or
+`crates/midad-native/examples/abi_handler.rs`); the other 16 carry a line saying
+they are a one-off measurement on a one-vCPU sandbox, with the date the section's
+history gives them. The `par` table became reproducible: the two programs it was
+missing are now `bench/workloads/heavy_bound.md` and `heavy_fn.md`, and re-running
+it puts `par` at 13% over the serial loop at one thread where the 3 December run
+recorded 33%. The route-handler row says which request construction each line
+measured (map literal 0.82 us, field by field 2.23 us on this box), because the
+old single row described one and measured the other.
 
 Fix: `midad run --listen 127.0.0.1:0` now prints the port it bound instead of
 printing `0`. The port the operating system chose is what a client can reach, and
