@@ -48,6 +48,8 @@ export interface PageData {
   canonical: string;
   section: string;
   generated: boolean;
+  /** The one line under the H1 saying where the page came from, or "". */
+  caption: string;
   crumbs: Crumb[];
   toc: TocEntry[];
   blocks: Block[];

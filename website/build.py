@@ -370,6 +370,21 @@ GENERATED = {
 # caption says what the source really is.
 REPO_DOCS = {"limits.md": "docs/LIMITS.md", "security.md": "docs/SECURITY.md"}
 
+SPEC_CAPTION = "generated from midad spec --json at build time; not edited by hand"
+
+
+def page_caption(src, generated):
+    """The one line under the H1 that says where the page came from.
+
+    A page rendered from a repository file is not generated from the spec, and
+    saying so would be a false claim in public; the app renders this same string,
+    so both halves of the site say the same thing.
+    """
+    doc = REPO_DOCS.get(src)
+    if doc:
+        return f"{doc} rendered at build time; not edited by hand"
+    return SPEC_CAPTION if generated else ""
+
 # ---------------------------------------------------------------------------
 # small helpers
 # ---------------------------------------------------------------------------
@@ -946,6 +961,7 @@ class Builder:
                 "canonical": app_url(route),
                 "section": self.section_of(page.src),
                 "generated": bool(getattr(page, "generated", False)),
+                "caption": page_caption(page.src, bool(getattr(page, "generated", False))),
                 "crumbs": app_crumbs(page.crumbs_html),
                 "toc": emit_app.toc_of(page.toc),
                 "blocks": app_blocks(emit_app.blocks_of(body), page.src),
@@ -1223,16 +1239,11 @@ class Builder:
         # A page rendered from a repository file is not generated from the
         # spec, and saying so would be a false claim in public. Its source is
         # the file itself, so the caption and the edit link both name it.
+        caption = page_caption(src, page.generated)
+        gen_caption = f'<p class="gen-caption">{caption}</p>' if caption else ""
         repo_doc = REPO_DOCS.get(src)
         if repo_doc:
-            gen_caption = (f'<p class="gen-caption">{repo_doc} rendered at build time; '
-                           'not edited by hand</p>')
             edit_html = f'<a href="{REPO}/blob/main/{repo_doc}">Edit this page</a>'
-        elif page.generated:
-            gen_caption = ('<p class="gen-caption">generated from midad spec --json '
-                           'at build time; not edited by hand</p>')
-        else:
-            gen_caption = ""
         title = esc(page.title)
         desc = esc_attr(page.description)
         url = page_url(src)

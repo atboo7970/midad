@@ -6,8 +6,8 @@
     <app-breadcrumbs [crumbs]="page().crumbs" />
     <article appReveal class="reveal">
       <h1>{{ page().title }}</h1>
-      @if (page().generated) {
-        <p class="gen-caption">generated from midad spec --json at build time; not edited by hand</p>
+      @if (page().caption) {
+        <p class="gen-caption">{{ page().caption }}</p>
       }
       @for (block of page().blocks; track $index) {
         @switch (block.type) {
