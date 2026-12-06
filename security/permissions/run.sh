@@ -22,6 +22,14 @@ if [ -z "$MIDAD" ] || [ ! -x "$MIDAD" ]; then
     exit 2
 fi
 
+# The cases run in their own work directories, so a relative MIDAD stops
+# resolving as soon as one of them changes directory. Make it absolute here,
+# where it is still resolved against the caller's working directory.
+case "$MIDAD" in
+    /*) ;;
+    *) MIDAD=$(cd "$(dirname "$MIDAD")" && pwd)/$(basename "$MIDAD") ;;
+esac
+
 BASE=${TMPDIR:-/tmp}/midad-attacks.$$
 mkdir -p "$BASE"
 trap 'rm -rf "$BASE"' EXIT INT TERM
