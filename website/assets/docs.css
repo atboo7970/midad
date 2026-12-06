@@ -119,12 +119,48 @@ figure.plain pre{color:#c9d3e0}
 footer{max-width:760px;display:flex;gap:18px;flex-wrap:wrap;margin:36px 0 0;padding-top:18px;border-top:1px solid var(--line);color:var(--muted);font-size:13.5px}
 footer .generated{color:var(--muted)}
 
+/* nav: a plain column above 1000px, a <details> menu below it */
+.nav>summary{display:none;list-style:none}
+.nav>summary::-webkit-details-marker{display:none}
+@media (min-width:1001px){.nav>summary{display:none!important}}
+
 @media (max-width:1000px){
-  .shell{grid-template-columns:1fr;gap:0}
-  .side{position:static;max-height:none;border-bottom:1px solid var(--line);padding:18px 0}
+  .shell{grid-template-columns:minmax(0,1fr);gap:0;padding:0 16px}
+  .nav{border-bottom:1px solid var(--line)}
+  .nav>summary{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:48px;padding:12px 2px;cursor:pointer;color:var(--text);font-weight:600;font-size:15px}
+  .nav>summary::after{content:"";width:9px;height:9px;margin-right:4px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg) translate(-2px,-2px);transition:transform .15s ease}
+  .nav[open]>summary::after{transform:rotate(-135deg) translate(-2px,-2px)}
+  .side{position:static;max-height:none;overflow:visible;border-bottom:0;padding:0 0 14px}
   .side .group{margin:0 0 12px}
+  .side a{padding:9px 10px}
   .top-links{display:none}
-  #q{max-width:none;order:3;flex-basis:100%}
+  #q{max-width:none;order:3;flex-basis:100%;min-width:0;font-size:16px;padding:11px 12px}
+  main{padding:24px 0 48px}
+}
+
+/* narrow: let tables and inline code reflow instead of scrolling the page */
+@media (max-width:700px){
+  .table{font-size:14px}
+  .table th,.table td{padding:8px}
+  .table td code{white-space:normal;overflow-wrap:anywhere}
+  p code,li code,h2 code,h3 code{white-space:normal;overflow-wrap:anywhere}
+  pre{font-size:12.5px;padding:12px}
+  .pager{flex-direction:column;gap:10px}
+  .pager a{min-width:0;width:100%}
+  .pager .next{text-align:left;margin-left:0}
+  .results-inner{padding:6px 14px 12px}
+  .results a{padding:10px}
+}
+
+/* down to 360px */
+@media (max-width:400px){
+  .shell{padding:0 12px}
+  .top-inner{padding:0 12px;gap:10px}
+  h1{font-size:26px}
+  h2{font-size:21px}
+  .brand .tag{display:none}
+  .table th,.table td{padding:7px 6px}
+  .crumbs{font-size:12.5px}
 }
 
 /* breadcrumbs, and the facts block the reference pages carry */

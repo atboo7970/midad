@@ -13,3 +13,7 @@ site/llms.txt
 site/llms-full.txt
 site/robots.txt
 site/sitemap.xml
+
+# python
+__pycache__/
+*.pyc

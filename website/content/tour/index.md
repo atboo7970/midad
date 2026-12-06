@@ -111,9 +111,11 @@ Dune in 4 days
 ## 4. Lists and maps
 
 A list is written `[...]` and a map is written `{"key": value}`. A list is
-changed in place: `push`, `set_at`, `sort` and `remove_at` change their first
-argument and answer nothing, so they are statements of their own. A map is a
-value: `put` answers a new map, and the result is assigned.
+changed in place: `push`, `set_at` and `sort` change their first argument and
+answer nothing, so they are statements of their own. `remove_at` changes the
+list and answers the element it took out. A map is changed by `put`, which
+answers the map. Assignment copies the value, so a second binding never sees the
+change - [mutation and copying](../handbook/mutation.md) has the full table.
 
 ````midad run collections.md
 ---

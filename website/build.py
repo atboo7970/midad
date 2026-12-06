@@ -141,6 +141,7 @@ NAV = [
     ("Handbook", [
         ("handbook/types.md", "Types and values"),
         ("handbook/control-flow.md", "Control flow"),
+        ("handbook/mutation.md", "Mutation and copying"),
         ("handbook/functions.md", "Functions"),
         ("handbook/modules.md", "Modules and imports"),
         ("handbook/permissions.md", "Permissions and the frontmatter"),
@@ -701,19 +702,13 @@ class Builder:
             html = self.layout(page)
             out_path.write_text(html)
             self.pending_audit.append((page, html))
-            if not page.src.startswith("reference/diagnostics/"):
-                search.append({
-                    "url": rel_href("index.md", page.src[:-3] + ".html"),
-                    "title": page.title,
-                    "section": self.section_of(page.src),
-                    "text": strip_tags(page.body_html)[:2500],
-                })
+            search.append(search_entry(page, self.section_of(page.src)))
 
         # every page is on disk now, so a link can be checked against its target
         for page, html in self.pending_audit:
             self.audit(page, html)
 
-        (self.out / "search-index.json").write_text(json.dumps(search, indent=1) + "\n")
+        write_search(self.out, search)
         (self.out / "404.html").write_text(self.not_found())
         self.search = search
         self.write_root_files(pages)
@@ -731,6 +726,8 @@ class Builder:
         if is_reference(page.src):
             page.facts_html = facts_block()
         page.ld = json.dumps(jsonld(self, page), indent=1)
+
+
 
     def write_root_files(self, pages):
         urls = [(SITE_URL + "/", SITE_DATE)] + [(page_url(p.src), p.lastmod) for p in pages]
@@ -826,46 +823,51 @@ class Builder:
         url = page_url(src)
         facts = page.facts_html
         return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} - midad docs</title>
-<meta name="description" content="{desc}">
-<link rel="canonical" href="{url}">
-<meta property="og:type" content="article">
-<meta property="og:site_name" content="midad docs">
-<meta property="og:title" content="{title} - midad docs">
-<meta property="og:description" content="{desc}">
-<meta property="og:url" content="{url}">
-<meta property="og:image" content="{LOGO}">
-<meta property="og:image:alt" content="midad">
-<meta name="twitter:card" content="summary">
-<meta name="twitter:title" content="{title} - midad docs">
-<meta name="twitter:description" content="{desc}">
-<meta name="twitter:image" content="{LOGO}">
-<link rel="stylesheet" href="{rel_href(src, 'assets/docs.css')}">
-<link rel="icon" href="{LOGO}">
-<script type="application/ld+json">
-{page.ld}
-</script>
-</head>
-<body>
-<header class="top">
-  <div class="top-inner">
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{title} - midad docs</title>
+    <meta name="description" content="{desc}">
+    <link rel="canonical" href="{url}">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="midad docs">
+    <meta property="og:title" content="{title} - midad docs">
+    <meta property="og:description" content="{desc}">
+    <meta property="og:url" content="{url}">
+    <meta property="og:image" content="{LOGO}">
+    <meta property="og:image:alt" content="midad">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="{title} - midad docs">
+    <meta name="twitter:description" content="{desc}">
+    <meta name="twitter:image" content="{LOGO}">
+    <link rel="stylesheet" href="{rel_href(src, 'assets/docs.css')}">
+    <link rel="icon" href="{LOGO}">
+    <script type="application/ld+json">
+    {page.ld}
+    </script>
+    </head>
+    <body>
+    <header class="top">
+      <div class="top-inner">
     <a class="brand" href="{rel_href(src, 'index.html')}"><span class="mark">m</span> midad <span class="tag">docs</span></a>
-    <input id="q" type="search" placeholder="Search the docs" autocomplete="off" aria-label="Search the docs">
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off"
+           spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results"
+           aria-autocomplete="list" aria-label="Search the docs">
     <nav class="top-links" aria-label="Project">
       <a href="{SITE_URL}/">Home</a>
       <a href="{REPO}">GitHub</a>
       <a href="{RELEASES}">Releases</a>
     </nav>
-  </div>
-  <div id="results" class="results" hidden></div>
-</header>
-<div class="shell">
-  <aside class="side">{''.join(sidebar)}</aside>
-  <main id="main">
+      </div>
+      <div id="results" class="results" role="listbox" aria-label="Search results" hidden></div>
+    </header>
+    <div class="shell">
+      <details class="nav" id="nav" open>
+    <summary><span>Documentation menu</span></summary>
+    <aside class="side">{''.join(sidebar)}</aside>
+      </details>
+      <main id="main">
     {page.crumbs_html}
     <article>
       <h1>{title}</h1>
@@ -878,12 +880,12 @@ class Builder:
       {edit_html}
       <a href="{REPO}/blob/main/docs/LIMITS.md">Known limits</a>
     </footer>
-  </main>
-</div>
-<script src="{rel_href(src, 'assets/docs.js')}"></script>
-</body>
-</html>
-"""
+      </main>
+    </div>
+    <script src="{rel_href(src, 'assets/docs.js')}"></script>
+    </body>
+    </html>
+    """
 
     def prev_next(self, src):
         flat = [s for s, _ in self.flat_nav()]
@@ -903,14 +905,51 @@ class Builder:
 
     def not_found(self):
         return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><title>Not found - midad docs</title>
-<meta name="robots" content="noindex">
-<link rel="stylesheet" href="{SITE_URL}/docs/assets/docs.css"></head>
-<body><div class="shell"><main id="main"><article><h1>Not found</h1>
-<p>That page is not here. Start from the <a href="{SITE_URL}/docs/">documentation index</a>.</p>
-</article></main></div></body></html>
-"""
+    <html lang="en"><head><meta charset="utf-8"><title>Not found - midad docs</title>
+    <meta name="robots" content="noindex">
+    <link rel="stylesheet" href="{SITE_URL}/docs/assets/docs.css"></head>
+    <body><div class="shell"><main id="main"><article><h1>Not found</h1>
+    <p>That page is not here. Start from the <a href="{SITE_URL}/docs/">documentation index</a>.</p>
+    </article></main></div></body></html>
+    """
 
+
+def search_entry(page, section):
+    return {
+        "u": "" if page.src == "index.md" else rel_href("index.md", page.src[:-3] + ".html"),
+        "t": page.title,
+        "s": section,
+        "d": page.description,
+        "k": shard_of(page.src, section),
+        "x": re.sub(r"\s+([,.;:!?])", r"\1", re.sub(r"\s+", " ", strip_tags(page.body_html))).strip(),
+    }
+
+
+
+SHARD_KEYS = {"Start": "start", "Language tour": "tour", "Handbook": "handbook",
+              "Reference": "reference", "CLI": "cli", "Status": "status"}
+
+
+def shard_of(src, section):
+    if src.startswith("reference/diagnostics/"):
+        return "diagnostics"
+    return SHARD_KEYS.get(section, "reference")
+
+
+def write_search(out, entries):
+    """A small manifest for the first keystroke, and one shard per section."""
+    shard_dir = out / "search"
+    shard_dir.mkdir(parents=True, exist_ok=True)
+    manifest = [{k: e[k] for k in ("u", "t", "s", "d", "k")} for e in entries]
+    (out / "search-index.json").write_text(
+        json.dumps(manifest, ensure_ascii=False, separators=(",", ":")) + "\n")
+    shards = {}
+    for e in entries:
+        shards.setdefault(e["k"], []).append(
+            {"u": e["u"], "t": e["t"], "s": e["s"], "x": e["x"]})
+    for name, rows in shards.items():
+        (shard_dir / f"{name}.json").write_text(
+            json.dumps(rows, ensure_ascii=False, separators=(",", ":")) + "\n")
 
 def wait_for_port(host, port, seconds):
     deadline = time.time() + seconds
@@ -1703,6 +1742,24 @@ def audit_page(page, html):
         if 'class="language-' not in body:
             bad("a code block carries no language class")
             break
+
+    # Readable with JavaScript off: the content, the H1 and the JSON-LD are in
+    # the markup, and no script puts them there.
+    without_js = re.sub(r"<script(?![^>]*application/ld\+json)[^>]*>.*?</script>", "",
+                        html, flags=re.S)
+
+    def flat(text):
+        return re.sub(r"\s+", " ", text).strip()
+
+    if "<h1" not in without_js:
+        bad("there is no H1 once the scripts are removed")
+    elif esc(page.title) not in without_js:
+        bad("the page title is not in the markup once the scripts are removed")
+    body_text = flat(strip_tags(page.body_html))[:120]
+    if body_text and body_text not in flat(strip_tags(without_js)):
+        bad("the page body is not in the markup once the scripts are removed")
+    if "application/ld+json" not in without_js:
+        bad("the JSON-LD is not in the markup once the other scripts are removed")
     return problems
 
 
@@ -1770,6 +1827,39 @@ def check_site(builder, pages):
     index = root / "llms.txt"
     if index.exists() and not index.read_text().startswith("# midad"):
         problems.append("llms.txt: does not start with an # midad heading")
+
+    manifest_path = out / "search-index.json"
+    if not manifest_path.exists():
+        problems.append("search-index.json: missing")
+        return problems
+    try:
+        manifest = json.loads(manifest_path.read_text())
+    except Exception as e:
+        problems.append(f"search-index.json: does not parse: {e}")
+        return problems
+    listed = {row.get("u") for row in manifest}
+    for page in pages:
+        u = "" if page.src == "index.md" else rel_href("index.md", page.src[:-3] + ".html")
+        if u not in listed:
+            problems.append(f"search-index.json: {u or 'docs/'} is missing from the search index")
+    shard_dir = out / "search"
+    if not shard_dir.exists():
+        problems.append("search/: no shards were written")
+        return problems
+    for name in sorted({row.get("k") for row in manifest}):
+        path = shard_dir / f"{name}.json"
+        if not path.exists():
+            problems.append(f"search/{name}.json: missing")
+            continue
+        try:
+            rows = json.loads(path.read_text())
+        except Exception as e:
+            problems.append(f"search/{name}.json: does not parse: {e}")
+            continue
+        if not rows:
+            problems.append(f"search/{name}.json: empty")
+        if not any(row.get("x") for row in rows):
+            problems.append(f"search/{name}.json: no page text in it")
     return problems
 
 
@@ -1807,6 +1897,20 @@ def compare_trees(a, b):
         if (a / rel).read_bytes() != (b / rel).read_bytes():
             diffs.append(f"differs: {rel}")
     return diffs
+
+
+def check_landing_version():
+    """site/landing.html has no build step, so its version badge is checked here."""
+    text = (ROOT / "site" / "landing.html").read_text()
+    marks = re.findall(r'<span[^>]*class="[^"]*\bver\b[^"]*"[^>]*>(.*?)</span>', text, re.S)
+    if len(marks) < 2:
+        sys.exit("site/landing.html: expected the version badge and the footer to carry "
+                 'class="ver" so the build can check them')
+    for mark in marks:
+        for v in re.findall(r"(\d+\.\d+\.\d+)", mark):
+            if v != VERSION:
+                sys.exit(f"site/landing.html says v{v} and Cargo.toml says {VERSION}: "
+                         f"update the landing page's version badge")
 
 
 def run_build(midad, root):
@@ -1850,6 +1954,7 @@ def main():
         sys.exit(f"this binary is {binary_version} and Cargo.toml says {VERSION}: "
                  f"build midad from this checkout, or the site would document the wrong version")
     print(f"midad: {midad.path} ({midad.version})")
+    check_landing_version()
 
     if args.check:
         # Determinism: the same tree, built twice, has to produce the same bytes.

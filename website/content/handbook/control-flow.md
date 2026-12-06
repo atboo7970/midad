@@ -200,11 +200,13 @@ read out of the binary.
 | `break;` / `continue;` | inside a `while` |
 | `f(a, b);` | a call whose answer is not used |
 
-A call whose answer is not used is fine. Four builtins change their first
+A call whose answer is not used is fine. Three builtins change their first
 argument in place and answer nothing, so they are written as statements of
-their own: `push(xs, x);`, `set_at(xs, i, v);`, `sort(xs);` and `remove_at(xs, i);`.
-Using their result is `E0260`, because there is no result to use. `put(m, k, v)`
-is not one of them: it answers a new map, so a map is updated by assigning it.
+their own: `push(xs, x);`, `set_at(xs, i, v);` and `sort(xs);`. Using their
+result is `E0260`, because there is no result to use. `remove_at(xs, i)` changes
+the list and answers the element it removed; `put(m, k, v)` and `del(m, k)`
+change the map and answer it, so assigning the result is allowed but not needed.
+[mutation and copying](mutation.md) has the table.
 
 ## Nesting limits
 
