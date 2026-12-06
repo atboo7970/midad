@@ -95,11 +95,10 @@ def next_steps():
     this page exists to catch, so the words follow the same measurement the rows
     do instead of being written once and left to rot.
     """
-    site_text = "".join(open(path, encoding="utf-8").read() for path in content_pages())
-    lib_docs = [name for name in sorted(os.listdir(os.path.join(ROOT, "lib", "midad-web")))
-                if name.endswith(".md")]
-    lib_on_site = [name for name in lib_docs if f"midad-web/{name}" in site_text]
-    lib_missing = [name for name in lib_docs if name not in lib_on_site]
+    pages = web_library_pages()
+    lib_docs = [name for name, _site, _linked in pages]
+    lib_on_site = [name for name, _site, linked in pages if linked]
+    lib_missing = [name for name, _site, linked in pages if not linked]
     has_playground = any("playground" in os.path.basename(p) for p in content_pages())
     if not lib_on_site:
         docs_next = (
@@ -200,6 +199,29 @@ def content_pages():
             if name.endswith(".md"):
                 out.append(os.path.join(dirpath, name))
     return sorted(out)
+
+
+def web_library_pages():
+    """Each `lib/midad-web` document, the site page that carries it, and whether
+    the site links that page.
+
+    The first version of this check counted a library document as published when
+    the string `midad-web/<name>` appeared anywhere in `website/content`. That
+    asked prose to name a filename: the README's page is `web/index.md`, it never
+    names its own source, and the row scored it missing while it was published at
+    `/docs/web/`. What makes a page reachable is that the site has the page and
+    links it from the navigation every page carries, so that is what this reads:
+    `website/content/web/`, against the `NAV` list in `website/build.py`.
+    """
+    lib_dir = os.path.join(ROOT, "lib", "midad-web")
+    lib_docs = [name for name in sorted(os.listdir(lib_dir)) if name.endswith(".md")]
+    nav_paths = set(re.findall(r'\("(web/[a-z0-9-]+\.md)"', read("website/build.py")))
+    out = []
+    for name in lib_docs:
+        site = "web/index.md" if name == "README.md" else f"web/{name}"
+        out.append((name, site, site in nav_paths
+                    and os.path.exists(os.path.join(ROOT, "website", "content", site))))
+    return out
 
 
 def external():
@@ -378,21 +400,21 @@ def docs_checks(ext):
         "`crates/midad-cli/tests/`",
         2 if claim_tests >= 3 and len(held) >= 4 else 0,
     )
-    lib_docs = [name for name in sorted(os.listdir(os.path.join(ROOT, "lib", "midad-web")))
-                if name.endswith(".md")]
-    site_text = "".join(open(path, encoding="utf-8").read() for path in content_pages())
-    on_site = [name for name in lib_docs if f"midad-web/{name}" in site_text]
+    pages = web_library_pages()
+    on_site = [name for name, _site, linked in pages if linked]
+    missing = [name for name, _site, linked in pages if not linked]
     library = Check(
         "shipped library documented",
         2,
-        f"`lib/midad-web` holds {len(lib_docs)} pages ({', '.join(lib_docs)}); "
-        + (f"{len(on_site)} of them are reachable from the site"
+        f"`lib/midad-web` holds {len(pages)} pages ({', '.join(n for n, _s, _l in pages)}); "
+        + (f"{len(on_site)} of them have a page on the site, linked from its navigation"
+           + (f" ({', '.join(missing)} does not)" if missing else "")
            if on_site else
-           "none of them is reachable from the site, so sessions, validation, passwords "
+           "none of them has a page on the site, so sessions, validation, passwords "
            "and views are documented only for someone who has the repository or has "
            "vendored the library"),
-        "`lib/midad-web/`, `website/content/`",
-        round(2 * len(on_site) / max(len(lib_docs), 1), 2),
+        "`lib/midad-web/`, `website/content/web/`, `website/build.py` (`NAV`)",
+        round(2 * len(on_site) / max(len(pages), 1), 2),
     )
     return [structural, executed, reference, coverage, claims, library]
 
