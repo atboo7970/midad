@@ -294,6 +294,7 @@ NAV = [
         ("getting-started/install.md", "Install"),
         ("getting-started/first-program.md", "Your first program"),
         ("getting-started/project.md", "A project"),
+        ("getting-started/deployment.md", "Deploying a site"),
         ("faq.md", "FAQ"),
         ("upgrading.md", "Upgrading from 0.1.x"),
     ]),
