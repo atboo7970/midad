@@ -12,5 +12,5 @@ Native executables: the C backend needs a C compiler (`cc`). The Cranelift backe
 `cargo build --release -p midad-rt` in a checkout and point `MIDAD_RT_A` at it, or use the
 release archives, which ship it.
 
-Status, measured numbers and what does not work yet: https://github.com/mdexec/midad
+Status, measured numbers and what does not work yet: https://github.com/midadlang/midad
 Site: https://midad.dev/ . MIT licensed.

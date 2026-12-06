@@ -160,7 +160,7 @@ in this repository and from what the toolchain documents; no part of it has been
 run on macOS, and the list of unverified things is at the end.
 
 ```sh
-git clone https://github.com/mdexec/midad.git && cd midad && sh install.sh
+git clone https://github.com/midadlang/midad.git && cd midad && sh install.sh
 ```
 
 `install.sh` builds the release binary, copies it to `~/.local/bin/midad`, runs

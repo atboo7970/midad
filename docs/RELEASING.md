@@ -126,12 +126,12 @@ git push origin v0.2.2
 
 # the four hashes the workflow attached, once its builds are green
 for t in aarch64-apple-darwin x86_64-apple-darwin aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu; do
-  curl -fsSL "https://github.com/mdexec/midad/releases/download/v0.2.2/midad-$t.tar.gz.sha256"
+  curl -fsSL "https://github.com/midadlang/midad/releases/download/v0.2.2/midad-$t.tar.gz.sha256"
 done
 ```
 
-- `Formula/midad.rb` in `mdexec/homebrew-tap` is what `brew install
-  mdexec/tap/midad` reads. Update `version` and the four `sha256` values there
+- `Formula/midad.rb` in `midadlang/homebrew-tap` is what `brew install
+  midadlang/tap/midad` reads. Update `version` and the four `sha256` values there
   first.
 - `packaging/homebrew/midad.rb` here is a copy of that file for a reader who
   stays in this repository. Copy the tap's file over it, so the two cannot
@@ -140,7 +140,7 @@ done
   `v0.2.1`, so someone can check the archive they downloaded against the page.
   Add the new line from the same files.
 
-Then `brew install mdexec/tap/midad` on a machine that is not this one and run
+Then `brew install midadlang/tap/midad` on a machine that is not this one and run
 `midad --version`. A release whose formula still names the previous version is
 not finished: brew hands a stranger the old binary and calls it the new one.
 

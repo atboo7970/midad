@@ -100,8 +100,8 @@ smaller responses and 5% slower on a 348 KB body; the conditions are in
 ## What does midad cost, and what licence is it under?
 
 Nothing, and MIT. The source is at
-[github.com/mdexec/midad](https://github.com/mdexec/midad), the binaries are on
-the releases page, there is a Homebrew tap at `mdexec/tap`, and there is no
+[github.com/midadlang/midad](https://github.com/midadlang/midad), the binaries are on
+the releases page, there is a Homebrew tap at `midadlang/tap`, and there is no
 account, no service and no paid tier.
 
 ## What is a diagnostic code, and how do I look one up?
@@ -137,6 +137,6 @@ without a title, a description, a canonical URL and structured data.
 ## How do I report a bug or ask a question?
 
 Open an issue at
-[github.com/mdexec/midad/issues](https://github.com/mdexec/midad/issues). A
+[github.com/midadlang/midad/issues](https://github.com/midadlang/midad/issues). A
 `midad check` output or a failing example is worth more than a description,
 because every diagnostic already carries the code that names it.

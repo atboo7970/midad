@@ -9,7 +9,7 @@ Every number on this page was measured on one 1-vCPU Linux box, in this
 repository, by scripts in `bench/`. None is estimated and none is carried over
 from another machine. The full record, with the run-by-run tables and the
 mistakes that were corrected along the way, is
-[BENCHMARKS.md](https://github.com/mdexec/midad/blob/main/BENCHMARKS.md) in the
+[BENCHMARKS.md](https://github.com/midadlang/midad/blob/main/BENCHMARKS.md) in the
 repository; this page is the digest and the honest summary of it.
 
 The short version: the compiled path is at parity with Go or ahead of it on the
@@ -125,7 +125,7 @@ between rounds, the tree's own load generator. The route builds 500 maps of five
 fields and answers 33,781 bytes of JSON; the Go program does the same work and
 answers the same bytes. The conditions, the full four-payload table and its
 caveats are in
-[BENCHMARKS.md](https://github.com/mdexec/midad/blob/main/BENCHMARKS.md), which is
+[BENCHMARKS.md](https://github.com/midadlang/midad/blob/main/BENCHMARKS.md), which is
 the source for every number on this page.
 
 | response | connections | midad | Go |

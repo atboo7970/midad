@@ -6,7 +6,7 @@ description: The demo that ships with the midad web library, and the same routes
 The demo is the whole framework in one file: one piece of state, one `before`
 block, and six routes whose bodies are short because the shape of a response,
 the reading of a request and the checking of a field all live in the modules.
-The file is [lib/midad-web/demo.md](https://github.com/mdexec/midad/blob/main/lib/midad-web/demo.md)
+The file is [lib/midad-web/demo.md](https://github.com/midadlang/midad/blob/main/lib/midad-web/demo.md)
 in the repository, and the module pages here show the modules it is built from.
 
 ## The same shape, served

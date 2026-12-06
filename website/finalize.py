@@ -173,8 +173,8 @@ def not_found_page(groups: list[dict], wordmark: str, theme: str, stylesheet: st
         '<header class="top"><div class="top-inner">',
         '<a class="brand" href="/" aria-label="midad docs"><span>' + wordmark + '</span><span class="docs">docs</span></a>',
         '<nav aria-label="Project" class="top-links"><a href="/">Home</a>'
-        '<a href="https://github.com/mdexec/midad">GitHub</a>'
-        '<a href="https://github.com/mdexec/midad/releases">Releases</a></nav>',
+        '<a href="https://github.com/midadlang/midad">GitHub</a>'
+        '<a href="https://github.com/midadlang/midad/releases">Releases</a></nav>',
         '<button type="button" class="theme" aria-label="Switch theme">'
         '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">'
         '<circle cx="12" cy="12" r="9"></circle><path d="M12 3v18"></path>'

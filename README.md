@@ -114,7 +114,7 @@ somewhere else without handing it your whole machine.
 ## Install
 
 Prebuilt binaries are attached to
-[v0.2.2](https://github.com/mdexec/midad/releases/latest), each with a `.sha256`
+[v0.2.2](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
 next to it:
 
 | archive | what it needs |
@@ -126,8 +126,8 @@ next to it:
 
 The two floors differ because the jobs build on different runner images; the
 numbers above are read off the binaries with `readelf --version-info`, not
-assumed. On macOS, `brew install mdexec/tap/midad` installs the same prebuilt
-binary from [mdexec/homebrew-tap](https://github.com/mdexec/homebrew-tap); its
+assumed. On macOS, `brew install midadlang/tap/midad` installs the same prebuilt
+binary from [midadlang/homebrew-tap](https://github.com/midadlang/homebrew-tap); its
 `Formula/midad.rb` carries the version and the four checksums of the release it
 was last updated for (0.2.2). `packaging/homebrew/midad.rb` in this repo is the
 template that update is made from.

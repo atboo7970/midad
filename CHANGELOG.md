@@ -6,6 +6,12 @@ what changed and what to do about it.
 
 ## Unreleased
 
+The project lives at `github.com/midadlang/midad`. The repository moved from the
+`mdexec` organisation, the tap moved with it, and the install line is now
+`brew install midadlang/tap/midad`. Old `mdexec` URLs redirect, so existing
+clones and links keep working; the Cargo `repository` field, the badges, the
+workflows and the site's GitHub links all point at the new owner.
+
 The playground: the interpreter builds for WebAssembly and runs a program in the
 browser, on the site at `/docs/playground/`. Nothing about the language changed
 for it - the module is built from the same `midad-core`, and a build with no

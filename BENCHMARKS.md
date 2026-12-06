@@ -1159,7 +1159,7 @@ Sorted Vec up to 24 entries instead of a BTreeMap node, on top of shared keys. 5
 
 ## Hosted 4-vCPU VM, interpreter pool, 2026-12-05 (hosted-VM evidence, not a production claim)
 
-Run: https://github.com/mdexec/midad/actions/runs/47445461802 (workflow `bench-hosted`, started by hand, commit 790dde7, GitHub-hosted ubuntu x64, 4 vCPU). Harness in `bench/hosted/`: a C load generator on the same VM (32 keep-alive connections, 8 s per measurement, one 1 s warm-up, 5 interleaved rounds), Go `net/http` and a single Node process (no cluster) serving the same two routes. midad is the interpreter, no native handlers: `midad1` is `MIDAD_WORKERS=1` (the old single-interpreter behaviour), `midadN` is 4 workers. Go go1.26.11, Node v24.22.3.
+Run: https://github.com/midadlang/midad/actions/runs/47445461802 (workflow `bench-hosted`, started by hand, commit 790dde7, GitHub-hosted ubuntu x64, 4 vCPU). Harness in `bench/hosted/`: a C load generator on the same VM (32 keep-alive connections, 8 s per measurement, one 1 s warm-up, 5 interleaved rounds), Go `net/http` and a single Node process (no cluster) serving the same two routes. midad is the interpreter, no native handlers: `midad1` is `MIDAD_WORKERS=1` (the old single-interpreter behaviour), `midadN` is 4 workers. Go go1.26.11, Node v24.22.3.
 
 | route | server | median req/s | min..max | mean latency us | errors |
 |---|---|---|---|---|---|

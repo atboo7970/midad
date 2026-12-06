@@ -76,7 +76,7 @@ except ImportError:  # pragma: no cover - the message is the point
 SITE_NAME = "midad"
 SITE_URL = "https://midad.dev"
 DOCS_URL = SITE_URL + "/docs"
-REPO = "https://github.com/mdexec/midad"
+REPO = "https://github.com/midadlang/midad"
 RELEASES = REPO + "/releases"
 ISSUES = REPO + "/issues"
 LOGO = SITE_URL + "/assets/og-image.png"
@@ -2213,7 +2213,7 @@ def breadcrumb_list(trail, url):
     return {"@type": "BreadcrumbList", "itemListElement": items}
 
 
-ORGANIZATION = {"@type": "Organization", "name": "mdexec", "url": REPO}
+ORGANIZATION = {"@type": "Organization", "name": "midadlang", "url": REPO}
 
 
 def tech_article(page, url):

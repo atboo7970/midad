@@ -129,7 +129,7 @@ def next_steps():
         "install": (
             "Run each path on a clean machine in a workflow: download the published "
             "archive and unpack it, `cargo install midad`, `brew install "
-            "mdexec/tap/midad`, and `sh install.sh` from a fresh clone. Each path that "
+            "midadlang/tap/midad`, and `sh install.sh` from a fresh clone. Each path that "
             "gets a job is worth another point on the install-paths row, and downloading and "
             "unpacking the published archive in that job is what turns the prebuilt "
             "archive from half a point into one."
@@ -900,7 +900,7 @@ def render(results):
 
 def fetch_json(url):
     req = urllib.request.Request(url, headers={
-        "User-Agent": "midad-readiness (https://github.com/mdexec/midad)",
+        "User-Agent": "midad-readiness (https://github.com/midadlang/midad)",
         "Accept": "application/vnd.github+json",
     })
     with urllib.request.urlopen(req, timeout=30) as response:
@@ -909,9 +909,9 @@ def fetch_json(url):
 
 def online():
     now = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0)
-    repo = fetch_json("https://api.github.com/repos/mdexec/midad")
-    releases = fetch_json("https://api.github.com/repos/mdexec/midad/releases")
-    contributors = fetch_json("https://api.github.com/repos/mdexec/midad/contributors")
+    repo = fetch_json("https://api.github.com/repos/midadlang/midad")
+    releases = fetch_json("https://api.github.com/repos/midadlang/midad/releases")
+    contributors = fetch_json("https://api.github.com/repos/midadlang/midad/contributors")
     latest = releases[0]
     crates = {}
     for name in ("midad", "midad-core", "midad-rt", "midad-native"):
@@ -928,13 +928,13 @@ def online():
     data = {
         "measured_at": now.isoformat().replace("+00:00", "Z"),
         "sources": [
-            "https://api.github.com/repos/mdexec/midad",
-            "https://api.github.com/repos/mdexec/midad/releases",
-            "https://api.github.com/repos/mdexec/midad/contributors",
+            "https://api.github.com/repos/midadlang/midad",
+            "https://api.github.com/repos/midadlang/midad/releases",
+            "https://api.github.com/repos/midadlang/midad/contributors",
             "https://crates.io/api/v1/crates/midad",
         ],
         "github": {
-            "repo": "mdexec/midad",
+            "repo": "midadlang/midad",
             "stars": repo["stargazers_count"],
             "forks": repo["forks_count"],
             "watchers": repo["subscribers_count"],

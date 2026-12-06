@@ -31,12 +31,12 @@ Every release has four archives, each with a `.sha256` next to it:
 | `midad-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon |
 | `midad-x86_64-apple-darwin.tar.gz` | macOS on Intel |
 
-Download one from the [releases page](https://github.com/mdexec/midad/releases),
+Download one from the [releases page](https://github.com/midadlang/midad/releases),
 unpack it, and put the binary on your `PATH`:
 
 ```console
-$ curl -LO https://github.com/mdexec/midad/releases/download/v{{version}}/midad-x86_64-unknown-linux-gnu.tar.gz
-$ curl -LO https://github.com/mdexec/midad/releases/download/v{{version}}/midad-x86_64-unknown-linux-gnu.tar.gz.sha256
+$ curl -LO https://github.com/midadlang/midad/releases/download/v{{version}}/midad-x86_64-unknown-linux-gnu.tar.gz
+$ curl -LO https://github.com/midadlang/midad/releases/download/v{{version}}/midad-x86_64-unknown-linux-gnu.tar.gz.sha256
 $ sha256sum -c midad-x86_64-unknown-linux-gnu.tar.gz.sha256
 $ tar xzf midad-x86_64-unknown-linux-gnu.tar.gz
 $ install -m 0755 midad ~/.local/bin/midad
@@ -67,10 +67,10 @@ The release archives ship the archive already, so this only affects
 ## With Homebrew
 
 ```console
-$ brew install mdexec/tap/midad
+$ brew install midadlang/tap/midad
 ```
 
-The tap is `mdexec/homebrew-tap` and the formula installs the release archive
+The tap is `midadlang/homebrew-tap` and the formula installs the release archive
 for your platform.
 
 ## From a checkout
@@ -78,7 +78,7 @@ for your platform.
 With Rust stable and, for the C backend, a C compiler:
 
 ```console
-$ git clone https://github.com/mdexec/midad
+$ git clone https://github.com/midadlang/midad
 $ cd midad
 $ sh install.sh
 ```

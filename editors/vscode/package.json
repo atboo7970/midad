@@ -3,11 +3,11 @@
   "displayName": "midad",
   "description": "Syntax highlighting for midad, a Markdown file that runs.",
   "version": "0.0.1",
-  "publisher": "mdexec",
+  "publisher": "midadlang",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/mdexec/midad"
+    "url": "https://github.com/midadlang/midad"
   },
   "engines": {
     "vscode": "^1.75.0"

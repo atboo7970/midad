@@ -8,7 +8,7 @@ tell a real problem from an untested path.
 ## One command
 
 ```
-git clone https://github.com/mdexec/midad.git && cd midad && sh install.sh
+git clone https://github.com/midadlang/midad.git && cd midad && sh install.sh
 ```
 
 `install.sh` builds the release binary, copies it to `~/.local/bin/midad`, runs
@@ -33,7 +33,7 @@ are macOS-specific are the paths and the toolchain, not the script.
 ## Build from source
 
 ```
-git clone https://github.com/mdexec/midad.git
+git clone https://github.com/midadlang/midad.git
 cd midad
 cargo build --release
 ```

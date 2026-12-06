@@ -32,7 +32,7 @@ def main():
     d.text((76, 424), "Markdown files that run.", font=text, fill=ink)
     d.text((76, 496), "$ midad run report.md", font=mono, fill=muted)
     d.rectangle([76, 556, 116, 560], fill=accent)
-    d.text((132, 546), "midad 0.2.0  ·  MIT  ·  github.com/mdexec/midad", font=mono, fill=muted)
+    d.text((132, 546), "midad 0.2.0  ·  MIT  ·  github.com/midadlang/midad", font=mono, fill=muted)
     out = ROOT / "website" / "assets" / "og-image.png"
     img.save(out, optimize=True)
     print(out, out.stat().st_size)

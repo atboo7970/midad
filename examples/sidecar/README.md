@@ -12,7 +12,7 @@ On a machine with Rust:
     cargo install midad
 
 On a machine without it, take the archive for the platform from the
-[release page](https://github.com/mdexec/midad/releases/latest), unpack it, and
+[release page](https://github.com/midadlang/midad/releases/latest), unpack it, and
 put `midad` on your `PATH`:
 
     tar xzf midad-x86_64-unknown-linux-gnu.tar.gz
