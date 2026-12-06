@@ -1512,6 +1512,12 @@ static MxMap *mx_respond_html(long status, MxStr *body) {
 
 /* `contains(s, x)`: is `x` a byte substring of `s`? UTF-8 cannot put a
    substring match across a character boundary, so bytes are exact here. */
+static long mx_starts_with(MxStr *s, MxStr *x) {
+  if (x->len == 0) return 1;
+  if (x->len > s->len) return 0;
+  return memcmp(s->p, x->p, (size_t)x->len) == 0;
+}
+
 static long mx_contains(MxStr *s, MxStr *x) {
   if (x->len == 0) return 1;
   if (x->len > s->len) return 0;
