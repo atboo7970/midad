@@ -1,0 +1,33 @@
+{
+  "task_id": "word_report",
+  "sentence": "The quick brown fox jumps over the lazy dog. The dog barks; the fox runs. A quick fox is a happy fox.",
+  "expected_stdout": "words 22\ndistinct 13\ntop fox 4\ntop the 4\ntop a 2",
+  "languages": ["midad", "python", "go", "ts"],
+  "language_names": {
+    "midad": "midad",
+    "python": "Python 3",
+    "go": "Go",
+    "ts": "TypeScript"
+  },
+  "ext": {"midad": "md", "python": "py", "go": "go", "ts": "ts"},
+  "check_cmd": {
+    "midad": ["midad", "check"],
+    "python": ["python3", "-m", "py_compile"],
+    "go": ["go", "vet"],
+    "ts": ["tsc", "--noEmit", "--target", "es2020", "--module", "esnext"]
+  },
+  "run_cmd": {
+    "midad": ["midad", "run", "--no-limit"],
+    "python": ["python3"],
+    "go": ["go", "run"],
+    "ts": ["node", "--experimental-strip-types"]
+  },
+  "models": [
+    {"id": "chatgpt-web", "interface": "chatgpt.com", "label": "ChatGPT, signed out, default model", "primary": true},
+    {"id": "gpt-6-luna", "interface": "duck.ai", "label": "GPT-6 Luna", "primary": true},
+    {"id": "claude-haiku-5.5", "interface": "duck.ai", "label": "Claude Haiku 5.5", "primary": true},
+    {"id": "mistral-small-4", "interface": "duck.ai", "label": "Mistral Small 4", "primary": true},
+    {"id": "gpt-oss-120b", "interface": "duck.ai", "label": "gpt-oss 120B", "primary": false},
+    {"id": "gemma-4-31b", "interface": "duck.ai", "label": "Gemma 4 31B", "primary": false}
+  ]
+}
