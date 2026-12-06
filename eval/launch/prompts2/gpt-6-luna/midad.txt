@@ -257,4 +257,4 @@ Definitions:
 
 The sentence must be a literal inside the program: do not read standard input, a file, or the network.
 
-Write the complete file between a line reading exactly FILE-BEGIN and a line reading exactly FILE-END. Put nothing outside those two lines: no markdown fence, no explanation, no example output.
+Write the complete file inside a single fenced code block whose fence is three tilde characters (~), and put nothing outside that block. The first line inside the block must read exactly FILE-BEGIN and the last line exactly FILE-END; the file itself goes between them. No explanation and no example output.

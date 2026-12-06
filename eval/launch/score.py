@@ -76,12 +76,13 @@ def run(cmd, path, timeout=120):
 
 
 def extract_sentinels(reply):
-    """Run 2: the file is whatever sits between the sentinel lines."""
-    i = reply.find("FILE-BEGIN")
-    j = reply.find("FILE-END")
-    if i < 0 or j < 0 or j <= i:
+    """Run 2: the file is what sits between the FILE-BEGIN and FILE-END lines."""
+    lines = reply.split("\n")
+    start = next((i for i, l in enumerate(lines) if "FILE-BEGIN" in l), None)
+    end = next((i for i, l in enumerate(lines) if "FILE-END" in l and start is not None and i > start), None)
+    if start is None or end is None:
         return None
-    body = reply[i + len("FILE-BEGIN"):j]
+    body = "\n".join(lines[start + 1:end])
     return body.strip("\n").rstrip() + "\n"
 
 
@@ -148,7 +149,7 @@ def main():
         for lang in task["languages"]:
             src = os.path.join(HERE, "ref", f"{task['task_id']}.{task['ext'][lang]}")
             body = open(src).read()
-            reply = ("FILE-BEGIN\n" + body + "\nFILE-END\n") if a.sentinel else ("```\n" + body + "\n```\n")
+            reply = ("~~~FILE-BEGIN\n" + body + "\n~~~FILE-END\n") if a.sentinel else ("```\n" + body + "\n```\n")
             rows.append(score_cell(task, "reference", lang, reply, a.sentinel))
     else:
         for model in task["models"]:

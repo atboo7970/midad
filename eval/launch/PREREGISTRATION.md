@@ -214,3 +214,23 @@ under a rule that did not apply.
 
 Frozen inputs for run 2 are in `frozen-run2.sha256`. `frozen.sha256` still holds
 the run-1 digests and is what `gen_prompts.py` checks by default.
+
+## Amendment 3, before any run-2 cell was counted
+
+Sentinels alone were not enough, and one probe proved it. The first run-2 attempt
+(gpt-6-luna, Python) came back between FILE-BEGIN and FILE-END with every line of
+indentation flattened: `print(f"top {word} {count}")` arrived at column 0. That
+is the interface's plain-text rendering collapsing leading whitespace, not the
+model's code, and it would have failed Python and only Python. That cell is
+discarded and is not in the results.
+
+The fix, tested with one throwaway message before any cell was counted: ask for
+the file inside a single fenced block whose fence is three tilde characters
+(`~`). A rendered code block preserves whitespace exactly, and a tilde fence is
+not terminated by the backtick fences a midad file contains. The instruction is
+the same for all four languages, and the sentinel lines sit inside the block as
+its first and last line.
+
+Extraction: the file is the text between the FILE-BEGIN line and the FILE-END
+line, from the rendered code block. A reply with no sentinels falls back to the
+run-1 rule and is flagged `sentinel_fallback` in the results.
