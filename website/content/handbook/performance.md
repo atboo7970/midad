@@ -12,10 +12,11 @@ mistakes that were corrected along the way, is
 [BENCHMARKS.md](https://github.com/midadlang/midad/blob/main/BENCHMARKS.md) in the
 repository; this page is the digest and the honest summary of it.
 
-The short version: the compiled path is at parity with Go or ahead of it on the
-workloads measured here, and the interpreter is far behind. `midad run` is the
-slow path, `midad build --native-all` is the fast one, and both are in the same
-language.
+The short version: a compiled handler is about three times the interpreter on the
+same work, and how close it sits to Go depends on the machine it runs on, because
+that gap follows the box rather than the code. The interpreter is far behind
+both. `midad run` is the slow path, `midad build --native-all` is the fast one,
+and both are in the same language.
 
 ## How a number here was taken
 
@@ -104,18 +105,33 @@ and Node at 24.6 MB. A value a program keeps still costs what it costs: a list o
 
 200,000 requests, each one building the request map a server builds, calling the
 handler and reading the length of the body it answers with. One vCPU, three runs,
-medians, 2026-12-04:
+medians, 2026-12-06:
 
 | path | time | per request |
 | --- | --- | --- |
-| interpreted handler (`midad run`) | 308 ms | 1.54 us |
-| compiled handler, through the C ABI | 84 ms | 0.42 us |
-| Go, same work on `map[string]any` | 80 ms | 0.40 us |
-| Node, same work on object literals | 23 ms | 0.11 us |
+| interpreted handler (`midad run`) | 546 ms | 2.73 us |
+| compiled handler, request built as a map literal | 163 ms | 0.82 us |
+| compiled handler, request built field by field | 447 ms | 2.23 us |
+| Go, same work on `map[string]any` | 162 ms | 0.81 us |
+| Node, same work on object literals | 30 ms | 0.15 us |
 
-The compiled handler is 3.7x the interpreter's speed on the same work and level
-with Go. Node is far ahead on this row: a request here is three maps and five
-strings, and V8's object literals are the cheapest allocation in the table.
+The compiled handler is 3.3x the interpreter on the same work. How close it is to
+Go is the fragile part of this row: the same driver on a second box an hour later
+read 153 ms for the literal row against 116 ms for Go, where this box reads 163
+against 162, so the compiled handler is 1.0x Go on one box and 1.3x on the other
+and the gap follows the machine. What travels is the ratio to the interpreter,
+3.3x on the first box and 3.0x on the second.
+
+The two compiled rows are the same handler over the same seven fields, and the
+difference is how the request map is built: a map literal compiles to one call
+over pre-hashed slots and constant strings, while a server building the request
+field by field does seven inserts into three maps with a fresh string per key and
+value. That construction costs about 1.4 us per request by subtraction, which is
+why an older version of this table reported 84 ms for a row it described as the
+server's construction but measured the literal one. Both rows are here now.
+
+Node is far ahead on both boxes: a request here is three maps and five strings,
+and V8's object literals are the cheapest allocation in the table.
 
 ## A server answering requests
 
@@ -135,12 +151,12 @@ the source for every number on this page.
 | 50 items, 3.3 KB | 1 | 49785 req/s | 45712 req/s |
 | 5,000 items, 348 KB | 1 | 707 req/s | 741 req/s |
 
-The server is at parity with Go on this route: ahead by 8-9% on the smaller
-responses and 5% behind on a 348 KB body, because writing a large body is
-slightly cheaper in Go. One vCPU gives Go's runtime nothing to parallelise, so
-this measures the cost of one request, not throughput on a machine with cores.
-Node and Rust were not re-measured in this session, so this page gives no numbers
-for them.
+Read this as comparable to Go on this route, not as a win: ahead by 7-9% on the
+smaller responses and 5% behind on a 348 KB body, because writing a large body is
+slightly cheaper in Go. Two limits on what it says. One vCPU gives Go's runtime
+nothing to parallelise, so this measures the cost of one request, not throughput
+on a machine with cores. And Node and Rust were not re-measured in this session,
+so this page gives no numbers for them.
 
 ## CPU workloads, interpreted
 
