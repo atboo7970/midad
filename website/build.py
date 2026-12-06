@@ -102,6 +102,8 @@ def app_route_of(src):
     Documentation lives under /docs/. A release is not documentation, so it
     lives under /releases/ instead, at the same depth its source sits in.
     """
+    if src == LAUNCH:
+        return "/launch/"
     if src.startswith("releases/"):
         if src.endswith("index.md"):
             return "/" + src[: -len("index.md")]
@@ -375,6 +377,10 @@ NAV = [
     ]),
 ]
 
+# The launch post is a page, not documentation: it is served at /launch/ and it is
+# deliberately absent from the docs navigation, which describes the language.
+LAUNCH = "launch.md"
+
 GENERATED = {
     "reference/types.md", "reference/builtins.md", "reference/operators.md",
     "reference/layout.md", "reference/diagnostics.md", "cli/index.md",
@@ -592,7 +598,7 @@ class Builder:
     # -- page collection ---------------------------------------------------
 
     def load_content(self):
-        for src, _label in self.flat_nav():
+        for src, _label in list(self.flat_nav()) + [(LAUNCH, "Launch")]:
             if src in GENERATED:
                 continue
             path = CONTENT / src
@@ -927,7 +933,7 @@ class Builder:
         shutil.copy2(ASSETS / "og-image.png", self.root / "assets" / "og-image.png")
 
         pages = []
-        for src, label in self.flat_nav():
+        for src, label in list(self.flat_nav()) + [(LAUNCH, "Launch")]:
             if src in self.generated:
                 page = Page(src, self)
                 page.title = self.generated_title(src)
@@ -960,7 +966,10 @@ class Builder:
         search = []
         for page in pages:
             self.prepare(page)
-            out_path = self.out / (page.src[:-3] + ".html")
+            if page.src == LAUNCH:
+                out_path = self.root / "launch" / "index.html"
+            else:
+                out_path = self.out / (page.src[:-3] + ".html")
             out_path.parent.mkdir(parents=True, exist_ok=True)
             html = self.layout(page)
             out_path.write_text(html)
@@ -1198,6 +1207,8 @@ class Builder:
                     f"docs/{page.src[:-3]}.html: the link {href} has no file at docs/{target}")
 
     def breadcrumbs(self, src):
+        if src == LAUNCH:
+            return [("midad", SITE_URL + "/"), ("Launch", None)]
         if src.startswith("releases/"):
             trail = [("midad", SITE_URL + "/"), ("Releases", SITE_URL + "/releases/")]
             if src == "releases/index.md":
@@ -1230,6 +1241,8 @@ class Builder:
         return "Reference", "reference/index.md"
 
     def section_of(self, src):
+        if src == LAUNCH:
+            return "Launch"
         for section, items in NAV:
             for s, _label in items:
                 if s == src:
@@ -2142,6 +2155,8 @@ def markdown_inline(text):
 
 
 def page_url(src):
+    if src == LAUNCH:
+        return SITE_URL + "/launch/"
     if src == "index.md":
         return DOCS_URL + "/"
     return f"{DOCS_URL}/{src[:-3]}.html"
@@ -2880,6 +2895,8 @@ def check_site(builder, pages):
 def url_to_file(root, out, url):
     if url == SITE_URL + "/":
         return root / "index.html"
+    if url == SITE_URL + "/launch/":
+        return root / "launch" / "index.html"
     if url.startswith(DOCS_URL + "/"):
         rest = url[len(DOCS_URL) + 1:]
         return out / (rest or "index.html")
