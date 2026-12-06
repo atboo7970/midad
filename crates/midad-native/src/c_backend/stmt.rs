@@ -163,13 +163,19 @@ impl<'a> Emitter<'a> {
             }
             Stmt::Set { name, expr, .. } => {
                 let t = self.ty(expr)?;
-                let target = if self.vars.contains_key(name) {
-                    name.to_string()
-                } else if let Some(st) = self.states.get(name) {
-                    if *st != t {
+                // The variable's own type, not the expression's: `let s = 0;`
+                // is a C `long`, and `s = get(m, k)` hands it a boxed `MxVal`.
+                // Emitting the assignment without unboxing was a compile error
+                // in C ("incompatible type for argument 1 of 'mx_rel_v'"), found
+                // by the `db` benchmark: a typed local takes the value unboxed,
+                // which is what the local's type says it holds.
+                let (target, vt) = if let Some(vt) = self.vars.get(name).copied() {
+                    (name.to_string(), vt)
+                } else if let Some(st) = self.states.get(name).copied() {
+                    if st != t {
                         return Err(refuse(&format!("assigning a different type to `{name}`")));
                     }
-                    format!("st_{name}")
+                    (format!("st_{name}"), st)
                 } else {
                     return Err(refuse(&format!("assigning to unknown `{name}`")));
                 };
@@ -178,7 +184,7 @@ impl<'a> Emitter<'a> {
                 // the only holder of its buffer, which turns a quadratic append
                 // loop into a linear one without changing what any other
                 // reference sees.
-                if t == Cty::Str {
+                if vt == Cty::Str && t == Cty::Str {
                     if let ExprKind::Binary(BinOp::Add, l, r) = &expr.kind {
                         if matches!(&l.kind, ExprKind::Ident(base) if *base == name) {
                             let rv = self.expr(r)?;
@@ -196,13 +202,14 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 let v = self.expr(expr)?;
-                if t.heap() {
+                let v = self.coerce(t, vt, v)?;
+                if vt.heap() {
                     let _ = writeln!(
                         self.out,
                         "{pad}{{ {} mx_n = {}; {} {name} = mx_n; }}",
-                        t.c(),
-                        t.retain(&v),
-                        t.release(name)
+                        vt.c(),
+                        vt.retain(&v),
+                        vt.release(name)
                     );
                 } else {
                     let _ = writeln!(self.out, "{pad}{name} = {v};");
@@ -210,7 +217,15 @@ impl<'a> Emitter<'a> {
             }
             Stmt::Return { expr, .. } => match expr {
                 Some(e) => {
+                    // Same unbox as an assignment: a `return get(m, k)` in a
+                    // function declared `: int` hands back a boxed value, and
+                    // the epilogue stores it in a `long`.
+                    let t = self.ty(e)?;
                     let v = self.expr(e)?;
+                    let v = match self.ret {
+                        Some(rt) => self.coerce(t, rt, v)?,
+                        None => v,
+                    };
                     self.emit_return(&pad, Some(v));
                 }
                 None => self.emit_return(&pad, None),
