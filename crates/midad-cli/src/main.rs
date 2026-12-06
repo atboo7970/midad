@@ -629,6 +629,15 @@ fn manifest_entry(text: &str) -> Option<String> {
     None
 }
 
+/// The mark above `usage:`. Two characters of the terminal's own font, so the
+/// semicolon is a real semicolon at every width and every font size. Block art
+/// cannot hold this mark at seven rows: the stem and the dot merge and it reads
+/// as an exclamation mark, which is the one thing it must never be.
+///
+/// `--version` stays one plain line, so a script can parse it. The progress
+/// line reads this same constant, so the CLI holds one copy of the mark.
+pub(crate) const MARK: &str = "M;";
+
 const USAGE: &str = "usage:
   midad check <file.md> [--json]        type-check, lint and audit permissions
   midad run   <file.md> [--listen ADDR] [--watch] [--json] [command args...]
@@ -767,6 +776,7 @@ fn real_main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some("--help" | "-h" | "help") => {
+            println!("{MARK}");
             println!("{USAGE}");
             return ExitCode::SUCCESS;
         }

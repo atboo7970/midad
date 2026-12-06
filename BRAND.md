@@ -17,7 +17,7 @@ relative sizes of the three elements and one colour across them are all kept.
 | --- | --- | --- | --- |
 | full | `assets/midad-mark.svg` | 208x128 | 96 px and up: og image, press, the 1024 icon |
 | optical | `assets/midad-mark-optical.svg` | 208x128 | 16 to 64 px on screen: the site header at 24 px, docs, anything at text size |
-| bare | `assets/midad-mark-small.svg` | 150x89 | inside a tile or avatar, where the tile is the frame, and the terminal mark |
+| bare | `assets/midad-mark-small.svg` | 150x89 | inside a tile or avatar, where the tile is the frame |
 
 The semicolon is the one part that does not survive being scaled down. In the
 full cut the gap between the foot and the dot is 2 units, which is 0.4 px at
@@ -68,7 +68,7 @@ shape goes back to reading as a bar with a period under it.
 - `assets/midad-logo-wordmark-light.png`, `-dark.png`, 1200x500 — tile,
   wordmark and tagline.
 - `assets/og-image.png`, 1200x630 — mark, wordmark and tagline on navy.
-- `assets/mark-ascii.txt` and `assets/make-mark-ascii.py` — the seven-line
-  terminal mark in `midad --help`, generated from the bare cut. Seven, not six:
-  at six the gap and the dot fall in the same row and the mark reads as an
-  exclamation mark again.
+- the terminal is not an asset. There is no block-art mark and no generator for
+  one: at seven rows of characters the stem and the dot merge and the mark reads
+  as an exclamation mark. The CLI prints `M;` in the terminal's own font, one
+  line above `usage:`, where the semicolon is a real semicolon at every width.
