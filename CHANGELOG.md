@@ -6,6 +6,20 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- The benchmark suite has a Rust column. `bench/rust` is one binary with a
+  workload per argument (loops, fib, strcat, splitjoin, lists, maps), built with
+  `cargo build --release` and run by `bench/suite.py` next to Go and Node; a
+  workload without a Rust implementation prints `n/a` rather than a number for
+  different work. Every row still compares the printed output of all
+  implementations, so a fast-but-wrong result fails the suite. Measured here,
+  one run each: loops Rust 1 ms, C backend 8 ms, Go 6 ms, Cranelift 14 ms,
+  interpreter 357 ms.
+- The line a server prints when it falls back to the interpreter no longer
+  begins with `--native-handlers:`, a prefix from when the flag was opt-in. It
+  reads `midad: route handlers stay interpreted: ... run cc: No such file or
+  directory`, which is what happened; the flag prefix is kept only when the
+  caller asked for the flag and it could not be honoured.
+
 - A program that serves compiles its route handlers by default. The
   `native-handlers` feature is now on by default, and `midad run --listen` uses
   it without being asked: the flag was opt-in while the backend was new, and a

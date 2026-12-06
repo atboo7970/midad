@@ -1264,6 +1264,12 @@ for that run. It does not publish numbers and it does not fail a build: a shared
 runner is noisy, and a number from a different machine than the one above is not
 comparable with these.
 
+The suite has a Rust column too (`bench/rust`, one binary, one workload per
+argument, built with `cargo build --release`): the plan asks for a Rust number
+next to Go and Node, and a language that has no implementation of a workload
+prints `n/a` there rather than a number for different work. `json`, `template`
+and `heavy` are `n/a` for Rust today.
+
 What it is for is the trend, and the spread. `--reps N` sets how many timed runs
 each implementation gets, `--only NAME` runs one workload, and `--json PATH`
 writes the record: per workload and per implementation, `median_ms`, `min_ms`,
