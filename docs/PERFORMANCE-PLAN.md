@@ -14,12 +14,13 @@ gain is zero it says that too.
 | one compiled handler call | 1.54 us | 0.42 us | - | 0.40 us | 0.11 us | - |
 | tight loop and fib(27) | 55x-123x behind Go | not re-measured since the overflow checks | same | 1x | - | - |
 
-Builtin coverage, counted by `eval/coverage_cranelift.py`: **C builds 46 of 72,
-Cranelift builds 31 of 72, and the two sets are not nested.** C refuses
-`starts_with`, `substr`, `upper`, `lower`, `set_at`, `remove_at`, `del`, `sort`,
-`json.parse`, `json.at`, `json.stringify`, `crypto.pbkdf2_sha256` and `time.*`;
-Cranelift refuses those plus `type_of`, `is_null`, `db.*`, `crypto.*`, `hex.*`,
-`random.hex` and the HTTP responders.
+Builtin coverage is measured, one row per builtin and one column per backend,
+in [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md); that table carries the counts and
+this page does not repeat them. Two things it shows matter here: the two
+refusal sets are not nested, so a builtin C refuses can still build on
+Cranelift, and the refusal lists are families rather than scattered gaps
+(`time.*` and the JSON parsers on C, `db.*` `crypto.*` `hex.*` `time.*` and the
+HTTP responders on Cranelift).
 
 ## What the numbers actually say
 
