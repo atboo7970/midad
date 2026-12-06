@@ -1,6 +1,6 @@
 ---
 title: Upgrading from 0.1.x
-description: Every breaking change from 0.1.0 to 0.2.1, with the code before and after, the error that finds it, and what to do about it.
+description: Every breaking change from 0.1.0 to 0.2.2, with the code before and after, the error that finds it, and what to do about it.
 ---
 
 # Upgrading from 0.1.x
@@ -153,16 +153,29 @@ rather than a crash.
 **What to do:** nothing, unless a program legitimately recursed that deep; then
 it needs a loop or an explicit stack.
 
-## Not in a release yet
+## 0.2.2: relative paths anchor to the file, and three security fixes
 
-One change is on `main` and in the changelog as 0.2.2, unreleased, so it is not
-in the binary you install today. A relative grant and a relative path resolve
-against the directory of the `.md` file rather than the process's working
-directory, so `fs_read: ["data/"]` and `read_file("data/ok.txt")` name the
-`data/` beside the program wherever a launcher starts it. Absolute paths are
-used as written, and a native build refuses a relative grant by name. A program
-that already used absolute paths needs no change. The rule is written out with
-examples on [Permissions and the frontmatter](handbook/permissions.md).
+0.2.2 is released. `cargo install midad` gives it, and `midad --version` says so.
+
+A relative grant and a relative path now resolve against the directory of the
+`.md` file rather than the process's working directory, so `fs_read: ["data/"]`
+and `read_file("data/ok.txt")` name the `data/` beside the program wherever a
+launcher starts it. Absolute paths are used as written, and a native build
+refuses a relative grant by name. A program that already used absolute paths
+needs no change. The rule is written out with examples on [Permissions and the
+frontmatter](handbook/permissions.md).
+
+0.2.2 also closes three holes that 0.2.0 and 0.2.1 shipped: a directory grant a
+symlink could carry outside the directory, the same rule for `persist:`, and a
+compiled route handler with no step budget. If you run 0.2.0 or 0.2.1, upgrade
+rather than read around it. What each one did, and what it refuses now, is in
+the changelog for [midad 0.2.2](releases/0-2-2.md); this page does not restate
+it.
+
+**What to do:** `cargo install midad`, adding `--force` if it says the version
+is already installed, then `midad --version` to confirm 0.2.2, then
+`midad check .` on the project. No code change is needed for the security
+fixes: they refuse a shape that was wrong to accept.
 
 ## What did not break
 
