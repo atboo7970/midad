@@ -119,24 +119,28 @@ strings, and V8's object literals are the cheapest allocation in the table.
 
 ## A server answering requests
 
-`GET /big` with the request arena on by default, compiled handler, one keep-alive
-connection, 1,000 requests per round, three rounds, every server restarted
-between rounds, all four measured in the same session and interleaved. The route
-builds 500 maps of five fields and answers 33,781 bytes of JSON; the Go, Node and
-Rust programs do the same work and answer the same bytes.
+`GET /big`, compiled handler (the default since 0.2.0), one vCPU, both servers on
+the same box, alternating which one starts first each round, both restarted
+between rounds, the tree's own load generator. The route builds 500 maps of five
+fields and answers 33,781 bytes of JSON; the Go program does the same work and
+answers the same bytes. The conditions, the full four-payload table and its
+caveats are in
+[BENCHMARKS.md](https://github.com/mdexec/midad/blob/main/BENCHMARKS.md), which is
+the source for every number on this page.
 
-| server | median |
-| --- | ---: |
-| midad, arena | 136.5 us/req |
-| midad, `MIDAD_ARENA=0` | 186.0 us/req |
-| Go (net/http) | 85.5 us/req |
-| Node (http) | 211.6 us/req |
-| Rust (axum) | 325.4 us/req |
+| response | connections | midad | Go |
+| --- | --- | ---: | ---: |
+| 500 items, 33.7 KB | 1 | 8428 req/s | 7746 req/s |
+| 500 items, 33.7 KB | 8 | 8197 req/s | 7682 req/s |
+| 50 items, 3.3 KB | 1 | 49785 req/s | 45712 req/s |
+| 5,000 items, 348 KB | 1 | 707 req/s | 741 req/s |
 
-This is the row where the server is behind Go, and the reason is known: the
-requests are answered by the interpreter pool, not by a compiled handler. The
-same session measured where the time goes - building the 500 maps is 61 us and
-writing the 33,781 bytes is about 75 us - so the next target is the writer.
+The server is at parity with Go on this route: ahead by 8-9% on the smaller
+responses and 5% behind on a 348 KB body, because writing a large body is
+slightly cheaper in Go. One vCPU gives Go's runtime nothing to parallelise, so
+this measures the cost of one request, not throughput on a machine with cores.
+Node and Rust were not re-measured in this session, so this page gives no numbers
+for them.
 
 ## CPU workloads, interpreted
 

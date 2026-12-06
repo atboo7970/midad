@@ -6,9 +6,9 @@ description: What a midad program can reach, what the runtime and the checker ho
 # The security model
 
 A midad program states what it may touch, and the runtime holds it to that.
-This page is the reader's version of the record in
-[docs/SECURITY.md](https://github.com/mdexec/midad/blob/main/docs/SECURITY.md):
-what is checked, what is not, and where the checks live.
+This page is the reader's version of
+[the record in docs/SECURITY.md](../security.md): what is checked, what is not,
+and where the checks live. That page is the file itself, rendered at build time.
 
 The one-sentence version: the model bounds what a program can reach through the
 builtins, which is the case worth caring about when you run a small program you
@@ -99,8 +99,7 @@ reported separately, the suite stays green, and the finding stays visible. A
 `KNOWN` case that starts passing is reported as `FIXED` and asks for its marker
 to be deleted, so a marker cannot outlive the gap. The open findings, with the
 mechanism and a reproduction for each, are in `security/permissions/FINDINGS.md`
-and listed by release in
-[docs/SECURITY.md](https://github.com/mdexec/midad/blob/main/docs/SECURITY.md).
+and listed by release in [the measured record](../security.md).
 
 That is the arrangement worth knowing about: the gaps are published next to the
 checks, and this site links to them instead of summarising them into something

@@ -355,13 +355,14 @@ NAV = [
     ]),
     ("Status", [
         ("limits.md", "What does not work yet"),
+        ("security.md", "What is checked, and what is not"),
     ]),
 ]
 
 GENERATED = {
     "reference/types.md", "reference/builtins.md", "reference/operators.md",
     "reference/layout.md", "reference/diagnostics.md", "cli/index.md",
-    "limits.md", "releases/index.md",
+    "limits.md", "security.md", "releases/index.md",
 } | set(RELEASE_SOURCES)
 
 # ---------------------------------------------------------------------------
@@ -837,6 +838,7 @@ class Builder:
         self.generated["reference/diagnostics.md"] = page_diagnostics(codes)
         self.generated["cli/index.md"] = page_cli(self.midad.usage())
         self.generated["limits.md"] = page_limits(ROOT / "docs" / "LIMITS.md", codes, spec)
+        self.generated["security.md"] = page_security(ROOT / "docs" / "SECURITY.md")
         self.generated["releases/index.md"] = page_releases(CHANGELOG_RELEASES)
         for release in CHANGELOG_RELEASES:
             self.generated[f"releases/{release_slug(release['version'])}.md"] = page_release(release)
@@ -1177,6 +1179,7 @@ class Builder:
             "reference/diagnostics.md": "Diagnostic codes",
             "cli/index.md": "Command overview",
             "limits.md": "What does not work yet",
+            "security.md": "What is checked, and what is not",
         }[src]
 
     def generated_description(self, src):
@@ -1196,6 +1199,7 @@ class Builder:
             "reference/diagnostics.md": "Every diagnostic code, from midad explain.",
             "cli/index.md": "Every midad subcommand, the flags each one takes, and the exit codes the binary returns.",
             "limits.md": "The honest list of what midad does not do yet, rendered from docs/LIMITS.md.",
+            "security.md": "The security record: what is checked and how, what three pinned releases did when they were run, and what has not been checked at all, rendered from docs/SECURITY.md.",
         }[src]
 
     def layout(self, page):
@@ -1290,6 +1294,7 @@ class Builder:
       <span>midad {esc(VERSION)} &middot; MIT</span>
       {edit_html}
       <a href="{REPO}/blob/main/docs/LIMITS.md">Known limits</a>
+      <a href="{rel_href(src, 'security.html')}">Security record</a>
     </footer>
       </main>
     {page.toc}
@@ -1818,6 +1823,29 @@ This page is <code>docs/LIMITS.md</code> rendered as it is at build time. Nothin
 softened, reordered or left out.</div>
 {body}
 {page_builtin_support(spec)}
+"""
+
+
+def page_security(path):
+    """docs/SECURITY.md, rendered as it is, the way limits is.
+
+    The file is the record, so the page must not soften or reorder it. Links that
+    point at repository files become links to those files on GitHub; a link to a
+    directory in the repository becomes a tree link.
+    """
+    text = path.read_text()
+    text = re.sub(r"^# .*\n", "", text, count=1)
+    text = re.sub(r"\]\((\.\./)?([A-Za-z0-9_./-]+)/\)",
+                  lambda m: f"]({REPO}/tree/main/{m.group(2)}/)", text)
+    text = re.sub(r"\]\((\.\./)?([A-Za-z0-9_./-]+)\.md(#[^)]*)?\)",
+                  lambda m: f"]({REPO}/blob/main/{m.group(2)}.md{m.group(3) or ''})", text)
+    text = re.sub(r"\]\(([A-Za-z0-9_./-]+)\.md\)", lambda m: f"]({REPO}/blob/main/docs/{m.group(1)}.md)", text)
+    md = markdown.Markdown(extensions=["extra", "sane_lists"])
+    body = md.convert(text)
+    return f"""<div class="banner"><span class="badge">from the repository</span>
+This page is <code>docs/SECURITY.md</code> rendered as it is at build time. Nothing is
+softened, reordered or left out.</div>
+{body}
 """
 
 

@@ -92,9 +92,10 @@ limits, not about the version number. The
 On the repository's benchmarks, measured on one 1-vCPU machine: a 50-row table
 template rendered 200,000 times took 93 ms with the Cranelift backend and 131 ms
 with the C backend, against 147 ms for Go and 171 ms for Node. A route answering
-33.7 KB of JSON took 136.5 µs per request, against 85.5 µs for Go, 211.6 µs for
-Node and 325.4 µs for Rust. midad loses the JSON route and the database group-by
-and the tables in `BENCHMARKS.md` say so next to the wins.
+33.7 KB of JSON runs at about the same rate as Go's net/http - 8-9% faster on the
+smaller responses and 5% slower on a 348 KB body; the conditions are in
+`BENCHMARKS.md`. midad loses the database group-by and the tables in
+`BENCHMARKS.md` say so next to the wins.
 
 ## What does midad cost, and what licence is it under?
 
