@@ -8,10 +8,18 @@ get wrong.
 
     cargo test --workspace
     cargo clippy --workspace --all-targets -- -D warnings
-    cargo test --workspace --features midad/native-handlers
-    cargo clippy --workspace --all-targets --features midad/native-handlers -- -D warnings
+    cargo test --workspace --release
+    cargo clippy --workspace --release --all-targets -- -D warnings
 
 All four green, in that order. A release with a red gate does not ship.
+
+The second pair is the same code built for release: a different optimisation
+profile, which is where a release-only path shows up. It is not a feature
+matrix. `native-handlers` is a default feature of the `midad` package, so
+asking for it explicitly builds exactly what the first pair already built, and
+`--no-default-features` does not compile yet (the CLI's `progress` and
+`native_routes` modules are unconditional in `main.rs`). Until that is fixed,
+do not describe the gates as covering two configurations.
 
 Then the scoreboard, which refuses to check if it disagrees with the tree:
 
