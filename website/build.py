@@ -847,8 +847,7 @@ class Builder:
                 page.title = self.generated_title(src)
                 page.body_html = rewrite_links(self.generated[src])
                 page.description = self.generated_description(src)
-                page.toc = ""
-                page.headings = []
+                page.headings, page.toc = toc_from_generated_html(page.body_html)
                 page.generated = True
             else:
                 page = self.pages[src]
@@ -1400,6 +1399,46 @@ def build_toc(tokens):
         return ""
     return ('<details class="toc" id="toc" open><summary>On this page</summary>'
             '<ul>' + "".join(items) + "</ul></details>")
+
+
+HEADING = re.compile(r"<h([23])>(.*?)</h\1>", re.S)
+
+
+def toc_from_generated_html(body):
+    """Headings of a page whose HTML the build did not write as Markdown.
+
+    limits, the reference pages, the cli pages and the release pages come from
+    midad spec, midad explain and CHANGELOG, so they have no Markdown tokens to
+    read a table of contents from, and their headings carry no ids. This gives
+    each heading an id and builds the same toc block the Markdown pages get, so
+    a long reference page can be navigated the way the rest of the docs can.
+    Returns (headings, toc_html); the heading tags in `body` are rewritten.
+    """
+    seen = {}
+    headings = []
+    items = []
+
+    def replace(m):
+        level, inner = int(m.group(1)), m.group(2)
+        text = htmlmod.unescape(re.sub(r"<[^>]+>", "", inner)).strip()
+        if not text:
+            return m.group(0)
+        slug = slugify(text)
+        if slug in seen:
+            seen[slug] += 1
+            slug = "%s-%d" % (slug, seen[slug])
+        else:
+            seen[slug] = 1
+        headings.append((level, text, slug))
+        items.append('<li class="l%d"><a href="#%s">%s</a></li>' % (level, slug, inner))
+        return '<h%d id="%s">%s</h%d>' % (level, slug, inner, level)
+
+    body = HEADING.sub(replace, body)
+    if not items:
+        return [], ""
+    toc = ('<details class="toc" id="toc" open><summary>On this page</summary>'
+           '<ul>' + "".join(items) + "</ul></details>")
+    return headings, toc
 
 
 LINK = re.compile(r'href="([^"]+)"')
