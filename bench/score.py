@@ -88,6 +88,24 @@ def read(p):
     return open(p, encoding="utf-8", errors="replace").read()
 
 
+def artifact_stamp(path):
+    """When the artifact at `path` was last measured, as `" as of <sha> <date>"`.
+
+    A number read out of a committed measurement is a claim about the moment it
+    was measured, not about now. The page prints that moment next to the number,
+    because a score with no date on it reads as a claim about today.
+    """
+    rel = os.path.relpath(path, ROOT)
+    try:
+        import subprocess
+        r = subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%h %cs", "--", rel],
+                           capture_output=True, text=True)
+        out = r.stdout.strip()
+    except Exception:
+        out = ""
+    return (" as of " + out) if out else " (no commit yet)"
+
+
 def collect():
     f = {"prod_loc": 0, "test_loc": 0, "tests": 0, "unwrap": 0, "unsafe": 0,
          "fuzz_files": 0, "sandbox_tests": 0, "error_codes": set(),
@@ -433,7 +451,8 @@ def area_scores(f, docs, doc_lines, speeds):
          "cross-backend parity tests: " + ("yes" if parity else "no"),
          "examples built and run on every backend with matching output: %d of %d buildable (%s)"
          % (len(covered), buildable,
-            "bench/examples_parity.py" if parity_report else "no parity report committed"),
+            "bench/examples_parity.py" + artifact_stamp(rp) if parity_report
+            else "no parity report committed"),
          "excluded from that denominator: %d server example(s), interpreter-only by design (%s); "
          "%d refusal example, must not run anywhere (%s)"
          % (len(servers), ", ".join(servers) or "none",
@@ -501,9 +520,10 @@ def area_scores(f, docs, doc_lines, speeds):
             a["Speed"] = (
                 round(sum(pts) / len(pts)),
                 ["native backend: median %.2fx the fastest of Go/Node over %d workloads; "
-                 "interpreter: median %.2fx"
+                 "interpreter: median %.2fx (BENCHMARKS.md%s)"
                  % (med.get("native", 0), len([1 for (_w, c) in per if c == "native"]),
-                    med.get("interpreter", 0)),
+                    med.get("interpreter", 0),
+                    artifact_stamp(os.path.join(ROOT, "BENCHMARKS.md"))),
                  "worst case: %s on the %s backend at %.0fx; the two worst are %s"
                  % (worst[0], worst[1], per[worst],
                     ", ".join("%s %s %.0fx" % (w, c, per[(w, c)])
