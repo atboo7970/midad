@@ -1,6 +1,109 @@
 (function () {
   "use strict";
 
+  // ---- enhancement only: theme, copy, and the two disclosures -------------
+  // None of this renders content. With JavaScript off the page is complete and
+  // these controls simply do not exist.
+
+  (function theme() {
+    var button = document.getElementById("theme");
+    var root = document.documentElement;
+    var system = window.matchMedia("(prefers-color-scheme: dark)");
+    function current() {
+      return root.dataset.theme || (system.matches ? "dark" : "light");
+    }
+    function paint() {
+      button.setAttribute("aria-pressed", current() === "dark" ? "true" : "false");
+      button.title = current() === "dark" ? "Switch to light" : "Switch to dark";
+    }
+    if (!button) return;
+    paint();
+    button.addEventListener("click", function () {
+      var next = current() === "dark" ? "light" : "dark";
+      root.dataset.theme = next;
+      try { localStorage.setItem("midad-theme", next); } catch (e) {}
+      paint();
+    });
+    if (system.addEventListener) system.addEventListener("change", paint);
+  })();
+
+  (function copy() {
+    var blocks = document.querySelectorAll("figure.code");
+    for (var i = 0; i < blocks.length; i++) {
+      (function (figure) {
+        var code = figure.querySelector("pre code");
+        if (!code) return;
+        var button = document.createElement("button");
+        button.className = "copy";
+        button.type = "button";
+        button.textContent = "Copy";
+        button.setAttribute("aria-label", "Copy this code");
+        button.addEventListener("click", function () {
+          var text = code.innerText;
+          var done = function () {
+            button.textContent = "Copied";
+            button.classList.add("done");
+            setTimeout(function () {
+              button.textContent = "Copy";
+              button.classList.remove("done");
+            }, 1400);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(done, function () {});
+          } else {
+            var area = document.createElement("textarea");
+            area.value = text;
+            document.body.appendChild(area);
+            area.select();
+            try { document.execCommand("copy"); done(); } catch (e) {}
+            document.body.removeChild(area);
+          }
+        });
+        figure.appendChild(button);
+      })(blocks[i]);
+    }
+  })();
+
+  (function disclosures() {
+    var pairs = [
+      ["nav", "(min-width: 1001px)"],
+      ["toc", "(min-width: 1181px)"]
+    ];
+    for (var i = 0; i < pairs.length; i++) {
+      (function (id, query) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        var wide = window.matchMedia(query);
+        var sync = function () { el.open = wide.matches; };
+        sync();
+        if (wide.addEventListener) wide.addEventListener("change", sync);
+        else if (wide.addListener) wide.addListener(sync);
+      })(pairs[i][0], pairs[i][1]);
+    }
+
+    var links = document.querySelectorAll(".toc a");
+    if (!links.length || !window.IntersectionObserver) return;
+    var byId = {};
+    for (var j = 0; j < links.length; j++) {
+      byId[links[j].getAttribute("href").slice(1)] = links[j];
+    }
+    var seen = null;
+    var observer = new IntersectionObserver(function (entries) {
+      for (var k = 0; k < entries.length; k++) {
+        if (!entries[k].isIntersecting) continue;
+        var id = entries[k].target.id;
+        if (!byId[id] || byId[id] === seen) continue;
+        if (seen) seen.classList.remove("active");
+        seen = byId[id];
+        seen.classList.add("active");
+      }
+    }, { rootMargin: "-72px 0px -70% 0px" });
+    for (var id in byId) {
+      var target = document.getElementById(id);
+      if (target) observer.observe(target);
+    }
+  })();
+
   var input = document.getElementById("q");
   var box = document.getElementById("results");
   if (!input || !box) return;
@@ -225,12 +328,4 @@
 
   // The sidebar is a <details> so it can collapse into one tap on a phone; on a
   // wide screen it is always open and the summary is hidden by the stylesheet.
-  var nav = document.getElementById("nav");
-  if (nav) {
-    var wide = window.matchMedia("(min-width: 1001px)");
-    var sync = function () { nav.open = wide.matches; };
-    sync();
-    if (wide.addEventListener) wide.addEventListener("change", sync);
-    else if (wide.addListener) wide.addListener(sync);
-  }
 })();

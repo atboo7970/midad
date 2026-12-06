@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<base href="/midad/">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>midad docs</title>
+<meta name="description" content="midad is a programming language whose source files are Markdown: a .md file with a midad: header is a program, the prose is its documentation, and the fenced blocks are the code.">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c0e0d" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<script>
+/* before first paint: the stored theme, then the system one. Nothing else here. */
+(function () {
+  try {
+    var t = localStorage.getItem('midad-theme');
+    if (t === 'dark' || t === 'light') { document.documentElement.dataset.theme = t; }
+    var l = localStorage.getItem('midad-lang');
+    if (l === 'ar' || l === 'en') {
+      document.documentElement.lang = l;
+      document.documentElement.dir = l === 'ar' ? 'rtl' : 'ltr';
+    }
+  } catch (e) {}
+})();
+</script>
+</head>
+<body>
+<app-root></app-root>
+</body>
+</html>

@@ -1,0 +1,22 @@
+<header class="top">
+  <div class="top-inner">
+    <a class="brand" routerLink="/" aria-label="midad docs">
+      <span [innerHTML]="wordmark"></span>
+      <span class="docs">docs</span>
+    </a>
+    <app-search-box />
+    <nav class="top-links" aria-label="Project">
+      <a href="/">Home</a>
+      <a href="https://github.com/mdexec/midad">GitHub</a>
+      <a href="https://github.com/mdexec/midad/releases">Releases</a>
+    </nav>
+    <button class="theme" type="button" (click)="theme.toggle()"
+            [attr.aria-label]="'Switch to ' + (theme.value() === 'dark' ? 'light' : 'dark')">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <circle cx="12" cy="12" r="9" />
+        <path d="M12 3v18" />
+        <path d="M12 3a9 9 0 0 1 0 18" fill="currentColor" stroke="none" />
+      </svg>
+    </button>
+  </div>
+</header>

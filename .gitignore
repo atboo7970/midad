@@ -17,3 +17,16 @@ site/sitemap.xml
 # python
 __pycache__/
 *.pyc
+
+# the Angular app: dependencies and build output are never committed, and the
+# content it prerenders from is emitted by build.py
+website/app/node_modules/
+website/app/dist/
+website/app/.angular/
+website/app/src/content/
+website/app/public/search/
+website/app/public/search-index.json
+website/app/public/llms.txt
+website/app/public/llms-full.txt
+website/app/public/robots.txt
+website/app/public/sitemap.xml

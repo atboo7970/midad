@@ -1,6 +1,8 @@
 name: pages
 
-# The site is static, and it is built from the compiler at deploy time.
+# The site is static, and it is built from the compiler at deploy time. The page
+# layer is an Angular app that prerenders every route, so what GitHub Pages
+# serves is HTML: no JavaScript is needed to read a page.
 #
 # Nothing generated is committed. `website/build.py` writes site/docs/ (the
 # documentation) plus site/llms.txt, llms-full.txt, robots.txt and sitemap.xml
@@ -59,12 +61,36 @@ jobs:
         run: python3 website/build.py --midad target/release/midad
       - name: the build must be deterministic
         run: python3 website/build.py --check --midad target/release/midad
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+          cache: npm
+          cache-dependency-path: website/app/package-lock.json
+      - name: install the app's dependencies from the lockfile
+        working-directory: website/app
+        run: npm ci
+      - name: build the app's content from the pages this build wrote
+        run: python3 website/build.py --midad target/release/midad
+      - name: prerender every route
+        working-directory: website/app
+        run: npx ng build --base-href /midad/
+      - name: one URL shape for every page link
+        run: python3 website/finalize.py website/app/dist/app/browser
+      - name: the prerendered pages must stand on their own, and agree on one URL shape
+        run: python3 website/check_prerendered.py website/app/dist/app/browser
+      - name: assemble the site GitHub Pages serves
+        run: |
+          mkdir -p deploy
+          cp -r website/app/dist/app/browser/. deploy/
+          # the prerendered routes live under the base path; they are the root here
+          mv deploy/midad/* deploy/
+          rmdir deploy/midad
       - name: which commit the site came from
         run: echo "docs generated from $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: deploy
 
   deploy:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -1,0 +1,82 @@
+/* The landing page, scoped under .landing so it never reaches the docs shell.
+   Written by hand for site/landing.html; this is the same sheet, namespaced. */
+.landing *{box-sizing:border-box}
+.landing{margin:0;background:var(--paper);color:var(--body);font:13.5px/1.55 var(--mono);-webkit-font-smoothing:antialiased;overflow-wrap:break-word}
+.landing a{color:var(--ink);text-decoration:none;border-bottom:1px solid var(--rule-2)}
+.landing a:hover{color:var(--accent);border-color:var(--accent)}
+.landing :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.landing h1, .landing h2, .landing h3{color:var(--ink);font-family:var(--sans);font-weight:600;letter-spacing:-.015em}
+.landing code, .landing pre{font-family:var(--mono)}
+.landing code{font-size:.95em;background:var(--panel);padding:1px 4px;border-radius:2px;color:var(--ink)}
+.landing pre code{background:none;padding:0}
+.landing .wrap{display:block;max-width:var(--max);margin:0 auto;padding:0 20px}
+html[lang="ar"] .landing{font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif;line-height:1.85}
+html[lang="ar"] .landing h1, html[lang="ar"] .landing h2{font-family:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif}
+html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!important}
+.landing header.site{position:sticky;top:0;z-index:20;background:var(--paper);border-bottom:1px solid var(--rule)}
+.landing .nav{display:flex;align-items:center;gap:14px;min-height:var(--h);flex-wrap:wrap}
+.landing .brand{border:0;display:inline-flex;align-items:center;gap:8px}
+.landing .brand svg{height:15px;width:auto;display:block;color:var(--ink)}
+.landing .tag{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--muted);border:1px solid var(--rule);padding:1px 5px}
+.landing .spacer{flex:1}
+.landing .nav a.link{border:0;color:var(--muted);font-family:var(--mono);font-size:11.5px;letter-spacing:.09em;text-transform:uppercase}
+.landing .nav a.link:hover{color:var(--ink)}
+.landing .lang, .landing .theme{background:none;border:1px solid var(--rule-2);border-radius:2px;color:var(--muted);font-family:var(--mono);font-size:11.5px;padding:4px 8px;cursor:pointer;line-height:1.2}
+.landing .lang:hover, .landing .theme:hover{color:var(--ink);border-color:var(--muted)}
+.landing .theme{display:inline-flex;align-items:center;padding:4px 6px}
+.landing .theme svg{width:14px;height:14px}
+.landing .grid{display:grid;grid-template-columns:minmax(0,1fr) 620px;border-bottom:1px solid var(--rule)}
+.landing .hero{padding:22px 24px 22px 0;border-right:1px solid var(--rule)}
+.landing h1{font-size:30px;line-height:1.15;margin:0 0 8px}
+.landing .lede{font-size:13.5px;line-height:1.6;color:var(--body);margin:0 0 14px;max-width:58ch}
+.landing .kv{display:grid;grid-template-columns:76px minmax(0,1fr);gap:2px 12px;font-size:12.5px;margin:0 0 14px}
+.landing .kv dt{color:var(--muted);text-transform:uppercase;letter-spacing:.1em;font-size:10.5px;padding-top:2px}
+.landing .kv dd{margin:0;color:var(--body)}
+.landing .cta{display:flex;gap:8px;flex-wrap:wrap;font-size:12.5px;margin:0 0 16px}
+.landing .cta a{border:1px solid var(--rule-2);padding:4px 10px;color:var(--ink)}
+.landing .cta a:hover{border-color:var(--accent);color:var(--accent)}
+.landing .cta a.p{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.landing .hero p.after{font-size:12.5px;color:var(--body);margin:0 0 10px;max-width:60ch}
+.landing .term{display:flex;flex-direction:column;min-width:0;background:var(--panel)}
+.landing .term .bar{display:flex;gap:14px;justify-content:space-between;padding:6px 12px;border-bottom:1px solid var(--rule);font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.landing .term pre{margin:0;padding:10px 12px;overflow:auto;font-size:11.5px;line-height:1.6;color:var(--body)}
+.landing .term pre.out{max-height:none;border-top:1px solid var(--rule)}
+.landing .cmd{color:var(--accent)}
+.landing .dim{color:var(--muted)}
+.landing .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-bottom:1px solid var(--rule)}
+.landing .cols>section{padding:16px 20px 18px 0;border-right:1px solid var(--rule);min-width:0}
+.landing .cols>section:last-child{border-right:0;padding-right:0}
+.landing h2{font-family:var(--mono);font-size:10.5px;letter-spacing:.12em;text-transform:uppercase;margin:0 0 8px;font-weight:400;color:var(--muted)}
+.landing .tbl{width:100%;border-collapse:collapse;font-size:11.5px}
+.landing .tbl th{text-align:right;padding:4px 8px;color:var(--muted);font-weight:400;font-size:10px;letter-spacing:.1em;text-transform:uppercase;border-bottom:1px solid var(--rule-2)}
+.landing .tbl th:first-child, .landing .tbl td:first-child{text-align:left;padding-left:0}
+.landing .tbl td{text-align:right;padding:4px 8px;border-bottom:1px solid var(--rule);color:var(--body)}
+.landing .tbl td.w{color:var(--ink)}
+.landing .tbl td.loss{color:var(--accent-2)}
+.landing .tbl td.best{color:var(--accent)}
+.landing .tbl caption{caption-side:bottom;text-align:left;font-size:10.5px;color:var(--muted);padding-top:6px}
+.landing ul.tight{margin:0;padding-left:14px}
+.landing ul.tight li{margin:2px 0;font-size:12px}
+.landing .note{font-size:11.5px;color:var(--muted);margin:8px 0 0}
+.landing footer{display:block;width:100%;max-width:none;border-top:1px solid var(--rule);margin-top:0;padding:12px 0 40px;color:var(--muted);font-size:11px}
+.landing footer .row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.landing footer a{border:0;color:var(--muted)}
+.landing footer a:hover{color:var(--ink);text-decoration:underline}
+@media (max-width:1100px){
+.landing .grid{grid-template-columns:minmax(0,1fr)}
+.landing .hero{border-right:0;padding-right:0}
+.landing .term{border-top:1px solid var(--rule)}
+.landing .term pre{max-height:none}
+.landing .cols{grid-template-columns:1fr}
+.landing .cols>section{border-right:0;border-bottom:1px solid var(--rule);padding-right:0}
+.landing .cols>section:last-child{border-bottom:0}
+.landing .nav a.link{display:none}
+}
+@media (max-width:640px){
+.landing .wrap{padding:0 14px}
+.landing h1{font-size:24px}
+.landing .kv{grid-template-columns:1fr;gap:1px}
+.landing .kv dt{padding-top:6px}
+.landing .term pre{font-size:11px}
+}
+.landing{min-height:100dvh}

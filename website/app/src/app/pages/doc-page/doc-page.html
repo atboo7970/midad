@@ -1,0 +1,55 @@
+<app-site-header />
+<div class="shell">
+  <app-sidebar-tree [groups]="nav" />
+
+  <main id="main">
+    <app-breadcrumbs [crumbs]="page().crumbs" />
+    <article>
+      <h1>{{ page().title }}</h1>
+      @if (page().generated) {
+        <p class="gen-caption">generated from midad spec --json at build time; not edited by hand</p>
+      }
+      @for (block of page().blocks; track $index) {
+        @switch (block.type) {
+          @case ('code') {
+            <app-code-block [lang]="block.lang || 'text'" [filename]="block.filename || ''"
+                            [codeHtml]="block.codeHtml || ''" [text]="block.text || ''" />
+          }
+          @case ('output') {
+            <figure class="output">
+              <div class="label">{{ block.label }}</div>
+              <pre><code [innerHTML]="block.codeHtml"></code></pre>
+            </figure>
+          }
+          @case ('callout') {
+            <app-callout [kind]="block.kind === 'error' ? 'example-error' : (block.kind === 'limit' ? 'limit' : 'note')"
+                         [html]="block.html || ''" />
+          }
+          @case ('table') {
+            <app-data-table [html]="block.html || ''" />
+          }
+          @default {
+            <app-html-block [html]="block.html || ''" />
+          }
+        }
+      }
+    </article>
+    @if (page().route !== '/docs/limits') {
+      <aside class="limits-note">
+        This page describes what works. What does not work yet is on
+        <a routerLink="/docs/limits">one page</a>.
+      </aside>
+    }
+    <nav class="pager" aria-label="Previous and next page">
+      @if (page().prev; as prev) {
+        <a [routerLink]="prev.href"><span>Previous</span>{{ prev.label }}</a>
+      }
+      @if (page().next; as next) {
+        <a class="next" [routerLink]="next.href"><span>Next</span>{{ next.label }}</a>
+      }
+    </nav>
+    <app-site-footer [version]="version" />
+  </main>
+
+  <app-on-page-toc [entries]="page().toc" />
+</div>

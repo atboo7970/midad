@@ -1,0 +1,35 @@
+<div class="landing">
+  <app-landing-header [version]="version" />
+
+  <div class="wrap">
+    <div class="grid">
+      <div class="hero" [innerHTML]="hero"></div>
+      <div class="term">
+        <div class="bar" [innerHTML]="bars[0]"></div>
+        <pre><code [innerHTML]="code"></code></pre>
+        <div class="bar" [innerHTML]="bars[1]"></div>
+        <pre class="out"><code [innerHTML]="output"></code></pre>
+      </div>
+    </div>
+
+    <div class="cols" id="measured">
+      <section>
+        <h2 [innerHTML]="measuredHeading"></h2>
+        <app-benchmark-table [headers]="headers" [rows]="rows" [caption]="captionText" />
+      </section>
+      <section id="limits">
+        <h2 [innerHTML]="limits.heading"></h2>
+        <div [innerHTML]="limits.list"></div>
+        <p class="note" [innerHTML]="limits.note"></p>
+      </section>
+      <section id="install">
+        <h2 [innerHTML]="install.heading"></h2>
+        <div [innerHTML]="install.list"></div>
+      </section>
+    </div>
+
+    <footer>
+      <div [innerHTML]="footer"></div>
+    </footer>
+  </div>
+</div>

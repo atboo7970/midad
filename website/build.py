@@ -50,6 +50,8 @@ import socket
 import subprocess
 import sys
 import tempfile
+
+import emit_app
 import time
 import urllib.error
 import urllib.parse
@@ -73,13 +75,118 @@ DOCS_URL = SITE_URL + "/docs"
 REPO = "https://github.com/mdexec/midad"
 RELEASES = REPO + "/releases"
 ISSUES = REPO + "/issues"
-LOGO = SITE_URL + "/assets/midad-logo-512.png"
+LOGO = SITE_URL + "/assets/og-image.png"
+APP_DIR = ROOT / "website" / "app"
+APP_CONTENT = APP_DIR / "src" / "content"
+APP_SLICE = ["/docs/handbook/types", "/docs/handbook/mutation",
+             "/docs/reference/builtins"]
+
+WORDMARK = (ASSETS / "wordmark.svg").read_text().replace(
+    "<svg ", '<svg class="wordmark" ', 1).strip()
 
 # The one sentence the whole site repeats, because it is the sentence a model
 # should be able to quote back.
 ONE_LINE = ("midad is a programming language whose source files are Markdown: a .md file "
             "with a midad: header is a program, the prose is its documentation, and the "
             "fenced blocks are the code.")
+
+def app_route_of(src):
+    """The app's URL path for a page: trailing slash, no .html, anywhere."""
+    if src == "index.md":
+        return "/docs/"
+    if src.endswith("index.md"):
+        return "/docs/" + src[: -len("index.md")]
+    return f"/docs/{src[:-3]}/"
+
+
+def app_page_name(src):
+    """The content file name for a page, derived from its route."""
+    if src == "index.md":
+        return "index"
+    stem = src[: -len("index.md")] if src.endswith("index.md") else src[:-3]
+    return stem.rstrip("/").replace("/", "-")
+
+
+def app_links(html, src):
+    """Rewrite a page's internal links to the URL the app serves.
+
+    The static pages are files next to each other; the app serves directories.
+    A link written for the file layout is one level short, so each one is
+    recomputed from the page's own route. Relative links only, because the site
+    is served under a base path and an absolute /docs/... would miss it.
+    """
+    here = pathlib.PurePosixPath(src).parent
+    base = pathlib.PurePosixPath(app_route_of(src).strip("/"))
+
+    def fix(m):
+        href = m.group(1)
+        if href.startswith(("http://", "https://", "#", "mailto:", "data:")):
+            return m.group(0)
+        path, sep, frag = href.partition("#")
+        if not path:
+            return m.group(0)
+        page = path.rstrip("/")
+        for suffix in (".html", ".md"):
+            if page.endswith(suffix):
+                page = page[: -len(suffix)]
+                break
+        else:
+            if "." in page.rsplit("/", 1)[-1]:
+                return m.group(0)      # a real file, not a page
+        # the page tree the app serves lives under docs/, and the route does too
+        target = posixpath.normpath("docs/" + (here / page).as_posix())
+        rel = os.path.relpath(target, str(base)).replace(os.sep, "/")
+        if rel == ".":
+            rel = "./"
+        elif not rel.endswith("/"):
+            rel += "/"
+        return f'href="{rel}{sep}{frag}"'
+
+    return re.sub(r'href="([^"]*)"', fix, html)
+
+
+def app_blocks(blocks, src):
+    """The same blocks, with the app's URLs in them."""
+    for block in blocks:
+        for field in ("html", "codeHtml"):
+            if isinstance(block.get(field), str):
+                block[field] = app_links(block[field], src)
+    return blocks
+
+
+def app_url(route):
+    """The URL the Angular app serves: no .html, and no trailing slash on a section.
+
+    The static pages this build also writes end in .html; a prerendered route
+    does not, and a canonical pointing at a URL the site does not serve is worse
+    than no canonical at all.
+    """
+    return SITE_URL + ("" if route == "/" else route.rstrip("/") + "/")
+
+
+def app_crumbs(crumbs_html):
+    """Breadcrumbs as app routes: RouterLink resolves those under the base path."""
+    trail = []
+    for crumb in emit_app.crumbs_of(crumbs_html):
+        href = crumb["href"]
+        if href.startswith(SITE_URL):
+            href = href[len(SITE_URL):] or "/"
+        if href.endswith(".html"):
+            href = href[:-5] + "/"
+        if href.startswith("/docs") and not href.endswith("/"):
+            href += "/"
+        trail.append({"href": href, "label": crumb["label"]})
+    return trail
+
+
+def app_jsonld(ld):
+    """The same structured data, with the app's URLs instead of the .html ones."""
+    if not ld:
+        return None
+    text = re.sub(r"\.html(?=[\"#])", "", ld)
+    text = text.replace("/index#", "/#").replace('/index"', '/"')
+    return json.loads(text)
+
 
 def workspace_version():
     """The version this site documents, read from the workspace Cargo.toml.
@@ -665,7 +772,7 @@ class Builder:
         self.out.mkdir(parents=True)
         shutil.copytree(ASSETS, self.out / "assets")
         (self.root / "assets").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / "assets" / "midad-logo-512.png", self.root / "assets" / "midad-logo-512.png")
+        shutil.copy2(ASSETS / "og-image.png", self.root / "assets" / "og-image.png")
 
         pages = []
         for src, label in self.flat_nav():
@@ -709,10 +816,139 @@ class Builder:
             self.audit(page, html)
 
         write_search(self.out, search)
+        self.search = search
+        self.write_app_content(pages)
+        self.write_app_landing()
         (self.out / "404.html").write_text(self.not_found())
         self.search = search
         self.write_root_files(pages)
         return pages
+
+    def write_app_content(self, pages):
+        """site.json: what the Angular layer prerenders from. Generated, not committed."""
+        order = [src for _section, items in NAV for src, _label in items]
+        labels = {src: label for _section, items in NAV for src, label in items}
+
+        def route_of(src):
+            return "/docs" if src == "index.md" else "/docs/" + src[:-3]
+
+        def neighbour(src, step):
+            if src not in order:
+                return None
+            i = order.index(src) + step
+            if i < 0 or i >= len(order):
+                return None
+            other = order[i]
+            return {"href": app_route_of(other), "label": labels[other]}
+
+        out = {}
+        for page in pages:
+            route = app_route_of(page.src)
+            article = re.search(r"<article[^>]*>(.*)</article>", page.body_html, re.S)
+            body = article.group(1) if article else page.body_html
+            body = re.sub(r"^\s*<h1[^>]*>.*?</h1>", "", body, count=1, flags=re.S)
+            out[route] = {
+                "route": route,
+                "src": page.src,
+                "title": page.title,
+                "description": page.description,
+                "canonical": app_url(route),
+                "section": self.section_of(page.src),
+                "generated": bool(getattr(page, "generated", False)),
+                "crumbs": app_crumbs(page.crumbs_html),
+                "toc": emit_app.toc_of(page.toc),
+                "blocks": app_blocks(emit_app.blocks_of(body), page.src),
+                "jsonld": app_jsonld(page.ld),
+                "prev": neighbour(page.src, -1),
+                "next": neighbour(page.src, 1),
+            }
+
+        all_routes = [app_route_of(p.src) for p in pages]
+        data = {
+            "version": VERSION,
+            "nav": [{"title": section,
+                     "items": [{"href": app_route_of(src), "label": label} for src, label in items]}
+                    for section, items in NAV],
+            "pages": out,
+            "search": self.search,
+            "prerender": ["/"] + all_routes,
+        }
+        target = APP_CONTENT / "site.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
+
+        # one file per page, so the app loads a page and not the whole site
+        pages_dir = APP_CONTENT / "pages"
+        if pages_dir.exists():
+            shutil.rmtree(pages_dir)
+        pages_dir.mkdir(parents=True)
+        for route, page in out.items():
+            name = app_page_name(page["src"])
+            (pages_dir / f"{name}.json").write_text(
+                json.dumps(page, ensure_ascii=False, separators=(",", ":")))
+        (APP_CONTENT / "nav.json").write_text(
+            json.dumps({"version": VERSION, "nav": data["nav"]},
+                       ensure_ascii=False, separators=(",", ":")))
+
+        # every page is a route. Each one resolves its own data, so a page carries
+        # its own content and the bundle never holds the whole site.
+        routes = [
+            "  { path: '', loadComponent: () => import('../app/pages/landing/landing')"
+            ".then(m => m.Landing), data: { route: '/' } },"
+        ] + [
+            f"  {{ path: '{r.strip('/')}', loadComponent: () => import('../app/pages/doc-page/doc-page')"
+            f".then(m => m.DocPage), resolve: {{ page: pageResolver }}, data: {{ route: '{r}' }} }},"
+            for r in all_routes
+        ]
+        (APP_CONTENT / "routes.generated.ts").write_text(
+            "// generated by website/build.py; do not edit\n"
+            "import { Routes } from '@angular/router';\n"
+            "import { pageResolver } from '../app/pages/doc-page/doc-page';\n\n"
+            "export const APP_ROUTES: Routes = [\n" + "\n".join(routes) + "\n];\n")
+
+        # the pages the app imports: a static import per route, so each prerendered
+        # page ships with its own data and nothing else
+        names = [app_page_name(p.src) for p in pages]
+        entries = "\n".join(
+            f"  '{name}': () => import('./pages/{name}.json')," for name in names)
+        (APP_CONTENT / "pages.generated.ts").write_text(
+            "// generated by website/build.py; do not edit\n"
+            "// one loader per page, so a route ships its own content and nothing else\n"
+            "export const PAGE_LOADERS: Record<string, () => Promise<{ default: unknown }>> = {\n"
+            + entries
+            + "\n};\n")
+
+        # the search index is served from the app root, with the app's URLs in it:
+        # a hit has to land on a route the app actually serves, not on a .html file
+        public = APP_DIR / "public"
+        public.mkdir(parents=True, exist_ok=True)
+
+        def app_hits(rows):
+            for row in rows:
+                url = row.get("u") or ""
+                url = url[:-5] if url.endswith(".html") else url
+                row["u"] = "/docs/" if url in ("", "index") else "/docs/" + url.rstrip("/") + "/"
+            return rows
+
+        (public / "search-index.json").write_text(json.dumps(
+            app_hits(json.loads((self.out / "search-index.json").read_text())),
+            ensure_ascii=False, separators=(",", ":")))
+        if (public / "search").exists():
+            shutil.rmtree(public / "search")
+        (public / "search").mkdir(parents=True)
+        for shard in sorted((self.out / "search").glob("*.json")):
+            rows = app_hits(json.loads(shard.read_text()))
+            (public / "search" / shard.name).write_text(json.dumps(
+                rows, ensure_ascii=False, separators=(",", ":")))
+        return data
+
+    def write_app_landing(self):
+        """The landing page, cut into the pieces the Angular landing renders."""
+        data = emit_app.landing_of((SITE_ROOT / "landing.html").read_text())
+        data["version"] = VERSION
+        target = APP_CONTENT / "landing.json"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
 
     def prepare(self, page):
         """Everything the head and the crawler files need, before the page is laid out."""
@@ -735,6 +971,28 @@ class Builder:
         (self.root / "robots.txt").write_text(robots_txt())
         (self.root / "llms.txt").write_text(llms_txt(pages))
         (self.root / "llms-full.txt").write_text(llms_full(self, pages))
+        self.write_app_crawler_files()
+
+    def write_app_crawler_files(self):
+        """The same crawler files, in the URL shape the app serves.
+
+        They are derived from the ones above rather than written twice, so a
+        sitemap entry and a canonical cannot drift apart: same source, one
+        substitution.
+        """
+        public = APP_DIR / "public"
+        public.mkdir(parents=True, exist_ok=True)
+
+        def app_shape(text):
+            text = re.sub(r'(https://mdexec\.github\.io/midad/docs/[^)"<\s]*?)\.html',
+                          r'\1/', text)
+            # a page named index is its directory's URL, not a child of it
+            return text.replace("/index/", "/")
+
+        for name in ("sitemap.xml", "robots.txt", "llms.txt", "llms-full.txt"):
+            source = self.root / name
+            if source.exists():
+                (public / name).write_text(app_shape(source.read_text()))
 
     def audit(self, page, html):
         """The gate: a page that is missing its crawler pieces fails the build."""
@@ -822,6 +1080,12 @@ class Builder:
         desc = esc_attr(page.description)
         url = page_url(src)
         facts = page.facts_html
+        gen_caption = ('<p class="gen-caption">generated from midad spec --json '
+                       'at build time; not edited by hand</p>' if page.generated else "")
+        limits_note = ("" if src == "limits.md" else
+                       '<aside class="limits-note">This page describes what works. '
+                       f'What does not work yet is on <a href="{rel_href(src, "limits.html")}">'
+                       'one page</a>.</aside>')
         return f"""<!doctype html>
     <html lang="en">
     <head>
@@ -841,8 +1105,14 @@ class Builder:
     <meta name="twitter:title" content="{title} - midad docs">
     <meta name="twitter:description" content="{desc}">
     <meta name="twitter:image" content="{LOGO}">
+    <link rel="preload" href="{rel_href(src, 'assets/fonts/plex-sans-var.woff2')}" as="font" type="font/woff2" crossorigin>
+    <link rel="preload" href="{rel_href(src, 'assets/fonts/instrument-serif-400.woff2')}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{rel_href(src, 'assets/docs.css')}">
-    <link rel="icon" href="{LOGO}">
+    <link rel="icon" href="{rel_href(src, 'assets/favicon.svg')}" type="image/svg+xml">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#fbfaf6" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#101214" media="(prefers-color-scheme: dark)">
+    <script>try{{var t=localStorage.getItem("midad-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}}catch(e){{}}</script>
     <script type="application/ld+json">
     {page.ld}
     </script>
@@ -850,7 +1120,7 @@ class Builder:
     <body>
     <header class="top">
       <div class="top-inner">
-    <a class="brand" href="{rel_href(src, 'index.html')}"><span class="mark">m</span> midad <span class="tag">docs</span></a>
+    <a class="brand" href="{rel_href(src, 'index.html')}">{WORDMARK}<span class="docs">docs</span></a>
     <input id="q" type="search" placeholder="Search the docs" autocomplete="off"
            spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results"
            aria-autocomplete="list" aria-label="Search the docs">
@@ -859,6 +1129,9 @@ class Builder:
       <a href="{REPO}">GitHub</a>
       <a href="{RELEASES}">Releases</a>
     </nav>
+    <button class="theme" id="theme" type="button" aria-label="Switch between light and dark">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18" fill="currentColor" stroke="none"/></svg>
+    </button>
       </div>
       <div id="results" class="results" role="listbox" aria-label="Search results" hidden></div>
     </header>
@@ -871,9 +1144,11 @@ class Builder:
     {page.crumbs_html}
     <article>
       <h1>{title}</h1>
+      {gen_caption}
       {page.body_html}
       {facts}
     </article>
+    {limits_note}
     <nav class="pager" aria-label="Previous and next page">{prev_next}</nav>
     <footer>
       <span>midad {esc(VERSION)} &middot; MIT</span>
@@ -881,6 +1156,7 @@ class Builder:
       <a href="{REPO}/blob/main/docs/LIMITS.md">Known limits</a>
     </footer>
       </main>
+    {page.toc}
     </div>
     <script src="{rel_href(src, 'assets/docs.js')}"></script>
     </body>
@@ -1002,7 +1278,8 @@ def build_toc(tokens):
     walk(tokens)
     if not items:
         return ""
-    return '<div class="toc"><div class="group-title">On this page</div><ul>' + "".join(items) + "</ul></div>"
+    return ('<details class="toc" id="toc" open><summary>On this page</summary>'
+            '<ul>' + "".join(items) + "</ul></details>")
 
 
 LINK = re.compile(r'href="([^"]+)"')
