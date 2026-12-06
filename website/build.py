@@ -870,6 +870,7 @@ class Builder:
         write_search(self.out, search)
         self.search = search
         self.write_app_content(pages)
+        self.write_landing_updates()
         self.write_app_landing()
         (self.out / "404.html").write_text(self.not_found())
         self.search = search
@@ -997,10 +998,15 @@ class Builder:
                 rows, ensure_ascii=False, separators=(",", ":")))
         return data
 
+    def write_landing_updates(self):
+        """The closing note on the landing page: the last three releases."""
+        write_landing_updates()
+
     def write_app_landing(self):
         """The landing page, cut into the pieces the Angular landing renders."""
         data = emit_app.landing_of((SITE_ROOT / "landing.html").read_text())
         data["version"] = VERSION
+        data["updates"] = {"items": updates_of(), "more": "/releases/"}
         target = APP_CONTENT / "landing.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")))
@@ -1604,6 +1610,66 @@ softened, reordered or left out.</div>
 # ---------------------------------------------------------------------------
 # releases: one page per CHANGELOG.md entry, written by the build
 # ---------------------------------------------------------------------------
+
+
+def updates_of(count=3):
+    """The last few releases, as the landing page's closing note.
+
+    Same input as the release pages: CHANGELOG.md. A version appears here
+    because its entry is in the changelog, with the date and the first thing
+    that entry says. Nothing is written twice.
+    """
+    items = []
+    for release in CHANGELOG_RELEASES[:count]:
+        slug = release_slug(release["version"])
+        line = first_line_of(release["body"], limit=200)
+        if len(line) > 110:
+            cut = line[:110].rsplit(" ", 1)[0].rstrip(".,;:")
+            line = cut + "…"
+        items.append({
+            "version": release["version"],
+            "date": release["date"],
+            "line": line,
+            "href": f"/releases/{slug}/",
+        })
+    return items
+
+
+def updates_html(items):
+    """The section, in the same shape the app renders: heading, rows, one link."""
+    rows = "\n".join(
+        f'      <li><a href="{item["href"]}"><span class="ver">{item["version"]}</span>'
+        f'<span class="date">{item["date"]}</span>'
+        f'<span class="line">{esc(item["line"])}</span></a></li>'
+        for item in items)
+    return (
+        '<!-- updates:begin: written by build.py from CHANGELOG.md, do not edit -->\n'
+        '<section id="updates" class="updates">\n'
+        '  <h2><span class="en">updates</span><span class="ar" lang="ar">آخر التحديثات</span></h2>\n'
+        '  <ul class="rel">\n'
+        f'{rows}\n'
+        '  </ul>\n'
+        '  <p class="note"><a href="/releases/"><span class="en">Every release, with the changelog entry it came from</span>'
+        '<span class="ar" lang="ar">كل الإصدارات، مع مدخل السجل الذي جاءت منه</span></a></p>\n'
+        '</section>\n'
+        '<!-- updates:end -->'
+    )
+
+
+def write_landing_updates():
+    """Put the closing note into the hand-written landing page, between markers.
+
+    The page is hand-written, but this block is not: it is the changelog, and
+    the build owns it. site/index.html is the export of this file, so the app
+    and the export show the same three releases.
+    """
+    path = SITE_ROOT / "landing.html"
+    source = path.read_text()
+    block = updates_html(updates_of())
+    pattern = re.compile(r"<!-- updates:begin.*?<!-- updates:end -->", re.S)
+    if not pattern.search(source):
+        sys.exit("landing.html has no updates markers for build.py to fill")
+    path.write_text(pattern.sub(lambda _: block, source))
 
 
 def first_line_of(body, limit=150):

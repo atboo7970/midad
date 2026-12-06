@@ -72,6 +72,12 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
 .landing .tblwrap .tbl{min-width:320px}
 .landing .note{font-size:11.5px;color:var(--muted);margin:8px 0 0}
+.landing .updates{order:5;border-top:1px solid var(--rule);padding:16px 0 22px}
+.landing .updates ul.rel{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 20px}
+.landing .updates li a{display:block;border:0;padding:2px 0 10px}
+.landing .updates .ver{font-family:var(--mono);font-size:12.5px;color:var(--ink)}
+.landing .updates .date{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--muted);margin-left:8px}
+.landing .updates .line{display:block;margin-top:4px;font-size:12.5px;line-height:1.45;color:var(--body)}
 .landing footer{display:block;width:100%;max-width:none;border-top:1px solid var(--rule);margin-top:0;padding:12px 0 40px;color:var(--muted);font-size:11px}
 .landing footer .row{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 .landing footer a{border:0;color:var(--muted)}
@@ -127,6 +133,7 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .docindex{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 @media (max-width:640px){
+.landing .updates ul.rel{grid-template-columns:1fr;gap:0}
 .landing .docindex{grid-template-columns:1fr;gap:0}
 .landing .docindex .grp{padding-top:10px}
 }
@@ -141,5 +148,5 @@ html[lang="en"] .landing .ar, html[lang="ar"] .landing .en{display:none!importan
 .landing .term{order:2;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule)}
 .landing .cols{order:3}
 .landing .docindex{order:4;border-top:1px solid var(--rule);margin-top:0;padding:16px 0 22px}
-.landing footer{order:5}
+.landing footer{order:6}
 }

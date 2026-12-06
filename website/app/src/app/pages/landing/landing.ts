@@ -36,6 +36,7 @@ const DATA = landing as unknown as {
   measured: { heading: string; headers: string[]; rows: BenchRow[]; caption: string };
   limits: Region;
   install: Region;
+  updates: { items: { version: string; date: string; line: string; href: string }[]; more: string };
   footer: string;
 };
 
@@ -57,6 +58,8 @@ export class Landing {
   readonly rows = DATA.measured.rows;
   readonly limits = DATA.limits;
   readonly install = DATA.install;
+  readonly updates = DATA.updates.items;
+  readonly updatesMore = 'Every release, with the changelog entry it came from';
   readonly captionText = DATA.measured.caption;
 
   readonly hero = this.safe(DATA.hero);
@@ -64,6 +67,7 @@ export class Landing {
   readonly code = this.safe(DATA.term.code.codeHtml);
   readonly output = this.safe(DATA.term.output.codeHtml);
   readonly measuredHeading = this.safe(DATA.measured.heading);
+  readonly updatesHeading = this.safe('<span class="en">updates</span><span class="ar" lang="ar">آخر التحديثات</span>');
   readonly footer = this.safe(DATA.footer);
 
   constructor() {
