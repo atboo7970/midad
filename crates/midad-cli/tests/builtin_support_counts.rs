@@ -4,7 +4,7 @@
 //! so this recounts the table and fails when the two disagree: the number a
 //! reader sees cannot drift away from the rows it summarises.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 
 fn root() -> PathBuf {
@@ -74,10 +74,18 @@ fn the_count_table_matches_the_rows_it_summarises() {
         tally(&rows, 2, "no, refused"),
         "Cranelift refuses by name"
     );
+    // A cell that carries a compiler message is a probe error, not a support
+    // answer, whichever column it sits in. The count is of those cells, so a
+    // truncated error can never be read as a result.
+    let errors = rows
+        .iter()
+        .flat_map(|row| row.iter().take(4).skip(1))
+        .filter(|cell| cell.contains("\u{00d7} E"))
+        .count();
     assert_eq!(
-        get("probe refused by the checker"),
-        tally(&rows, 3, "probe refused by the checker"),
-        "probe refused by the checker"
+        get("cells that are a probe error rather than an answer"),
+        errors,
+        "cells that are a probe error rather than an answer"
     );
 }
 
@@ -101,4 +109,33 @@ fn the_pages_that_used_to_restate_the_counts_link_to_the_table() {
              measured count to reach"
         );
     }
+}
+
+/// Every name the checker dispatches has a row, and every row names a builtin
+/// that exists. `lower` sat in the dispatch set with no measurement, which is
+/// how the page and `midad spec` came to disagree about the count.
+#[test]
+fn the_table_covers_every_builtin_the_checker_knows() {
+    let root = root();
+    let Ok(text) = std::fs::read_to_string(root.join("docs/BUILTIN-SUPPORT.md")) else {
+        return;
+    };
+    let rows: BTreeSet<String> = measured_rows(&text)
+        .into_iter()
+        .filter_map(|row| row.first().map(|cell| cell.trim_matches('`').to_string()))
+        .collect();
+    let known: BTreeSet<String> = midad_core::check::BUILTIN_NAMES
+        .iter()
+        .map(|name| name.to_string())
+        .collect();
+    let missing: Vec<&String> = known.difference(&rows).collect();
+    let extra: Vec<&String> = rows.difference(&known).collect();
+    assert!(
+        missing.is_empty(),
+        "these builtins have no measured row in docs/BUILTIN-SUPPORT.md: {missing:?}"
+    );
+    assert!(
+        extra.is_empty(),
+        "these rows name builtins the checker does not dispatch: {extra:?}"
+    );
 }
