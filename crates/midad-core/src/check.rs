@@ -306,6 +306,18 @@ fn fs_ok_runtime_inner(list: &[String], target: &str) -> bool {
             if link {
                 return false;
             }
+            // The target's final component is a slot too. When the target does
+            // not exist yet, `resolve_for_grant` keeps the name it was given, so
+            // a symlink standing there stays textually inside the grant while
+            // the open lands wherever the link points. A dangling link is the
+            // shape that reached this far, so the name is refused the same way a
+            // symlink at an exact grant is.
+            let target_link = std::fs::symlink_metadata(target)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if target_link {
+                return false;
+            }
             match (resolved.as_ref(), std::fs::canonicalize(dir)) {
                 (Some(r), Ok(d)) => r.starts_with(&d) && r != &d,
                 _ => false,
