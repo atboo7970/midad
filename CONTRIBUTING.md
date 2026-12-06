@@ -59,6 +59,7 @@ reads exactly like a codegen bug.
 | `crates/midad-cli` | the `midad` binary: `check`, `run`, `build`, `fmt`, `explain`, `spec`, `ast`, `vendor`, `new`, and the server behind `midad run --listen` |
 | `crates/midad-native` | Cranelift backend, C backend, the C runtime header |
 | `crates/midad-rt` | the runtime a compiled binary links: values, strings, HTTP, JSON |
+| `crates/midad-net` | where a program may connect: the address rules both the interpreter and a compiled binary ask |
 | `crates/midad-bench` | the benchmark programs |
 | `docs/` | the spec, the limits, the security model, the review and the sprint log |
 | `eval/` | the task set, the reference solutions, the coverage report |

@@ -6,6 +6,16 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- One copy of the address rules, in a new crate. `crates/midad-net` holds the
+  decision about where `http_get` may connect: the private-address test, the URL
+  split, the interpreter's `net` exception, and the pin for the address that was
+  checked. The interpreter asks it with the program's grants, and the runtime
+  inside a compiled binary asks it with no grant list at all, so the SSRF guard
+  is the same code on both paths instead of two copies that had already drifted.
+  A native `http_get` now also pins the checked address with `curl --resolve`, so
+  a second DNS answer cannot swap it between the check and the connection.
+  `midad-core::netguard` is a re-export, and `midad-net` has its own tests.
+
 - The documentation now matches the code in the eight places where it did not,
   and a test keeps it that way. `README.md` says how a `native-handlers` build
   serves routes instead of calling HTTP interpreter-only, and lists `db` and `ai`
