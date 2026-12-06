@@ -30,12 +30,15 @@ test that shows it.
   and `past_the_connection_ceiling_the_next_one_gets_503` in
   `crates/midad-cli/tests/serve_limits.rs`.
 - **A compiled binary checks the address it fetches.** `midad_rt_http_get`
-  resolves the host and refuses any non-public address before running `curl`,
-  ignores the proxy environment, and answers a named error when `curl` is absent,
-  so the SSRF guard is no longer interpreter-only. It is stricter than the
-  interpreter: with no permission table in a native build it refuses every
-  private address rather than the ones the program did not name. Test:
-  `a_compiled_binary_refuses_a_private_address` in `four_paths.rs`.
+  resolves the host, refuses any non-public address before running `curl`, pins
+  the checked address with `--resolve`, ignores the proxy environment, and
+  answers a named error when `curl` is absent, so the SSRF guard is no longer
+  interpreter-only. The rules are one crate, `midad-net`, which the interpreter
+  asks with the program's `net` grants and a native build asks with no grant list
+  at all, so it is stricter there: it refuses every private address rather than
+  the ones the program did not name. Test:
+  `a_compiled_binary_refuses_a_private_address` in `four_paths.rs`, and the rules
+  themselves in `crates/midad-net/src/lib.rs`.
 - **A single file read or write is capped at 16 MiB.** The cap is checked before
   the read and again on what came back, going over it is a named runtime error,
   and the native paths carry the same message. A route that reads a path it did

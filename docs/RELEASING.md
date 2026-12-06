@@ -1,9 +1,9 @@
 # Releasing a version
 
-Five crates ship from this workspace: `midad-rt`, `midad-core`, `midad-native`,
-`midad` (the CLI, in `crates/midad-cli`) and `midad-bench`. A release is one
-version number across all five, published in dependency order, and verified by
-installing the result on a machine that is not this one.
+Six crates ship from this workspace: `midad-net`, `midad-rt`, `midad-core`,
+`midad-native`, `midad` (the CLI, in `crates/midad-cli`) and `midad-bench`. A
+release is one version number across all six, published in dependency order, and
+verified by installing the result on a machine that is not this one.
 
 Nothing here runs on a guess. If a step cannot be checked, the release stops
 until it can.
@@ -38,6 +38,7 @@ One number, five places:
 - `[workspace.package] version` in `Cargo.toml`.
 - `midad-core` and `midad-native` pins in `crates/midad-cli/Cargo.toml`.
 - `midad-core` and `midad-rt` pins in `crates/midad-native/Cargo.toml`.
+- `midad-net` pins in `crates/midad-core/Cargo.toml` and `crates/midad-rt/Cargo.toml`.
 
 A crate whose pin does not match the workspace version publishes a dependency
 range that does not exist yet, and the publish fails at the last step.
@@ -47,6 +48,7 @@ range that does not exist yet, and the publish fails at the last step.
 Before publishing, read the file list of each crate:
 
 ```sh
+cargo package --list -p midad-net
 cargo package --list -p midad-rt
 cargo package --list -p midad-core
 cargo package --list -p midad-native
@@ -60,13 +62,16 @@ also the last chance to notice a file that should not be in the package.
 
 ## Order
 
-`midad-rt` → `midad-core` → `midad-native` → `midad` → `midad-bench`.
+`midad-net` → `midad-rt` → `midad-core` → `midad-native` → `midad` →
+`midad-bench`.
 
-That is the dependency order: `midad-rt` is a leaf, `midad-core` depends on
-nothing in the workspace, `midad-native` depends on both, `midad` on
-`midad-core` and `midad-native`, and `midad-bench` on `midad-core`.
+That is the dependency order: `midad-net` is a leaf with no dependencies at all,
+`midad-rt` depends on it, `midad-core` on it, `midad-native` on `midad-core` and
+`midad-rt`, `midad` on `midad-core` and `midad-native`, and `midad-bench` on
+`midad-core`.
 
 ```sh
+cargo publish -p midad-net
 cargo publish -p midad-rt
 # wait for the index to show the version before the next one
 cargo publish -p midad-core
