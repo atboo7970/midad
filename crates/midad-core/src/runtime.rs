@@ -2078,9 +2078,9 @@ fn http_get_follow(url: &str, net: &[String], span: Span) -> R<Option<String>> {
             Err(crate::netguard::Refusal::NoHost) => return Ok(None),
             Err(crate::netguard::Refusal::Denied(why)) => return rt(span, format!("`http_get` on \"{current}\" denied: {why}")),
         };
-        let Some((status, location, body)) = fetch_once(&current, pin.as_deref()) else { return Ok(None) };
+        let Some((status, location, body)) = midad_net::client::fetch_once(&current, pin.as_ref()) else { return Ok(None) };
         if (300..400).contains(&status) && !location.is_empty() {
-            current = match absolute_location(&current, &location) {
+            current = match midad_net::client::absolute_location(&current, &location) {
                 Some(l) => l,
                 None => return Ok(None),
             };
@@ -2094,24 +2094,6 @@ fn http_get_follow(url: &str, net: &[String], span: Span) -> R<Option<String>> {
     Ok(None)
 }
 
-/// A `location` header as an absolute URL. curl did this for us; the in-process
-/// client leaves it to the caller. Only absolute and root-relative forms are
-/// followed, anything else ends the chain.
-fn absolute_location(base: &str, loc: &str) -> Option<String> {
-    let lower = loc.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") {
-        return Some(loc.to_string());
-    }
-    if loc.starts_with('/') && !loc.starts_with("//") {
-        let (scheme, rest) = base.split_once("://")?;
-        let host = rest.split(['/', '?', '#']).next()?;
-        return Some(format!("{scheme}://{host}{loc}"));
-    }
-    None
-}
-
-/// The largest body `http_get` returns.
-const MAX_HTTP_BODY: u64 = 16 * 1024 * 1024;
 
 /// The most a single file read or write may move, the same 16 MiB a fetched
 /// body is capped at. A request that reads a path it did not choose must not be
@@ -2146,56 +2128,8 @@ fn read_text_capped(path: &str) -> Result<Option<String>, String> {
     Ok(String::from_utf8(buf).ok())
 }
 
-/// Answers every lookup for the checked host with the address `netguard` already
-/// validated, so DNS cannot answer differently between the check and the
-/// connection.
-struct Pinned {
-    netloc: String,
-    addr: std::net::SocketAddr,
-}
 
-impl ureq::Resolver for Pinned {
-    fn resolve(&self, netloc: &str) -> std::io::Result<Vec<std::net::SocketAddr>> {
-        if netloc.eq_ignore_ascii_case(&self.netloc) {
-            Ok(vec![self.addr])
-        } else {
-            std::net::ToSocketAddrs::to_socket_addrs(netloc).map(|i| i.collect())
-        }
-    }
-}
 
-/// One request, no redirect following: the status, the `location` header and
-/// the body. `None` for any failure, a body over the cap, or a 4xx/5xx.
-/// In-process client: no `curl` binary, no proxy environment variables, no
-/// `~/.curlrc`.
-fn fetch_once(url: &str, pin: Option<&str>) -> Option<(u16, String, String)> {
-    use std::io::Read;
-    let mut b = ureq::AgentBuilder::new()
-        .redirects(0)
-        .timeout(std::time::Duration::from_secs(30))
-        .user_agent("midad");
-    if let Some(p) = pin {
-        // "host:port:addr", addr may be `[v6]`.
-        let mut it = p.splitn(3, ':');
-        let (host, port, addr) = (it.next()?, it.next()?, it.next()?);
-        let ip: std::net::IpAddr = addr.trim_matches(['[', ']']).parse().ok()?;
-        let port: u16 = port.parse().ok()?;
-        b = b.resolver(Pinned { netloc: format!("{host}:{port}"), addr: std::net::SocketAddr::new(ip, port) });
-    }
-    let resp = match b.build().get(url).call() {
-        Ok(r) => r,
-        Err(ureq::Error::Status(c, r)) if (300..400).contains(&c) => r,
-        Err(_) => return None,
-    };
-    let status = resp.status();
-    let location = resp.header("location").unwrap_or("").to_string();
-    let mut buf = Vec::new();
-    resp.into_reader().take(MAX_HTTP_BODY + 1).read_to_end(&mut buf).ok()?;
-    if buf.len() as u64 > MAX_HTTP_BODY {
-        return None;
-    }
-    Some((status, location, String::from_utf8_lossy(&buf).into_owned()))
-}
 
 /// Days since 1970-01-01 to a civil date, Howard Hinnant's algorithm.
 fn civil_from_days(z: i64) -> (i64, u32, u32) {
