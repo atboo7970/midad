@@ -4,7 +4,7 @@
 Three timed runs each, median reported, and the printed output of the three
 implementations is compared so a fast-but-wrong result cannot slip in.
 """
-import argparse, json, os, statistics, subprocess, tempfile, time
+import argparse, json, os, shutil, statistics, subprocess, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WORK = os.path.join(ROOT, "bench", "workloads")
@@ -62,6 +62,19 @@ def main():
         else:
             print("  native refused %s: %s" % (n, (r.stderr or r.stdout).strip()[:120]))
 
+    print("building the Rust column")
+    rust_bin = None
+    rust_dir = os.path.join(ROOT, "bench", "rust")
+    if os.path.isdir(rust_dir) and shutil.which("cargo"):
+        r = subprocess.run(["cargo", "build", "--release"], cwd=rust_dir, capture_output=True, text=True,
+                           env=dict(os.environ, CARGO_TARGET_DIR=os.path.join(BIN, "rust-target")))
+        if r.returncode == 0:
+            rust_bin = os.path.join(BIN, "rust-target", "release", "bench")
+        else:
+            print("  Rust column skipped: %s" % (r.stderr or r.stdout).strip()[:140])
+    else:
+        print("  Rust column skipped: no cargo, or no bench/rust")
+
     print("building midad programs through the C backend")
     c_bins = {}
     for n in names:
@@ -86,6 +99,12 @@ def main():
             cmds["c"] = [c_bins[n]]
         if n not in NO_INTERP:
             cmds["midad"] = [MIDAD, "run", os.path.join(WORK, n + ".md")]
+        # The Rust program covers the numeric and collection workloads; json,
+        # template and heavy are reported n/a there rather than approximated.
+        if rust_bin and os.path.exists(rust_bin):
+            probe = subprocess.run([rust_bin, n], capture_output=True, text=True)
+            if probe.returncode == 0:
+                cmds["rust"] = [rust_bin, n]
         outs, times, spread = {}, {}, {}
         for lang, cmd in cmds.items():
             ts = []
@@ -103,16 +122,17 @@ def main():
         nat = ("native %7.1f ms | " % times["native"]) if "native" in times else "native    n/a    | "
         ccol = ("c %7.1f ms | " % times["c"]) if "c" in times else "c    n/a       | "
         interp = ("midad %8.1f ms | " % times["midad"]) if "midad" in times else "midad    skipped   | "
-        print("%-10s %s%s%sgo %7.1f ms (spread %4.1f%%) | node %7.1f ms (spread %4.1f%%) | same output: %s"
-              % (n, interp, nat, ccol, times["go"], spread["go"]["spread_pct"],
+        rust_col = ("rust %7.1f ms | " % times["rust"]) if "rust" in times else "rust    n/a    | "
+        print("%-10s %s%s%s%sgo %7.1f ms (spread %4.1f%%) | node %7.1f ms (spread %4.1f%%) | same output: %s"
+              % (n, interp, nat, ccol, rust_col, times["go"], spread["go"]["spread_pct"],
                  times["node"], spread["node"]["spread_pct"], same))
 
-    print("\n| workload | midad interpreter | midad native (Cranelift) | midad native (C) | Go | Node |")
-    print("| --- | --- | --- | --- | --- | --- |")
+    print("\n| workload | midad interpreter | midad native (Cranelift) | midad native (C) | Rust | Go | Node |")
+    print("| --- | --- | --- | --- | --- | --- | --- |")
     for n, t, same, _, _sp in rows:
         f = lambda k: ("%.0f ms" % t[k]) if k in t else "n/a"
-        print("| %s | %s | %s | %s | %s | %s |"
-              % (n, f("midad"), f("native"), f("c"), f("go"), f("node")))
+        print("| %s | %s | %s | %s | %s | %s | %s |"
+              % (n, f("midad"), f("native"), f("c"), f("rust"), f("go"), f("node")))
     print()
     for n, t, same, outs, _sp in rows:
         if not same:
