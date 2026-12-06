@@ -315,6 +315,7 @@ NAV = [
         ("handbook/intents.md", "AI intents"),
         ("handbook/database.md", "The database layer"),
         ("handbook/errors.md", "Errors and diagnostics"),
+        ("cookbook.md", "Cookbook"),
         ("handbook/layout.md", "Project layout"),
         ("handbook/performance.md", "Measured performance"),
     ]),
