@@ -367,8 +367,10 @@ def area_scores(f, docs, doc_lines, speeds):
     tested_codes = [c for c in codes if c in test_corpus]
     analyze_tests = 0
     for p in rust_files():
-        if os.path.basename(p) == "analyze.rs":
-            analyze_tests = len(re.findall(r"#\[test\]", read(p)))
+        # The analyzer's own tests, summed: a backend module can share the file
+        # name, and assigning per file let the one with no tests win.
+        if os.path.basename(p) == "analyze.rs" and os.sep + "tests" + os.sep in p:
+            analyze_tests += len(re.findall(r"#\[test\]", read(p)))
     # Each code is worth 4 points only if a test names it; an emitted code with
     # no test is evidence of the code, not of the check working.
     c = round(40 * len(tested_codes) / len(codes)) if codes else 0
