@@ -22,11 +22,35 @@ fn main() {
         "splitjoin" => splitjoin(),
         "lists" => lists(),
         "maps" => maps(),
+        "db" => db(),
         other => {
-            eprintln!("no such workload: {other} (loops, fib, strcat, splitjoin, lists, maps)");
+            eprintln!("no such workload: {other} (loops, fib, strcat, splitjoin, lists, maps, db)");
             std::process::exit(2);
         }
     }
+}
+
+/// A group-by over 200,000 records: the CPU side of a query, no storage engine.
+fn db() {
+    let mut sums: HashMap<String, u64> = HashMap::new();
+    let mut counts: HashMap<String, u64> = HashMap::new();
+    for i in 0u64..200_000 {
+        let key = format!("r{}", i % 97);
+        let amount = (i * 7) % 1000;
+        *sums.entry(key.clone()).or_insert(0) += amount;
+        *counts.entry(key).or_insert(0) += 1;
+    }
+    let mut total: u64 = 0;
+    let mut out = String::new();
+    for k in 0..97u64 {
+        let key = format!("r{k}");
+        let s = sums.get(&key).copied().unwrap_or(0);
+        let c = counts.get(&key).copied().unwrap_or(0);
+        total += s;
+        out.push_str(&format!("{key}={s}/{c}\n"));
+    }
+    out.push_str(&format!("total={total}"));
+    println!("{out}");
 }
 
 fn loops() {
