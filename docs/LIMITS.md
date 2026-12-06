@@ -308,7 +308,13 @@ instead of only where its data happens to be in scope. What they do not have:
 ## Not built at all
 
 - WebAssembly target, JS target, mobile targets.
-- A language server, editor integration, or a real formatter beyond `midad fmt`.
+- A language server: nothing in an editor diagnoses, completes or hovers.
+  `editors/vscode` does ship a TextMate grammar, a language configuration and the
+  `package.json` that loads them, which is syntax colouring and nothing more;
+  [copy that folder](../editors/vscode/README.md) into VS Code's extensions
+  directory to use it, and the same grammar is what Sublime Text, TextMate, Zed
+  and anything built on `syntect` read. It is not published to the marketplace.
+- A formatter beyond `midad fmt`.
 - Incremental builds; every `--native-all` build calls `cc` on the whole program.
 
 ## Directory grants
