@@ -298,6 +298,17 @@ NAV = [
         ("faq.md", "FAQ"),
         ("upgrading.md", "Upgrading from 0.1.x"),
     ]),
+    ("Learn", [
+        ("learn/01-run-a-program.md", "1. Run a program"),
+        ("learn/02-values.md", "2. Values and types"),
+        ("learn/03-decisions.md", "3. Decisions and loops"),
+        ("learn/04-functions.md", "4. Functions"),
+        ("learn/05-lists-and-maps.md", "5. Lists, maps and copies"),
+        ("learn/06-missing-and-errors.md", "6. Missing values and errors"),
+        ("learn/07-files-and-grants.md", "7. Files and grants"),
+        ("learn/08-a-project-and-a-server.md", "8. A project and a server"),
+        ("learn/09-state-build-ship.md", "9. State, build and ship"),
+    ]),
     ("Language tour", [
         ("tour/index.md", "One program, start to finish"),
     ]),

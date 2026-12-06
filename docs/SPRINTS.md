@@ -20,6 +20,32 @@ found here while reproducing the list: the friction the tester would hit next.
 
 Status values: `shipped`, `building`, `planned`, `not reproducible`.
 
+### 0.2.2 shipped, three ways past a grant closed (Dec 6)
+
+0.2.2 went out as five crates plus four release archives, tagged at `76cf59d`
+after `ci` and `pages` reported success on that commit, which is the rule 0.2.1
+introduced. `midad` 0.2.2 is on crates.io, published 09:16:25Z.
+
+It closes three holes that 0.2.0 and 0.2.1 shipped, all in one family: a check
+that held for a literal path and not for a name that pointed somewhere else.
+
+- A directory grant decided a target that did not exist yet by resolving its
+  parent and keeping its own name, so a symlink standing at that name stayed
+  inside the grant as text and the write landed on its target.
+- `persist:` had the same shape twice: the state file was loaded from whatever a
+  symlink pointed at, and `persist()` wrote `<path>.tmp`, a name no grant covers.
+- A route answered by a compiled handler spent no steps, so one request to a loop
+  that does not end held the runtime every other request waits for.
+
+0.2.2 also anchors a relative grant and a relative path to the directory of the
+`.md` file, so a grant cannot mean something different depending on where the
+process started, and `midad run` now prints the warnings `midad check` prints.
+
+The lesson from the third hole is the lesson from A3 and A6 in 0.2.1 again: the
+limit was enforced in the interpreter and not in the compiled path, and the
+parity suites compare answers rather than budgets. Every hole in this family has
+been a lane that was not covered, not a rule that was wrong.
+
 ### 0.2.0 shipped, 0.2.1 cut for the holes in it (Dec 6)
 
 0.2.0 went out as five crates plus four release archives, tagged at `ce09b29`.

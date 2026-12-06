@@ -129,7 +129,7 @@ numbers above are read off the binaries with `readelf --version-info`, not
 assumed. On macOS, `brew install mdexec/tap/midad` installs the same prebuilt
 binary from [mdexec/homebrew-tap](https://github.com/mdexec/homebrew-tap); its
 `Formula/midad.rb` carries the version and the four checksums of the release it
-was last updated for (0.2.1). `packaging/homebrew/midad.rb` in this repo is the
+was last updated for (0.2.2). `packaging/homebrew/midad.rb` in this repo is the
 template that update is made from.
 
 Or build from source: Rust (stable) and `cc`, about a minute. Go and Node are
