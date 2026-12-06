@@ -345,3 +345,82 @@ function show(req: map): map {{
     let second = http(native.port, r);
     assert!(!second.contains("swapped in"), "the grant table followed the swapped link: {second}");
 }
+
+const BUDGET: &str = r#"---
+midad: "0.1"
+module: nhb
+permissions:
+  listen: ["127.0.0.1:PORT"]
+---
+```fn
+function spin(req: map): map {
+  let i = 0;
+  while (true) {
+    i = i + 1;
+  }
+  return respond(200, {"i": i});
+}
+function spin_continue(req: map): map {
+  let i = 0;
+  while (true) {
+    i = i + 1;
+    if (i > 0) {
+      continue;
+    }
+  }
+  return respond(200, {"i": i});
+}
+function work(req: map): map {
+  let i = 0;
+  let s = 0;
+  while (i < 100000) {
+    s = s + i;
+    i = i + 1;
+  }
+  return respond(200, {"s": s});
+}
+function ok(req: map): map {
+  return respond(200, "ok");
+}
+```
+```route:GET /spin spin
+```
+```route:GET /spin2 spin_continue
+```
+```route:GET /work work
+```
+```route:GET /ok ok
+```
+"#;
+
+/// A compiled handler that never returns is bounded by the same budget the
+/// interpreter spends, and the server keeps answering: the request that spins
+/// gets a 500 and the next request on the same server is served.
+#[test]
+fn a_spinning_compiled_handler_is_bounded_and_the_server_keeps_serving() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let native = start(BUDGET, &["--native-handlers"], "spin");
+    let get = |path: &str| format!("GET {path} HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n");
+
+    for path in ["/spin", "/spin2"] {
+        let spun = http(native.port, &get(path));
+        assert!(spun.starts_with("HTTP/1.1 500"), "{path} was not bounded: {spun}");
+        assert!(
+            spun.contains("step budget exhausted"),
+            "{path} did not report the budget: {spun}"
+        );
+        let after = http(native.port, &get("/ok"));
+        assert!(after.starts_with("HTTP/1.1 200") && after.contains("ok"), "the server stopped serving after {path}: {after}");
+    }
+
+    // A loop that ends well inside the budget still answers, with the number the
+    // interpreter gives: the tick must not refuse real work.
+    let interp = start(BUDGET, &["--no-native-handlers"], "spini");
+    let want = http(interp.port, &get("/work"));
+    let got = http(native.port, &get("/work"));
+    assert!(want.contains("4999950000"), "the interpreter got the loop wrong: {want}");
+    assert_eq!(got, want, "a bounded loop answers differently when compiled");
+}
