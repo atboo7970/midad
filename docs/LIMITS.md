@@ -298,7 +298,10 @@ under a symlinked directory still works, a granted file that does not exist yet
 can still be written, and one that does not exist answers `None` on read. `*`
 means what it always meant, and `midad check` does not warn about `*` yet.
 Native builds refuse a directory grant by name, like `*`, because the native
-runtime has no path check of its own. Not covered: a file that is replaced by a
+runtime binds an exact grant and has no directory rule of its own. An exact
+grant is enforced the same way there as in the interpreter: the built binary
+carries its `fs_read` and `fs_write` paths and refuses a call whose path is not
+one of them, or whose path has a symlink in it, with the interpreter's message. Not covered: a file that is replaced by a
 symlink between the check and the open (a race), which needs `openat`-style
 handling and is not built.
 

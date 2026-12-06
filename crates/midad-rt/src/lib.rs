@@ -700,10 +700,101 @@ fn block_to_string(p: i64) -> String {
     String::from_utf8_lossy(unsafe { block_bytes(p) }).into_owned()
 }
 
+/// The paths a native build was granted, registered by its generated entry
+/// before the program runs.
+///
+/// A native grant binds a path, and the check below binds the same file the
+/// interpreter's check binds: the literal path, with no symlink standing in it.
+/// A host that registers nothing gets nothing, so a native `read_file` or
+/// `write_file` with no registration is denied rather than allowed.
+// A lock rather than a `OnceLock`: a process can compile more than one program
+// (the tests do), and the newest program's grants are the ones in force.
+static FS_GRANT_READ: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
+static FS_GRANT_WRITE: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
+
+/// Register the program's grants from Rust, for the JIT path, where the
+/// compiler runs in the same process as the runtime.
+pub fn set_fs_grants(read: &[String], write: &[String]) {
+    if let Ok(mut grants) = FS_GRANT_READ.write() {
+        *grants = Some(read.to_vec());
+    }
+    if let Ok(mut grants) = FS_GRANT_WRITE.write() {
+        *grants = Some(write.to_vec());
+    }
+}
+
+fn grant_list(ptr: *const u8, len: usize) -> Vec<String> {
+    if ptr.is_null() || len == 0 {
+        return Vec::new();
+    }
+    // SAFETY: the generated entry passes a data-section string of `len` bytes
+    // that outlives the call.
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    String::from_utf8_lossy(bytes)
+        .split('\n')
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Register the program's `fs_read` and `fs_write` grants, one path per line.
+///
+/// The generated entry of a native build calls this once, before the program
+/// runs. Registering twice keeps the first table.
+#[no_mangle]
+pub extern "C" fn midad_rt_grants_set(
+    read: *const u8,
+    read_len: usize,
+    write: *const u8,
+    write_len: usize,
+) {
+    let read = grant_list(read, read_len);
+    let write = grant_list(write, write_len);
+    set_fs_grants(&read, &write);
+}
+
+/// True when any component of `path` is a symlink.
+fn path_has_symlink(path: &str) -> bool {
+    let absolute = path.starts_with('/');
+    let mut prefix = String::new();
+    for part in path.split('/').filter(|part| !part.is_empty()) {
+        if absolute {
+            prefix.push('/');
+        }
+        prefix.push_str(part);
+        if let Ok(meta) = std::fs::symlink_metadata(&prefix) {
+            if meta.file_type().is_symlink() {
+                return true;
+            }
+        }
+        if !absolute {
+            prefix.push('/');
+        }
+    }
+    false
+}
+
+/// The one rule both native file builtins use: the literal path must be granted
+/// and no symlink may stand in it.
+fn fs_denied(path: &str, write: bool) -> bool {
+    let list = if write { &FS_GRANT_WRITE } else { &FS_GRANT_READ };
+    let granted = list
+        .read()
+        .ok()
+        .and_then(|paths| paths.as_ref().map(|paths| paths.iter().any(|granted| granted == path)))
+        .unwrap_or(false);
+    !granted || path_has_symlink(path)
+}
+
 /// Read an entire file into a new owned block; empty string on failure.
 #[no_mangle]
 pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
     let p = block_to_string(path);
+    if fs_denied(&p, false) {
+        runtime_fail(&format!(
+            "`read_file` on \"{p}\" denied: missing `fs_read` permission"
+        ));
+    }
     if let Ok(meta) = std::fs::metadata(&p) {
         if meta.len() > 16 * 1024 * 1024 {
             runtime_fail("`read_file` refused: the file is over the 16 MiB (16777216 byte) limit");
@@ -719,6 +810,11 @@ pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
     let p = block_to_string(path);
+    if fs_denied(&p, true) {
+        runtime_fail(&format!(
+            "`write_file` on \"{p}\" denied: missing `fs_write` permission"
+        ));
+    }
     let c = unsafe { block_bytes(contents) };
     i64::from(std::fs::write(&p, c).is_ok())
 }

@@ -279,6 +279,31 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
         }
     }
     em.out.push_str("#include <math.h>\n#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n");
+    // The granted paths, baked in so the runtime can hold a native grant to the
+    // file the interpreter's check holds it to: the literal path, with no
+    // symlink standing in it.
+    em.out.push_str("#define MX_GRANTS_DEFINED 1\n");
+    for (name, list) in [
+        ("read", &program.front.permissions.fs_read),
+        ("write", &program.front.permissions.fs_write),
+    ] {
+        if list.is_empty() {
+            let _ = writeln!(
+                em.out,
+                "static const char *const mx_grant_{name}[] = {{0}};\nstatic const size_t mx_grant_{name}_n = 0;"
+            );
+        } else {
+            let _ = writeln!(em.out, "static const char *const mx_grant_{name}[] = {{");
+            for path in list {
+                let _ = writeln!(em.out, "  \"{}\",", c_escape(path));
+            }
+            let _ = writeln!(
+                em.out,
+                "}};\nstatic const size_t mx_grant_{name}_n = {};",
+                list.len()
+            );
+        }
+    }
     em.out.push_str(FMT_F64);
     em.out.push_str(RUNTIME);
     em.out.push('\n');

@@ -1080,7 +1080,57 @@ static MxVal mx_bool(long b) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_BOOL
 
 /* read_file(path): Some(contents), or None when the file cannot be read. The
    permission check happens before the call is emitted, not here. */
+/* The paths a native build was granted, baked into the program by the codegen.
+   A native grant binds a path, and the run-time check here keeps it binding the
+   same file the interpreter's check binds: the literal path, with no symlink
+   standing in it. Without this a granted path that someone else can replace
+   reads or writes anything the process can reach. */
+#ifndef MX_GRANTS_DEFINED
+static const char *const mx_grant_read[] = {0};
+static const size_t mx_grant_read_n = 0;
+static const char *const mx_grant_write[] = {0};
+static const size_t mx_grant_write_n = 0;
+#endif
+
+#include <sys/stat.h>
+#include <unistd.h>
+
+static int mx_granted(const char *path, const char *const *list, size_t n) {
+  for (size_t i = 0; i < n; i++) {
+    if (list[i] && strcmp(list[i], path) == 0) return 1;
+  }
+  return 0;
+}
+
+/* True when any component of `path` is a symlink: the file the grant names is
+   then not the file the call would open. */
+static int mx_path_has_symlink(const char *path) {
+  char buf[4096];
+  size_t n = strlen(path);
+  if (n == 0 || n >= sizeof buf) return 1;
+  memcpy(buf, path, n + 1);
+  for (size_t i = 1; i <= n; i++) {
+    if (buf[i] != '/' && buf[i] != '\0') continue;
+    char save = buf[i];
+    buf[i] = '\0';
+    struct stat st;
+    int link = (lstat(buf, &st) == 0 && S_ISLNK(st.st_mode));
+    buf[i] = save;
+    if (link) return 1;
+  }
+  return 0;
+}
+
+static void mx_deny(const char *what, const char *path, const char *perm) {
+  char msg[4400];
+  snprintf(msg, sizeof msg, "`%s` on \"%s\" denied: missing `%s` permission", what, path, perm);
+  mx_trap(msg);
+}
+
 static MxVal mx_read_file(MxStr *p) {
+  if (!mx_granted(p->p, mx_grant_read, mx_grant_read_n) || mx_path_has_symlink(p->p)) {
+    mx_deny("read_file", p->p, "fs_read");
+  }
   FILE *f = fopen(p->p, "rb");
   if (!f) return mx_none();
   if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return mx_none(); }

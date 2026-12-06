@@ -1164,3 +1164,38 @@ fn native_build_refuses_a_wildcard_db_grant() {
     let msg = err.to_string();
     assert!(msg.contains("db"), "message: {msg}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_symlink_at_a_granted_path_is_refused() {
+    // A grant names a path, and the interpreter holds a call to the file that
+    // path names right now. A compiled binary that only compared the string
+    // would follow a symlink planted at the granted path and read whatever it
+    // points at, so the runtime check has to look at the path, not the string.
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let dir = unique_dir("c-symlink");
+    std::fs::create_dir_all(dir.join("data")).expect("data dir");
+    std::fs::write(dir.join("data/ok.txt"), "real contents\n").expect("write the real file");
+    let src = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"data/ok.txt\"]\n---\n```exec\nprint(unwrap_or(read_file(\"data/ok.txt\"), \"none\"));\n```\n";
+    let program = analyze(Box::leak(src.to_string().into_boxed_str()));
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+
+    let run = Command::new(&out).current_dir(&dir).output().expect("run built program");
+    assert!(run.status.success(), "the granted file must read: {:?}", run.status);
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "real contents");
+
+    std::fs::remove_file(dir.join("data/ok.txt")).expect("remove the real file");
+    std::os::unix::fs::symlink("/etc/passwd", dir.join("data/ok.txt")).expect("plant the symlink");
+    let run = Command::new(&out).current_dir(&dir).output().expect("run built program");
+    assert_eq!(run.status.code(), Some(1), "a symlink at the granted path must be refused");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(
+        err.contains("`read_file` on \"data/ok.txt\" denied: missing `fs_read` permission"),
+        "refusal did not name the missing permission: {err}"
+    );
+}
