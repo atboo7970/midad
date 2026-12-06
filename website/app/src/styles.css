@@ -400,12 +400,23 @@ figure.code::before {
   color: var(--muted);
   pointer-events: none;
 }
+figure.code.has-filename::before { content: none; }
 figure.code .filename {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
   font-family: var(--mono);
   font-size: 11.5px;
   color: var(--muted);
   padding: 6px 10px;
   border-bottom: 1px solid var(--rule);
+}
+figure.code .filename .lang {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
 figure.code pre {
   padding: 22px 12px 10px;

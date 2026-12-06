@@ -6,8 +6,10 @@ import { Platform } from '../../core/content';
   selector: 'app-code-block',
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <figure class="code" [attr.data-lang]="lang()">
-      @if (filename()) { <div class="filename">{{ filename() }}</div> }
+    <figure class="code" [attr.data-lang]="lang()" [class.has-filename]="!!filename()">
+      @if (filename()) {
+        <div class="filename"><span class="name">{{ filename() }}</span><span class="lang">{{ lang() }}</span></div>
+      }
       <pre><code [innerHTML]="code()"></code></pre>
       @if (browser) {
         <button class="copy" type="button" [class.done]="copied" (click)="copy()"
