@@ -87,48 +87,85 @@ BANDS = {
     ),
 }
 
-NEXT = {
-    "install": (
-        "Run each path on a clean machine in a workflow: download the published "
-        "archive and unpack it, `cargo install midad`, `brew install "
-        "mdexec/tap/midad`, and `sh install.sh` from a fresh clone. Each path that "
-        "gets a job is worth another point on the install-paths row, and downloading and "
-        "unpacking the published archive in that job is what turns the prebuilt "
-        "archive from half a point into one."
-    ),
-    "docs": (
-        "Publish the framework library: `lib/midad-web` has eight pages on requests, "
-        "responses, sessions, validation, passwords and views, and none of them is "
-        "reachable from the site, which is the two points sitting at zero. The rest is "
-        "smaller: name structured diagnostics and time zones on the published limits "
-        "page, where neither appears today."
-    ),
-    "tests": (
-        "Add a coverage measurement (`cargo llvm-cov` or `tarpaulin`) so the share of "
-        "the code the suite reaches is a number instead of a guess: that is the two "
-        "points sitting at zero. Fuzzing is three structured-mutation test files, and "
-        "a coverage-guided fuzzer would earn the other point."
-    ),
-    "surface": (
-        "The ten absent items are the roadmap's own list. Records, generics and "
-        "closures are worth the most because each one unblocks programs the "
-        "language cannot express today; a package manager with a lockfile is what "
-        "turns `vendor` into something a stranger can depend on."
-    ),
-    "tooling": (
-        "A language server is the largest single gap on this page: 4 points, and "
-        "nothing partial about it. The playground exists as an open pull request "
-        "and earns nothing until it is on the site; the editor grammar earns half "
-        "until it is published to the marketplace."
-    ),
-    "ecosystem": (
-        "This dimension moves when someone who is not us writes a program in "
-        "midad. The measurable first steps are the ones already in reach: publish "
-        "the editor extension, get the playground onto the site, and put the "
-        "language in front of a community that can try it without installing "
-        "anything."
-    ),
-}
+def next_steps():
+    """What would move each dimension, said against the tree it was measured in.
+
+    Two of these name a gap that can close: the library pages and the playground.
+    Once they are published, saying they are missing is the exact stale sentence
+    this page exists to catch, so the words follow the same measurement the rows
+    do instead of being written once and left to rot.
+    """
+    site_text = "".join(open(path, encoding="utf-8").read() for path in content_pages())
+    lib_docs = [name for name in sorted(os.listdir(os.path.join(ROOT, "lib", "midad-web")))
+                if name.endswith(".md")]
+    lib_on_site = [name for name in lib_docs if f"midad-web/{name}" in site_text]
+    lib_missing = [name for name in lib_docs if name not in lib_on_site]
+    has_playground = any("playground" in os.path.basename(p) for p in content_pages())
+    if not lib_on_site:
+        docs_next = (
+            "Publish the framework library: `lib/midad-web` has eight pages on requests, "
+            "responses, sessions, validation, passwords and views, and none of them is "
+            "reachable from the site, which is the two points sitting at zero. The rest is "
+            "smaller: name structured diagnostics and time zones on the published limits "
+            "page, where neither appears today."
+        )
+    elif lib_missing:
+        docs_next = (
+            f"The library is on the site: {len(lib_on_site)} of its {len(lib_docs)} pages "
+            f"are reachable from it, and {', '.join(lib_missing)} is not. That row earns "
+            "its share now instead of nothing. What is left on this dimension is small: "
+            "name structured diagnostics and time zones on the published limits page, "
+            "where neither appears today."
+        )
+    else:
+        docs_next = (
+            f"The library is on the site: all {len(lib_docs)} pages of `lib/midad-web` are "
+            "reachable from it, so the two points that were sitting at zero are back. What "
+            "is left is small: name structured diagnostics and time zones on the published "
+            "limits page, where neither appears today."
+        )
+
+    return {
+        "install": (
+            "Run each path on a clean machine in a workflow: download the published "
+            "archive and unpack it, `cargo install midad`, `brew install "
+            "mdexec/tap/midad`, and `sh install.sh` from a fresh clone. Each path that "
+            "gets a job is worth another point on the install-paths row, and downloading and "
+            "unpacking the published archive in that job is what turns the prebuilt "
+            "archive from half a point into one."
+        ),
+        "docs": docs_next,
+        "tests": (
+            "Add a coverage measurement (`cargo llvm-cov` or `tarpaulin`) so the share of "
+            "the code the suite reaches is a number instead of a guess: that is the two "
+            "points sitting at zero. Fuzzing is three structured-mutation test files, and "
+            "a coverage-guided fuzzer would earn the other point."
+        ),
+        "surface": (
+            "The ten absent items are the roadmap's own list. Records, generics and "
+            "closures are worth the most because each one unblocks programs the "
+            "language cannot express today; a package manager with a lockfile is what "
+            "turns `vendor` into something a stranger can depend on."
+        ),
+        "tooling": (
+            "A language server is the largest single gap on this page: 4 points, and "
+            "nothing partial about it. The playground exists as an open pull request "
+            "and earns nothing until it is on the site; the editor grammar earns half "
+            "until it is published to the marketplace."
+            if not has_playground else
+            "A language server is the largest single gap on this page: 4 points, and "
+            "nothing partial about it. The playground is published and earns its two "
+            "points; the editor grammar still earns half until it is published to the "
+            "marketplace."
+        ),
+        "ecosystem": (
+            "This dimension moves when someone who is not us writes a program in "
+            "midad. The measurable first steps are the ones already in reach: publish "
+            "the editor extension, and put the language in front of a community that "
+            "can try it without installing anything, which the playground page now "
+            "makes possible."
+        ),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -604,7 +641,9 @@ def tooling_checks(ext):
          "playground is an open pull request against main"
          if not any("playground" in os.path.basename(p) for p in content_pages())
          else "a playground page is published"),
-        "`website/content/`, pull request 12",
+        ("`website/content/playground.md`"
+         if any("playground" in os.path.basename(p) for p in content_pages())
+         else "`website/content/`, pull request 12"),
         0 if not any("playground" in os.path.basename(p) for p in content_pages()) else 2,
     )
     grammar = exists("editors/vscode/syntaxes/midad.tmLanguage.json")
@@ -790,7 +829,7 @@ def render(results):
         lines.append(f"| **dimension** | **the rows above, added up** "
                      f"| **{fmt(earned)} of {weight}** |")
         lines.append("")
-        lines.append(f"**How to move it.** {NEXT[key]}")
+        lines.append(f"**How to move it.** {next_steps()[key]}")
         lines.append("")
     lines.append("## What could not be measured")
     lines.append("")
