@@ -164,3 +164,23 @@ wherever the result is published.
 See `frozen.sha256` for the digests of `task.json`, `task_prompt.txt` and
 `docs/LLM-BRIEF.md` as used. `gen_prompts.py` refuses to generate prompts if the
 brief no longer matches.
+
+## Amendment 1, before the first cell was run
+
+One line of the prompt changed before any model was asked to do the task:
+"Return only the code, with no explanation and no example output" became
+"Return only the code, inside a single fenced code block, with no explanation
+and no example output."
+
+Why: while probing the interfaces (two throwaway messages, neither of them a
+cell of this eval, one of which was never answered), duck.ai was found to strip
+leading whitespace from any answer that is not in a fenced code block. A model
+that answered with raw indented Python would have failed on the interface's
+rendering rather than on its own code, and that would have hurt Python only,
+because Python is the only one of the four languages whose semantics depend on
+indentation. Asking every model for one fenced block, identically in all four
+languages, removes that artefact. It is not tuning towards midad: it applies to
+every cell and it asks for the same thing of every model.
+
+Nothing else changed. The task, the expected output, the scoring rule, the
+extraction rule and the model list are as registered above.

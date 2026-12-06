@@ -247,4 +247,4 @@ Definitions:
 
 The sentence must be a literal inside the program: do not read standard input, a file, or the network.
 
-Return only the code, with no explanation and no example output.
+Return only the code, inside a single fenced code block, with no explanation and no example output.
