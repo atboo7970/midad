@@ -6,6 +6,8 @@ what changed and what to do about it.
 
 ## 0.2.1 - 2026-12-06
 
+Summary: Four ways a program could reach past its `permissions:` block are closed, and a runaway recursion now stops at a limit the stack can hold instead of taking the server down.
+
 Security fixes. Most of these are a way a program got something its
 `permissions:` block did not name, and two are a program or one request taking
 the process down; 0.2.0 is public and carries all of them, so this release
@@ -42,6 +44,8 @@ exists before any other work.
 development harness. See docs/RELEASING.md.
 
 ## 0.2.0 - 2026-12-06
+
+Summary: A runaway program now stops on a time and step budget, `push`, `set_at` and `sort` change their first argument and answer nothing, and `null` is a value of its own again.
 
 - `midad new` writes a project `midad check .` accepts again. `routes/health.md`
   holds handlers and mounts nothing, which the layout rule refused with E0403
@@ -338,6 +342,8 @@ development harness. See docs/RELEASING.md.
 
 ## 0.1.2 - 2026-12-04
 
+Summary: Templates gained `if`/`else` and `for` loops, a form can post without JavaScript in front of it, and both native backends build commands and branching templates instead of refusing them.
+
 - The C backend builds a program's `command:` blocks and dispatches them the way `midad run file.md <command>` does. A native binary used to refuse any program with a command; now `main(argc, argv)` matches `argv[1]` against the commands, binds `args` to the words after it as a list of strings, runs that command alone (`exec` does not run), and prints ``unknown command `name` `` to stderr with exit 2 for a name it does not have. `commands_dispatch_like_the_interpreter` compares the binary against the interpreter for a command with arguments, a command without, no command and an unknown name. The Cranelift backend builds them too: each command body compiles to a function taking `args`, the generated C main dispatches on `argv[1]` to it, and `midad_rt_args_from` turns the process arguments into the list of strings, so a command behaves the same on both native backends and interpreted.
 - Cranelift renders a template into one growable buffer too, and it is now the fastest path on the render benchmark: 93 ms against 406 ms before, where Go takes 149 ms. Its runtime has no growable string (a block is a refcount, a length and bytes, with no capacity), so it gained a render buffer of its own (`midad_rt_buf_new`, `midad_rt_buf_put`, `midad_rt_buf_put_escaped`, `midad_rt_buf_done`), the emitter carries it through the template's blocks, and the finished render becomes one block. Every template goes out as its instruction list now, flat or not, so the flat plan path is gone from this backend as it is from the C backend. `BENCHMARKS.md` has the row.
 - A render writes into one growable buffer instead of allocating per piece. The C backend's template path built a string per hole (escaping allocated) and copied the whole accumulated text on every append (`concat` copies both sides), so rendering a 50-row table 200,000 times took 302 ms against Go's 147 ms. The buffer is now pre-sized from the template's static text, literals are copied into it, holes are formatted or escaped straight into it, and the finished string takes the buffer's bytes, so a render allocates one string and nothing per piece: the same benchmark, rerun on a quiet box, is 131 ms against Go's 157 ms, where it was 302 ms against 147 ms. `BENCHMARKS.md` has the before and after, including the first run's 702 ms interpreter number, which was a concurrent build and not a regression. Cranelift still uses the old path (its runtime has no growable string), and the interpreter is unchanged on this row.
@@ -360,6 +366,8 @@ development harness. See docs/RELEASING.md.
 - The `ffi_calls_libm` test named Linux shared objects only; it now picks `libSystem.B.dylib` on macOS, so the foreign-call path is tested there too. Not run on a Mac from here.
 
 ## 0.1.1 - 2026-12-04
+
+Summary: `/` is real division with `idiv` for the floor, integer overflow is refused on every backend including Cranelift, and a compiled program reports a runtime error in the same one-line form and exit status as the interpreter.
 
 ### Breaking changes (read before upgrading from 0.1.0)
 
@@ -491,6 +499,8 @@ once, not once per iteration.
 Nothing that parsed before parses differently.
 
 ## 0.1.0 - 2026-12-04
+
+Summary: The first release of the language, in which a `while` loop whose bound is not a literal runs the number of times it should instead of zero.
 
 ### Fixed: a `while` loop whose bound was not a literal ran zero times
 
