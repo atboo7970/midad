@@ -1,4 +1,5 @@
 mod new;
+mod progress;
 #[cfg(all(feature = "native-handlers", unix))]
 mod native_routes;
 mod serve;
@@ -56,6 +57,7 @@ fn report(path: &str, src: &str, d: &Diagnostic) {
 
 /// Render a diagnostic against the file it actually points at.
 fn report_diag(sources: &Sources, d: &Diagnostic) {
+    progress::clear_now();
     let (i, mut local) = sources.localize(d);
     // A module's names exist only inside the compiler; the message has to show
     // the name the user wrote, or it points at code that is nowhere on screen.
@@ -235,6 +237,7 @@ fn plain(code: Option<&str>, severity: &str, message: String, fix: Option<&str>)
 /// End a command on a failure that has no span: text mode prints the line it
 /// always printed, json mode adds it to the object and prints that instead.
 fn bail(rep: Option<CmdReport>, message: String, fix: Option<&str>, exit: u8) -> ExitCode {
+    progress::clear_now();
     match rep {
         Some(mut r) => {
             r.fail(None, message, fix);
@@ -255,6 +258,7 @@ fn done(
     text: Option<String>,
     exit: u8,
 ) -> ExitCode {
+    progress::clear_now();
     match rep.as_mut() {
         Some(r) => {
             r.at(phase);
@@ -1064,6 +1068,14 @@ fn build(sources: &Sources, path: &str, flags: &[String], mut rep: Option<CmdRep
         };
     }
     let out = flags.iter().position(|f| f == "-o").and_then(|i| flags.get(i + 1)).cloned().unwrap_or_else(|| path.trim_end_matches(".md").to_string());
+    // Everything past this point is the long, silent half of a build: emitting
+    // C, running `cc`, linking. The line is what says it is still working.
+    // Held until the function returns; dropping it erases the line.
+    let _progress = progress::Progress::start(if flags.iter().any(|f| f == "--native-all" || f == "--native") {
+        "compiling"
+    } else {
+        "writing the bundle"
+    });
     if flags.iter().any(|f| f == "--native-all") {
         let Some(prog) = prog else {
             return bail(rep, "parse failed".to_string(), None, 1);
@@ -1318,7 +1330,10 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
     let want_native = native_handlers.unwrap_or(serving);
     if want_native {
         #[cfg(all(feature = "native-handlers", unix))]
-        match native_routes::load(prog) {
+        let progress = progress::Progress::start("compiling route handlers");
+        let loaded = native_routes::load(prog);
+        progress.finish();
+        match loaded {
             Ok(n) => {
                 eprintln!("midad: route handlers run as native code: {}", n.names().join(", "));
                 rt.route_backend = Some(Box::new(n));

@@ -19,6 +19,23 @@
 
 use std::collections::HashMap;
 
+/// The phase a long build is in, when a caller wants to say so. The CLI
+/// installs a hook so its progress line can name the step; a library caller
+/// leaves it empty and pays nothing.
+static PHASE_HOOK: std::sync::OnceLock<fn(&'static str)> = std::sync::OnceLock::new();
+
+/// Report the steps of a native build to `hook`. Set once per process.
+pub fn set_phase_hook(hook: fn(&'static str)) {
+    let _ = PHASE_HOOK.set(hook);
+}
+
+/// Name the step the build is in, if anyone is listening.
+pub(crate) fn phase(name: &'static str) {
+    if let Some(hook) = PHASE_HOOK.get() {
+        hook(name);
+    }
+}
+
 use cranelift_codegen::ir::{types, AbiParam, BlockArg, Function, InstBuilder, MemFlags, Signature};
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::isa::CallConv;
@@ -2533,6 +2550,7 @@ pub fn runtime_archive_path() -> Result<String, NativeError> {
 /// (see `runtime_archive_path` for where that is found).
 pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result<(), NativeError> {
     reject_wildcard_grants(program)?;
+    phase("compiling with cranelift");
     let (obj, funcs) = compile_object(program, entry)?;
     let sig = funcs
         .get(entry)
@@ -2543,6 +2561,7 @@ pub fn build_executable(program: &Program<'_>, entry: &str, out: &str) -> Result
     std::fs::write(&c_path, c_main(&export_name(entry), &sig.params, sig.ret, sig.ret_err))
         .map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
     let rt = runtime_archive_path()?;
+    phase("linking with cc");
     let status = std::process::Command::new("cc")
         .args([&c_path, &obj_path, &rt, "-s", "-o", out])
         .status();
@@ -2678,6 +2697,7 @@ pub fn build_program_executable(program: &Program<'_>, out: &str) -> Result<(), 
     );
     std::fs::write(&c_path, c_src).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
     let rt = runtime_archive_path()?;
+    phase("linking with cc");
     let status = std::process::Command::new("cc").args([&c_path, &obj_path, &rt, "-s", "-o", out]).status();
     match status {
         Ok(s) if s.success() => {

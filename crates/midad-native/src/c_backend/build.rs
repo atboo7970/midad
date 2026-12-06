@@ -34,6 +34,7 @@ pub fn build_program_c_flags(
     checks: bool,
     flags: &[String],
 ) -> Result<(), NativeError> {
+    crate::phase("emitting C");
     let source = emit_program_c(program, checks)?;
     let c_path = format!("{out}.c");
     std::fs::write(&c_path, &source).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
@@ -43,6 +44,7 @@ pub fn build_program_c_flags(
     if cfg!(target_os = "linux") {
         cc_args.push("-ldl");
     }
+    crate::phase("compiling with cc");
     let status = std::process::Command::new("cc")
         .args(&cc_args)
         .args(flags)
@@ -71,6 +73,7 @@ pub fn route_symbol(h: &str) -> String {
 /// C compiler, like every native build here.
 pub fn build_library_c(program: &Program<'_>, out: &str) -> Result<(), NativeError> {
     let checks = std::env::var_os("MIDAD_C_UNCHECKED").is_none();
+    crate::phase("emitting C");
     let source = emit_library_c(program, checks)?;
     let c_path = format!("{out}.c");
     std::fs::write(&c_path, &source).map_err(|e| NativeError::Backend(format!("write {c_path}: {e}")))?;
@@ -78,6 +81,7 @@ pub fn build_library_c(program: &Program<'_>, out: &str) -> Result<(), NativeErr
     if cfg!(target_os = "linux") {
         lib_args.push("-ldl");
     }
+    crate::phase("compiling with cc");
     let status = std::process::Command::new("cc")
         .args(&lib_args)
         .args(extra_cflags())
