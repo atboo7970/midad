@@ -21,8 +21,8 @@ Verified in the tree at the time of writing.
   sets extra response headers, `respond_html(status, body)` sends HTML, and a
   handler that fails answers 500 instead of taking the server down. Bodies over
   the limit get 413.
-- **Routing cost.** Named route handlers can be compiled to C and called through
-  the request arena. On the 4-key route a compiled handler is faster than the Go
+- **Routing cost.** Named route handlers are compiled to C and called through
+  the request arena by default; `--no-native-handlers` runs them interpreted. On the 4-key route a compiled handler is faster than the Go
   server doing the same thing (117 us against 129 us per request) and on the full
   route it is 1.48x faster than Go, 1.83x faster than Node. Numbers and method in
   [../BENCHMARKS.md](../BENCHMARKS.md).
