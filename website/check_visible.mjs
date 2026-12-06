@@ -24,6 +24,8 @@ const PORT = 8971;
 const DEBUG_PORT = 9333;
 const VIEWS = [[375, 700], [1440, 900]];
 const CHROME = process.env.CHROME || 'google-chrome';
+// BASE lets the same check run against the deployed site, not just the build.
+const BASE = process.env.BASE || '';
 
 const types = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.mjs': 'text/javascript',
@@ -61,7 +63,9 @@ if (!routes || !routes.length) {
   process.exit(1);
 }
 
-await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
+if (BASE) server.close();
+else await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
+const origin = BASE || ('http://127.0.0.1:' + PORT);
 
 const chrome = spawn(CHROME, [
   '--headless=new', '--no-sandbox', '--disable-gpu', '--hide-scrollbars',
@@ -126,7 +130,7 @@ for (const [w, h] of VIEWS) {
   await send('Emulation.setDeviceMetricsOverride', { width: w, height: h, deviceScaleFactor: 1, mobile: w < 500 });
 
   for (const route of picked) {
-    await send('Page.navigate', { url: 'http://127.0.0.1:' + PORT + route });
+    await send('Page.navigate', { url: origin + route + (BASE ? '?cb=' + Date.now() : '') });
     let val = null;
     let waited = 0;
     while (waited < 4000) {
@@ -134,7 +138,12 @@ for (const [w, h] of VIEWS) {
       waited += 200;
       const r = await send('Runtime.evaluate', { expression: probe, returnByValue: true });
       val = JSON.parse(r.result.result.value);
-      if (val.text >= 200 && (val.artOp === null || val.artOp >= 0.99)) break;
+      // A page with no <article> (the landing page) is judged on its reveal
+      // elements alone, so it must not pass on the first poll before they fire.
+      const settled = val.artOp === null
+        ? val.hidden.length === 0
+        : val.artOp >= 0.99;
+      if (val.text >= 200 && settled) break;
     }
     checked++;
     const hidden = (val.artOp !== null && val.artOp < 0.99) || val.hidden.length > 0 || val.text < 200;
