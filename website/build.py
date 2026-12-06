@@ -882,7 +882,7 @@ class Builder:
                 page.title = self.generated_title(src)
                 page.body_html = rewrite_links(self.generated[src])
                 page.description = self.generated_description(src)
-                page.headings, page.toc = toc_from_generated_html(page.body_html)
+                page.headings, page.toc, page.body_html = toc_from_generated_html(page.body_html)
                 page.generated = True
             else:
                 page = self.pages[src]
@@ -901,7 +901,7 @@ class Builder:
             # same pass that rewrites its headings; this loop is the one place a
             # generated page is built without it, and it is why a code page with
             # three sections shipped an empty On this page list.
-            page.headings, page.toc = toc_from_generated_html(page.body_html)
+            page.headings, page.toc, page.body_html = toc_from_generated_html(page.body_html)
             page.generated = True
             page.description = code_description(code, row)
             pages.append(page)
@@ -1467,7 +1467,10 @@ def toc_from_generated_html(body):
     read a table of contents from, and their headings carry no ids. This gives
     each heading an id and builds the same toc block the Markdown pages get, so
     a long reference page can be navigated the way the rest of the docs can.
-    Returns (headings, toc_html); the heading tags in `body` are rewritten.
+    Returns (headings, toc_html, body). The third value is the body with the ids
+    written into its heading tags, and it is the value the caller must keep:
+    building the toc from one copy of the HTML and shipping another gave every
+    generated page a contents list pointing at ids no element carried.
     """
     seen = {}
     headings = []
@@ -1496,10 +1499,10 @@ def toc_from_generated_html(body):
 
     body = HEADING.sub(replace, body)
     if not items:
-        return [], ""
+        return [], "", body
     toc = ('<details class="toc" id="toc" open><summary>On this page</summary>'
            '<ul>' + "".join(items) + "</ul></details>")
-    return headings, toc
+    return headings, toc, body
 
 
 LINK = re.compile(r'href="([^"]+)"')
@@ -2568,6 +2571,18 @@ def audit_page(page, html):
         if 'class="language-' not in body:
             bad("a code block carries no language class")
             break
+
+    # A contents list is only worth having if the ids it names are on the page.
+    # It was once built from a rewritten copy of the body while the page shipped
+    # the original, which gave every generated page a contents list that went
+    # nowhere; nothing else in the build noticed.
+    toc = re.search(r'<details class="toc".*?</details>', html, re.S)
+    if toc:
+        ids = set(re.findall(r'id="([^"]+)"', html))
+        for frag in re.findall(r'href="(?:[^"#]*)#([^"]+)"', toc.group(0)):
+            if frag not in ids:
+                bad(f"the contents list links to #{frag}, which is not an id on the page")
+                break
 
     # Readable with JavaScript off: the content, the H1 and the JSON-LD are in
     # the markup, and no script puts them there.
