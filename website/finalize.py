@@ -9,7 +9,10 @@ against the page, so from /docs/cli/ it lands on /check/ and 404s.
 
 So: a page link becomes an absolute path under the base path, with a trailing
 slash and no index.html, computed from where the page really is. Assets
-(anything with a file extension), external links and fragments are left alone.
+(anything with a file extension) and external links are left alone. A fragment
+is not: "#what-this-is" becomes the page's own address plus the fragment,
+because <base href="/"> would otherwise resolve it against the site root and
+send the reader to the landing page.
 
 It also writes the 404 page. GitHub Pages answers any unknown path with the
 404.html at the artifact root and a 404 status, so that file is the only thing a
@@ -33,7 +36,12 @@ LINK = re.compile(r'(href=")([^"]+)(")')
 
 
 def one_shape(href: str, page_dir: str) -> str:
-    if href.startswith(("http://", "https://", "//", "mailto:", "data:", "#")):
+    if href.startswith("#"):
+        # Every page carries <base href="/">, so a bare fragment is resolved
+        # against the site root: "#what-this-is" would send the reader to the
+        # landing page. The page's own address has to be spelled out.
+        return BASE + page_dir + href
+    if href.startswith(("http://", "https://", "//", "mailto:", "data:")):
         return href
     path, hash_mark, fragment = href.partition("#")
     path, question, query = path.partition("?")

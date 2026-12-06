@@ -376,6 +376,36 @@ kbd {
   border-left: 2px solid var(--accent);
 }
 
+/* A page rendered from a repository file says so, once, at the top. */
+.banner {
+  margin: 0 0 20px;
+  padding: 11px 14px;
+  border: 1px solid var(--rule);
+  border-left: 3px solid var(--accent);
+  background: var(--panel);
+  color: var(--body);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.banner .badge {
+  display: inline-block;
+  margin-right: 8px;
+  padding: 1px 6px;
+  border: 1px solid var(--rule-2);
+  border-radius: 2px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+.banner code {
+  font-family: var(--mono);
+  font-size: 12.5px;
+}
+
 /* -------------------------------------------------------------------- code */
 
 article pre { margin: 0; max-width: 100%; overflow-x: auto; }

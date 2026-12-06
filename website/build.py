@@ -365,6 +365,11 @@ GENERATED = {
     "limits.md", "security.md", "releases/index.md",
 } | set(RELEASE_SOURCES)
 
+# Pages that are a repository file rendered as it is. They are generated in the
+# sense that the build writes them, but nothing came out of `midad spec`, so the
+# caption says what the source really is.
+REPO_DOCS = {"limits.md": "docs/LIMITS.md", "security.md": "docs/SECURITY.md"}
+
 # ---------------------------------------------------------------------------
 # small helpers
 # ---------------------------------------------------------------------------
@@ -1215,12 +1220,23 @@ class Builder:
         prev_next = self.prev_next(src)
         edit = None if page.generated else f"{REPO}/blob/main/website/content/{src}"
         edit_html = f'<a href="{edit}">Edit this page</a>' if edit else '<span class="generated">Generated from the compiler</span>'
+        # A page rendered from a repository file is not generated from the
+        # spec, and saying so would be a false claim in public. Its source is
+        # the file itself, so the caption and the edit link both name it.
+        repo_doc = REPO_DOCS.get(src)
+        if repo_doc:
+            gen_caption = (f'<p class="gen-caption">{repo_doc} rendered at build time; '
+                           'not edited by hand</p>')
+            edit_html = f'<a href="{REPO}/blob/main/{repo_doc}">Edit this page</a>'
+        elif page.generated:
+            gen_caption = ('<p class="gen-caption">generated from midad spec --json '
+                           'at build time; not edited by hand</p>')
+        else:
+            gen_caption = ""
         title = esc(page.title)
         desc = esc_attr(page.description)
         url = page_url(src)
         facts = page.facts_html
-        gen_caption = ('<p class="gen-caption">generated from midad spec --json '
-                       'at build time; not edited by hand</p>' if page.generated else "")
         limits_note = ("" if src == "limits.md" else
                        '<aside class="limits-note">This page describes what works. '
                        f'What does not work yet is on <a href="{rel_href(src, "limits.html")}">'
