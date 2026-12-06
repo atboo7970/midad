@@ -16,6 +16,7 @@ portable claims.
 
 import argparse
 import datetime
+import difflib
 import json
 import os
 import re
@@ -602,9 +603,51 @@ def total(areas):
     return round(num / den) if den else 0
 
 
+# Two things in the document are meant to change on every run: the line that
+# records when and from which commit it was generated, and the movement note
+# next to the total. A check compares everything else, so a stale count is
+# caught but a fresh regeneration is not a false failure.
+VOLATILE = [
+    (re.compile(r"^Generated .* from the repository(?: at [0-9a-f]+)?\.$", re.M),
+     "Generated <when> from the repository at <commit>."),
+    (re.compile(r"^## (\d+)/100.*$", re.M), r"## \1/100"),
+]
+
+
+def normalize(text):
+    for pattern, replacement in VOLATILE:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def check(text, history):
+    """Fail when the committed files are not what this run would write."""
+    ok = True
+    committed = ""
+    if os.path.exists(DOC):
+        committed = open(DOC, encoding="utf-8").read()
+    want, have = normalize(text), normalize(committed)
+    if want != have:
+        ok = False
+        print("docs/SCOREBOARD.md is stale: run `python3 bench/score.py` and commit it.")
+        for line in difflib.unified_diff(have.splitlines(), want.splitlines(),
+                                         "committed", "regenerated", lineterm="", n=2):
+            print(line)
+    written = json.dumps(history, indent=1) + "\n"
+    stored = ""
+    if os.path.exists(HISTORY):
+        stored = open(HISTORY, encoding="utf-8").read()
+    if written != stored:
+        ok = False
+        print("docs/scoreboard-history.json is not the bytes the generator writes: "
+              "a rerun would change it.")
+    return 0 if ok else 1
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--check", action="store_true")
     ap.add_argument("--note", default="")
     args = ap.parse_args()
 
@@ -661,8 +704,11 @@ def main():
     out.append("## History\n")
     out.append("| date | total | " + " | ".join(WEIGHTS) + " |")
     out.append("| --- | ---: | " + " | ".join("---:" for _ in WEIGHTS) + " |")
-    rows = history + [{"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now,
-                       "areas": {k: v[0] for k, v in areas.items()}}]
+    if args.check:
+        rows = history
+    else:
+        rows = history + [{"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now,
+                           "areas": {k: v[0] for k, v in areas.items()}}]
     for h in rows:
         cells = []
         for k in WEIGHTS:
@@ -684,6 +730,8 @@ def main():
     if args.dry_run:
         print(text)
         return 0
+    if args.check:
+        return check(text, history)
     open(DOC, "w", encoding="utf-8").write(text)
     history.append({"date": now.strftime("%Y-%m-%d %H:%M"), "total": total_now,
                     "areas": {k: v[0] for k, v in areas.items()}, "note": args.note})
