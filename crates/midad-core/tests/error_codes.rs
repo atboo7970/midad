@@ -172,6 +172,16 @@ fn e0304_persist_without_fs_permissions() {
 }
 
 #[test]
+fn e0305_static_without_fs_read() {
+    // `static:` publishes a directory, so it is a read the permission block has
+    // to name: the audit's A4 was a program that served `/` with no fs grant.
+    expect(
+        "E0305",
+        "---\nmidad: \"0.1\"\nmodule: t\nstatic: \"/\"\npermissions:\n  listen: [\"127.0.0.1:8899\"]\n---\n\n```route:GET /ping\nreturn respond(200, {});\n```\n",
+    );
+}
+
+#[test]
 fn e0110_invalid_command_name() {
     expect("E0110", &format!("{HEAD}\n```command:1bad\nprint(1);\n```\n"));
 }

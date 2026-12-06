@@ -244,7 +244,9 @@ Static rules, enforced by `midad check`:
 - A computed (non-literal) target requires an explicit `"*"` or, for
   `fs_read` and `fs_write`, a directory grant such as `"data/"`; the runtime
   then checks the resolved path against that directory. (`E0300`)
-- Route blocks need `listen`; `persist` needs matching fs permissions. (`E0303`, `E0304`)
+- Route blocks need `listen`; `persist` needs matching fs permissions; `static:`
+  serves a directory, so it needs an `fs_read` grant that covers it. (`E0303`,
+  `E0304`, `E0305`)
 - A `native:` block needs its `lib` in `ffi`. (`E0301`)
 - An `ai:intent` block needs `ai: true`. (`E0302`)
 
@@ -270,7 +272,7 @@ E0235 `break`/`continue` outside a loop,
 E0240-E0243 names/calls, E0245-E0250 `?` and `par`,
 E0251-E0257 `html:` templates, `before` blocks and route handlers,
 E0260 using the result of an in-place call (7.1),
-E0300-E0304 permissions, E0310-E0319 imports, modules and projects,
+E0300-E0305 permissions, E0310-E0319 imports, modules and projects,
 E0341-E0346 function names passed to `fn` parameters (6.2).
 
 ## 6.2 Functions as arguments

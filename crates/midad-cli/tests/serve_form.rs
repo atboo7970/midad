@@ -219,7 +219,7 @@ fn a_static_file_is_served_without_the_page_policy() {
     let file = d.join("main.md");
     let pubdir = d.join("public").display().to_string();
     let src = format!(
-        "---\nmidad: \"0.1\"\nmodule: t\nstatic: \"{pubdir}\"\npermissions:\n  listen: [\"127.0.0.1:{port}\"]\n---\n\n```route:GET /ping\nreturn respond(200, \"pong\");\n```\n"
+        "---\nmidad: \"0.1\"\nmodule: t\nstatic: \"{pubdir}\"\npermissions:\n  listen: [\"127.0.0.1:{port}\"]\n  fs_read: [\"{pubdir}/\"]\n---\n\n```route:GET /ping\nreturn respond(200, \"pong\");\n```\n"
     );
     std::fs::write(&file, src).expect("write");
     let child = Command::new(bin())

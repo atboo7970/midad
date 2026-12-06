@@ -27,7 +27,9 @@ $ midad check .
 
 - **Types and names**: every expression, every call, every return path.
 - **Permissions**: a call whose target is not granted is `E0300`, a route
-  without `listen` is `E0303`, `persist` without both file grants is `E0304`.
+  without `listen` is `E0303`, `persist` without both file grants is `E0304`,
+  `static:` without an `fs_read` grant that covers the directory it serves is
+  `E0305`.
 - **Structure**: a route outside `routes/`, a file under `routes/` with no
   route, two files with one module name.
 - **Imports**: cycles, missing files, aliases, and blocks that would be dropped.

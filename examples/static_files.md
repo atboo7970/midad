@@ -4,6 +4,7 @@ module: static_files
 static: "./examples/site"
 permissions:
   listen: ["127.0.0.1:8792"]
+  fs_read: ["./examples/site/"]
 ---
 
 # Static files

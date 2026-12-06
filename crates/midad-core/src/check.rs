@@ -479,6 +479,28 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
         }
     }
 
+    if let Some(dir) = &prog.front.static_dir {
+        // `static:` serves a directory over HTTP, so it is a filesystem read and
+        // the permission block has to name it. Without this a program that
+        // declares no filesystem access could publish the whole machine with one
+        // line of frontmatter.
+        let covered = perms.fs_read.iter().any(|p| p == "*" || covers_dir(p, dir));
+        if !covered {
+            // A root of `/` or `.` has no directory grant that names it, so the
+            // hint asks for the wildcard instead of `//` or `./`.
+            let base = dir.trim_end_matches('/');
+            let hint = if base.is_empty() {
+                "add `fs_read: [\"*\"]` under `permissions:` in the frontmatter".to_string()
+            } else {
+                format!("add `fs_read: [\"{base}/\"]` under `permissions:` in the frontmatter")
+            };
+            cx.diags.push(
+                Diagnostic::new("E0305", format!("`static: \"{dir}\"` serves a directory, so it needs an `fs_read` grant that covers it"), 0, 3)
+                    .help(hint),
+            );
+        }
+    }
+
     match &prog.front.entry {
         Some(e) => match prog.functions.iter().find(|f| f.name == e) {
             None => cx.diags.push(Diagnostic::new("E0220", format!("entry point `{e}` is not defined by any fn block"), 0, 3)),
@@ -496,6 +518,20 @@ pub fn check<'a>(prog: &Program<'a>) -> Vec<Diagnostic> {
 
 pub fn has_perm(list: &[String], target: &str) -> bool {
     list.iter().any(|p| p == "*" || p == target)
+}
+
+/// True when an `fs_read` grant covers the directory a `static:` root serves.
+///
+/// A grant is a file, a directory (`"data/"`, or `"data/**"`, the same thing),
+/// or `*`. A `static:` root of `/` or `.` is covered by `*` only: no directory
+/// grant names the whole machine.
+pub fn covers_dir(grant: &str, dir: &str) -> bool {
+    let grant = grant.trim_end_matches("/**").trim_end_matches('/');
+    let dir = dir.trim_end_matches('/');
+    if grant.is_empty() || dir.is_empty() {
+        return false;
+    }
+    dir == grant || dir.starts_with(&format!("{grant}/"))
 }
 
 fn is_const(e: &Expr) -> bool {

@@ -177,6 +177,7 @@ at the call site and carries its own advice.
 | `E0302` | error | ai:intent `{}` requires `ai: true` in permissions | add `ai: true` under `permissions:` in the frontmatter |
 | `E0303` | error | routes require the `listen` permission | add `listen: ["127.0.0.1:8080"]` under `permissions:` in the frontmatter |
 | `E0304` | error | `persist: {p}` needs both `fs_read` and `fs_write` permission for that path | add "{p}" to `fs_read` and `fs_write` |
+| `E0305` | error | `static: "{dir}"` serves a directory, so it needs an `fs_read` grant that covers it | add `fs_read: ["{dir}/"]` under `permissions:` in the frontmatter |
 | `E0310` | error | import cycle: {} | a file cannot import itself, directly or through another file |
 | `E0311` | error | - | - |
 | `E0312` | error | two imported files are both module `{alias}` | `{other_path}` and `{}`; import one of them `as another_name` |

@@ -82,7 +82,10 @@ write the literal at the call. The message names both options.
 
 A route needs `listen` (`E0303`), `persist` needs both `fs_read` and `fs_write`
 for its file (`E0304`), a `native:` block needs its library in `ffi` (`E0301`)
-and an `ai:intent` needs `ai: true` (`E0302`).
+and an `ai:intent` needs `ai: true` (`E0302`). `static:` serves a directory over
+HTTP, so it is a filesystem read: it needs an `fs_read` grant that covers that
+directory, or `*` (`E0305`). Without that rule a program that declares no
+filesystem access could publish the whole machine with one line of frontmatter.
 
 ## Directory grants, and what the runtime does with them
 
