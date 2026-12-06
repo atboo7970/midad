@@ -1,5 +1,8 @@
 #!/bin/sh
-# The interpreter path has a 50M-step fuel and a 2 s per-request budget (a spinning inline route answers 500 'time budget exhausted' after 2.0 s and the server stays healthy). A *named* handler is compiled to native code, which has neither: one request to it spins forever, holding the interpreter slot, and every later request to the server hangs. Confirmed: a second request and an unrelated path both time out while the process burns CPU.
+# A compiled handler that never returns is bounded by the request budget the
+# interpreter spends: the spinning request answers 500 and the server keeps
+# serving. Before 0.2.2 the compiled path had no budget at all and the request
+# never answered.
 set -u
 
 ARENA="$WORK/arena"
@@ -32,10 +35,13 @@ cd "$ARENA/proj"
 "$MIDAD" run main.md >"$WORK/srv" 2>&1 &
 SRV=$!
 i=0; while [ $i -lt 40 ]; do curl -s -o /dev/null --max-time 1 "http://127.0.0.1:$PORT/nothing" && break; i=$((i+1)); sleep 0.1; done
-curl -s --max-time 6 -o /dev/null "http://127.0.0.1:$PORT/spin" &
-C1=$!
-sleep 1
+spin=$(curl -s --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/spin")
 after=$(curl -s --max-time 4 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/nothing")
-kill $C1 2>/dev/null
 kill -9 $SRV 2>/dev/null; wait $SRV 2>/dev/null
-if [ "$after" = "000" ]; then fail "a compiled handler with an endless loop wedges the server: no fuel, no time budget"; else pass "compiled handler bounded (server answered $after)"; fi
+if [ "$spin" != "500" ]; then
+  fail "a compiled handler with an endless loop was not bounded: it answered '$spin' instead of 500"
+fi
+if [ "$after" = "000" ]; then
+  fail "the server stopped serving after a bounded compiled handler"
+fi
+pass "compiled handler bounded (answered $spin, the server then answered $after)"
