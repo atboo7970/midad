@@ -21,12 +21,8 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// Braille dots, in order. They are the spinner every other command line tool
-/// uses, and they need a font that has U+2800: the ASCII set below is the
-/// fallback for a terminal whose locale is not UTF-8, where they would draw as
-/// boxes. The phase text is the part that carries the information either way.
-const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
-const FRAMES_ASCII: [&str; 4] = ["|", "/", "-", "\\"];
+/// The mark is two characters of the terminal's own font, so it needs no
+/// glyph table, no locale check and no font that has anything special in it.
 const TICK: Duration = Duration::from_millis(90);
 const DELAY: Duration = Duration::from_millis(200);
 /// Below this many columns there is no room for a phase and a time, so the line
@@ -44,7 +40,6 @@ static SPACES: [u8; 512] = [b' '; 512];
 static CURRENT: OnceLock<Mutex<Option<Arc<State>>>> = OnceLock::new();
 
 struct State {
-    frames: &'static [&'static str],
     phase: Mutex<&'static str>,
     start: Instant,
     stop: AtomicBool,
@@ -55,12 +50,28 @@ struct State {
 }
 
 impl State {
+    /// The mark as the terminal's own font draws it: two characters, so the
+    /// semicolon is a real semicolon at every width and every font size, and
+    /// no block art stands in for it.
+    fn mark_glyph(&self, _frame: usize) -> &'static str {
+        crate::MARK
+    }
+
+    /// The mark with the semicolon's own cell breathing: two ticks at full
+    /// strength, two at half. Only that one cell changes, so the mark never
+    /// flickers and never stops reading as the mark.
+    fn paint(&self, frame: usize) -> String {
+        let weight = if (frame / 2) % 2 == 1 { 2 } else { 1 };
+        let (lead, last) = crate::MARK.split_at(crate::MARK.len().saturating_sub(1));
+        format!("{lead}\u{1b}[{weight}m{last}\u{1b}[0m")
+    }
+
     /// The frame as it goes to the terminal, and how many columns it covers.
     fn frame_line(&self, frame: usize) -> (String, usize) {
         let phase = *self.phase.lock().unwrap_or_else(|e| e.into_inner());
         let elapsed = elapsed_text(self.start.elapsed());
         let room = self.width.saturating_sub(1); // never fill the last column
-        let glyph = self.frames[frame % self.frames.len()];
+        let glyph = self.mark_glyph(frame);
         let head = format!("{glyph} {phase}");
         let mut visible = head.clone();
         let mut tail = None;
@@ -76,7 +87,7 @@ impl State {
             return (visible, width);
         }
         // Colour after the cut, so escapes never count toward the width.
-        let frame_text = format!("\u{1b}[32m{glyph}\u{1b}[0m");
+        let frame_text = self.paint(frame);
         let rest = visible.strip_prefix(glyph).unwrap_or(&visible);
         let mut out = String::with_capacity(visible.len() + 12);
         out.push_str(&frame_text);
@@ -114,7 +125,6 @@ impl Progress {
         // for the whole thing.
         midad_native::set_phase_hook(set_phase);
         let state = Arc::new(State {
-            frames: if utf8_locale() { &FRAMES } else { &FRAMES_ASCII },
             phase: Mutex::new(phase),
             start: Instant::now(),
             stop: AtomicBool::new(false),
@@ -306,15 +316,6 @@ extern "C" fn handle_signal(sig: libc::c_int) {
         libc::signal(sig, libc::SIG_DFL);
         libc::raise(sig);
     }
-}
-
-/// Whether the terminal can be expected to draw a braille glyph. A locale that
-/// says UTF-8 can; anything else gets the ASCII spinner.
-fn utf8_locale() -> bool {
-    ["LC_ALL", "LC_CTYPE", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).any(|v| {
-        let v = v.to_ascii_lowercase();
-        v.contains("utf-8") || v.contains("utf8")
-    })
 }
 
 fn elapsed_text(elapsed: Duration) -> String {
