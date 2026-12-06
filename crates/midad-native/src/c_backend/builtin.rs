@@ -34,7 +34,7 @@ impl<'a> Emitter<'a> {
             ("type_of", 1) => Cty::Str,
             ("upper", 1) | ("lower", 1) => Cty::Str,
             ("replace", 3) => Cty::Str,
-            ("contains", 2) => Cty::Bool,
+            ("contains", 2) | ("starts_with", 2) => Cty::Bool,
             ("chars", 1) => Cty::List,
             ("trim", 1) => Cty::Str,
             ("crypto.sha256", 1) | ("hex.encode", 1) | ("random.hex", 1) => Cty::Str,
@@ -280,6 +280,13 @@ impl<'a> Emitter<'a> {
                 self.require(args, 0, Cty::Str, "contains")?;
                 self.require(args, 1, Cty::Str, "contains")?;
                 format!("mx_contains({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+            }
+            // `starts_with(s, p)`: a byte prefix, the same answer the
+            // interpreter gives (`str::starts_with` on the UTF-8 bytes).
+            "starts_with" => {
+                self.require(args, 0, Cty::Str, "starts_with")?;
+                self.require(args, 1, Cty::Str, "starts_with")?;
+                format!("mx_starts_with({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
             }
             // `respond(status, body)`: the map a route answers with, the same
             // shape the interpreter builds ({"status": n, "body": v}).
