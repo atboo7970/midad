@@ -249,12 +249,13 @@ every iteration is a tree walk. The worst of that is `fib`, which is call-shaped
 loops closed from 238x to 122x this week, calls have not been touched yet.
 
 Rows under about 3 ms are mostly process startup, so do not read them as
-throughput. The default build serves on the interpreter. A `--features
-native-handlers` build compiles named route handlers to C and calls them through
-the request arena, which is what the server rows in [BENCHMARKS.md](BENCHMARKS.md)
-measure; a program with a `state:` block, and anything the C backend refuses by
-name, still runs on the interpreter. Nothing here claims the interpreter is
-faster than Go.
+throughput. A program that serves compiles its named route handlers to C and
+calls them through the request arena, which is what the server rows in
+[BENCHMARKS.md](BENCHMARKS.md) measure. It is the default and needs a C compiler
+on the machine that runs the server: without one, or when the C backend refuses a
+handler by name, the server says so in one line and runs that program on the
+interpreter instead. `--no-native-handlers` asks for the interpreter on purpose.
+Nothing here claims the interpreter is faster than Go.
 
 Measured on a single vCPU sandbox, three runs each, median, whole process,
 against Go 1.26.6 and Node v22.23.5 doing identical work. Full method, raw

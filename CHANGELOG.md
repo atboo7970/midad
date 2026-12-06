@@ -6,6 +6,18 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- A program that serves compiles its route handlers by default. The
+  `native-handlers` feature is now on by default, and `midad run --listen` uses
+  it without being asked: the flag was opt-in while the backend was new, and a
+  server that quietly ran the interpreter was the slow path nobody chose. A
+  machine with no C compiler, or a handler the C backend refuses by name, falls
+  back to the interpreter with one line on stderr instead of failing to serve;
+  `--no-native-handlers` asks for the interpreter, and `--native-handlers` still
+  fails loudly if it cannot be honoured. Test:
+  `the_default_serving_path_compiles_the_handlers` in
+  `crates/midad-cli/tests/native_handlers.rs`, which checks that the handlers
+  library is mapped into the default server and that a request goes through it.
+
 - The benchmark suite can be recorded, and CI runs it. `bench/suite.py` takes
   `--json PATH` (per workload and per implementation: median, fastest, slowest,
   and the spread between them), `--reps N` and `--only NAME`, and prints the
