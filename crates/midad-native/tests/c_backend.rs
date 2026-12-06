@@ -325,6 +325,21 @@ print(str(pick(m, "a") + 1));
 }
 
 #[test]
+fn starts_with_matches_the_interpreter() {
+    // Coverage, not a defect: `starts_with` was refused by the C backend while
+    // `contains` was covered, so the same program ran on the other two paths.
+    let body = r#"```exec
+print(str(starts_with("midad", "mid")));
+print(str(starts_with("midad", "")));
+print(str(starts_with("midad", "midad!")));
+print(str(starts_with("", "a")));
+print(str(starts_with("midad", "dad")));
+```"#;
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out, "true\ntrue\nfalse\nfalse\nfalse\n");
+}
+
+#[test]
 fn str_of_a_list_is_refused_with_the_native_message() {
     // Before this, the C backend emitted `mx_to_str(list)`, cc failed with a
     // type mismatch, and the person compiling a program got a compiler error
