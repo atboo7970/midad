@@ -1,0 +1,16 @@
+[package]
+name = "midad-net"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Where a midad program may connect: the address rules the interpreter and a compiled binary share"
+
+[lints]
+workspace = true
+
+[dependencies]
