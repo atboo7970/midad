@@ -6,6 +6,18 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- A compiled binary's `http_get` checks the address before it fetches. The native
+  runtime resolves the URL's host and refuses any non-public address (loopback,
+  private, link-local, multicast, unique-local, v4-mapped equivalents) with the
+  interpreter's wording, runs `curl` with `--noproxy '*'` so the proxy
+  environment is ignored, and answers a named error instead of `None` when the
+  machine has no `curl`. It is deliberately stricter than the interpreter: a
+  native build carries no permission table, so it cannot tell a host the program
+  named from one it did not, and it refuses every private address rather than
+  granting one. The rules are written twice for now; one crate for both is the
+  next step. Test: `a_compiled_binary_refuses_a_private_address` in
+  `crates/midad-native/tests/four_paths.rs`.
+
 - The server has a header read timeout and a connection ceiling. A request whose
   headers have not arrived within 10 s is closed (`header_read_timeout` on hyper's
   http1 builder, which also bounds an idle keep-alive connection), and a
