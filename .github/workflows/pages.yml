@@ -81,10 +81,9 @@ jobs:
       - name: assemble the site GitHub Pages serves
         run: |
           mkdir -p deploy
+          # GitHub Pages serves this directory at the base path the app is built
+          # for (/midad/), so the prerendered routes go to its root as they are
           cp -r website/app/dist/app/browser/. deploy/
-          # the prerendered routes live under the base path; they are the root here
-          mv deploy/midad/* deploy/
-          rmdir deploy/midad
       - name: which commit the site came from
         run: echo "docs generated from $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/configure-pages@v5
