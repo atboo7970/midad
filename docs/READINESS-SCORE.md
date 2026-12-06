@@ -2,19 +2,19 @@
 
 One number for how close midad is to being a language you can put in front of someone else, and the working behind it. Six dimensions, fixed weights that add to 100. Every dimension is a short list of checks, each worth a fixed number of points, and each check prints what it measured and the file it measured it in. The score is the sum of the rows. Nothing here is a feeling, and nothing is rounded to make a round number.
 
-## 61.11 of 100
+## 61.36 of 100
 
 | dimension | weight | score | what it asks |
 | --- | ---: | ---: | --- |
 | Install and run | 15 | 10.5 | can someone go from nothing to a running program on the platforms we name |
-| Documentation | 15 | 14.61 | can someone learn the language from the site, and is it still true |
+| Documentation | 15 | 14.86 | can someone learn the language from the site, and is it still true |
 | Tests and CI | 15 | 12 | does the suite catch what breaks, and does a gate stop it |
 | The language surface | 20 | 12.5 | can the language express the programs people write |
 | Tooling | 15 | 9.5 | diagnostics, a formatter, an editor, a playground |
 | Ecosystem | 20 | 2 | does anyone who is not us use it |
-| **total** | **100** | **61.11** | |
+| **total** | **100** | **61.36** | |
 
-The arithmetic, in one line: 10.5 + 14.61 + 12 + 12.5 + 9.5 + 2 = 61.11.
+The arithmetic, in one line: 10.5 + 14.86 + 12 + 12.5 + 9.5 + 2 = 61.36.
 
 A check earns the share of its points its measurement supports, and a check that cannot be counted earns nothing and says so in its row; no dimension is renormalised to hide a hole. The external numbers - stars, downloads, dependents - were read on 2026-12-06 and every one carries the URL it came from in `docs/readiness-external.json`.
 
@@ -32,7 +32,7 @@ A check earns the share of its points its measurement supports, and a check that
 
 **How to move it.** Run each path on a clean machine in a workflow: download the published archive and unpack it, `cargo install midad`, `brew install midadlang/tap/midad`, and `sh install.sh` from a fresh clone. Each path that gets a job is worth another point on the install-paths row, and downloading and unpacking the published archive in that job is what turns the prebuilt archive from half a point into one.
 
-## 2. Documentation - 14.61 of 15
+## 2. Documentation - 14.86 of 15
 
 **Bands**, as a share of the 15 points. **0-25** a README. **25-50** a tutorial and a reference that is written by hand. **50-75** every page is validated at build time, every example is executed, and the reference is generated from the compiler. **75-100** that, plus every capability documented, every gap named on the published limits page, and the claims that can be tested are tests.
 
@@ -43,10 +43,10 @@ A check earns the share of its points its measurement supports, and a check that
 | reference generated from the compiler | 5 reference pages from `midad spec` and `midad explain`, one page per diagnostic code (91 codes), and the CLI page from the binary's own usage text (`website/build.py` (`build_generated`), `midad spec --json`, `midad explain --json`) | 3 of 3 |
 | surface and gaps covered | 18 of 18 capabilities have a page; 8 of 10 gaps are named in docs/LIMITS.md (not named there: time zones and local time, structured diagnostics in JSON for editors) (`website/content/`, `docs/LIMITS.md`) | 1.86 of 2 |
 | claims tested | 4 claim tests in `docs_claims.rs` (permissions, sentences, links), and 4 test files that hold a document to the thing that generates it (`crates/midad-cli/tests/`) | 2 of 2 |
-| shipped library documented | `lib/midad-web` holds 8 pages (README.md, demo.md, passwords.md, request.md, responses.md, session.md, validate.md, view.md); 7 of them are reachable from the site (`lib/midad-web/`, `website/content/`) | 1.75 of 2 |
-| **dimension** | **the rows above, added up** | **14.61 of 15** |
+| shipped library documented | `lib/midad-web` holds 8 pages (README.md, demo.md, passwords.md, request.md, responses.md, session.md, validate.md, view.md); 8 of them have a page on the site, linked from its navigation (`lib/midad-web/`, `website/content/web/`, `website/build.py` (`NAV`)) | 2 of 2 |
+| **dimension** | **the rows above, added up** | **14.86 of 15** |
 
-**How to move it.** The library is on the site: 7 of its 8 pages are reachable from it, and README.md is not. That row earns its share now instead of nothing. What is left on this dimension is small: name structured diagnostics and time zones on the published limits page, where neither appears today.
+**How to move it.** The library is on the site: all 8 pages of `lib/midad-web` are reachable from it, so the two points that were sitting at zero are back. What is left is small: name structured diagnostics and time zones on the published limits page, where neither appears today.
 
 ## 3. Tests and CI - 12 of 15
 
@@ -54,7 +54,7 @@ A check earns the share of its points its measurement supports, and a check that
 
 | check | measured, and where it came from | earned |
 | --- | --- | ---: |
-| suite size | 589 tests in 58 integration files; 11245 test lines against 23698 lines of Rust outside `tests/` (0.47 lines per line) (`crates/*/tests/`, `crates/*/src/`) | 4 of 4 |
+| suite size | 589 tests in 58 integration files; 11245 test lines against 24075 lines of Rust outside `tests/` (0.47 lines per line) (`crates/*/tests/`, `crates/*/src/`) | 4 of 4 |
 | gates on every push | 10 of 10: clippy, warnings as errors, the whole test suite, native-handler parity, framework copies identical, example parity across backends, the permission corpus, the site build and its determinism, every prerendered page is visible, the eval reference solutions, the committed site page is the export of site.md (`.github/workflows/ci.yml`, `.github/workflows/pages.yml`) | 4 of 4 |
 | a second operating system | the macOS job runs clippy and the whole suite with no `continue-on-error`, so a macOS-only failure fails the run (`.github/workflows/ci.yml` (`test-macos`)) | 3 of 3 |
 | coverage | no coverage tool is configured (`.github/workflows/`, `Cargo.toml`) | 0 of 2 |
