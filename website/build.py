@@ -1106,7 +1106,6 @@ class Builder:
     <meta name="twitter:description" content="{desc}">
     <meta name="twitter:image" content="{LOGO}">
     <link rel="preload" href="{rel_href(src, 'assets/fonts/plex-sans-var.woff2')}" as="font" type="font/woff2" crossorigin>
-    <link rel="preload" href="{rel_href(src, 'assets/fonts/instrument-serif-400.woff2')}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{rel_href(src, 'assets/docs.css')}">
     <link rel="icon" href="{rel_href(src, 'assets/favicon.svg')}" type="image/svg+xml">
     <meta name="color-scheme" content="light dark">
