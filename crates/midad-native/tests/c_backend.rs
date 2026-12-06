@@ -1215,10 +1215,6 @@ fn a_symlink_at_a_granted_path_is_refused() {
 /// directory reached through a link, granted by the path through the link.
 #[cfg(unix)]
 #[test]
-// Fails against the runtime as it stands, with the same message macOS produced,
-// and the next commit makes it pass and removes this attribute: a repro that
-// never failed proves nothing.
-#[ignore = "reproduces the macOS symlinked-parent denial; fixed by the next commit"]
 fn a_grant_under_a_symlinked_parent_reads() {
     if !cc_available() {
         eprintln!("skipping: no C compiler on PATH");

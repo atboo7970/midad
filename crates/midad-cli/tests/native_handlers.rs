@@ -295,3 +295,53 @@ function show(req: map): map {{
     let (ok, err) = run_refused(&ungranted, "deny");
     assert!(!ok && err.contains("not permitted"), "an ungranted read must be a check error: {err}");
 }
+
+/// The grant table is fixed when the program starts, not re-resolved per call.
+///
+/// A grant's location is resolved once, at startup. If the check resolved it
+/// again on every read, a link swapped after startup would silently move the
+/// grant to a directory the program was never granted.
+#[cfg(unix)]
+#[test]
+fn a_link_swapped_after_startup_is_denied() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("midad-nh-{}-swap", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("real/data")).expect("real dir");
+    std::fs::create_dir_all(dir.join("other/data")).expect("other dir");
+    std::fs::write(dir.join("real/data/ok.txt"), "from the link").expect("write real");
+    std::fs::write(dir.join("other/data/ok.txt"), "swapped in").expect("write other");
+    std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).expect("link");
+
+    let granted = dir.join("link/data/ok.txt");
+    let p = granted.to_str().expect("utf-8 path");
+    let src = format!(
+        r#"---
+midad: "0.1"
+module: nh
+permissions:
+  listen: ["127.0.0.1:PORT"]
+  fs_read: ["{p}"]
+---
+```fn
+function show(req: map): map {{
+  return respond(200, unwrap_or(read_file("{p}"), "missing"));
+}}
+```
+```route:GET /f show
+```
+"#
+    );
+    let native = start(&src, &["--native-handlers"], "swap");
+    let r = "GET /f HTTP/1.1\r\nhost: t\r\nconnection: close\r\n\r\n";
+    let first = http(native.port, r);
+    assert!(first.contains("from the link"), "a granted read through a link must work: {first}");
+
+    std::fs::remove_file(dir.join("link")).expect("unlink");
+    std::os::unix::fs::symlink(dir.join("other"), dir.join("link")).expect("relink");
+    let second = http(native.port, r);
+    assert!(!second.contains("swapped in"), "the grant table followed the swapped link: {second}");
+}

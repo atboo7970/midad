@@ -1095,30 +1095,85 @@ static const size_t mx_grant_write_n = 0;
 #include <sys/stat.h>
 #include <unistd.h>
 
-static int mx_granted(const char *path, const char *const *list, size_t n) {
-  for (size_t i = 0; i < n; i++) {
-    if (list[i] && strcmp(list[i], path) == 0) return 1;
-  }
-  return 0;
+/* The most grants a program may carry, and the locations they resolved to when
+   the program started. Resolved once, here, and never again: a link swapped
+   after startup changes where a path resolves, so it stops matching this table
+   and the call is denied. Re-resolving per call would follow the swap. */
+#define MX_GRANTS_MAX 64
+static char *mx_grant_read_slots[MX_GRANTS_MAX];
+static size_t mx_grant_read_slots_n = 0;
+static int mx_grants_resolved = 0;
+
+/* Where `path` points: the directory resolved with realpath(3), the last
+   component kept as written, so a symlink standing at the name itself is not
+   followed. NULL when there is nothing there to resolve. */
+static char *mx_slot_of(const char *path) {
+  const char *slash = strrchr(path, '/');
+  if (!slash || slash == path) return NULL;
+  size_t dirlen = (size_t)(slash - path);
+  char dir[4096];
+  if (dirlen == 0 || dirlen >= sizeof dir) return NULL;
+  memcpy(dir, path, dirlen);
+  dir[dirlen] = '\0';
+  char *real = realpath(dir, NULL);
+  if (!real) return NULL;
+  const char *name = slash + 1;
+  size_t rl = strlen(real), nl = strlen(name);
+  char *out = (char *)malloc(rl + nl + 2);
+  if (!out) { free(real); return NULL; }
+  memcpy(out, real, rl);
+  out[rl] = '/';
+  memcpy(out + rl + 1, name, nl + 1);
+  free(real);
+  return out;
 }
 
-/* True when any component of `path` is a symlink: the file the grant names is
-   then not the file the call would open. */
-static int mx_path_has_symlink(const char *path) {
-  char buf[4096];
-  size_t n = strlen(path);
-  if (n == 0 || n >= sizeof buf) return 1;
-  memcpy(buf, path, n + 1);
-  for (size_t i = 1; i <= n; i++) {
-    if (buf[i] != '/' && buf[i] != '\0') continue;
-    char save = buf[i];
-    buf[i] = '\0';
-    struct stat st;
-    int link = (lstat(buf, &st) == 0 && S_ISLNK(st.st_mode));
-    buf[i] = save;
-    if (link) return 1;
+/* Resolve the granted paths once, at startup. More grants than the table holds
+   leaves it empty, so every read is denied: fail closed. */
+static void mx_resolve_grants(void) {
+  if (mx_grants_resolved) return;
+  mx_grants_resolved = 1;
+  if (mx_grant_read_n > MX_GRANTS_MAX) return;
+  mx_grant_read_slots_n = mx_grant_read_n;
+  for (size_t i = 0; i < mx_grant_read_n; i++) {
+    mx_grant_read_slots[i] = mx_grant_read[i] ? mx_slot_of(mx_grant_read[i]) : NULL;
   }
-  return 0;
+}
+
+/* Run it when the program is loaded, not when main starts: a handler compiled
+   into a shared object has no main, and the table has to be fixed before the
+   first read either way. The lazy call in mx_granted covers a compiler without
+   the attribute; both are guarded, so it happens once. */
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((constructor))
+static void mx_resolve_grants_at_load(void) { mx_resolve_grants(); }
+#endif
+
+/* A symlink standing at the path itself is refused before anything is compared:
+   the grant names a file, not whatever a link at that name points at now. */
+static int mx_last_is_symlink(const char *path) {
+  struct stat st;
+  return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
+}
+
+static int mx_granted(const char *path) {
+  mx_resolve_grants();
+  if (mx_last_is_symlink(path)) return 0;
+  char *slot = mx_slot_of(path);
+  if (!slot) {
+    /* Nothing resolves, so there is no file there to open: the text is all
+       there is, and the name has to be one the program was granted. */
+    for (size_t i = 0; i < mx_grant_read_n; i++) {
+      if (mx_grant_read[i] && strcmp(mx_grant_read[i], path) == 0) return 1;
+    }
+    return 0;
+  }
+  int ok = 0;
+  for (size_t i = 0; i < mx_grant_read_slots_n; i++) {
+    if (mx_grant_read_slots[i] && strcmp(mx_grant_read_slots[i], slot) == 0) { ok = 1; break; }
+  }
+  free(slot);
+  return ok;
 }
 
 static void mx_deny(const char *what, const char *path, const char *perm) {
@@ -1128,7 +1183,7 @@ static void mx_deny(const char *what, const char *path, const char *perm) {
 }
 
 static MxVal mx_read_file(MxStr *p) {
-  if (!mx_granted(p->p, mx_grant_read, mx_grant_read_n) || mx_path_has_symlink(p->p)) {
+  if (!mx_granted(p->p)) {
     mx_deny("read_file", p->p, "fs_read");
   }
   FILE *f = fopen(p->p, "rb");

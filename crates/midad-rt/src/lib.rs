@@ -709,17 +709,52 @@ fn block_to_string(p: i64) -> String {
 /// `write_file` with no registration is denied rather than allowed.
 // A lock rather than a `OnceLock`: a process can compile more than one program
 // (the tests do), and the newest program's grants are the ones in force.
-static FS_GRANT_READ: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
-static FS_GRANT_WRITE: std::sync::RwLock<Option<Vec<String>>> = std::sync::RwLock::new(None);
+static FS_GRANT_READ: std::sync::RwLock<Option<GrantTable>> = std::sync::RwLock::new(None);
+static FS_GRANT_WRITE: std::sync::RwLock<Option<GrantTable>> = std::sync::RwLock::new(None);
+
+/// A program's granted paths, and where each of them resolved when the table
+/// was registered.
+///
+/// The location is resolved once, here, and never again: a link swapped after
+/// startup changes where the path resolves, so it stops matching this table and
+/// the call is denied. A table re-resolved per call would follow the swap.
+#[derive(Clone, Default)]
+struct GrantTable {
+    /// The paths exactly as the program wrote them, for the message and for the
+    /// case where nothing resolves at all.
+    literal: Vec<String>,
+    /// Each path with its parent canonicalized and its last component kept as
+    /// written, so a symlink standing at the granted name is not followed.
+    slot: Vec<std::path::PathBuf>,
+}
+
+impl GrantTable {
+    fn new(paths: &[String]) -> Self {
+        Self {
+            literal: paths.to_vec(),
+            slot: paths.iter().map(|p| slot_of(p).unwrap_or_else(|| std::path::PathBuf::from(p))).collect(),
+        }
+    }
+}
+
+/// Where `path` points right now: the parent canonicalized, the last component
+/// kept as written. `None` when there is nothing there to resolve.
+fn slot_of(path: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::Path::new(path);
+    let name = path.file_name()?;
+    let parent = path.parent()?;
+    let parent = if parent.as_os_str().is_empty() { std::path::Path::new(".") } else { parent };
+    Some(std::fs::canonicalize(parent).ok()?.join(name))
+}
 
 /// Register the program's grants from Rust, for the JIT path, where the
 /// compiler runs in the same process as the runtime.
 pub fn set_fs_grants(read: &[String], write: &[String]) {
     if let Ok(mut grants) = FS_GRANT_READ.write() {
-        *grants = Some(read.to_vec());
+        *grants = Some(GrantTable::new(read));
     }
     if let Ok(mut grants) = FS_GRANT_WRITE.write() {
-        *grants = Some(write.to_vec());
+        *grants = Some(GrantTable::new(write));
     }
 }
 
@@ -753,37 +788,30 @@ pub extern "C" fn midad_rt_grants_set(
     set_fs_grants(&read, &write);
 }
 
-/// True when any component of `path` is a symlink.
-fn path_has_symlink(path: &str) -> bool {
-    let absolute = path.starts_with('/');
-    let mut prefix = String::new();
-    for part in path.split('/').filter(|part| !part.is_empty()) {
-        if absolute {
-            prefix.push('/');
-        }
-        prefix.push_str(part);
-        if let Ok(meta) = std::fs::symlink_metadata(&prefix) {
-            if meta.file_type().is_symlink() {
-                return true;
-            }
-        }
-        if !absolute {
-            prefix.push('/');
-        }
-    }
-    false
-}
-
-/// The one rule both native file builtins use: the literal path must be granted
-/// and no symlink may stand in it.
+/// The one rule both native file builtins use: the path must resolve to the
+/// place a granted path resolved to, and no symlink may stand at the path
+/// itself.
+///
+/// Comparing resolved locations rather than strings is what makes a grant work
+/// on a system whose own directories are links: macOS keeps the temporary
+/// directory under `/var`, and `/var` is a symlink to `/private/var`, so a
+/// literal comparison denied every granted read of a temp file while the
+/// interpreter read it. A link standing at the path being opened is still
+/// refused before anything is compared, and the grant's location was fixed when
+/// the table was registered, so a link swapped afterwards no longer matches.
 fn fs_denied(path: &str, write: bool) -> bool {
-    let list = if write { &FS_GRANT_WRITE } else { &FS_GRANT_READ };
-    let granted = list
-        .read()
-        .ok()
-        .and_then(|paths| paths.as_ref().map(|paths| paths.iter().any(|granted| granted == path)))
-        .unwrap_or(false);
-    !granted || path_has_symlink(path)
+    if std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
+        return true;
+    }
+    let table = if write { &FS_GRANT_WRITE } else { &FS_GRANT_READ };
+    let Ok(table) = table.read() else { return true };
+    let Some(table) = table.as_ref() else { return true };
+    match slot_of(path) {
+        Some(target) => !table.slot.iter().any(|granted| granted == &target),
+        // Nothing resolves, so there is no file there to open: the text is all
+        // there is, and a write that would create the file compares the name.
+        None => !table.literal.iter().any(|granted| granted == path),
+    }
 }
 
 /// Read an entire file into a new owned block; empty string on failure.

@@ -91,7 +91,6 @@ jobs:
   # removed once it passes.
   test-macos:
     runs-on: macos-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
