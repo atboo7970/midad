@@ -1204,3 +1204,41 @@ fn a_symlink_at_a_granted_path_is_refused() {
         "refusal did not name the missing permission: {err}"
     );
 }
+
+/// A grant whose parent directory is a symlink reads the same file, because the
+/// grant and the call resolve to the same path.
+///
+/// macOS made this visible: `std::env::temp_dir()` is under `/var/folders/...`
+/// and `/var` is a symlink to `/private/var`, so a native build denied every
+/// read of a file under the temporary directory while the interpreter read it
+/// (ci's test-macos job, native_handlers.rs:292). The shape is the same here: a
+/// directory reached through a link, granted by the path through the link.
+#[cfg(unix)]
+#[test]
+// Fails against the runtime as it stands, with the same message macOS produced,
+// and the next commit makes it pass and removes this attribute: a repro that
+// never failed proves nothing.
+#[ignore = "reproduces the macOS symlinked-parent denial; fixed by the next commit"]
+fn a_grant_under_a_symlinked_parent_reads() {
+    if !cc_available() {
+        eprintln!("skipping: no C compiler on PATH");
+        return;
+    }
+    let dir = unique_dir("c-linkparent");
+    std::fs::create_dir_all(dir.join("real/data")).expect("real dir");
+    std::fs::write(dir.join("real/data/ok.txt"), "through the link\n").expect("write the file");
+    std::os::unix::fs::symlink(dir.join("real"), dir.join("link")).expect("plant the link");
+
+    let granted = dir.join("link/data/ok.txt");
+    let g = granted.to_str().expect("utf-8 path");
+    let src = format!("---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [\"{g}\"]\n---\n```exec\nprint(unwrap_or(read_file(\"{g}\"), \"none\"));\n```\n");
+    let program = analyze(Box::leak(src.into_boxed_str()));
+    let out = dir.join("prog");
+    let out_s = out.to_str().expect("utf-8 path").to_string();
+    midad_native::c_backend::build_program_c(&program, &out_s).expect("build via C");
+
+    let run = Command::new(&out).current_dir(&dir).output().expect("run built program");
+    let err = String::from_utf8_lossy(&run.stderr).to_string();
+    assert!(run.status.success(), "a granted read through a symlinked parent must work: {err}");
+    assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "through the link");
+}
