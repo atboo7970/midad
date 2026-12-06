@@ -1694,9 +1694,17 @@ def page_builtin_support():
     if not rows:
         return ""
     count_html = "".join(f'<tr><td>{esc(k)}</td><td class="num">{esc(v)}</td></tr>' for k, v in counts)
+    def cell(c):
+        # A cell that carries a compiler message is a failed probe, not a support
+        # answer: the file's own count line calls only two of them out, so the
+        # message is kept for a screen reader and the cell says what it is.
+        if c.startswith("error:"):
+            return f'<td><span class="probe">probe error</span><span class="sr-only"> {esc(c)}</span></td>'
+        return f"<td>{esc(c)}</td>"
+
     row_html = "".join(
         f'<tr><td><a href="reference/builtins.html#{esc(name)}"><code>{esc(name)}</code></a></td>'
-        + "".join(f"<td>{esc(c)}</td>" for c in cells) + "</tr>"
+        + "".join(cell(c) for c in cells) + "</tr>"
         for name, cells in rows)
     return f"""<h2 id="builtin-support">Which builtins each backend supports</h2>
 <p>Measured, not read off the source. For every builtin the interpreter dispatches, one
@@ -1716,6 +1724,11 @@ last one is a gap in the probe, not a support answer, and only <code>db.commit</
 <code>db.rollback</code> have it.</p>
 <table class="table"><thead><tr><th>builtin</th><th>interpreter</th><th>Cranelift</th><th>C</th><th>check</th></tr></thead>
 <tbody>{row_html}</tbody></table>
+<p>Seven interpreter cells are not support answers: two are marked <code>probe refused by the
+checker</code>, and five carry the compiler's message for the probe program itself
+(<code>html</code>, <code>json_get</code>, <code>push</code>, <code>set_at</code>,
+<code>sort</code>). Those cells say <code>probe error</code> here and keep the message for a
+screen reader. The count table above calls out two; the table shows seven.</p>
 <p>One name is in <code>midad spec</code> and not in this table: <code>lower</code>. Its
 backend support is unknown rather than assumed, and the two counts are reported as they are.</p>
 <h2 id="imports-outside-the-root">Imports outside the project root</h2>
