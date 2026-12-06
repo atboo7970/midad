@@ -295,6 +295,7 @@ NAV = [
         ("getting-started/first-program.md", "Your first program"),
         ("getting-started/project.md", "A project"),
         ("faq.md", "FAQ"),
+        ("upgrading.md", "Upgrading from 0.1.x"),
     ]),
     ("Language tour", [
         ("tour/index.md", "One program, start to finish"),
@@ -306,6 +307,7 @@ NAV = [
         ("handbook/functions.md", "Functions"),
         ("handbook/modules.md", "Modules and imports"),
         ("handbook/permissions.md", "Permissions and the frontmatter"),
+        ("handbook/security.md", "The security model"),
         ("handbook/routes.md", "Routes and serving"),
         ("handbook/templates.md", "HTML templates"),
         ("handbook/native.md", "Calling a native library"),
