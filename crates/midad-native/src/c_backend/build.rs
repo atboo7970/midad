@@ -256,6 +256,7 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
         scopes: Vec::new(),
         loops: Vec::new(),
         marks: 0,
+        budget: lib,
         in_fn: false,
         ret: None,
     };
