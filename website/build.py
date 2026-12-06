@@ -1539,8 +1539,14 @@ def page_builtins(spec):
                     m = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)(.*)$", check)
                     needs = (f'<code>{esc(m.group(1))}</code>{esc(m.group(2))}'
                              if m else esc(check))
+                interp = sup["interpreter"]
+                if interp.startswith("error:"):
+                    interp_html = ('<span class="probe">probe error</span>'
+                                   f'<span class="sr-only"> {esc(interp)}</span>')
+                else:
+                    interp_html = esc(interp)
                 support_html = (
-                    f'<p class="support">interpreter: {esc(sup["interpreter"])} &middot; '
+                    f'<p class="support">interpreter: {interp_html} &middot; '
                     f'Cranelift: {esc(sup["cranelift"])} &middot; C: {esc(sup["c"])} &middot; '
                     f'needs: {needs}</p>')
             else:

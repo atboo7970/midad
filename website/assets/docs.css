@@ -526,6 +526,24 @@ figure.output pre { padding: 4px 12px 10px; font-size: 12.5px; line-height: 1.62
 .builtin .sig { margin: 0 0 2px; }
 .builtin .sig code { background: none; padding: 0; color: var(--ink); font-size: 12.5px; }
 .builtin .mutates { margin: 2px 0 0; font-size: 11px; font-family: var(--mono); color: var(--worse); }
+/* The measured support line: a status line, not more prose. Separated by a rule
+   and set in mono and muted, so it reads as a fact about the builtin rather than
+   the end of the sentence above it. */
+.builtin .support {
+  margin: 5px 0 0;
+  padding-top: 4px;
+  border-top: 1px solid var(--rule);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.builtin .support code { font-size: 11px; }
+.probe { font-family: var(--mono); font-size: 11px; color: var(--worse); }
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
 
 /* ------------------------------------------------------------------- pager */
 
