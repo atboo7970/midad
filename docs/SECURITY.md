@@ -80,7 +80,7 @@ The gates, and what each artifact did:
 | `midad new demo`, then `midad check demo/main.md` | pass | pass |
 | `midad run demo/main.md` serves, `/` and `/health` answer 200 | pass | pass |
 | ci on the tagged commit, before the release was published | failed (see below) | passed, run 47605347453 |
-| adversarial permission corpus, 39 cases | 25 pass, 14 gaps | 24 pass, 7 gaps, 1 stale case |
+| adversarial permission corpus, 39 cases | 25 pass, 14 open | 24 pass, 7 that now hold, 7 open, 1 stale fixture |
 
 The corpus is a directory per attack under the audit bundle's
 `midad-attacks/cases/`, each with a `case.sh` that exits 0 when the permission
@@ -89,13 +89,23 @@ A case that is known to fail carries a `KNOWN` marker so the suite stays green
 without hiding it. It is not in this repository yet. It lands under
 `security/permissions/` with `run.sh` in CI, and these numbers move with it.
 
-The gaps 0.2.1 closed, by case: `10_fs_dir_grant_symlinked_dir` (a directory
-grant whose directory is a symlink), `13_native_read_symlink` and
-`14`'s read half (a native build following a symlink at a granted path),
-`15_static_root_filesystem` (`static:` is a filesystem read), `17_db_attach_escape`
-and `32_db_symlink_path` (a `db` grant is one file, and `ATTACH` is refused),
-`23_recursion_abort` and `25_checker_stack_overflow` (a depth limit that could
-never fire against the real stack).
+Every case is counted once below, so the two columns add up to 39:
+
+- 0.2.0: 25 pass and 14 open. 25 + 14 = 39.
+- 0.2.1: 24 pass, 7 that now hold but still carry their `KNOWN` marker so the
+  suite counts them apart from the passes, 7 still open, and 1 whose fixture
+  predates `E0305`. 24 + 7 + 7 + 1 = 39.
+
+The 7 that hold on 0.2.1 are `10_fs_dir_grant_symlinked_dir` (a directory grant
+whose directory is a symlink), `13_native_read_symlink` (a native build
+following a symlink at a granted path), `15_static_root_filesystem` (`static:`
+is a filesystem read), `17_db_attach_escape` and `32_db_symlink_path` (a `db`
+grant is one file, and `ATTACH` is refused), `23_recursion_abort` and
+`25_checker_stack_overflow` (a depth limit that could never fire against the real
+stack). The suite reports these as `FIXED` and asks for the marker to be deleted;
+deleting it moves them into the pass column. The read half of
+`14_native_write_symlink` is closed too, but that case cannot run yet, so it is
+counted with the open ones rather than here.
 
 The gaps still open in 0.2.1, by case:
 
