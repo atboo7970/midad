@@ -412,3 +412,13 @@ Run-time function values (a function in a list, returned from a function) would
 need a function type in the checker and an indirect call in each backend, and
 closures would also need captured environments and effect tracking. Neither is
 planned.
+
+- **Recursion has a depth limit, and the stack is sized to hold it.** A program
+  that calls itself stops with `call depth limit (4096) exceeded` instead of
+  aborting the process with a stack overflow. The number is not a promise about
+  memory: `midad` runs the interpreter on a thread whose stack is
+  `4096 * 64 KiB`, and `MIDAD_MAX_DEPTH` changes both together, so a bigger
+  limit gets a bigger stack rather than moving the abort further out. A server
+  sizes each worker's stack the same way, so one recursive handler answers with
+  a diagnostic and the process keeps serving. Compiled handlers are not covered
+  yet: their recursion runs on the C stack with no counter.

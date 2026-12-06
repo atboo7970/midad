@@ -562,7 +562,15 @@ pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, sta
     let mut slots = vec![tokio::sync::Mutex::new(rt)];
     slots.extend(extra.into_iter().map(tokio::sync::Mutex::new));
     let shared: Shared = Arc::new(Pool { slots, next: std::sync::atomic::AtomicUsize::new(0) });
-    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build().map_err(|e| e.to_string())?;
+    // The interpreter recurses on the worker's stack, and a request runs on a
+    // worker: the stack has to hold the depth limit there too, or a recursive
+    // handler aborts the server instead of answering with a diagnostic.
+    let stack = crate::interpreter_stack(crate::max_depth());
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .thread_stack_size(stack)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;
         eprintln!("midad: listening on http://{addr}");

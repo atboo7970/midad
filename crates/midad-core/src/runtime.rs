@@ -107,8 +107,15 @@ pub struct Runtime<'a> {
     /// Payload for a `?` propagation in flight (None value or Err value).
     pending: Option<Value>,
     /// Deepest call stack allowed; a runaway recursion errors instead of
-    /// overflowing the Rust stack.
+    /// overflowing the Rust stack. The default is what 8 MiB of stack holds in
+    /// a debug build, because the interpreter recurses on the caller's stack: a
+    /// limit the stack cannot reach is a limit that never fires, and the
+    /// process aborts instead. A caller with a bigger stack raises it, and
+    /// sizes the stack from the same number.
     pub max_depth: u32,
+    /// What a depth refusal tells the reader to do about it. The limit and the
+    /// stack are one number, so the way to raise one is the caller's to name.
+    pub depth_hint: Option<String>,
     /// Compiled blocks for the fast path, keyed by the statement list's address
     /// and length. `None` means the block is outside the subset.
     frame_pool: Vec<Scope<'a>>,
@@ -243,7 +250,8 @@ impl<'a> Runtime<'a> {
             capture: None,
             dirty: false,
             pending: None,
-            max_depth: 10_000,
+            max_depth: 128,
+            depth_hint: None,
             frame_pool: Vec::new(),
             plain_push: !prog.functions.iter().any(|f| f.name == "push") && !prog.natives.iter().any(|n| n.name == "push") && !prog.intents.iter().any(|i| i.name == "push"),
             fn_index: prog.functions.iter().enumerate().map(|(i, f)| (f.name, i)).collect(),
@@ -1279,7 +1287,11 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
 
     fn call_user(&mut self, name: &str, args: Vec<Value>, span: Span) -> R<Value> {
         if self.depth >= self.max_depth {
-            return rt(span, format!("call depth limit ({}) exceeded", self.max_depth));
+            let what = format!("call depth limit ({}) exceeded", self.max_depth);
+            return rt(span, match &self.depth_hint {
+                Some(hint) => format!("{what}: {hint}"),
+                None => what,
+            });
         }
         self.depth += 1;
         let out = self.call_user_inner(name, args, span);

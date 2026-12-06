@@ -711,7 +711,49 @@ fn decode_embedded(payload: &str) -> Option<Sources> {
     Some(Sources { buf, files, entry: 0, aliases })
 }
 
+/// Bytes of stack one interpreter frame may use, over the debug build's
+/// measured cost so the depth limit fires before the stack runs out.
+const STACK_PER_FRAME: usize = 64 * 1024;
+
+/// Frames a run may nest. `MIDAD_MAX_DEPTH` changes it, and the stack the
+/// interpreter runs on is sized from the same number, so raising the limit
+/// raises the stack with it instead of moving the abort further out.
+const DEFAULT_MAX_DEPTH: u32 = 4_096;
+
+fn max_depth() -> u32 {
+    std::env::var("MIDAD_MAX_DEPTH")
+        .ok()
+        .and_then(|v| v.trim().parse::<u32>().ok())
+        .filter(|d| *d >= 8)
+        .unwrap_or(DEFAULT_MAX_DEPTH)
+}
+
+fn interpreter_stack(depth: u32) -> usize {
+    depth as usize * STACK_PER_FRAME + 4 * 1024 * 1024
+}
+
+fn depth_hint() -> String {
+    format!("this run allows {} nested calls; MIDAD_MAX_DEPTH raises it and the stack grows with it", max_depth())
+}
+
+/// The interpreter recurses on the thread's stack, so the whole run happens on
+/// a thread whose stack holds the depth limit. Without this the limit is a
+/// number the stack never reaches, and a recursive program aborts the process
+/// with a stack overflow instead of stopping with a diagnostic.
 fn main() -> ExitCode {
+    let stack = interpreter_stack(max_depth());
+    match std::thread::Builder::new().name("midad".to_string()).stack_size(stack).spawn(real_main) {
+        Ok(handle) => match handle.join() {
+            Ok(code) => code,
+            Err(_) => ExitCode::from(101),
+        },
+        // No thread to spare: run here. The limit still applies; the stack
+        // under it is just smaller than the limit assumes.
+        Err(_) => real_main(),
+    }
+}
+
+fn real_main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // `--version` and `--help` before anything else: an install script checks
     // the version to prove the binary it copied runs.
@@ -1208,7 +1250,11 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
         }
     }
     let mut rt = match Runtime::new(prog) {
-        Ok(r) => r,
+        Ok(mut r) => {
+            r.max_depth = max_depth();
+            r.depth_hint = Some(depth_hint());
+            r
+        }
         Err(e) => return rt_fail(&mut rep, sources, &mut None, e),
     };
     // Everything that is not a server gets a budget: an `exec` block that loops
@@ -1318,7 +1364,11 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
             .clamp(1, 64);
         for _ in 1..cores {
             match Runtime::new(prog) {
-                Ok(r) => extra.push(r),
+                Ok(mut r) => {
+                    r.max_depth = max_depth();
+                    r.depth_hint = Some(depth_hint());
+                    extra.push(r)
+                }
                 Err(e) => return rt_fail(&mut rep, sources, &mut None, e),
             }
         }
