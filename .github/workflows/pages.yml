@@ -42,8 +42,12 @@ permissions:
   pages: write
   id-token: write
 
+# One deploy at a time per ref. The group used to be the bare word `pages`, so a
+# pull request's build cancelled main's deploy: main went red with "Canceling
+# since a higher priority waiting request for pages exists" and the site kept the
+# previous commit. A branch cancels only its own earlier run now.
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
