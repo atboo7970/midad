@@ -14,15 +14,14 @@ for (const word of words) {
 
 
 const topWords = [...counts.entries()]
-  .sort(([wordA, countA], [wordB, countB]) => countB - countA || wordA.localeCompare(wordB))
+  .sort(([wordA, countA], [wordB, countB]) =>
+    countB - countA || (wordA < wordB ? -1 : wordA > wordB ? 1 : 0),
+  )
   .slice(0, 3);
 
 
-const report = [
-  `words ${words.length}`,
-  `distinct ${counts.size}`,
-  ...topWords.map(([word, count]) => `top ${word} ${count}`),
-];
-
-
-console.log(report.join("\n"));
+console.log(`words ${words.length}`);
+console.log(`distinct ${counts.size}`);
+for (const [word, count] of topWords) {
+  console.log(`top ${word} ${count}`);
+}

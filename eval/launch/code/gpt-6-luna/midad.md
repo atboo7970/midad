@@ -1,65 +1,66 @@
 ---
-format: midad
-version: 1
+midad: "0.1"
+module: word_report
 ---
-
-
-```fn
-function clean(word: string): string {
-  let result = lower(word);
-  result = replace(result, ".", "");
-  result = replace(result, ",", "");
-  result = replace(result, ";", "");
-  return result;
-}
-```
-
-```
+```exec
 const sentence = "The quick brown fox jumps over the lazy dog. The dog barks; the fox runs. A quick fox is a happy fox.";
+let raw_words = split(sentence, " ");
 let counts = {};
-let words = split(sentence, " ");
-let word\_count = 0;
+let total = 0;
 
 
-for raw in words {
-  let word = clean(raw);
-  let old\_count = int(unwrap\_or(get(counts, word), 0));
-  counts = put(counts, word, old\_count + 1);
-  word\_count = word\_count + 1;
+for raw in raw_words {
+  let word = lower(str(raw));
+  let letters = chars(word);
+  let first = 0;
+  let last = len(letters) - 1;
+
+
+  while (first < len(letters) && contains(".,;", str(at(letters, first)))) {
+    first = first + 1;
+  }
+  while (last >= first && contains(".,;", str(at(letters, last)))) {
+    last = last - 1;
+  }
+
+
+  let clean = "";
+  let j = first;
+  while (j <= last) {
+    clean = clean + str(at(letters, j));
+    j = j + 1;
+  }
+
+
+  counts = put(counts, clean, unwrap_or(get(counts, clean), 0) + 1);
+  total = total + 1;
 }
 
 
-let word\_keys = keys(counts);
-print("words " + str(word\_count));
-print("distinct " + str(len(word\_keys)));
+let selected = {};
+let distinct = len(keys(counts));
+print("words " + str(total));
+print("distinct " + str(distinct));
 
 
-let chosen = [];
-let remaining = len(word\_keys);
-let printed = 0;
+let rank = 0;
+while (rank < 3 && rank < distinct) {
+  let best = "";
+  let best_count = -1;
 
 
-while (printed < 3 && printed < remaining) {
-  let best\_word = "";
-  let best\_count = -1;
-
-
-  for key in word\_keys {
-    let word = str(key);
-    if (!contains(chosen, word)) {
-      let count = int(unwrap\_or(get(counts, word), 0));
-      if (count > best\_count || (count == best\_count && (best\_word == "" || word < best\_word))) {
-        best\_word = word;
-        best\_count = count;
-      }
+  for candidate in keys(counts) {
+    let name = str(candidate);
+    let count = int(unwrap_or(get(counts, name), 0));
+    if (!has(selected, name) && (count > best_count || (count == best_count && name < best))) {
+      best = name;
+      best_count = count;
     }
   }
 
 
-  print("top " + best\_word + " " + str(best\_count));
-  chosen = push(chosen, best\_word);
-  printed = printed + 1;
+  print("top " + best + " " + str(best_count));
+  selected = put(selected, best, true);
+  rank = rank + 1;
 }
-```
-
 ```

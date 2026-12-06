@@ -8,12 +8,6 @@ import (
 )
 
 
-type entry struct {
-	word  string
-	count int
-}
-
-
 func main() {
 	sentence := "The quick brown fox jumps over the lazy dog. The dog barks; the fox runs. A quick fox is a happy fox."
 
@@ -23,9 +17,14 @@ func main() {
 
 
 	for _, word := range words {
-		word = strings.Trim(word, ".,;")
-		word = strings.ToLower(word)
+		word = strings.ToLower(strings.Trim(word, ".,;"))
 		counts[word]++
+	}
+
+
+	type entry struct {
+		word  string
+		count int
 	}
 
 
@@ -44,14 +43,14 @@ func main() {
 
 
 	fmt.Printf("words %d\n", len(words))
-	fmt.Printf("distinct %d\n", len(counts))
+	fmt.Printf("distinct %d\n", len(entries))
 
 
 	limit := 3
 	if len(entries) < limit {
 		limit = len(entries)
 	}
-	for _, item := range entries[:limit] {
-		fmt.Printf("top %s %d\n", item.word, item.count)
+	for i := 0; i < limit; i++ {
+		fmt.Printf("top %s %d\n", entries[i].word, entries[i].count)
 	}
 }

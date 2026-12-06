@@ -1,105 +1,89 @@
 # First-try result: 3 models, 4 languages, one task
 
-Status: partial run. Twelve of sixteen primary cells were run. This file reports
-what came back, unchanged, including the part that contradicts the hypothesis.
+Two runs. Run 1 is what the frozen pre-registration produced. Run 2 repeats it
+after fixing the two defects run 1 exposed. Both tables are reported; neither is
+edited.
 
-Pre-registration: `PREREGISTRATION.md`, commit `110c39d` (amended in `ac0f18a`
-before the first cell). Scoring rule, task, prompts and expected output were
-frozen before any model was asked anything. Raw replies: `responses/<model>/`.
-Extracted programs: `code/<model>/`. Machine record: `results.json`.
+Pre-registration: `PREREGISTRATION.md`, commit `110c39d`, amended in `ac0f18a`
+(before run 1) and in `45ef228` (before any run-2 cell was counted). Raw replies:
+`responses/` for run 1, `responses2/` for run 2. Extracted programs: `code/`.
+Machine records: `results.json`, `results2.json`.
 
-## The table, as measured
+## Run 1, as measured
 
-| model (interface) | midad | Python | Go | TypeScript |
+Frozen brief, single-fence capture.
+
+| model (duck.ai, signed out) | midad | Python | Go | TypeScript |
 | --- | --- | --- | --- | --- |
-| GPT-6 Luna (duck.ai) | fail check | pass | pass | pass |
-| Claude Haiku 5.5 (duck.ai) | fail check | pass | pass | pass |
-| Mistral Small 4 (duck.ai) | fail check | pass | pass | pass |
+| GPT-6 Luna | fail check | pass | pass | pass |
+| Claude Haiku 5.5 | fail check | pass | pass | pass |
+| Mistral Small 4 | fail check | pass | pass | pass |
 
-Counts: midad 0/3, Python 3/3, Go 3/3, TypeScript 3/3. Nine of twelve cells were
-correct on the first attempt; the three misses are all midad.
+midad 0/3, Python 3/3, Go 3/3, TypeScript 3/3. No cell was a refusal or a
+question.
 
-No cell was a refusal or a question. Every reply was code.
+Run 1 hit one defect: `docs/LLM-BRIEF.md` never printed the frontmatter block.
+It said a program "must start with YAML frontmatter that declares the format
+version" and pointed at `brief/evens.md`, a file a model reading a pasted brief
+does not have. All three midad misses were at line 1, and the three models
+invented three different wrong shapes (`format: midad` / `version: 1`;
+`midad: 1`; `format: midad/1`). The language was never reached.
 
-## The one line a skeptic needs
+## Run 2, after the two fixes
+
+The brief now prints the exact frontmatter bytes. The capture asks for the file
+inside a tilde fence between `FILE-BEGIN` and `FILE-END`, identically for all
+four languages, because a Markdown-rendering chat UI otherwise renders a midad
+program instead of showing it and collapses leading whitespace outside a code
+block.
+
+| model (duck.ai, signed out) | midad | Python | Go | TypeScript |
+| --- | --- | --- | --- | --- |
+| GPT-6 Luna | **pass** | pass | pass | pass |
+| Claude Haiku 5.5 | fail check | pass | pass | pass |
+| Mistral Small 4 | not counted | pass | pass | pass |
+
+midad 1/3 counted, Python 3/3, Go 3/3, TypeScript 3/3.
+
+**GPT-6 Luna passed midad first try.** Correct frontmatter, correct tie-break,
+byte-identical output, on one attempt, with no compiler feedback. That is the
+claim this eval exists to test and it held for one model.
+
+**Claude Haiku 5.5 failed on real code**, not on line 1: `words = push(words,
+...)`, when `push` changes its argument in place and answers nothing. The
+checker caught it with a message naming the fix, which is the language doing
+what the hypothesis says it does, one step too late for the first attempt.
+
+**Mistral Small 4 is not counted.** Its frontmatter was correct, but the model
+ignored the fence instruction and returned the file as bare Markdown, and the
+interface rendered the closing `---` of the frontmatter as a horizontal rule and
+dropped it from the text. The cell cannot be scored without editing the model's
+output, which the rule forbids. It is reported as a capture loss, not a failure.
+
+## The sentence a skeptic needs, above both tables
 
 The midad prompt carries `docs/LLM-BRIEF.md` verbatim; the Python, Go and
-TypeScript prompts carry the task alone. The asymmetry favours midad and it did
-not help.
+TypeScript prompts carry the task alone. The asymmetry favours midad, it is the
+honest condition (no model has midad in training), and in run 1 it did not help.
 
-## What actually failed, and it is not the language
+## What these runs do not show
 
-All three midad failures are at line 1, in the frontmatter, and all three are
-different invented shapes:
-
-| model | what it wrote | checker says |
-| --- | --- | --- |
-| GPT-6 Luna | `format: midad` / `version: 1` | missing `midad:` version key |
-| Claude Haiku 5.5 | `midad: 1` | missing field `module` |
-| Mistral Small 4 | `format: midad/1` | missing `midad:` version key |
-
-Cause: `docs/LLM-BRIEF.md` never prints the frontmatter block. It says "it must
-start with YAML frontmatter that declares the format version" and then points at
-`brief/evens.md` as the example, a file a model reading a pasted brief does not
-have. Three models, three guesses, three different wrong answers. The language
-was never reached.
-
-This is a documentation defect with a one-block fix, and it is the single most
-valuable thing this run produced. It is reported here rather than repaired,
-because the pre-registration says the brief is not edited until the result is
-published.
-
-## Diagnostic, not part of the measure
-
-Not scored. To separate "wrong frontmatter" from "wrong program", each midad
-file had its frontmatter replaced mechanically with the correct three lines and
-nothing else changed, then was checked and run again:
-
-| model | after the frontmatter is fixed |
-| --- | --- |
-| GPT-6 Luna | no entry point: the `exec` fence tag was lost in capture (see below) |
-| Claude Haiku 5.5 | `midad check` passes; running fails: `if let` needs an option, found int |
-| Mistral Small 4 | `..` is not an expression; also uses `.slice()`, which is not a builtin |
-
-So fixing the brief would not have handed anyone a pass. The programs still had
-to be right, and two of the three still were not.
-
-## Interface caveat that hits midad hardest
-
-These cells were run through duck.ai, which renders Markdown. A midad program is
-itself fenced Markdown, so the interface renders the program instead of showing
-it: nested fences, block tags and underscores do not survive intact.
-
-Observed, and visible in `responses/`:
-
-- GPT-6 Luna's ` ```exec ` opening fence was lost; the word `exec` arrived as
-  plain text, so the file has no entry point.
-- Underscores came back escaped as `\_` in the same reply (`word\_count`).
-
-This is a capture artefact and it penalises midad specifically: Python, Go and
-TypeScript programs contain no fences, so nothing about them is mangled. It is
-the reason the midad numbers here should be treated as a lower bound, not as a
-measurement of the language.
-
-## What this run does not show
-
-- **n = 3 models, 1 attempt per cell.** Not a rate. Counts only.
-- **No frontier API models.** No provider key exists in this environment, so the
-  cells are consumer chat interfaces, signed out, today's model, unpinned.
-- **`chatgpt-web` did not run.** chatgpt.com answered one throwaway probe and
-  then required sign-in for further messages. The four cells are missing, not
-  failed.
+- **n = 3 models, one attempt per cell.** Counts, not rates.
+- **No frontier API models.** No provider key exists in this environment.
+- **`chatgpt-web` never ran.** chatgpt.com answered one throwaway probe and then
+  required sign-in. Missing, not failed, in both runs.
 - **The two secondary duck.ai cells did not run** (`gpt-oss 120B`,
-  `gemma-4 31B`). They were queued behind the primary cells when the sandbox was
-  reset and were not re-run.
-- **One task.** A 30-line program says nothing about a 300-line one.
+  `gemma-4 31B`).
+- **A consumer chat interface is not an API.** Unpinned model versions, hidden
+  system prompts, and a Markdown renderer between the model and the scorer. Two
+  run-2 midad captures were damaged by that renderer; one was recovered by the
+  tilde fence, one was not.
+- **One task, 30 lines.** Nothing here speaks to a 300-line program.
 
 ## What to do next
 
-1. Put the frontmatter block in `docs/LLM-BRIEF.md`, literally, as three lines.
-   One block, no prose needed.
-2. Re-run the midad arm on a surface that does not render Markdown: a plain text
-   API, or a paste buffer read back verbatim. The current interface cannot carry
-   a midad program faithfully.
-3. With an API key, run the frontier models. That is the version worth
-   publishing.
+1. Land the brief fix. It is one block and it changed a 0/3 into a 1/3.
+2. Run the same two arms through an API when a key exists: no renderer, pinned
+   model, one call per cell. That is the version to publish.
+3. If a chat UI is the only surface available, keep the tilde fence and check
+   every midad capture for a surviving closing `---` before scoring.

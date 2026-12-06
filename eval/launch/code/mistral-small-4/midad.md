@@ -1,6 +1,6 @@
 ---
-format: midad/1
----
+midad: "0.1"
+module: word_report
 
 
 ```fn
@@ -8,58 +8,67 @@ function clean(word: string): string {
   let trimmed = trim(word);
   if (contains(trimmed, ".")) {
     trimmed = replace(trimmed, ".", "");
-  }
+  };
   if (contains(trimmed, ",")) {
     trimmed = replace(trimmed, ",", "");
-  }
+  };
   if (contains(trimmed, ";")) {
     trimmed = replace(trimmed, ";", "");
-  }
+  };
   return lower(trimmed);
 }
 
 
-function count_words(sentence: string): map {
+function count_words(sentence: string): list {
   let words = split(sentence, " ");
-  let counts = {};
-  for word in words {
-    let cleaned = clean(word);
-    if (has(counts, cleaned)) {
-      counts = put(counts, cleaned, int(get(counts, cleaned)) + 1);
-    } else {
-      counts = put(counts, cleaned, 1);
-    }
-  }
-  return counts;
+  let cleaned = [];
+  for w in words {
+    push(cleaned, clean(str(w)));
+  };
+  return cleaned;
 }
 
 
-function top_words(counts: map): list {
-  let items = keys(counts);
-  let list = [];
-  for item in items {
-    list = push(list, {
-      "word": str(item),
-      "count": int(get(counts, item))
-    });
-  }
+function build_frequency(words: list): map {
+  let freq = {};
+  for w in words {
+    let key = str(w);
+    if (has(freq, key)) {
+      let current = int(get(freq, key));
+      put(freq, key, current + 1);
+    } else {
+      put(freq, key, 1);
+    };
+  };
+  return freq;
+}
+
+
+function sort_by_frequency(freq: map): list {
+  let items = keys(freq);
   let sorted = [];
-  while (len(list) > 0) {
-    let max = 0;
-    let max_index = 0;
-    for i in 0..len(list) {
-      if (int(get(list, i).count) > max) {
-        max = int(get(list, i).count);
-        max_index = i;
-      } else if (int(get(list, i).count) == max) {
-        if (str(get(list, max_index).word) > str(get(list, i).word)) {
-          max_index = i;
-        }
-      }
-    }
-    sorted = push(sorted, get(list, max_index));
-    list = push(list.slice(0, max_index), list.slice(max_index + 1));
-  }
+  for k in items {
+    push(sorted, {"word": str(k), "count": int(get(freq, k))});
+  };
+  let swapped;
+  repeat {
+    swapped = false;
+    for i in 0..(len(sorted) - 1) {
+      let a = at(sorted, i);
+      let b = at(sorted, i + 1);
+      if (int(get(a, "count")) < int(get(b, "count"))) {
+        sorted = put(sorted, i, b);
+        sorted = put(sorted, i + 1, a);
+        swapped = true;
+      } else if (int(get(a, "count")) == int(get(b, "count)")) {
+        if (str(get(a, "word")) > str(get(b, "word"))) {
+          sorted = put(sorted, i, b);
+          sorted = put(sorted, i + 1, a);
+          swapped = true;
+        };
+      };
+    };
+  } while (swapped);
   return sorted;
 }
 ```
@@ -67,17 +76,27 @@ function top_words(counts: map): list {
 
 ```exec
 let sentence = "The quick brown fox jumps over the lazy dog. The dog barks; the fox runs. A quick fox is a happy fox.";
-let counts = count_words(sentence);
-let total_words = len(split(sentence, " "));
-let distinct_words = len(counts);
-let top = top_words(counts);
+let words = count_words(sentence);
+let freq = build_frequency(words);
+let sorted = sort_by_frequency(freq);
 
 
-print("words " + str(total_words));
-print("distinct " + str(distinct_words));
-for i in 0..len(top) {
-  if (i < 3) {
-    print("top " + str(get(top, i).word) + " " + str(get(top, i).count));
-  }
-}
-```
+print("words " + str(len(words)));
+print("distinct " + str(len(freq)));
+
+
+let top_count = 3;
+if (len(sorted) < top_count) {
+  top_count = len(sorted);
+};
+
+
+for i in 0..top_count {
+  let item = at(sorted, i);
+  print("top " + str(get(item, "word")) + " " + str(get(item, "count")));
+};
+2nd Opinion
+Jump to latest response
+Tools
+
+All chats are private. AI can make mistakes.

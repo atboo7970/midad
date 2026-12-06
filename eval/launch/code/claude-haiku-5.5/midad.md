@@ -1,69 +1,80 @@
 ---
-midad: 1
+midad: "0.1"
+module: word_report
 ---
 
 
 ```fn
-function clean(raw: string): string {
-  let cs = chars(lower(trim(raw)));
+function is_punct(c: string): boolean {
+  return c == "." || c == "," || c == ";";
+}
+
+
+function clean(w: string): string {
+  let cs = chars(w);
   let lo = 0;
-  let hi = len(cs);
-  while (lo < hi && contains(".,;", str(at(cs, lo)))) {
+  let hi = len(cs) - 1;
+  while (lo <= hi && is_punct(str(at(cs, lo)))) {
     lo = lo + 1;
   }
-  while (hi > lo && contains(".,;", str(at(cs, hi - 1)))) {
+  while (hi >= lo && is_punct(str(at(cs, hi)))) {
     hi = hi - 1;
   }
   let out = "";
-  let j = lo;
-  while (j < hi) {
-    out = out + str(at(cs, j));
-    j = j + 1;
+  let i = lo;
+  while (i <= hi) {
+    out = out + str(at(cs, i));
+    i = i + 1;
   }
-  return out;
+  return lower(out);
 }
 ```
 
 
 ```exec
 let sentence = "The quick brown fox jumps over the lazy dog. The dog barks; the fox runs. A quick fox is a happy fox.";
-let parts = split(sentence, " ");
-let counts = {};
-for p in parts {
-  let w = clean(str(p));
-  let c = 0;
-  if let Some(v) = get(counts, w) {
-    c = int(v);
-  }
-  counts = put(counts, w, c + 1);
+
+
+let words = [];
+for w in split(sentence, " ") {
+  words = push(words, clean(str(w)));
 }
 
 
-let words = keys(counts);
-let distinct = len(words);
-print("words " + str(len(parts)));
+let counts = {};
+let distinct = 0;
+for w in words {
+  let k = str(w);
+  let c = int(unwrap_or(get(counts, k), 0));
+  if (c == 0) {
+    distinct = distinct + 1;
+  }
+  counts = put(counts, k, c + 1);
+}
+
+
+print("words " + str(len(words)));
 print("distinct " + str(distinct));
 
 
 let taken = {};
-let round = 0;
-while (round < 3 && round < distinct) {
-  let found = false;
+let shown = 0;
+while (shown < 3 && shown < distinct) {
   let best = "";
-  let bestc = 0;
-  for k in words {
-    let key = str(k);
-    if (!has(taken, key)) {
-      let c = int(unwrap_or(get(counts, key), 0));
-      if (!found || c > bestc || (c == bestc && key < best)) {
-        best = key;
-        bestc = c;
-        found = true;
+  let bestc = -1;
+  let ks = keys(counts);
+  for k in ks {
+    let kk = str(k);
+    if (has(taken, kk) == false) {
+      let kc = int(unwrap_or(get(counts, kk), 0));
+      if (kc > bestc || (kc == bestc && kk < best)) {
+        best = kk;
+        bestc = kc;
       }
     }
   }
-  taken = put(taken, best, true);
   print("top " + best + " " + str(bestc));
-  round = round + 1;
+  taken = put(taken, best, true);
+  shown = shown + 1;
 }
 ```

@@ -12,39 +12,34 @@ func main() {
 	const sentence = "The quick brown fox jumps over the lazy dog. The dog barks; the fox runs. A quick fox is a happy fox."
 
 
+	raw := strings.Split(sentence, " ")
 	counts := make(map[string]int)
-	words := 0
-
-
-	for _, raw := range strings.Split(sentence, " ") {
-		w := strings.ToLower(strings.Trim(raw, ".,;"))
-		if w == "" {
-			continue
-		}
-		words++
+	for _, w := range raw {
+		w = strings.Trim(w, ".,;")
+		w = strings.ToLower(w)
 		counts[w]++
 	}
 
 
-	type entry struct {
-		word  string
-		count int
+	words := make([]string, 0, len(counts))
+	for w := range counts {
+		words = append(words, w)
 	}
-	entries := make([]entry, 0, len(counts))
-	for w, c := range counts {
-		entries = append(entries, entry{w, c})
-	}
-	sort.Slice(entries, func(i, j int) bool {
-		if entries[i].count != entries[j].count {
-			return entries[i].count > entries[j].count
+	sort.Slice(words, func(i, j int) bool {
+		if counts[words[i]] != counts[words[j]] {
+			return counts[words[i]] > counts[words[j]]
 		}
-		return entries[i].word < entries[j].word
+		return words[i] < words[j]
 	})
 
 
-	fmt.Printf("words %d\n", words)
+	fmt.Printf("words %d\n", len(raw))
 	fmt.Printf("distinct %d\n", len(counts))
-	for i := 0; i < len(entries) && i < 3; i++ {
-		fmt.Printf("top %s %d\n", entries[i].word, entries[i].count)
+	top := 3
+	if len(words) < top {
+		top = len(words)
+	}
+	for i := 0; i < top; i++ {
+		fmt.Printf("top %s %d\n", words[i], counts[words[i]])
 	}
 }
