@@ -113,35 +113,16 @@ def main():
     (ASSETS / "wordmark.svg").write_text(svg + "\n")
     print("wordmark.svg", len(svg), f"viewBox 0 0 {w:.0f} {h:.0f}")
 
-    # The mark: the approved M with a semicolon, two cuts, written rather than
-    # drawn. The outlines come from the brand asset set at assets/, one file
-    # each, so the site and the README ship the same mark. The serif wordmark
-    # above is untouched: the pairing is the lockup.
-    full = (ROOT / "assets" / "midad-mark.svg").read_text().strip()
+    # The mark: the approved M with a semicolon, written rather than drawn. Two
+    # cuts, both from the brand asset set at assets/. The optical cut is the one
+    # the header uses: at 24-32px the large cut's dot merges into its stem and
+    # the mark reads as an exclamation mark, so the small sizes get a glyph drawn
+    # for them, in the same 208x128 box so nothing shifts.
+    optical = (ROOT / "assets" / "midad-mark-optical.svg").read_text().strip()
     small = (ROOT / "assets" / "midad-mark-small.svg").read_text().strip()
-    (ASSETS / "midad-mark.svg").write_text(full + "\n")
+    (ASSETS / "midad-mark-optical.svg").write_text(optical + "\n")
     (ASSETS / "midad-mark-small.svg").write_text(small + "\n")
-    print("midad-mark.svg", len(full), "midad-mark-small.svg", len(small))
-
-    # The favicon: the bare cut on the navy tile, because inside a tile the
-    # tile is the frame, and the dot is dropped below 24px. One file, literal
-    # colours, since a favicon has no stylesheet to read a class from.
-    side, ink, cream, amber = 758, "#171A1E", "#F4F1EA", "#F2B03C"
-    mw, mh = 147.0, 82.0
-    scale = (side * 0.70) / mw
-    tx = (side - mw * scale) / 2 - 24 * scale
-    ty = (side - mh * scale) / 2 - 22 * scale
-    body = small[small.index(">") + 1 : small.rindex("</svg>")]
-    body = body.replace('class="accent"', 'fill="%s"' % amber)
-    mark = (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {side} {side}" '
-        f'role="img" aria-label="midad">'
-        f'<rect width="{side}" height="{side}" rx="{side*0.16:.0f}" fill="{ink}"/>'
-        f'<g transform="translate({tx:.1f} {ty:.1f}) scale({scale:.4f})" fill="{cream}">'
-        f'{body}</g></svg>'
-    )
-    (ASSETS / "favicon.svg").write_text(mark + "\n")
-    print("favicon.svg", len(mark))
+    print("midad-mark-optical.svg", len(optical), "midad-mark-small.svg", len(small))
 
     # a transparent-ink variant for the og:image and the readme
     ink = (

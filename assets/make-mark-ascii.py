@@ -1,12 +1,13 @@
-"""The mark as six lines of ASCII, from the same geometry as the SVG.
+"""The mark as seven lines of ASCII, from the same geometry as the SVG.
 
 The CLI prints this above `usage:` in `midad --help`. It is generated rather
 than typed, so the terminal mark and the site mark cannot drift apart: edit
 assets/midad-mark-small.svg, run this, paste the result into MARK in
 crates/midad-cli/src/main.rs.
 
-Six rows, not four: at four the M's vertex collapses and the stem becomes a
-blob. Six is the smallest height where the mark still reads.
+Seven rows, not six: at six the semicolon's gap and its dot fall inside the
+same row and the mark reads as an exclamation mark. Seven is the smallest
+height where the gap gets a clear row of its own.
 
 Needs cairosvg and Pillow (a design-time script, not part of the build):
     pip install cairosvg pillow
@@ -17,11 +18,11 @@ import pathlib
 import cairosvg
 from PIL import Image
 
-ROWS = 6
+ROWS = 7
 PER = 2
-THRESHOLD = 90
+THRESHOLD = 140
 SVG = pathlib.Path(__file__).with_name("midad-mark-small.svg")
-ASPECT = 147 / 82
+ASPECT = 150 / 89
 
 
 def art(path=SVG, rows=ROWS, per=PER, threshold=THRESHOLD):

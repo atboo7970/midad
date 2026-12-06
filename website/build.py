@@ -81,7 +81,7 @@ APP_CONTENT = APP_DIR / "src" / "content"
 APP_SLICE = ["/docs/handbook/types", "/docs/handbook/mutation",
              "/docs/reference/builtins"]
 
-WORDMARK = ((ASSETS / "midad-mark.svg").read_text().replace(
+WORDMARK = ((ASSETS / "midad-mark-optical.svg").read_text().replace(
     "<svg ", '<svg class="mark" ', 1).strip()
     + (ASSETS / "wordmark.svg").read_text().replace(
         "<svg ", '<svg class="wordmark" ', 1).strip())
@@ -1220,7 +1220,9 @@ class Builder:
     <meta name="twitter:image" content="{LOGO}">
     <link rel="preload" href="{rel_href(src, 'assets/fonts/plex-sans-var.woff2')}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{rel_href(src, 'assets/docs.css')}">
-    <link rel="icon" href="{rel_href(src, 'assets/favicon.svg')}" type="image/svg+xml">
+    <link rel="icon" type="image/png" sizes="32x32" href="{rel_href(src, 'assets/favicon-32.png')}">
+    <link rel="icon" type="image/png" sizes="16x16" href="{rel_href(src, 'assets/favicon-16.png')}">
+    <link rel="apple-touch-icon" href="{rel_href(src, 'assets/apple-touch-icon.png')}">
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#fbfaf6" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#101214" media="(prefers-color-scheme: dark)">
