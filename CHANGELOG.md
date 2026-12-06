@@ -6,6 +6,19 @@ what changed and what to do about it.
 
 ## 0.2.2 - unreleased
 
+Security: a directory grant let a symlink write out of it, and 0.2.0 and 0.2.1
+shipped that. `fs_write: ["data/"]` and `db: ["data/"]` decided a target that
+did not exist yet by resolving its parent and keeping its own name, so a symlink
+standing at that name stayed inside the grant as text: `write_file` through
+`data/link.txt`, or `db.open` on `data/link.db`, created the file the link
+pointed at, outside the directory the grant named. A link whose target already
+existed was refused, which is why the ordinary case looked right. Both now refuse
+a symlink at the target's final name the same way an exact grant does, a read of
+that shape is refused instead of answering `None`, and the middle-of-the-path and
+symlinked-parent shapes are covered by tests rather than by argument. Native
+builds were never exposed: they refuse a directory grant by name. If you run
+0.2.0 or 0.2.1, the grant did not hold; upgrade.
+
 Summary: Relative paths resolve against the directory of the `.md` file instead of the working directory, a route that calls a slow host no longer stalls the server, and an expression too deep to walk is a diagnostic instead of a crash.
 
 An access grant must not change meaning depending on where the process was
