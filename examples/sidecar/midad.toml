@@ -1,0 +1,5 @@
+# A midad project: the directory holds the entry program and the files it
+# imports. `midad run .` reads this file to find the entry.
+[project]
+name = "sidecar"
+entry = "main.md"
