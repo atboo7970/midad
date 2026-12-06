@@ -2221,6 +2221,12 @@ def breadcrumb_list(trail, url):
 
 
 ORGANIZATION = {"@type": "Organization", "name": "midadlang", "url": REPO}
+ORG_URL = "https://github.com/midadlang"
+CRATES_URL = "https://crates.io/crates/midad"
+# The other places this project is the same project. Nothing invented: the org
+# page and the crates page are both live, and a crawler uses these to join them
+# to the site instead of treating them as unrelated results.
+SAME_AS = [ORG_URL, CRATES_URL]
 
 
 def tech_article(page, url):
@@ -2255,6 +2261,7 @@ def software_source_code():
         "name": "midad",
         "description": ONE_LINE,
         "codeRepository": REPO,
+        "sameAs": SAME_AS,
         "programmingLanguage": "midad",
         "softwareVersion": VERSION,
         "license": "https://opensource.org/licenses/MIT",
@@ -2277,6 +2284,7 @@ def software_application():
         "url": SITE_URL + "/",
         "downloadUrl": RELEASES,
         "codeRepository": REPO,
+        "sameAs": SAME_AS,
         "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
     }
 
