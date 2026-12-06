@@ -19,6 +19,13 @@ symlinked-parent shapes are covered by tests rather than by argument. Native
 builds were never exposed: they refuse a directory grant by name. If you run
 0.2.0 or 0.2.1, the grant did not hold; upgrade.
 
+The same rule now covers `persist:`. The state file is loaded at startup and
+rewritten after every run, and neither path was decided as a slot: a symlink
+standing at the persisted name made the program load its state from any file it
+could read, and `persist()` wrote `<path>.tmp`, a name no grant covers, so a
+symlink standing there carried the write outside the grant. Both are refused now,
+with the same messages the file grants use. 0.2.0 and 0.2.1 have this too.
+
 Summary: Relative paths resolve against the directory of the `.md` file instead of the working directory, a route that calls a slow host no longer stalls the server, and an expression too deep to walk is a diagnostic instead of a crash.
 
 An access grant must not change meaning depending on where the process was
