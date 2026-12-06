@@ -87,6 +87,62 @@ HTTP, so it is a filesystem read: it needs an `fs_read` grant that covers that
 directory, or `*` (`E0305`). Without that rule a program that declares no
 filesystem access could publish the whole machine with one line of frontmatter.
 
+## Where a relative path resolves
+
+A relative grant and a relative target both resolve against the directory of the
+`.md` file, not the directory the process was started in. An absolute path is
+used exactly as written.
+
+````midad run note.md
+---
+midad: "0.1"
+module: note
+permissions:
+  fs_write: ["out.txt"]
+  fs_read: ["out.txt"]
+---
+
+```exec
+fs.write("out.txt", "next to the program");
+print(fs.read("out.txt"));
+```
+````
+```output
+next to the program
+```
+
+`out.txt` is the one beside `note.md`. Start the same file from another
+directory, with `midad run app/note.md` or from a service manager, and it still
+writes `app/out.txt`; the shell's directory plays no part. The same anchor
+applies to `fs.read`, `fs.write`, `db.open` and `persist:`, in `midad check` and
+at run time.
+
+An absolute path is not rewritten and not joined to anything, so a grant written
+that way names one file on the machine, wherever the program sits:
+
+````midad check
+---
+midad: "0.1"
+module: config
+permissions:
+  fs_read: ["/srv/app/config.json"]
+---
+
+```exec
+print(str(read_file("/srv/app/config.json")));
+```
+````
+
+The reason is that an access grant must not change meaning depending on where
+the process was started. A service manager, a `--watch` run from a parent
+directory or a wrapper that sets a working directory would otherwise silently
+change what a program can read, and someone reading the frontmatter could not
+tell which `data/` a grant of `"data/"` covered.
+
+A native build refuses a relative grant by name: its runtime compares the paths
+as written and cannot anchor them, so it asks for the absolute path rather than
+compile a check that would mean something else.
+
 ## Directory grants, and what the runtime does with them
 
 `fs_read: ["data/"]` (or `"data/**"`, the same thing) allows every path under
@@ -94,8 +150,8 @@ filesystem access could publish the whole machine with one line of frontmatter.
 write to a file that does not exist yet its parent directory, is canonicalized
 and must sit inside the canonical grant directory. `..` and a symlink that
 leaves the directory are refused, and so is a path that cannot be resolved or
-contains a NUL. A relative grant is relative to the directory the program runs
-in.
+contains a NUL. A relative grant is relative to the directory of the `.md` file, as
+above.
 
 An exact grant (`fs_read: ["/srv/app/config.json"]`) names one file and is
 decided the same way: the grant's parent directory is canonicalized and its own
