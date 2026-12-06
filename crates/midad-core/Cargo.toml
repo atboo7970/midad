@@ -18,7 +18,7 @@ serde_yaml = "0.9"
 serde_json = "1"
 thiserror = "2"
 libloading = { version = "0.8", optional = true }
-midad-net = { path = "../midad-net", version = "0.2.3" }
+midad-net = { path = "../midad-net", version = "0.2.4" }
 
 [features]
 # Everything a host with an operating system can do. A build for a browser

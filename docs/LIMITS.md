@@ -98,6 +98,19 @@ here.
   the runtime's own counter at zero live objects on exit. The allocating runtime
   that came before was 16.7 MB, 32.0 MB and 62.6 MB on the same three counts
   ([../BENCHMARKS.md](../BENCHMARKS.md) has the table).
+- **The Cranelift whole-program backend does not free what a loop body
+  allocates.** Every map, list and string a loop body binds is leaked: 672 bytes
+  an iteration on the allocating loop in `bench/memory/loop.md`, doubling with
+  the iteration count until the kernel kills the process at about 2.8 million
+  iterations on a 2 GB machine. The C backend frees the same program's objects
+  (three billion made, none live at exit) and so does the interpreter. Where the
+  release is missing and what fixing it costs is in [MEMORY.md](MEMORY.md).
+- **A native server keeps the memory its largest request took.** A compiled route
+  handler allocates from a per-call arena that is reset, not freed, so a request
+  that builds tens of megabytes leaves the process that much heavier for as long
+  as it runs: 6.6 MB before one such request, 77.5 MB after it, and 20,000 small
+  requests later still 77.7 MB. The memory is reused, not returned
+  ([MEMORY.md](MEMORY.md)).
 - **A value the program keeps still holds memory**, which is the point: a list of
   200,000 renders costs what a list of 200,000 strings costs.
 - **The interpreter caps what one operation can build, not the whole heap.** A

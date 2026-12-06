@@ -114,7 +114,7 @@ somewhere else without handing it your whole machine.
 ## Install
 
 Prebuilt binaries are attached to
-[v0.2.3](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
+[v0.2.4](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
 next to it:
 
 | archive | what it needs |
@@ -129,7 +129,7 @@ numbers above are read off the binaries with `readelf --version-info`, not
 assumed. On macOS, `brew install midadlang/tap/midad` installs the same prebuilt
 binary from [midadlang/homebrew-tap](https://github.com/midadlang/homebrew-tap); its
 `Formula/midad.rb` carries the version and the four checksums of the release it
-was last updated for (0.2.3). `packaging/homebrew/midad.rb` in this repo is the
+was last updated for (0.2.4). `packaging/homebrew/midad.rb` in this repo is the
 template that update is made from.
 
 Or build from source: Rust (stable) and `cc`, about a minute. Go and Node are
@@ -370,7 +370,7 @@ it is not an audit. Treat this as pre-1.0 software.
 
 ## Status and roadmap
 
-Status: **early, not production-ready.** The tree is at 0.2.3, and 0.2.3 is the
+Status: **early, not production-ready.** The tree is at 0.2.4, and 0.2.4 is the
 last release. The language is settled enough to write real programs; the tooling
 and the native backend are still filling in.
 
@@ -421,6 +421,7 @@ Next:
 | [docs/LLM-EVAL.md](docs/LLM-EVAL.md) | One measured run: can a model write midad first time |
 | [docs/macos.md](docs/macos.md) | Install and run on macOS, and what is unverified there |
 | [docs/LIMITS.md](docs/LIMITS.md) | What does not work yet, for a bigger project |
+| [docs/MEMORY.md](docs/MEMORY.md) | What frees, what does not, and the measured numbers |
 | [docs/REVIEW.md](docs/REVIEW.md) | Author review: what was found and fixed |
 | [docs/friction-log.md](docs/friction-log.md) | What still gets in the way, and what was fixed |
 | [docs/vps-deploy.md](docs/vps-deploy.md) | Run a routed site on a server |

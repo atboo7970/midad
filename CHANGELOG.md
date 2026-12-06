@@ -4,6 +4,30 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.2.4 - 2026-12-07
+
+Memory, measured rather than asserted, at [docs/MEMORY.md](docs/MEMORY.md). The
+page answers one question - does a native build give memory back - for each of
+the four paths that can run a program, with the command that produced every
+number and the harness in `bench/memory/`.
+
+What it found, in its own words:
+
+- The C backend frees everything it allocates. A whole program that made three
+  billion objects in one `exec` loop held none of them at exit, and its resident
+  set did not move across ninety-two seconds.
+- The Cranelift whole-program backend frees nothing it allocates inside a loop
+  body: 672 bytes an iteration, doubling with the iteration count until the
+  kernel kills the process at about 2.8 million iterations on a 2 GB machine.
+  This is a bug with a named cause and a named fix, not a design choice; it is
+  not fixed in this release. Where the release is missing is in the page.
+- A compiled route handler reclaims a call's objects for the next call and keeps
+  its high-water mark: one request that builds tens of megabytes leaves the
+  process 70 MB heavier for as long as it runs.
+- The interpreter is flat over a hundred million iterations.
+
+No behaviour changed in this release. `bench/memory/run.sh` reproduces every row.
+
 ## 0.2.3 - 2026-12-06
 
 The project lives at `github.com/midadlang/midad`. The repository moved from the
