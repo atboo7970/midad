@@ -62,6 +62,21 @@ def audit(path: pathlib.Path) -> list[str]:
     if "<app-root></app-root>" in source and words < MIN_WORDS:
         problems.append("the app root is empty: this page was not prerendered")
 
+    # The table of contents has to be in the HTML, not drawn by a script after the
+    # page loads: with JavaScript off it is the only way to see the shape of a long
+    # page, and it was missing on every generated page whose headings already had
+    # ids (the component renders nothing when it has no entries). A page with
+    # several headings and an empty toc is that defect, so it fails here.
+    article = re.search(r"<article\b.*?</article>", source, re.S)
+    body = article.group(0) if article else source
+    headings = re.findall(r"<h[23][^>]*>", body)
+    toc_el = re.search(r"<app-on-page-toc\b[^>]*>(.*?)</app-on-page-toc>", source, re.S)
+    if toc_el is not None and len(headings) >= 3:
+        entries = len(re.findall(r'<li[^>]*>\s*<a [^>]*href="#', toc_el.group(1)))
+        if entries < 3:
+            problems.append(f"{len(headings)} headings but {entries} entries in the "
+                            "prerendered On this page list")
+
     return problems
 
 

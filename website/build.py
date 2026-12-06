@@ -826,7 +826,7 @@ class Builder:
         self.generated["reference/layout.md"] = page_layout(spec)
         self.generated["reference/diagnostics.md"] = page_diagnostics(codes)
         self.generated["cli/index.md"] = page_cli(self.midad.usage())
-        self.generated["limits.md"] = page_limits(ROOT / "docs" / "LIMITS.md", codes)
+        self.generated["limits.md"] = page_limits(ROOT / "docs" / "LIMITS.md", codes, spec)
         self.generated["releases/index.md"] = page_releases(CHANGELOG_RELEASES)
         for release in CHANGELOG_RELEASES:
             self.generated[f"releases/{release_slug(release['version'])}.md"] = page_release(release)
@@ -1404,7 +1404,12 @@ def build_toc(tokens):
             '<ul>' + "".join(items) + "</ul></details>")
 
 
-HEADING = re.compile(r"<h([23])>(.*?)</h\1>", re.S)
+# Headings that already carry an id are kept as they are. The generated pages
+# write their own ids (page_builtins, page_types, page_diagnostics), so a regex
+# that only matched bare <h2> gave those pages an empty table of contents: the
+# component renders nothing when it has no entries, and with no JavaScript there
+# was nothing to render later either.
+HEADING = re.compile(r"<h([23])(?:\s+id=\"([^\"]+)\")?\s*>(.*?)</h\1>", re.S)
 
 
 def toc_from_generated_html(body):
@@ -1422,18 +1427,24 @@ def toc_from_generated_html(body):
     items = []
 
     def replace(m):
-        level, inner = int(m.group(1)), m.group(2)
+        level, existing, inner = int(m.group(1)), m.group(2), m.group(3)
         text = htmlmod.unescape(re.sub(r"<[^>]+>", "", inner)).strip()
         if not text:
             return m.group(0)
-        slug = slugify(text)
-        if slug in seen:
-            seen[slug] += 1
-            slug = "%s-%d" % (slug, seen[slug])
+        if existing:
+            slug = existing
+            seen[slug] = seen.get(slug, 0) + 1
         else:
-            seen[slug] = 1
+            slug = slugify(text)
+            if slug in seen:
+                seen[slug] += 1
+                slug = "%s-%d" % (slug, seen[slug])
+            else:
+                seen[slug] = 1
         headings.append((level, text, slug))
         items.append('<li class="l%d"><a href="#%s">%s</a></li>' % (level, slug, inner))
+        if existing:
+            return m.group(0)
         return '<h%d id="%s">%s</h%d>' % (level, slug, inner, level)
 
     body = HEADING.sub(replace, body)
@@ -1676,7 +1687,7 @@ an unknown flag).</p>
 """
 
 
-def page_builtin_support():
+def page_builtin_support(spec=None):
     """The measured builtin support table, read out of docs/BUILTIN-SUPPORT.md.
 
     This is the only place the site states the counts. The file is the measured
@@ -1700,10 +1711,58 @@ def page_builtin_support():
     if not rows:
         return ""
     count_html = "".join(f'<tr><td>{esc(k)}</td><td class="num">{esc(v)}</td></tr>' for k, v in counts)
+
+    # The file's own "How to read a cell" list is the wording, not a paraphrase of
+    # it: the bullet for a probe error changed once already and the page kept the
+    # old sentence, which is how it came to contradict its own count row.
+    howto = []
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
+        if line.strip().lower().startswith("how to read a cell"):
+            for nxt in lines[i + 1:]:
+                if nxt.startswith("- "):
+                    howto.append(nxt[2:].strip())
+                elif howto and nxt.startswith("  ") and nxt.strip():
+                    howto[-1] += " " + nxt.strip()
+                elif not nxt.strip():
+                    continue
+                else:
+                    break
+            break
+    howto_html = ""
+    if howto:
+        howto_html = ('<p>How to read a cell:</p><ul class="cells">'
+                      + "".join(f"<li>{markdown_inline(b)}</li>" for b in howto) + "</ul>")
+
+    # Two facts the page states about this table, both read out of it rather than
+    # written down: which cells are not answers, and which printed builtins have
+    # no row. Both sentences go stale on their own otherwise.
+    probe_names = [name for name, cells in rows
+                   if cells[0].startswith("error:") or "probe" in cells[0]]
+    if probe_names:
+        listed = ", ".join(f"<code>{esc(n)}</code>" for n in probe_names)
+        probe_tail = (f"Cells that are not support answers: {listed}. Each keeps the compiler's "
+                      "message for a screen reader.")
+    else:
+        probe_tail = "No cell in this table is a probe error: every row is an answer."
+
+    spec_names = [b["name"] for b in (spec or {}).get("builtins", [])]
+    table_names = {name for name, _cells in rows}
+    absent = [n for n in spec_names if n not in table_names]
+    if absent:
+        listed = ", ".join(f"<code>{esc(n)}</code>" for n in absent)
+        missing_tail = (f"In <code>midad spec</code> and not in this table: {listed}. Their "
+                        "backend support is unknown here rather than assumed, and the two counts "
+                        "are reported as they are.")
+    elif spec_names:
+        missing_tail = ("Every builtin <code>midad spec</code> prints has a row in this table, so "
+                        "there is nothing here the site can only guess at.")
+    else:
+        missing_tail = ""
     def cell(c):
         # A cell that carries a compiler message is a failed probe, not a support
-        # answer: the file's own count line calls only two of them out, so the
-        # message is kept for a screen reader and the cell says what it is.
+        # answer: the message is kept for a screen reader and the cell says what it
+        # is, so a probe error can never read as a verdict on a backend.
         if c.startswith("error:"):
             return f'<td><span class="probe">probe error</span><span class="sr-only"> {esc(c)}</span></td>'
         return f"<td>{esc(c)}</td>"
@@ -1720,30 +1779,18 @@ backend, with its documented fallback to Cranelift) and built with
 is that record, and a test in the repository recounts this table and fails if it disagrees
 with the measurements.</p>
 <table class="table"><thead><tr><th>measured</th><th>count</th></tr></thead><tbody>{count_html}</tbody></table>
-<p>How to read a cell: <code>yes</code> means the program built and ran;
-<code>no, refused</code> means the build refused the construct by name;
-<code>no in C, Cranelift yes</code> means the C backend refused it and
-<code>--native-all</code> quietly built it with Cranelift instead, which is the documented
-fallback and not the same thing as C supporting it; <code>probe refused by the checker</code>
-means the language refused the probe program itself, so the backend was never reached. That
-last one is a gap in the probe, not a support answer, and only <code>db.commit</code> and
-<code>db.rollback</code> have it.</p>
+{howto_html}
 <table class="table"><thead><tr><th>builtin</th><th>interpreter</th><th>Cranelift</th><th>C</th><th>check</th></tr></thead>
 <tbody>{row_html}</tbody></table>
-<p>Seven interpreter cells are not support answers: two are marked <code>probe refused by the
-checker</code>, and five carry the compiler's message for the probe program itself
-(<code>html</code>, <code>json_get</code>, <code>push</code>, <code>set_at</code>,
-<code>sort</code>). Those cells say <code>probe error</code> here and keep the message for a
-screen reader. The count table above calls out two; the table shows seven.</p>
-<p>One name is in <code>midad spec</code> and not in this table: <code>lower</code>. Its
-backend support is unknown rather than assumed, and the two counts are reported as they are.</p>
+<p>{probe_tail}</p>
+<p>{missing_tail}</p>
 <h2 id="imports-outside-the-root">Imports outside the project root</h2>
 <p>An import outside the project root is a warning, not a refusal, and the imported code runs
 under the importing program's grants.</p>
 """
 
 
-def page_limits(path, codes):
+def page_limits(path, codes, spec=None):
     text = path.read_text()
     text = re.sub(r"^# .*\n", "", text, count=1)
     text = re.sub(r"\]\((\.\./)?([A-Za-z0-9_./-]+)\.md(#[^)]*)?\)",
@@ -1755,7 +1802,7 @@ def page_limits(path, codes):
 This page is <code>docs/LIMITS.md</code> rendered as it is at build time. Nothing is
 softened, reordered or left out.</div>
 {body}
-{page_builtin_support()}
+{page_builtin_support(spec)}
 """
 
 

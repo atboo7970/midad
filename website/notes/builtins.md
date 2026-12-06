@@ -47,7 +47,7 @@
 - `chars` A list of one-character strings.
 - `join` Joins a list of strings with a separator.
 - `upper` The string in upper case. A native C build refuses it.
-- `lower` The string in lower case. A native C build refuses it.
+- `lower` The string in lower case. A native C build refuses it by name, and `--native-all` builds it with Cranelift instead, so it runs natively either way.
 - `replace` Every occurrence of a substring replaced with another.
 - `substr` A slice: start index and length.
 - `sort` Sorts the list in place; the call answers nothing.
