@@ -70,7 +70,7 @@ A function with no return value is declared `: void` and may use a bare
 
 ## Builtins are functions too
 
-The 72 builtins are called like any function: `len(s)`, `push(xs, x)`,
+The builtins are called like any function: `len(s)`, `push(xs, x)`,
 `json.parse(text)`, `db.query(conn, sql, params)`. The dot in `json.parse` is
 part of the name, not a method call on a value; there are no methods in midad,
 and `x.foo()` is a syntax error unless `x.foo` is a builtin.

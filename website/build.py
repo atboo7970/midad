@@ -1482,6 +1482,7 @@ through the parser, so it cannot name a type the language does not have.</p>
 
 def page_builtins(spec):
     notes = load_builtin_notes()
+    support = load_builtin_support()
     groups = {}
     for b in spec["builtins"]:
         name = b["name"]
@@ -1493,7 +1494,10 @@ def page_builtins(spec):
 
     out = [generated_banner("midad spec --json"),
            f'<p>{len(spec["builtins"])} builtins, each with every parameter set it accepts and '
-           'the type it returns. A <code>|</code> separates the types one argument may take.</p>',
+           'the type it returns. A <code>|</code> separates the types one argument may take. '
+           f'The measured support table in <a href="../limits.md">Limits</a> covers '
+           f'{len(support)} of them and states the counts; a builtin it does not list is '
+           'marked not measured here rather than assumed.</p>',
            '<div class="builtin-index">']
     for g in order:
         if g not in groups:
@@ -1526,8 +1530,24 @@ def page_builtins(spec):
                 f'<li><code>{esc(b["name"])}({esc(", ".join(p))}) -&gt; {esc(b["returns"])}</code></li>'
                 for p in b["params"]) if len(b["params"]) > 1 else ""
             sets_html = f'<ul class="sets">{sets}</ul>' if sets else ""
+            sup = support.get(b["name"])
+            if sup:
+                check = sup["check"].replace("`", "")
+                if check == "none":
+                    needs = "no grant"
+                else:
+                    m = re.match(r"^([A-Za-z_][A-Za-z0-9_.]*)(.*)$", check)
+                    needs = (f'<code>{esc(m.group(1))}</code>{esc(m.group(2))}'
+                             if m else esc(check))
+                support_html = (
+                    f'<p class="support">interpreter: {esc(sup["interpreter"])} &middot; '
+                    f'Cranelift: {esc(sup["cranelift"])} &middot; C: {esc(sup["c"])} &middot; '
+                    f'needs: {needs}</p>')
+            else:
+                support_html = ('<p class="support">backend support: not measured - this builtin is '
+                                'not in the measured support table.</p>')
             out.append(f"""<div class="builtin" id="{esc(b["name"])}">
-<div class="sig"><code>{sig}</code></div>{mut_html}{note_html}{sets_html}
+<div class="sig"><code>{sig}</code></div>{mut_html}{note_html}{sets_html}{support_html}
 </div>""")
     return "\n".join(out)
 
@@ -1820,6 +1840,30 @@ the honest list of what is still missing.</p>
 # ---------------------------------------------------------------------------
 # builtin notes: short, hand-written one-liners keyed by builtin name
 # ---------------------------------------------------------------------------
+
+
+def load_builtin_support():
+    """Backend support per builtin, from docs/BUILTIN-SUPPORT.md at HEAD.
+
+    The table is the measured record: one probe program per builtin, run
+    interpreted, built with --native-all, and built with --native-all --backend
+    cranelift. Nothing here is inferred; a builtin the table does not list is
+    reported as not measured.
+    """
+    path = ROOT / "docs" / "BUILTIN-SUPPORT.md"
+    if not path.exists():
+        return {}
+    rows = {}
+    for line in path.read_text().splitlines():
+        m = re.match(r"^\| `([^`]+)` \| ([^|]+) \| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", line.strip())
+        if m:
+            rows[m.group(1)] = {
+                "interpreter": m.group(2).strip(),
+                "cranelift": m.group(3).strip(),
+                "c": m.group(4).strip(),
+                "check": m.group(5).strip(),
+            }
+    return rows
 
 
 def load_builtin_notes():

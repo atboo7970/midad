@@ -29,8 +29,9 @@ print("hello, midad");
 hello, midad
 ```
 
-`print` writes a line. It is one of 72 builtins, and every one is in the
-[builtin reference](../reference/builtins.md).
+`print` writes a line. It is one of the builtins, and every one is in the
+[builtin reference](../reference/builtins.md), which also says which backend
+supports it and links to the [measured support table](../limits.md).
 
 ## 2. Values and types
 
