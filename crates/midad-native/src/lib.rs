@@ -2737,7 +2737,7 @@ struct BodyCx<'s, 'f, 'b> {
     intents: &'s [midad_core::ast::AiIntent<'s>],
     /// The (head, exit) blocks of every `while` currently being built, innermost
     /// last, so `continue` can jump to the test and `break` to the exit.
-    loops: Vec<(cranelift_codegen::ir::Block, cranelift_codegen::ir::Block)>,
+    loops: Vec<(cranelift_codegen::ir::Block, cranelift_codegen::ir::Block, Vec<&'s str>)>,
 }
 
 /// A string literal as a data-section block with refcount -1 (never freed).
@@ -3244,6 +3244,24 @@ fn own<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, module: 
 /// Decref every string variable currently in the map. Variables are defined
 /// at declaration (empty string) or as params, so every var in the map is
 /// defined on every path that reaches this point.
+fn decref_introduced<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    keep: &[&str],
+    helpers: &Helpers,
+    module: &mut M,
+) {
+    let introduced: Vec<(Variable, Ty)> = cx
+        .vars
+        .iter()
+        .filter(|(k, (_, t))| t.is_ptr() && !keep.contains(k))
+        .map(|(_, (v, t))| (*v, *t))
+        .collect();
+    for (var, ty) in introduced {
+        let val = cx.builder.use_var(var);
+        emit_decref_ty(cx, val, ty, helpers, module);
+    }
+}
+
 fn decref_all<M: Module>(cx: &mut BodyCx<'_, '_, '_>, helpers: &Helpers, module: &mut M) {
     let ptr_vars: Vec<(Variable, Ty)> = cx
         .vars
@@ -3262,6 +3280,38 @@ fn drop_temp<M: Module>(cx: &mut BodyCx<'_, '_, '_>, v: V, helpers: &Helpers, mo
     if v.ty.is_ptr() && v.owned {
         emit_decref_ty(cx, v.val, v.ty, helpers, module);
     }
+}
+
+/// Call a runtime builder that borrows its container and returns a reference
+/// the caller owns: `list_push`, `list_set`, `map_put`.
+///
+/// The convention, stated once so no call site has to remember it: the
+/// container goes in as a borrow, and the reference that comes back is ours.
+/// The runtime may build in place (handing back the same block, one reference
+/// added) or copy, so the reference we passed in is always still ours to
+/// release, and this is the only place that releases it. A call site that
+/// skipped the release would leave one reference on the container per call,
+/// and the container would outlive the loop that built it.
+fn emit_builder_call<M: Module>(
+    cx: &mut BodyCx<'_, '_, '_>,
+    helper: FuncId,
+    container: V,
+    rest: &[cranelift_codegen::ir::Value],
+    out_ty: Ty,
+    helpers: &Helpers,
+    module: &mut M,
+) -> Result<V, NativeError> {
+    let callee = module.declare_func_in_func(helper, cx.builder.func);
+    let mut args: Vec<cranelift_codegen::ir::Value> = Vec::with_capacity(rest.len() + 1);
+    args.push(container.val);
+    args.extend_from_slice(rest);
+    let call = cx.builder.ins().call(callee, &args);
+    let raw = match cx.builder.inst_results(call).first().copied() {
+        Some(r) => r,
+        None => return Err(NativeError::Backend("builder produced no value".into())),
+    };
+    drop_temp(cx, container, helpers, module);
+    Ok(V { val: raw, ty: out_ty, owned: true })
 }
 
 /// Extract the Ok payload of a result into a fresh owned V, releasing the
@@ -3610,6 +3660,7 @@ fn build_stmts<'s, M: Module>(
                 cx.builder.seal_block(then_b);
                 let t_term = build_stmts(cx, then, funcs, helpers, module)?;
                 if !t_term {
+                    decref_introduced(cx, &pre_if, helpers, module);
                     cx.builder.ins().jump(merge, &[]);
                 }
                 cx.vars.retain(|k, _| pre_if.contains(k));
@@ -3618,6 +3669,7 @@ fn build_stmts<'s, M: Module>(
                 cx.builder.seal_block(else_b);
                 let e_term = build_stmts(cx, els, funcs, helpers, module)?;
                 if !e_term {
+                    decref_introduced(cx, &pre_if, helpers, module);
                     cx.builder.ins().jump(merge, &[]);
                 }
                 cx.vars.retain(|k, _| pre_if.contains(k));
@@ -3635,16 +3687,18 @@ fn build_stmts<'s, M: Module>(
                 cx.builder.seal_block(merge);
             }
             Stmt::Break { .. } => {
-                let Some((_, exit)) = cx.loops.last().copied() else {
+                let Some((_, exit, pre_body)) = cx.loops.last().cloned() else {
                     return Err(NativeError::Unsupported("`break` outside a loop".into()));
                 };
+                decref_introduced(cx, &pre_body, helpers, module);
                 cx.builder.ins().jump(exit, &[]);
                 return Ok(true);
             }
             Stmt::Continue { .. } => {
-                let Some((head, _)) = cx.loops.last().copied() else {
+                let Some((head, _, pre_body)) = cx.loops.last().cloned() else {
                     return Err(NativeError::Unsupported("`continue` outside a loop".into()));
                 };
+                decref_introduced(cx, &pre_body, helpers, module);
                 cx.builder.ins().jump(head, &[]);
                 return Ok(true);
             }
@@ -3666,10 +3720,11 @@ fn build_stmts<'s, M: Module>(
 
                 let pre_body: Vec<&str> = cx.vars.keys().copied().collect();
                 cx.builder.switch_to_block(body_b);
-                cx.loops.push((head, exit));
+                cx.loops.push((head, exit, pre_body.clone()));
                 let body_term = build_stmts(cx, body, funcs, helpers, module)?;
                 cx.loops.pop();
                 if !body_term {
+                    decref_introduced(cx, &pre_body, helpers, module);
                     cx.builder.ins().jump(head, &[]);
                 }
                 cx.vars.retain(|k, _| pre_body.contains(k));
@@ -4257,13 +4312,8 @@ fn build_expr<'s, M: Module>(
                 } else {
                     v.val
                 };
-                let callee = module.declare_func_in_func(helpers.list_push, cx.builder.func);
-                let call = cx.builder.ins().call(callee, &[cur.val, slot]);
-                let raw = match cx.builder.inst_results(call).first().copied() {
-                    Some(r) => r,
-                    None => return Err(NativeError::Backend("list_push produced no value".into())),
-                };
-                cur = V { val: raw, ty: cur.ty, owned: true };
+                let ty = cur.ty;
+                cur = emit_builder_call(cx, helpers.list_push, cur, &[slot], ty, helpers, module)?;
             }
             cur
         }
@@ -4501,14 +4551,7 @@ fn build_expr<'s, M: Module>(
                 }
             };
             let list_ty = l.ty;
-            let callee = module.declare_func_in_func(helpers.list_push, cx.builder.func);
-            // push borrows the input and returns an owned reference, so do not
-            // drop_temp(l) here; the assignment path decrefs the old binding.
-            let call = cx.builder.ins().call(callee, &[l.val, slot]);
-            match cx.builder.inst_results(call).first().copied() {
-                Some(r) => V { val: r, ty: list_ty, owned: true },
-                None => return Err(NativeError::Backend("list_push produced no value".into())),
-            }
+            emit_builder_call(cx, helpers.list_push, l, &[slot], list_ty, helpers, module)?
         }
         ExprKind::Call("set_at", args) if args.len() == 3 => {
             let l = build_expr(cx, &args[0], funcs, helpers, module)?;
@@ -4525,12 +4568,7 @@ fn build_expr<'s, M: Module>(
                 }
             };
             let list_ty = l.ty;
-            let callee = module.declare_func_in_func(helpers.list_set, cx.builder.func);
-            let call = cx.builder.ins().call(callee, &[l.val, i.val, slot]);
-            match cx.builder.inst_results(call).first().copied() {
-                Some(r) => V { val: r, ty: list_ty, owned: true },
-                None => return Err(NativeError::Backend("list_set produced no value".into())),
-            }
+            emit_builder_call(cx, helpers.list_set, l, &[i.val, slot], list_ty, helpers, module)?
         }
         ExprKind::Call(name @ ("is_some" | "is_none"), args) if args.len() == 1 => {
             let v = build_expr(cx, &args[0], funcs, helpers, module)?;
@@ -4688,15 +4726,16 @@ fn build_expr<'s, M: Module>(
                     ));
                 }
                 let k_owned = own(cx, kv, helpers, module);
-                let callee = module.declare_func_in_func(helpers.map_put, cx.builder.func);
-                let call = cx.builder.ins().call(callee, &[cur.val, k_owned, vv.val]);
-                let results = cx.builder.inst_results(call);
-                let raw = match results.first() {
-                    Some(r) => *r,
-                    None => return Err(NativeError::Backend("map_put produced no value".into())),
-                };
                 // the map now owns the key reference
-                cur = V { val: raw, ty: Ty::MapS, owned: true };
+                cur = emit_builder_call(
+                    cx,
+                    helpers.map_put,
+                    cur,
+                    &[k_owned, vv.val],
+                    Ty::MapS,
+                    helpers,
+                    module,
+                )?;
             }
             cur
         }
@@ -4710,15 +4749,7 @@ fn build_expr<'s, M: Module>(
                 ));
             }
             let k_owned = own(cx, k, helpers, module);
-            let callee = module.declare_func_in_func(helpers.map_put, cx.builder.func);
-            // put borrows the map and returns an owned reference; the
-            // assignment path decrefs the old binding.
-            let call = cx.builder.ins().call(callee, &[m.val, k_owned, v.val]);
-            let results = cx.builder.inst_results(call);
-            match results.first() {
-                Some(r) => V { val: *r, ty: Ty::MapS, owned: true },
-                None => return Err(NativeError::Backend("map_put produced no value".into())),
-            }
+            emit_builder_call(cx, helpers.map_put, m, &[k_owned, v.val], Ty::MapS, helpers, module)?
         }
         ExprKind::Call("get", args) if args.len() == 2 => {
             let m = build_expr(cx, &args[0], funcs, helpers, module)?;
