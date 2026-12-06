@@ -114,7 +114,7 @@ somewhere else without handing it your whole machine.
 ## Install
 
 Prebuilt binaries are attached to
-[v0.2.1](https://github.com/mdexec/midad/releases/latest), each with a `.sha256`
+[v0.2.2](https://github.com/mdexec/midad/releases/latest), each with a `.sha256`
 next to it:
 
 | archive | what it needs |
@@ -370,7 +370,7 @@ it is not an audit. Treat this as pre-1.0 software.
 
 ## Status and roadmap
 
-Status: **early, not production-ready.** The tree is at 0.2.1, and 0.2.1 is the
+Status: **early, not production-ready.** The tree is at 0.2.2, and 0.2.2 is the
 last release. The language is settled enough to write real programs; the tooling
 and the native backend are still filling in.
 
