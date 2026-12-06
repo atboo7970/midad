@@ -195,3 +195,55 @@ db.commit(conn);
         Err(e) => assert!(e.contains("db.commit") && e.contains("transaction"), "{e}"),
     }
 }
+
+/// A `db` grant names one database file. `ATTACH` opens a second one at any path
+/// the process can reach, which is a file the permission block never named, so
+/// the connection refuses it however the SQL spells it.
+#[test]
+fn attach_and_detach_are_refused() {
+    let d = dir("attach");
+    let p = d.join("app.db");
+    let other = d.join("elsewhere.db");
+    let body = format!(
+        r#"
+let conn = db.open("{}");
+db.exec(conn, "ATTACH DATABASE '{}' AS e", []);
+"#,
+        p.display(),
+        other.display()
+    );
+    match run(&program(&p, &body)) {
+        Ok(out) => panic!("attach must be refused, got {out:?}"),
+        Err(e) if e.contains("cannot load SQLite") => eprintln!("skipped: {e}"),
+        Err(e) => assert!(e.to_lowercase().contains("not authorized"), "{e}"),
+    }
+    assert!(!other.exists(), "the refused ATTACH must not have created a database");
+}
+
+/// The granted path is a slot, not a string: a symlink planted at it is refused
+/// instead of opening whatever it points at.
+#[test]
+fn a_symlink_at_a_granted_database_is_refused() {
+    let d = dir("dblink");
+    let real = d.join("real.db");
+    std::fs::write(&real, b"").expect("write");
+    let granted = d.join("app.db");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &granted).expect("symlink");
+    let body = format!("let conn = db.open(\"{}\");\nprint(\"opened\");\n", granted.display());
+    match run(&program(&granted, &body)) {
+        Ok(out) => panic!("a symlinked grant must be refused, got {out:?}"),
+        Err(e) if e.contains("cannot load SQLite") => eprintln!("skipped: {e}"),
+        Err(e) => assert!(e.contains("missing `db` permission"), "{e}"),
+    }
+}
+
+/// The other direction of the same rule: `./data/app.db` and `data/app.db` are
+/// one file, so a grant written one way covers a call written the other.
+#[test]
+fn a_dot_slash_path_is_the_granted_file() {
+    let grant = vec!["data/app.db".to_string()];
+    assert!(midad_core::check::perm_ok("db", &grant, "./data/app.db"));
+    assert!(midad_core::check::perm_ok("db", &grant, "data/app.db"));
+    assert!(!midad_core::check::perm_ok("db", &grant, "data/other.db"));
+}

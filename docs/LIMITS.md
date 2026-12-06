@@ -310,9 +310,18 @@ handling and is not built.
 `fs_read: ["*"]` (and the same for `fs_write`, `net`, `env`, `db`) is honoured
 by the interpreter, which checks each call at runtime, and refused by the native
 backends, which bake the allowed paths into the binary and cannot enforce a set
-that has no members. A `db` grant names exact files only (the checker does not
-accept a directory grant in `db` for a computed target), so `db: ["*"]` is the
-one that matters, and a native build refuses it. The message is "a native build cannot enforce
+that has no members. `db: ["*"]` is therefore refused by a native build too.
+
+## `db` grants
+
+A `db` grant is a file grant: it is decided on real paths the way `fs_read` is,
+so `./data/app.db` and `data/app.db` are one file, a directory grant such as
+`db: ["data/"]` covers every database under it, and a symlink standing at the
+granted name is refused instead of opened. A grant names one database file, so
+the connection refuses `ATTACH` and `DETACH`: without that, one line of SQL
+opens a database at any path the process can reach, which is a file the
+permission block never named. `db.exec` still runs arbitrary SQL inside the
+database it was granted, which is what the grant is for. The message is "a native build cannot enforce
 `fs_read: ["*"]`: grant exact paths or hosts, or run the program interpreted".
 
 The same rule reaches one level up: a computed target such as

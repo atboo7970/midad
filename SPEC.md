@@ -247,6 +247,8 @@ Static rules, enforced by `midad check`:
 - Route blocks need `listen`; `persist` needs matching fs permissions; `static:`
   serves a directory, so it needs an `fs_read` grant that covers it. (`E0303`,
   `E0304`, `E0305`)
+- A `db` grant names a database file and is decided on real paths like a file
+  grant; `ATTACH` and `DETACH` are refused at run time. (`E0300`)
 - A `native:` block needs its `lib` in `ffi`. (`E0301`)
 - An `ai:intent` block needs `ai: true`. (`E0302`)
 

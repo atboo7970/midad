@@ -57,6 +57,43 @@ type ColBytesFn = unsafe extern "C" fn(*mut c_void, c_int) -> c_int;
 type ErrMsgFn = unsafe extern "C" fn(*mut c_void) -> *const c_char;
 type ChangesFn = unsafe extern "C" fn(*mut c_void) -> c_int;
 
+/// `sqlite3_set_authorizer`'s callback: SQLite asks before it acts, and a
+/// non-zero answer refuses the statement.
+type AuthorizerFn = unsafe extern "C" fn(
+    *mut c_void,
+    i32,
+    *const std::os::raw::c_char,
+    *const std::os::raw::c_char,
+    *const std::os::raw::c_char,
+    *const std::os::raw::c_char,
+) -> i32;
+type SetAuthorizerFn = unsafe extern "C" fn(*mut c_void, Option<AuthorizerFn>, *mut c_void) -> i32;
+
+/// The action codes SQLite passes the authorizer (its own `SQLITE_ATTACH` and
+/// `SQLITE_DETACH`), and its two answers.
+const SQLITE_ATTACH: i32 = 24;
+const SQLITE_DETACH: i32 = 25;
+const SQLITE_DENY: i32 = 1;
+const SQLITE_OK_AUTH: i32 = 0;
+
+/// A `db` grant names one database file. `ATTACH` would open a second one at any
+/// path the process can reach, which is a file the permission block never named,
+/// so it is refused however the SQL spells it.
+unsafe extern "C" fn refuse_attach(
+    _ctx: *mut c_void,
+    action: i32,
+    _a: *const std::os::raw::c_char,
+    _b: *const std::os::raw::c_char,
+    _c: *const std::os::raw::c_char,
+    _d: *const std::os::raw::c_char,
+) -> i32 {
+    if action == SQLITE_ATTACH || action == SQLITE_DETACH {
+        SQLITE_DENY
+    } else {
+        SQLITE_OK_AUTH
+    }
+}
+
 struct Lib {
     /// Kept alive for as long as the symbols are used.
     _lib: libloading::Library,
@@ -78,6 +115,7 @@ struct Lib {
     col_bytes: ColBytesFn,
     errmsg: ErrMsgFn,
     changes: ChangesFn,
+    set_authorizer: SetAuthorizerFn,
 }
 
 // The library handle and the function pointers are read-only after `load`, and
@@ -135,6 +173,7 @@ fn load() -> Result<Lib, String> {
             col_bytes: sym!("sqlite3_column_bytes", ColBytesFn),
             errmsg: sym!("sqlite3_errmsg", ErrMsgFn),
             changes: sym!("sqlite3_changes", ChangesFn),
+            set_authorizer: sym!("sqlite3_set_authorizer", SetAuthorizerFn),
             _lib: handle,
         });
     }
@@ -178,6 +217,11 @@ pub fn open(path: &str) -> Result<i64, String> {
     // SAFETY: a fresh connection pointer, a valid path, and no flags beyond the
     // two documented ones.
     let rc = unsafe { (l.open)(cpath.as_ptr(), &mut conn, 0x2 | 0x4, std::ptr::null()) };
+    if rc == SQLITE_OK {
+        // SAFETY: the connection this call just opened, and a callback that
+        // reads none of the arguments it is given.
+        unsafe { (l.set_authorizer)(conn, Some(refuse_attach), std::ptr::null_mut()) };
+    }
     if rc != SQLITE_OK {
         if !conn.is_null() {
             let msg = errmsg(l, conn);

@@ -2097,7 +2097,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 need(1)?;
                 match &a[0] {
                     Value::Str(path) => {
-                        if !has_perm(&perms.db, path) {
+                        if !crate::check::fs_ok_runtime(&perms.db, path) {
                             return rt(span, format!("`db.open` on \"{path}\" denied: missing `db` permission"));
                         }
                         match crate::db::open(path) {

@@ -173,6 +173,12 @@ pub fn perm_ok(cap: &str, list: &[String], target: &str) -> bool {
     if cap == "fs_read" || cap == "fs_write" {
         return fs_ok_lexical(list, target);
     }
+    // A `db` grant names a database file, so it is decided on real paths the
+    // same way a file grant is: `./data/app.db` and `data/app.db` are one file,
+    // and a symlink standing at the granted name is not the file it points at.
+    if cap == "db" {
+        return fs_ok_runtime(list, target);
+    }
     has_perm(list, target)
 }
 
@@ -252,7 +258,17 @@ pub fn fs_ok_runtime(list: &[String], target: &str) -> bool {
             }
         } else {
             match (resolved.as_ref(), grant_slot(g)) {
-                (Some(r), Some(slot)) => slot == *r,
+                (Some(r), Some(slot)) => {
+                    // A symlink standing at the granted name is refused even when
+                    // its target does not exist yet: resolving the target then
+                    // fails, and the fallback would otherwise compare the link
+                    // against itself and let the call create the file it points
+                    // at, which the grant never named.
+                    let link = std::fs::symlink_metadata(&slot)
+                        .map(|m| m.file_type().is_symlink())
+                        .unwrap_or(false);
+                    !link && slot == *r
+                }
                 // Neither side resolves, so there is no file there to read or
                 // write: the text the checker already compared is all there is,
                 // and a read of a missing granted file answers None.
@@ -1033,7 +1049,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 _ => {
                     // a directory grant covers a computed file path: the runtime
                     // checks the real path against it before touching the file
-                    let dir_ok = matches!(cap, "fs_read" | "fs_write") && list.iter().any(|p| is_dir_grant(p));
+                    let dir_ok = matches!(cap, "fs_read" | "fs_write" | "db") && list.iter().any(|p| is_dir_grant(p));
                     if !dir_ok && !list.iter().any(|p| p == "*") {
                         self.diags.push(
                             Diagnostic::new("E0300", format!("`{name}` with a computed target needs `{cap}: [\"*\"]` or a directory grant such as `{cap}: [\"data/\"]`"), e.span.start, e.span.len)
