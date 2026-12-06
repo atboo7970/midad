@@ -406,3 +406,35 @@ fn string_helpers_agree_on_every_path() {
         "print(join(chars(\"héllo\"), \".\"));\nprint(str(len(chars(\"\"))));\nprint(join(chars(\"a\"), \",\"));",
     );
 }
+
+/// A compiled binary refuses a URL whose host is a private address, whatever the
+/// program was granted: the native runtime carries no permission table, so it
+/// cannot tell a host the program named from one it did not, and refusing every
+/// non-public address is the only answer that cannot be widened. The
+/// interpreter still allows a private host the grant names, which is the
+/// documented difference between the two paths.
+#[test]
+fn a_compiled_binary_refuses_a_private_address() {
+    let src: &'static str = Box::leak(
+        "---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  net: [\"http://127.0.0.1:1\"]\n---\n```exec\nprint(unwrap_or(http_get(\"http://127.0.0.1:1/x\"), \"NONE\"));\n```\n"
+            .to_string()
+            .into_boxed_str(),
+    );
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    if !(archive_ready() && cc_ready()) {
+        return;
+    }
+    // The C backend does not emit `http_get` at all; the Cranelift build is the
+    // one that runs the native fetch, so that is the path this pins.
+    let out = tmp("netguard").join("prog");
+    match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+        Ok(_) => {
+            let e = run_bin(&out).expect_err("a private address must be refused");
+            assert!(e.contains("not a public address"), "{e}");
+        }
+        Err(midad_native::NativeError::Unsupported(_)) => {}
+        Err(e) => panic!("cranelift build: {e:?}"),
+    }
+}
