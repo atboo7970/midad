@@ -37,3 +37,33 @@ fn scoreboard_matches_its_generator() {
         String::from_utf8_lossy(&out.stderr)
     );
 }
+
+/// The generator's own tests.
+///
+/// They cover the arrow bookkeeping that let one run write a page the next run
+/// could not reproduce: a run that appends a history row has to compare its
+/// arrows against the row it replaces, not the one before that. Run from here
+/// so `cargo test` covers the Python, the same way the test above does.
+#[test]
+fn score_generator_tests_pass() {
+    let root = root();
+    let script = root.join("bench/test_score.py");
+    if !script.exists() {
+        // A packaged crate carries no `bench/`.
+        return;
+    }
+    let out = match Command::new("python3")
+        .arg(&script)
+        .current_dir(&root)
+        .output()
+    {
+        Ok(out) => out,
+        Err(err) => panic!("these tests are Python: {err}"),
+    };
+    assert!(
+        out.status.success(),
+        "bench/test_score.py failed\n---\n{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
