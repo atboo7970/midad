@@ -28,6 +28,18 @@ void mx_ffi_end(size_t mark, void *out) {
 
 const char *mx_ffi_error(void) { return mx_lib_err; }
 
+/* The numbers the interpreter would spend on this request: the steps it may use
+   and the wall-clock deadline in milliseconds (0 for none). Every handler call
+   starts with them, so a compiled handler is bounded by the same budget an
+   interpreted one gets. */
+void mx_ffi_budget_set(long steps, long deadline_ms) {
+  mx_budget_steps = steps;
+  mx_budget_left = steps; /* this thread, from now */
+  mx_tick_n = 0;
+  mx_budget_deadline = deadline_ms > 0 ? mx_now_ns() + deadline_ms * 1000000L : 0;
+}
+
+
 void *mx_ffi_map_new(void) { return mx_map_new(); }
 void *mx_ffi_list_new(void) { return mx_list_new(); }
 
