@@ -247,6 +247,12 @@ impl<'a> Emitter<'a> {
                 self.marks += 1;
                 let lm = format!("mx_lm{}", self.marks);
                 let _ = writeln!(self.out, "{pad}while (1) {{");
+                // One step of the request budget per iteration. It sits at the
+                // top of the loop, not the bottom, so a `continue` passes
+                // through it too.
+                if self.budget {
+                    let _ = writeln!(self.out, "{pad}  MX_BUDGET_TICK();");
+                }
                 let _ = writeln!(self.out, "{pad}  size_t {lm} = MX_MARK(); (void){lm};");
                 let _ = writeln!(self.out, "{pad}  if (!({c})) {{ MX_DRAIN({lm}); break; }}");
                 self.loops.push((lm.clone(), self.scopes.len()));
