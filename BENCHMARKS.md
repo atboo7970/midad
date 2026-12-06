@@ -1254,3 +1254,22 @@ POST `/links/:id` with the same 300 KB body, where the handler answers `"<id>|<q
 | midad, compiled | 4182, 4180, 4188 | 4182 |
 
 midad is last by a wide margin and the cause is structural, not a hot loop: midad hands the handler a parsed body, so it parses 300 KB of JSON before the handler runs even when the handler only measures the body. The other three read the body as bytes and never parse it. The interpreter does not have this problem (it parses the body lazily from `body_raw` on first use), so the compiled path is the one that needs the fix. Until it lands, a compiled handler that only measures or forwards a large body is the wrong tool, and this file should not be read as claiming otherwise.
+
+## What CI records, and what it does not
+
+`.github/workflows/bench.yml` runs the same suite on a shared GitHub runner every
+night (and by hand from the Actions tab). It records each implementation's median
+with the fastest and slowest run behind it, and keeps the record as an artifact
+for that run. It does not publish numbers and it does not fail a build: a shared
+runner is noisy, and a number from a different machine than the one above is not
+comparable with these.
+
+What it is for is the trend, and the spread. `--reps N` sets how many timed runs
+each implementation gets, `--only NAME` runs one workload, and `--json PATH`
+writes the record: per workload and per implementation, `median_ms`, `min_ms`,
+`max_ms` and `spread_pct`. When `spread_pct` is wide, the honest reading is that
+the two numbers cannot be told apart on that machine, whatever their order. On
+this box, about 8% is noise; on a shared runner, more.
+
+`bench/suite.py` also compares the printed output of every implementation it ran,
+so a fast-but-wrong result is reported as `OUTPUT MISMATCH` and fails the suite.

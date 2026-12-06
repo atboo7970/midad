@@ -6,6 +6,17 @@ what changed and what to do about it.
 
 ## Unreleased
 
+- The benchmark suite can be recorded, and CI runs it. `bench/suite.py` takes
+  `--json PATH` (per workload and per implementation: median, fastest, slowest,
+  and the spread between them), `--reps N` and `--only NAME`, and prints the
+  spread next to Go and Node on every line. `.github/workflows/bench.yml` runs it
+  nightly on a shared runner and keeps the record as an artifact with a summary;
+  it does not gate on the numbers, because a shared runner cannot reproduce the
+  one-vCPU session in `BENCHMARKS.md`. The eval harness now runs on every push:
+  `eval/run.py --refs` for the reference solutions in both languages, and
+  `eval/coverage_cranelift.py` for both backends, with the coverage table written
+  into the run summary.
+
 - One `http_get`, in `midad-net`, and no `curl` in a compiled program. The client
   (in-process, `ureq` with rustls) moved out of the interpreter into the same
   crate as the address rules, so the interpreter and a compiled binary now run the
