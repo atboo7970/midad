@@ -288,7 +288,11 @@ instead of only where its data happens to be in scope. What they do not have:
 paths: the target, or for a write to a file that does not exist yet its parent
 directory, is canonicalized and must sit inside the canonical grant directory,
 so `..` and a symlink that leaves the directory are refused, and so is a path
-that cannot be resolved or that contains a NUL. A relative grant is relative to
+that cannot be resolved or that contains a NUL. The target's own final name is a
+slot as well: a symlink standing there is refused even when the file it points at
+does not exist yet, because a link that resolves to nothing would otherwise stay
+inside the grant as text while the write or the open landed wherever it points.
+0.2.0 and 0.2.1 followed that link; 0.2.2 refuses it. A relative grant is relative to
 the directory the program runs in. The granted directory itself is a slot: a
 symlink standing at it is refused, so a grant only ever covers a real
 subdirectory, while a grant under a symlinked parent still works. A computed target (`read_file(p)`) is
@@ -321,8 +325,11 @@ that has no members. `db: ["*"]` is therefore refused by a native build too.
 
 A `db` grant is a file grant: it is decided on real paths the way `fs_read` is,
 so `./data/app.db` and `data/app.db` are one file, a directory grant such as
-`db: ["data/"]` covers every database under it, and a symlink standing at the
-granted name is refused instead of opened. A grant names one database file, so
+`db: ["data/"]` covers every database under it, a symlink standing at the
+granted name is refused instead of opened, and the directory rule above applies
+unchanged: a symlink standing at the database file the call names is refused
+even when the file it points at does not exist yet, so `db.open` cannot create a
+database outside the grant through one. A grant names one database file, so
 the connection refuses `ATTACH` and `DETACH`: without that, one line of SQL
 opens a database at any path the process can reach, which is a file the
 permission block never named. `db.exec` still runs arbitrary SQL inside the
