@@ -233,17 +233,24 @@ C.
 
 | workload | what it does | midad | Go | Node |
 | --- | --- | --- | --- | --- |
-| loops | 20,000,000 additions in a `while` | 4789 ms | 7.5 ms | 57.6 ms |
-| strcat | 200,000 string appends | 8 ms | 7.4 ms | 28.6 ms |
-| splitjoin | split and re-join a 200,000-character string | 10 ms | 2.5 ms | 32.0 ms |
-| lists | 20,000 `push` then a full read-back | 25 ms | 1.5 ms | 36.2 ms |
-| maps | 20,000 `put` then `keys` | 26 ms | 4.7 ms | 39.3 ms |
-| json | build and stringify a 2,000-record structure | 20 ms | 40.9 ms | 34.7 ms |
-| fib | `fib(27)`, 393,000 recursive calls | 228 ms | 2.4 ms | 34.5 ms |
+| loops | 20,000,000 additions in a `while` | 356 ms | 6.2 ms | 30.9 ms |
+| strcat | 200,000 string appends | 6.3 ms | 5.0 ms | 17.1 ms |
+| splitjoin | split and re-join a 200,000-character string | 8.8 ms | 1.6 ms | 19.2 ms |
+| lists | 20,000 `push` then a full read-back | 9.9 ms | 0.9 ms | 20.5 ms |
+| maps | 20,000 `put` then `keys` | 12.6 ms | 3.1 ms | 24.7 ms |
+| json | build and stringify a 2,000-record structure | 13.7 ms | 28.3 ms | 22.6 ms |
+| fib | `fib(27)`, 393,000 recursive calls | 122 ms | 1.7 ms | 22.0 ms |
 
-Ratios against Go: loops 639x slower, fib 95x, lists 16x, maps 5.4x,
-splitjoin 4.0x, strcat 1.1x, json 0.5x (faster). Against Node: loops 83x,
-fib 6.6x, strcat, splitjoin, lists, maps and json all faster.
+Re-measured 2026-12-06, one session, three runs each, median, whole process, on
+the v0.2.2 release binary, against Go 1.26.6 and Node v22.23.5 built from the
+same sources. The previous version of this table said 4,789 ms on `loops` and
+228 ms on `fib`: that was a stale summary rather than a different measurement,
+and the interpreter has since had the bytecode fast path and pooled call frames
+described in the next section.
+
+Ratios against Go: loops 57x slower, fib 72x, lists 11x, maps 4.1x, splitjoin
+5.5x, strcat 1.3x, json 0.48x (2.1x faster). Against Node: loops 12x and fib
+5.5x slower, the other five faster.
 
 ## Interpreter after the bytecode fast path
 
@@ -265,9 +272,11 @@ comparable and the absolute numbers are not the LTO ones above):
 | maps | 21.5 ms | 19.1 ms | unchanged |
 | splitjoin, strcat, lists | unchanged | unchanged | unchanged |
 
-Program output was compared in every case and is identical. The interpreter is
-still roughly 340x off Go on `loops`: what remains is dynamic dispatch on
-`Value` and name lookup in scopes, not the tree walk itself.
+Program output was compared in every case and is identical. In that pair the
+interpreter was still roughly 340x off Go on `loops`; the v0.2.2 release binary
+does 356 ms on the same workload, 57x off Go (see the table above). What remains
+is dynamic dispatch on `Value` and name lookup in scopes, not the tree walk
+itself.
 
 ## Native path (`midad build --native`)
 
@@ -284,18 +293,29 @@ whole program, so it does not change any number in the table above.
 ## Whole-program native (`midad build --native-all`)
 
 The `exec` block and every function it calls compile to one native executable.
-Measured the same way (3 runs, median, whole process):
+Measured the same way (3 runs, median, whole process). The interpreter column was
+re-measured 2026-12-06 on the v0.2.2 release binary; the native, Go and Node
+columns are the earlier session's, and the native column is reference-box only
+(see the note under the table):
 
 | workload | native | interpreter | Go | Node |
 | --- | --- | --- | --- | --- |
-| loops (20M adds) | 5.7 ms | 2464 ms | 6.5 ms | 37.4 ms |
-| strcat (200k appends) | 0.5 ms | 5.5 ms | 5.7 ms | 21.7 ms |
-| splitjoin (200k chars) | 2.9 ms | 6.4 ms | 1.7 ms | 21.1 ms |
-| lists (20k push) | 0.7 ms | 13.5 ms | 1.2 ms | 23.1 ms |
-| maps (20k puts) | 3.5 ms (see below) | 14.9 ms | 3.4 ms | 30.4 ms |
-| json (2k records) | 1.0 ms | 11.7 ms | 29.6 ms | 24.2 ms |
-| fib(27) | 1.1 ms | 108 ms | 1.7 ms | 26.4 ms |
+| loops (20M adds) | 5.7 ms | 356 ms | 6.5 ms | 37.4 ms |
+| strcat (200k appends) | 0.5 ms | 6.3 ms | 5.7 ms | 21.7 ms |
+| splitjoin (200k chars) | 2.9 ms | 8.8 ms | 1.7 ms | 21.1 ms |
+| lists (20k push) | 0.7 ms | 9.9 ms | 1.2 ms | 23.1 ms |
+| maps (20k puts) | 6.7 ms (see below) | 12.8 ms | 3.4 ms | 30.4 ms |
+| json (2k records) | 1.0 ms | 13.7 ms | 29.6 ms | 24.2 ms |
+| fib(27) | 1.1 ms | 122 ms | 1.7 ms | 26.4 ms |
 | heavy (2e9 iterations) | 878 ms | not run | 1558 ms | 2355 ms |
+
+The native column is `midad build --native-all`, which compiles the program to C
+and links it with `cc` at `-O2 -fno-math-errno -pthread -ldl`. It is a
+reference-box measurement and does not transfer: on a second box in the same
+session Go stays within 5% of the Go column here while the native column moves up
+to 1.9x in both directions (`loops` 8.3 ms against 5.7, `splitjoin` 1.3 against
+2.9). Read the native column as one machine's result, not a property of the
+language.
 
 ### Map keys are ordered, and the old maps row was not like for like
 
@@ -304,13 +324,15 @@ Cranelift runtime return them sorted, so the same program printed `c a b` on
 one path and `a b c` on the other two. Nothing refused. Fixed in 927e8a7, and
 the differential test now prints the keys instead of only their count.
 
-That changes the maps row. Re-measured on 4 December 2026, one session, five
-interleaved runs each, whole process: interpreter 21.9 ms, Cranelift 7.3 ms, C
-9.5 ms, Go 5.0 ms, Node 44.3 ms. The C backend went from 5.4 ms to 9.5 ms in
-that session because it had been skipping the sort, and sorting 20,000 keys
-costs about 3 ms, which is what Cranelift was already paying.
+That changes the maps row. Re-measured 2026-12-06, one session, five runs each,
+median, whole process, v0.2.2 release binary: interpreter 12.8 ms, C 6.7 ms, Go
+3.1 ms, Node 23.6 ms. The C backend is the slow one of the three here, because it
+now pays the sort that the interpreter and Cranelift already paid, and sorting
+20,000 keys costs about 3 ms. Cranelift was not re-measured in that session; its
+last figure is 7.3 ms on 4 December.
 
-Isolating the parts: the same 20,000 puts with one constant key cost C 0.71 ms,
+Measured on 4 December, isolating the parts: the same 20,000 puts with one
+constant key cost C 0.71 ms,
 Cranelift 0.85 ms, Go 1.09 ms, all at the startup floor, so the insert itself
 is not the gap. Distinct keys cost C 5.7 ms, Cranelift 3.8 ms, Go 4.0 ms. The
 Cranelift put path is therefore level with Go, and its remaining 2.9 ms is the
