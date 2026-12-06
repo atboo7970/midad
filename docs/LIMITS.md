@@ -173,6 +173,17 @@ run, print the right output and silently lose the state (two runs of the same
 binary both started from zero, and no file was written). Until the native runtime
 persists, the refusal is the honest answer.
 
+## `persist:` and the file grants
+
+The persisted file is decided on real paths the way `fs_read` and `fs_write` are.
+The frontmatter path must be covered by both grants (E0304), and at run time the
+slot decides: a symlink standing at the persisted name is refused on load instead
+of read, so the state cannot come from a file the grant never named. `persist()`
+writes `<path>.tmp` and renames it over the target; that temporary name is not
+the one the grant covers, so a symlink standing there is refused as well, and the
+write cannot be carried outside the grant. Corpus case
+`28_persist_symlink_read` is the regression test for the load side.
+
 ## HTML templates
 
 `html:NAME` blocks are Pug-style: indentation is the nesting, `{{ expr }}`
