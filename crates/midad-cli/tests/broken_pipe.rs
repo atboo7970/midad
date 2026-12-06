@@ -53,3 +53,64 @@ fn a_closed_stdout_ends_the_output_without_a_panic() {
     assert!(!err.contains("panicked"), "the runtime panicked: {err}");
     assert!(status.success(), "exit status {status:?}, stderr: {err}");
 }
+
+#[test]
+fn help_survives_a_reader_that_exits() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_midad"))
+        .arg("--help")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run midad --help");
+
+    let mut out = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut line = String::new();
+    out.read_line(&mut line).expect("first line");
+    assert_eq!(line.trim_end(), "M;", "the first line of --help is the mark");
+    drop(out);
+
+    let status = child.wait().expect("wait");
+    let mut err = String::new();
+    {
+        use std::io::Read;
+        child.stderr.take().expect("stderr").read_to_string(&mut err).expect("read stderr");
+    }
+    assert!(!err.contains("panicked"), "the CLI panicked: {err}");
+    assert!(status.success(), "exit status {status:?}, stderr: {err}");
+}
+
+#[test]
+fn a_large_report_survives_a_reader_that_exits() {
+    // Enough diagnostics that the output cannot fit in the pipe's buffer, so
+    // the write after the reader leaves really does fail with a broken pipe.
+    let mut src = String::from("---\nmidad: \"0.1\"\nmodule: noisy\n---\n```exec\n");
+    for i in 0..4000 {
+        src.push_str(&format!("print(undefined_{i});\n"));
+    }
+    src.push_str("```\n");
+    let path = std::env::temp_dir().join("midad_noisy_report.md");
+    std::fs::write(&path, src).expect("write the program");
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_midad"))
+        .arg("check")
+        .arg(&path)
+        .arg("--json")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("run midad check");
+
+    let mut out = BufReader::new(child.stdout.take().expect("stdout"));
+    let mut line = String::new();
+    out.read_line(&mut line).expect("first line");
+    drop(out);
+
+    let status = child.wait().expect("wait");
+    let mut err = String::new();
+    {
+        use std::io::Read;
+        child.stderr.take().expect("stderr").read_to_string(&mut err).expect("read stderr");
+    }
+    assert!(!err.contains("panicked"), "the CLI panicked: {err}");
+    assert_ne!(status.code(), Some(101), "exit status {status:?}, stderr: {err}");
+}

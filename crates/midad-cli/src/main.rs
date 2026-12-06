@@ -12,6 +12,54 @@ use miette::{Diagnostic as MDiag, LabeledSpan, NamedSource, Report, SourceCode};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+/// Write to stdout, and treat a closed stdout as the end of the output.
+///
+/// `midad --help | head` hands the process a reader that stops reading, and
+/// `println!` answers that with a panic: "failed printing to stdout: Broken
+/// pipe" and a backtrace over the answer. A reader that has gone away is not a
+/// failure, so the output stops there and the command finishes with the exit
+/// code it would have had; a long-running command keeps running and simply
+/// stops writing. A write that fails for any other reason is still an error,
+/// and it is reported.
+fn out_write(args: std::fmt::Arguments<'_>, newline: bool) {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static CLOSED: AtomicBool = AtomicBool::new(false);
+    if CLOSED.load(Ordering::Relaxed) {
+        return;
+    }
+    let mut out = std::io::stdout().lock();
+    let r = if newline { writeln!(out, "{args}") } else { write!(out, "{args}") };
+    match r {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => CLOSED.store(true, Ordering::Relaxed),
+        Err(e) => {
+            eprintln!("cannot write to stdout: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `println!` for this binary: stdout, with a closed pipe meaning "no more".
+macro_rules! outln {
+    () => {
+        out_write(format_args!(""), true)
+    };
+    ($($t:tt)*) => {
+        out_write(format_args!($($t)*), true)
+    };
+}
+
+/// `print!` for this binary, by the same rule.
+macro_rules! out {
+    () => {
+        out_write(format_args!(""), false)
+    };
+    ($($t:tt)*) => {
+        out_write(format_args!($($t)*), false)
+    };
+}
+
 const MAGIC: &[u8; 8] = b"MDXPACK2";
 /// Bundles written before modules had names recorded every file as `start,end`
 /// and are still readable: their alias is the file's module name.
@@ -133,8 +181,8 @@ fn print_check_json(sources: &Sources, diags: &[Diagnostic], drift: &[String]) {
         "summary": { "errors": errors, "warnings": warnings },
     });
     match serde_json::to_string_pretty(&out) {
-        Ok(text) => println!("{text}"),
-        Err(_) => println!("{{\"ok\":false,\"diagnostics\":[],\"summary\":{{\"errors\":1,\"warnings\":0}}}}"),
+        Ok(text) => outln!("{text}"),
+        Err(_) => outln!("{{\"ok\":false,\"diagnostics\":[],\"summary\":{{\"errors\":1,\"warnings\":0}}}}"),
     }
 }
 
@@ -208,8 +256,8 @@ impl CmdReport {
         out.insert("diagnostics".into(), serde_json::Value::Array(std::mem::take(&mut self.items)));
         out.insert("summary".into(), serde_json::json!({ "errors": self.errors, "warnings": self.warnings }));
         match serde_json::to_string_pretty(&serde_json::Value::Object(out)) {
-            Ok(text) => println!("{text}"),
-            Err(_) => println!(
+            Ok(text) => outln!("{text}"),
+            Err(_) => outln!(
                 "{{\"ok\":false,\"command\":\"{}\",\"phase\":\"{}\",\"diagnostics\":[],\"summary\":{{\"errors\":1,\"warnings\":0}}}}",
                 self.command, self.phase
             ),
@@ -269,7 +317,7 @@ fn done(
         }
         None => {
             if let Some(t) = text {
-                println!("{t}");
+                outln!("{t}");
             }
             ExitCode::from(exit)
         }
@@ -549,7 +597,7 @@ fn watch(entry: &Path) -> ExitCode {
                 last = now;
                 let _ = child.kill();
                 let _ = child.wait();
-                println!();
+                outln!();
                 break;
             }
         }
@@ -772,12 +820,12 @@ fn real_main() -> ExitCode {
     // the version to prove the binary it copied runs.
     match args.first().map(String::as_str) {
         Some("--version" | "-V" | "version") => {
-            println!("midad {}", env!("CARGO_PKG_VERSION"));
+            outln!("midad {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
         }
         Some("--help" | "-h" | "help") => {
-            println!("{MARK}");
-            println!("{USAGE}");
+            outln!("{MARK}");
+            outln!("{USAGE}");
             return ExitCode::SUCCESS;
         }
         _ => {}
@@ -803,7 +851,7 @@ fn real_main() -> ExitCode {
         };
         return match new::create(dir) {
             Ok(msg) => {
-                println!("{msg}");
+                outln!("{msg}");
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -834,7 +882,7 @@ fn real_main() -> ExitCode {
         let into = rest.iter().position(|a| a == "--into").and_then(|i| rest.get(i + 1)).map(String::as_str);
         return match vendor::vendor(src, into) {
             Ok(msg) => {
-                println!("{msg}");
+                outln!("{msg}");
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -913,9 +961,9 @@ fn real_main() -> ExitCode {
                 // print_lossy ignores the write error instead of panicking.
                 print_lossy(&format!("{prog:#?}\n"));
             } else if sources.files.len() > 1 {
-                println!("{path}: ok ({} files)", sources.files.len());
+                outln!("{path}: ok ({} files)", sources.files.len());
             } else {
-                println!("{path}: ok");
+                outln!("{path}: ok");
             }
             ExitCode::SUCCESS
         }
@@ -960,14 +1008,14 @@ fn real_main() -> ExitCode {
                         eprintln!("cannot write {shown}: {e}");
                         return ExitCode::from(2);
                     }
-                    println!("{shown}: formatted");
+                    outln!("{shown}: formatted");
                 }
                 if check && changed > 0 {
                     eprintln!("{changed} of {} file(s) would change", files.len());
                     return ExitCode::FAILURE;
                 }
                 if !check {
-                    println!("{changed} of {} file(s) formatted", files.len());
+                    outln!("{changed} of {} file(s) formatted", files.len());
                 }
                 return ExitCode::SUCCESS;
             }
@@ -980,7 +1028,7 @@ fn real_main() -> ExitCode {
             };
             let out = midad_core::fmt::format_source(&src);
             if stdout {
-                print!("{out}");
+                out!("{out}");
             } else if check {
                 if out != src {
                     eprintln!("{path}: would reformat");
@@ -991,7 +1039,7 @@ fn real_main() -> ExitCode {
                     eprintln!("cannot write {path}: {e}");
                     return ExitCode::from(2);
                 }
-                println!("{path}: formatted");
+                outln!("{path}: formatted");
             }
             ExitCode::SUCCESS
         }
@@ -1131,7 +1179,7 @@ fn build(sources: &Sources, path: &str, flags: &[String], mut rep: Option<CmdRep
                         let note = format!("c backend cannot build this program ({why}); using the Cranelift backend");
                         match rep.as_mut() {
                             Some(r) => r.note(note),
-                            None => println!("{note}"),
+                            None => outln!("{note}"),
                         }
                     }
                     Err(e) => {
