@@ -388,20 +388,17 @@ REPO_DOCS = {"limits.md": "docs/LIMITS.md",
              "readiness.md": "docs/READINESS-SCORE.md",
              "security.md": "docs/SECURITY.md"}
 
-SPEC_CAPTION = "generated from midad spec --json at build time; not edited by hand"
-
-
 def page_caption(src, generated):
-    """The one line under the H1 that says where the page came from.
+    """Empty, because every generated page already says where it came from once.
 
-    A page rendered from a repository file is not generated from the spec, and
-    saying so would be a false claim in public; the app renders this same string,
-    so both halves of the site say the same thing.
+    The build opens each page it writes with a banner: "generated" with the tool
+    that wrote it, or "from the repository" with the file it rendered. A second
+    line under the H1 said the same thing in different words on every reference
+    page, so the caption is gone and the banner is the one place a reader is
+    told.
     """
-    doc = REPO_DOCS.get(src)
-    if doc:
-        return f"{doc} rendered at build time; not edited by hand"
-    return SPEC_CAPTION if generated else ""
+    return ""
+
 
 # ---------------------------------------------------------------------------
 # small helpers

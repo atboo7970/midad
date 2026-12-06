@@ -7,6 +7,9 @@ description: The web library that ships with midad: six modules for requests, re
 modules and a demo, and it exists to answer one question: what does an app look
 like when the language is the framework?
 
+This page is written from `lib/midad-web/README.md`; each module page below
+renders its own file from the repository.
+
 | Module | What it decides | Page |
 | --- | --- | --- |
 | `request` | reading a request without `get(get(req, "params"), "id")` | [Reading a request](request.md) |
