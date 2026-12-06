@@ -5,8 +5,9 @@
 #![allow(clippy::expect_used)]
 
 use std::io::{Read, Write};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream};
 use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 fn cc_available() -> bool {
@@ -32,7 +33,12 @@ impl Drop for Server {
 }
 
 fn start(src: &str, extra: &[&str], tag: &str) -> Server {
-    let port = free_port();
+    // Port 0: the OS picks the port when the child binds, and the child prints
+    // the address it got. Picking a port here and handing the number over leaves
+    // a window in which something else binds it first, and the test then fails at
+    // random with a connection refused that has nothing to do with the code under
+    // test. See the same note in `serve_form.rs`.
+    let port = 0;
     let dir = std::env::temp_dir().join(format!("midad-nh-{}-{tag}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("dir");
     let file = dir.join("app.md");
@@ -43,23 +49,48 @@ fn start(src: &str, extra: &[&str], tag: &str) -> Server {
         cmd.arg(a);
     }
     let mut child = cmd.stdout(Stdio::null()).stderr(Stdio::piped()).spawn().expect("spawn midad");
+    // The child's stderr is kept: it carries the line that names the bound
+    // address, and it is what a failure has to show.
+    let log = Arc::new(Mutex::new(String::new()));
+    let sink = Arc::clone(&log);
+    let mut pipe = child.stderr.take().expect("stderr");
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = pipe.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            sink.lock().expect("stderr log").push_str(&String::from_utf8_lossy(&buf[..n]));
+        }
+    });
     let started = Instant::now();
+    let mut bound: Option<SocketAddr> = None;
     while started.elapsed() < Duration::from_secs(30) {
-        if TcpStream::connect(("127.0.0.1", port)).is_ok() {
-            break;
+        let seen = log.lock().expect("stderr log").clone();
+        if let Some(rest) = seen.split("listening on http://").nth(1) {
+            if let Some(word) = rest.split_whitespace().next() {
+                if let Ok(addr) = word.parse::<SocketAddr>() {
+                    bound = Some(addr);
+                    break;
+                }
+            }
         }
         if let Ok(Some(status)) = child.try_wait() {
-            let mut err = String::new();
-            if let Some(mut e) = child.stderr.take() {
-                let _ = e.read_to_string(&mut err);
-            }
+            let err = log.lock().expect("stderr log").clone();
             panic!("midad exited early with {status}: {err}");
         }
-        std::thread::sleep(Duration::from_millis(50));
+        std::thread::sleep(Duration::from_millis(20));
     }
-    // the banner goes out before the socket is bound or just after; read what is there
-    let banner = String::new();
-    Server { child, port, banner }
+    let addr = match bound {
+        Some(addr) => addr,
+        None => {
+            let err = log.lock().expect("stderr log").clone();
+            panic!("midad never said which address it bound; its stderr was: {err}")
+        }
+    };
+    // the banner is the child's stderr, kept for a failing assertion to read
+    let banner = log.lock().expect("stderr log").clone();
+    Server { child, port: addr.port(), banner }
 }
 
 /// One request, one response, `date` removed: it is the only header that

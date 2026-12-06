@@ -576,7 +576,12 @@ pub fn serve(rt: Runtime<'static>, extra: Vec<Runtime<'static>>, addr: &str, sta
         .map_err(|e| e.to_string())?;
     runtime.block_on(async move {
         let listener = tokio::net::TcpListener::bind(addr).await.map_err(|e| format!("cannot bind {addr}: {e}"))?;
-        eprintln!("midad: listening on http://{addr}");
+        // The address that was asked for is not always the one that is bound:
+        // port 0 asks the operating system to choose. Say the address a client
+        // can reach, so a caller that asked for 0 can find the server and a
+        // caller that named a port sees the one it named.
+        let bound = listener.local_addr().map(|a| a.to_string()).unwrap_or_else(|_| addr.to_string());
+        eprintln!("midad: listening on http://{bound}");
         let state = AppState {
             rt: shared,
             static_root,
