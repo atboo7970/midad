@@ -143,7 +143,7 @@ header.top {
 
 .brand { display: inline-flex; align-items: center; gap: 10px; border: 0; }
 .brand svg.wordmark { display: block; height: 15px; width: auto; color: var(--ink); }
-.brand svg.mark { display: block; height: 24px; width: auto; color: var(--ink); }
+.brand svg.mark { display: block; height: 32px; width: auto; color: var(--ink); }
 .brand > span { display: inline-flex; align-items: center; gap: 8px; }
 svg .accent { fill: var(--accent); }
 .brand .docs {
