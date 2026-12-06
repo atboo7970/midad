@@ -67,8 +67,9 @@ Anything on that list runs in the interpreter and needs `--backend cranelift`
 or plain `midad run`. Cranelift in turn refuses `par` ("`par` is only supported
 by the C backend"); it builds `state` blocks and an `ai:intent` that has a
 `fallback:`, which earlier revisions of this page said it did not. Its builtin
-coverage is counted in [NATIVE.md](NATIVE.md): 23 of 72 build, 39 are refused
-by name.
+coverage is measured in [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md), one row per
+builtin and one column per backend; the counts live there and are not repeated
+here.
 
 ## Concurrency
 
