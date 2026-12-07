@@ -1,0 +1,5 @@
+bolt 10
+nut 4
+bolt 6
+washer 2
+nut 5

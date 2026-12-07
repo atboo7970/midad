@@ -1,7 +1,7 @@
 {
-  "examples": 14,
-  "buildable": 5,
-  "covered": 5,
+  "examples": 20,
+  "buildable": 11,
+  "covered": 11,
   "servers_interpreter_only": [
     "http_routes.md",
     "links-app/main.md",
@@ -109,6 +109,78 @@
       "agree": true
     },
     {
+      "example": "if_let.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "name: billing\ntimeout: not set, using 30\n",
+        "stderr": "",
+        "output": "name: billing\ntimeout: not set, using 30\n"
+      },
+      "cranelift": {
+        "built": true,
+        "exit": 0,
+        "stdout": "name: billing\ntimeout: not set, using 30\n",
+        "stderr": ""
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "name: billing\ntimeout: not set, using 30\n",
+        "stderr": ""
+      },
+      "match": true,
+      "agree": true
+    },
+    {
+      "example": "invoice_html.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "<!doctype html><html><head><title>Invoice INV-1042</title></head><body><h1>Invoice INV-1042</h1><table><tr><td>bolt x 10</td><td class=\"num\">125.00 EGP</td></tr><tr><td>nut x 4</td><td class=\"num\">13.00 EGP</td></tr></table><p class=\"total\">Total: 138.00 EGP</p></body></html>\n",
+        "stderr": "",
+        "output": "<!doctype html><html><head><title>Invoice INV-1042</title></head><body><h1>Invoice INV-1042</h1><table><tr><td>bolt x 10</td><td class=\"num\">125.00 EGP</td></tr><tr><td>nut x 4</td><td class=\"num\">13.00 EGP</td></tr></table><p class=\"total\">Total: 138.00 EGP</p></body></html>\n"
+      },
+      "cranelift": {
+        "built": true,
+        "exit": 0,
+        "stdout": "<!doctype html><html><head><title>Invoice INV-1042</title></head><body><h1>Invoice INV-1042</h1><table><tr><td>bolt x 10</td><td class=\"num\">125.00 EGP</td></tr><tr><td>nut x 4</td><td class=\"num\">13.00 EGP</td></tr></table><p class=\"total\">Total: 138.00 EGP</p></body></html>\n",
+        "stderr": ""
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "<!doctype html><html><head><title>Invoice INV-1042</title></head><body><h1>Invoice INV-1042</h1><table><tr><td>bolt x 10</td><td class=\"num\">125.00 EGP</td></tr><tr><td>nut x 4</td><td class=\"num\">13.00 EGP</td></tr></table><p class=\"total\">Total: 138.00 EGP</p></body></html>\n",
+        "stderr": ""
+      },
+      "match": true,
+      "agree": true
+    },
+    {
+      "example": "json_config.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "name: billing\nport: 8080\ntimeout: 30\ndebug: true\nabsent: true\n",
+        "stderr": "",
+        "output": "name: billing\nport: 8080\ntimeout: 30\ndebug: true\nabsent: true\n"
+      },
+      "cranelift": {
+        "built": true,
+        "exit": 0,
+        "stdout": "name: billing\nport: 8080\ntimeout: 30\ndebug: true\nabsent: true\n",
+        "stderr": ""
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "name: billing\nport: 8080\ntimeout: 30\ndebug: true\nabsent: true\n",
+        "stderr": ""
+      },
+      "match": true,
+      "agree": true
+    },
+    {
       "example": "ledger/main.md",
       "kind": "program",
       "interpreter": {
@@ -171,6 +243,30 @@
       "agree": true
     },
     {
+      "example": "notes_file.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "lines: 6\nunits: 27\n",
+        "stderr": "",
+        "output": "lines: 6\nunits: 27\n"
+      },
+      "cranelift": {
+        "built": true,
+        "exit": 0,
+        "stdout": "lines: 6\nunits: 27\n",
+        "stderr": ""
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "lines: 6\nunits: 27\n",
+        "stderr": ""
+      },
+      "match": true,
+      "agree": true
+    },
+    {
       "example": "plain.md",
       "kind": "refusal",
       "interpreter": {
@@ -186,6 +282,30 @@
       "c": {
         "built": false,
         "error": "examples/plain.md:1:1\n  \u00d7 E0001: not an executable midad file: missing YAML frontmatter with a\n  \u2502 `midad:` version key\n   \u256d\u2500[examples/plain.md:1:1]\n 1 \u2502 # Just a README\n   \u00b7 \u252c\n   \u00b7 \u2570\u2500\u2500 not an executa"
+      },
+      "match": true,
+      "agree": true
+    },
+    {
+      "example": "results.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "total: 37.5\nthe second value is an error\nrefused: quantity cannot be negative: -2\n",
+        "stderr": "",
+        "output": "total: 37.5\nthe second value is an error\nrefused: quantity cannot be negative: -2\n"
+      },
+      "cranelift": {
+        "built": true,
+        "exit": 0,
+        "stdout": "total: 37.5\nthe second value is an error\nrefused: quantity cannot be negative: -2\n",
+        "stderr": ""
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "total: 37.5\nthe second value is an error\nrefused: quantity cannot be negative: -2\n",
+        "stderr": ""
       },
       "match": true,
       "agree": true
@@ -288,6 +408,30 @@
         "error": "the C backend does not cover this program (a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the program inter"
       },
       "match": false,
+      "agree": true
+    },
+    {
+      "example": "tally.md",
+      "kind": "program",
+      "interpreter": {
+        "exit": 0,
+        "stdout": "bolt: 3\nnut: 1\nwasher: 2\ngear: not counted\nkeys: 3\ntotal: 6\n",
+        "stderr": "",
+        "output": "bolt: 3\nnut: 1\nwasher: 2\ngear: not counted\nkeys: 3\ntotal: 6\n"
+      },
+      "cranelift": {
+        "built": true,
+        "exit": 0,
+        "stdout": "bolt: 3\nnut: 1\nwasher: 2\ngear: not counted\nkeys: 3\ntotal: 6\n",
+        "stderr": ""
+      },
+      "c": {
+        "built": true,
+        "exit": 0,
+        "stdout": "bolt: 3\nnut: 1\nwasher: 2\ngear: not counted\nkeys: 3\ntotal: 6\n",
+        "stderr": ""
+      },
+      "match": true,
       "agree": true
     },
     {
