@@ -32,6 +32,30 @@ Then the scoreboard, which refuses to check if it disagrees with the tree:
     python3 bench/score.py --check
     python3 bench/readiness.py --check
 
+### The cells a sandbox cannot run
+
+Not every machine can run the two release commands to the end. One with a
+120-second command cap cannot: the release build of `midad-core` alone takes
+longer than that, and so does the CLI's release-profile test binary. Measured
+here, three attempts in a row were killed while still compiling `midad-core`,
+which leaves the release-profile suites of `midad-core`, `midad-rt`,
+`midad-native` and `midad` unrun.
+
+The rule is one attempt per cell, then move on. A run that cannot finish a cell
+says which cells did not run, in one line, in the release notes, and does not
+spend a second or third attempt on it. A stated gap is a limitation; silence
+about a cell is the failure this section exists to prevent.
+
+What covers those cells instead:
+
+| cell | what runs | what stays uncovered |
+| --- | --- | --- |
+| `cargo test --release` on `midad-core`, `midad-rt`, `midad-native` and `midad` | `cargo test --workspace` in debug on Linux and macOS, and `cargo build --release`, which compiles every crate in the release profile and runs no release-profile test (`.github/workflows/ci.yml`) | a test that only fails under optimisation, which is the reason the pair exists |
+| `cargo clippy --workspace --release --all-targets` | it has been cheap enough to run everywhere; a cap hit is handled the same way, one attempt and a stated gap | nothing, when it runs |
+
+A release-profile test job in CI would close the first row. It is not there
+yet, so the gap is real and written down rather than assumed away.
+
 ## 1. Version and changelog
 
 The version is written by hand in five places. A release that misses one leaves
