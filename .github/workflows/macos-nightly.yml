@@ -1,0 +1,28 @@
+name: macos-nightly
+
+# The merge gate tolerates a macOS job that never got a runner (see macos-gate
+# in ci.yml and actions/runner#4833), so a macOS-only break could land without
+# ever being seen. This runs the same macOS work on a schedule, where there is
+# no merge to block, so a break surfaces within a day and is fixed then.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+jobs:
+  test-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: runtime archive
+        run: cargo build --release
+      - name: test
+        run: cargo test --workspace
