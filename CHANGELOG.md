@@ -4,6 +4,18 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.6.0 - 2026-12-07
+
+Two builtins stop losing the reason a write failed, and the checker stops letting a result be thrown away.
+
+### Changed
+
+- **`write_file` and `fs.write` answer a `result`, not a boolean.** They answered `true` or `false`, so a permission problem, a full disk, a read-only mount and the 16 MiB cap all arrived as `false` and the reason was gone. They now answer `Ok(bytes written)` or `Err(the OS message: path)`, the shape the read path already had with options, and a compiled program gets the same message as the interpreter: `midad_rt_write_file` builds the same result block instead of 1/0. What to do: wrap the call in `is_ok(...)` where you only need the answer, or read the message with `if let Err(e) = ...`. The grant refusal is unchanged: a write outside the grant still stops the program with a named error, because that is a decision about authority, not about error plumbing.
+
+### Added
+
+- **`E0244`, an unused result is a static error**, with a fix-it naming `is_ok(...)` and `if let Err(e) = ...`. A `result` used where a boolean is wanted already failed as `E0230` and now carries the same fix-it. The rule landed before the two signatures changed, so the change could not pass silently.
+
 ## 0.5.1 - 2026-12-07
 
 0.5.0 shipped with `serde_json` 1.0.154, which has two open advisories. This release moves to 1.0.157 and changes nothing else.
