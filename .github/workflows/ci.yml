@@ -141,11 +141,12 @@ jobs:
       - name: test
         run: cargo test --workspace --release
 
-  # Known-vulnerability check on the dependency set. Advisory only for now: an
-  # advisory in a transitive crate should be read, not block an unrelated change.
+  # Known-vulnerability check on the dependency set. It fails the run: the set
+  # is clean as of 0.5.1, so a red audit means an advisory landed and the
+  # dependency has to move. It was advisory-only until the serde_json advisories
+  # in 0.5.0 were fixed in 1.0.157.
   audit:
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
