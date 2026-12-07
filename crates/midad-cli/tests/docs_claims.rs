@@ -198,3 +198,73 @@ fn the_link_scanner_finds_what_it_should() {
     let found = link_targets("see [a](b.md) and [c](https://x.example/y) and ![i](img/p.png)");
     assert_eq!(found, vec!["b.md", "https://x.example/y", "img/p.png"]);
 }
+
+/// The version `[workspace.package]` declares.
+fn workspace_version() -> String {
+    let cargo = read("Cargo.toml");
+    let start = cargo
+        .find("[workspace.package]")
+        .expect("Cargo.toml still has a [workspace.package] table");
+    for line in cargo[start..].lines().skip(1) {
+        let line = line.trim();
+        if line.starts_with('[') {
+            break;
+        }
+        if let Some(rest) = line.strip_prefix("version") {
+            let rest = rest.trim_start_matches([' ', '=']);
+            return rest.trim().trim_matches('"').to_string();
+        }
+    }
+    panic!("[workspace.package] has no version");
+}
+
+/// The numbers inside every element whose class list holds `ver`.
+fn version_marks(html: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for (start, _) in html.match_indices("<span") {
+        let Some(tag_end) = html[start..].find('>') else { continue };
+        let tag = &html[start..start + tag_end];
+        let Some(class_at) = tag.find("class=\"") else { continue };
+        let rest = &tag[class_at + 7..];
+        let Some(class_end) = rest.find('"') else { continue };
+        let class = &rest[..class_end];
+        if !class.split_whitespace().any(|c| c == "ver") {
+            continue;
+        }
+        let body_start = start + tag_end + 1;
+        let Some(body_end) = html[body_start..].find("</span>") else { continue };
+        let body = &html[body_start..body_start + body_end];
+        let number: String = body
+            .chars()
+            .filter(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        if !number.is_empty() {
+            out.push(number);
+        }
+    }
+    out
+}
+
+#[test]
+fn every_page_that_names_the_version_names_the_workspace_one() {
+    let v = workspace_version();
+    assert_eq!(v.split('.').count(), 3, "the workspace version is X.Y.Z: {v}");
+
+    let marks = version_marks(&read("site/landing.html"));
+    assert!(marks.len() >= 2, "the landing badge and footer carry class=\"ver\": {marks:?}");
+    for mark in &marks {
+        assert_eq!(mark, &v, "site/landing.html says {mark} and Cargo.toml says {v}");
+    }
+
+    let formula = read("packaging/homebrew/midad.rb");
+    assert!(
+        formula.contains(&format!("version \"{v}\"")),
+        "packaging/homebrew/midad.rb does not say version \"{v}\""
+    );
+
+    let readme = read("README.md");
+    assert!(
+        readme.contains(&format!("The tree is at {v},")),
+        "README.md does not say the tree is at {v}"
+    );
+}

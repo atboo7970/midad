@@ -33,8 +33,26 @@ Then the scoreboard, which refuses to check if it disagrees with the tree:
 
 ## 1. Version and changelog
 
-Bump the version in every place it appears, write the changelog section, and
-regenerate the scoreboard if any measured number moved.
+The version is written by hand in five places. A release that misses one leaves
+a page or a package that disagrees with the binary, so this is a list, not a
+sentence:
+
+| place | what it carries |
+| --- | --- |
+| `Cargo.toml` | `[workspace.package] version`, the one every crate inherits |
+| `crates/*/Cargo.toml` | the sibling pins: `midad-core`, `midad-cli`, `midad-native`, `midad-rt` and `midad-wasm` each name a version for the crates they depend on by path |
+| `packaging/homebrew/midad.rb` | `version`, and the four `sha256` sums from the release assets |
+| `site/landing.html` | the badge (both language spans), the download line's release tag, the footer, and a new row in the release list |
+| `README.md` | the status line, "The tree is at X.Y.Z, and X.Y.Z is the last release" |
+
+`website/app/src/content/landing.json` carries the version too, but
+`website/build.py` writes it from `site/landing.html`; do not edit it by hand.
+`crates/midad-cli/tests/docs_claims.rs` fails when the badge, the footer, the
+formula version or the README status line disagree with `Cargo.toml`, so a
+missed place is caught by `cargo test` before it reaches a reader.
+
+Then write the changelog section, and regenerate the scoreboard and the
+readiness page if a measured number or a line count moved.
 
 ## 2. Push and tag
 
