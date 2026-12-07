@@ -209,6 +209,46 @@ fn runtime_refusals_use_one_scheme_and_the_same_message() {
     agree("int-range", "print(str(int(9007199254740993.0 * 100000.0)));");
 }
 
+/// A write into a directory that does not exist is refused for that reason, and
+/// the message names the directory instead of a `fs_write` grant that is
+/// already in the frontmatter. Only the interpreter reaches this refusal: a
+/// native build refuses a directory grant outright ("cannot enforce a directory
+/// grant"), and an exact-path grant is compared as text, so a write into a
+/// missing directory is attempted and answers `false` rather than refusing.
+/// Both of those are pinned here, so the message cannot quietly appear on a
+/// compiled path with different words.
+#[test]
+fn a_write_into_a_missing_directory_names_the_directory() {
+    let dir = format!("midad-no-such-dir-{}", std::process::id());
+    let text = format!(
+        "---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  fs_write: [\"./{dir}/\"]\n---\n\n```exec\nprint(str(write_file(\"./{dir}/x.txt\", \"hi\")));\n```\n"
+    );
+    let src: &'static str = Box::leak(text.into_boxed_str());
+    let err = interp(src).expect_err("a write into a missing directory must be refused");
+    assert!(err.contains(&format!("the directory \"./{dir}\" does not exist")), "{err}");
+    assert!(!err.contains("missing `fs_write` permission"), "{err}");
+
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    if cc_ready() {
+        let out = tmp("missing-c").join("prog");
+        match midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => panic!("a directory grant must not build for C"),
+            Err(midad_native::NativeError::Unsupported(m)) => assert!(m.contains("directory grant"), "{m}"),
+            Err(e) => panic!("c build: {e:?}"),
+        }
+    }
+    if archive_ready() {
+        let out = tmp("missing-cl").join("prog");
+        match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => panic!("a directory grant must not build for Cranelift"),
+            Err(midad_native::NativeError::Unsupported(m)) => assert!(m.contains("directory grant"), "{m}"),
+            Err(e) => panic!("cranelift build: {e:?}"),
+        }
+    }
+}
+
 #[test]
 fn lists_agree() {
     agree_where_supported("push-len", "let xs = [];\npush(xs, 3);\npush(xs, 1);\npush(xs, 2);\nprint(str(len(xs)));\nprint(str(int(at(xs, 0)) + int(at(xs, 2))));");

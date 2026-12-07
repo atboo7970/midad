@@ -1588,7 +1588,15 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 match &a[0] {
                     Value::Str(p) => {
                         if !fs_ok_runtime(&perms.fs_read, p, &self.prog.dir) {
-                            return rt(span, format!("`read_file` on \"{p}\" denied: missing `fs_read` permission"));
+                            return rt(
+                                span,
+                                match crate::check::missing_parent(p, &self.prog.dir) {
+                                    Some(d) => format!(
+                                        "`read_file` refused \"{p}\": the directory \"{d}\" does not exist"
+                                    ),
+                                    None => format!("`read_file` on \"{p}\" denied: missing `fs_read` permission"),
+                                },
+                            );
                         }
                         let at = crate::check::anchored(&self.prog.dir, p).to_string_lossy().into_owned();
                         Ok(match read_text_capped(&at) {
@@ -1605,7 +1613,15 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 match (&a[0], &a[1]) {
                     (Value::Str(p), Value::Str(c)) => {
                         if !fs_ok_runtime(&perms.fs_write, p, &self.prog.dir) {
-                            return rt(span, format!("`write_file` on \"{p}\" denied: missing `fs_write` permission"));
+                            return rt(
+                                span,
+                                match crate::check::missing_parent(p, &self.prog.dir) {
+                                    Some(d) => format!(
+                                        "`write_file` refused \"{p}\": the directory \"{d}\" does not exist"
+                                    ),
+                                    None => format!("`write_file` on \"{p}\" denied: missing `fs_write` permission"),
+                                },
+                            );
                         }
                         if c.len() as u64 > MAX_FILE_BYTES {
                             return rt(span, format!("`write_file` refused \"{p}\": {} bytes of contents is over the 16 MiB (16777216 byte) limit", c.len()));
@@ -1623,7 +1639,15 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         // refused write does not consume the handle and the
                         // message is about the permission rather than the part.
                         if !fs_ok_runtime(&perms.fs_write, p, &self.prog.dir) {
-                            return rt(span, format!("`upload` on \"{p}\" denied: missing `fs_write` permission"));
+                            return rt(
+                                span,
+                                match crate::check::missing_parent(p, &self.prog.dir) {
+                                    Some(d) => format!(
+                                        "`upload` refused \"{p}\": the directory \"{d}\" does not exist"
+                                    ),
+                                    None => format!("`upload` on \"{p}\" denied: missing `fs_write` permission"),
+                                },
+                            );
                         }
                         let bytes = match crate::uploads::take(*handle) {
                             Some(b) => b,

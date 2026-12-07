@@ -857,6 +857,18 @@ pub extern "C" fn midad_rt_grants_set(
 /// interpreter read it. A link standing at the path being opened is still
 /// refused before anything is compared, and the grant's location was fixed when
 /// the table was registered, so a link swapped afterwards no longer matches.
+/// The parent directory a path names that is not there, as written, or `None`
+/// when it exists. A compiled binary carries no grant table it can read back,
+/// so the honest thing it can say about a refused write is whether the
+/// directory the path names is there at all.
+fn missing_parent(p: &str) -> Option<String> {
+    let raw = std::path::Path::new(p).parent()?;
+    if raw.as_os_str().is_empty() || raw.exists() {
+        return None;
+    }
+    Some(raw.to_string_lossy().into_owned())
+}
+
 fn fs_denied(path: &str, write: bool) -> bool {
     if std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
         return true;
@@ -877,9 +889,12 @@ fn fs_denied(path: &str, write: bool) -> bool {
 pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
     let p = block_to_string(path);
     if fs_denied(&p, false) {
-        runtime_fail(&format!(
-            "`read_file` on \"{p}\" denied: missing `fs_read` permission"
-        ));
+        runtime_fail(&match missing_parent(&p) {
+            Some(d) => format!(
+                "`read_file` refused \"{p}\": the directory \"{d}\" does not exist"
+            ),
+            None => format!("`read_file` on \"{p}\" denied: missing `fs_read` permission"),
+        });
     }
     if let Ok(meta) = std::fs::metadata(&p) {
         if meta.len() > 16 * 1024 * 1024 {
@@ -897,9 +912,12 @@ pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
 pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
     let p = block_to_string(path);
     if fs_denied(&p, true) {
-        runtime_fail(&format!(
-            "`write_file` on \"{p}\" denied: missing `fs_write` permission"
-        ));
+        runtime_fail(&match missing_parent(&p) {
+            Some(d) => format!(
+                "`write_file` refused \"{p}\": the directory \"{d}\" does not exist"
+            ),
+            None => format!("`write_file` on \"{p}\" denied: missing `fs_write` permission"),
+        });
     }
     let c = unsafe { block_bytes(contents) };
     i64::from(std::fs::write(&p, c).is_ok())

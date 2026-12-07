@@ -245,6 +245,26 @@ pub fn anchored(dir: &std::path::Path, p: &str) -> std::path::PathBuf {
     base.join(path)
 }
 
+/// The directory a path names that is not there, as the program wrote it, or
+/// `None` when the parent directory exists. A target the grant refuses *and*
+/// whose parent is missing is a missing directory rather than a missing
+/// permission: the runtime check resolves the part of the path that exists, so
+/// a path that is not there yet cannot resolve, and the refusal it produces
+/// would send the reader looking for a grant that is already in the
+/// frontmatter. The message keeps the path as written so every path says the
+/// same thing.
+pub fn missing_parent(target: &str, dir: &std::path::Path) -> Option<String> {
+    let raw = std::path::Path::new(target).parent()?;
+    if raw.as_os_str().is_empty() {
+        return None;
+    }
+    let parent = anchored(dir, target);
+    if parent.parent().map(|p| p.exists()).unwrap_or(true) {
+        return None;
+    }
+    Some(raw.to_string_lossy().into_owned())
+}
+
 /// Every grant and the target as the program means them, then the text-level
 /// check. A relative grant is anchored exactly like a relative target, which is
 /// what makes the pair mean one directory instead of whichever one the process

@@ -19,7 +19,8 @@ program's `fs_write` grant, through the same check `fs.write` gets, and answers
 `true` when the write happened. The grant is the whole story about where an
 upload can land: a path outside it is refused, not written somewhere else. The
 directory the path names has to exist already; neither `upload` nor `fs.write`
-creates one, and a write into a missing directory is refused.
+creates one, and a write into a missing directory is refused with a message
+that names the directory rather than the grant.
 
 ## The route that takes a photo
 

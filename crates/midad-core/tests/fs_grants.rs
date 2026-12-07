@@ -100,6 +100,13 @@ fn writes_work_inside_and_never_outside() {
     for rel in ["data/../evil.txt", "evil.txt", "data/nodir/evil.txt"] {
         let r = run(&program("", &g, &format!("let p = \"{base}/\" + \"{rel}\";\nprint(write_file(p, \"x\"));")));
         match r {
+            // A path inside the grant whose directory is missing is refused for
+            // that reason: the grant is already there, so a missing-permission
+            // message would send the reader to the wrong place.
+            Err(e) if rel == "data/nodir/evil.txt" => {
+                assert!(e.contains("does not exist") && e.contains("nodir"), "{rel}: {e}");
+                assert!(!e.contains("missing `fs_write` permission"), "{rel}: {e}");
+            }
             Err(e) => assert!(e.contains("denied"), "{rel}: {e}"),
             Ok(o) => assert_eq!(o, "false\n", "{rel}"),
         }
