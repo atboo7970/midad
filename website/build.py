@@ -105,6 +105,10 @@ def app_route_of(src):
     """
     if src == LAUNCH:
         return "/launch/"
+    if src.startswith("blog/"):
+        if src == "blog/index.md":
+            return "/blog/"
+        return "/blog/" + src[len("blog/"):-3] + "/"
     if src.startswith("releases/"):
         if src.endswith("index.md"):
             return "/" + src[: -len("index.md")]
@@ -415,6 +419,7 @@ GENERATED = {
     "reference/types.md", "reference/builtins.md", "reference/operators.md",
     "reference/layout.md", "reference/diagnostics.md", "cli/index.md",
     "limits.md", "readiness.md", "security.md", "releases/index.md",
+    "blog/index.md",
 } | set(RELEASE_SOURCES)
 
 # Pages that are a repository file rendered as it is. They are generated in the
@@ -605,6 +610,12 @@ class Page:
         self.examples = 0
         self.schema = ""        # frontmatter `schema:`; "faq" asks for FAQPage
         self.generated = False
+        # an article: the date it was published here, the date it last changed,
+        # its tags, and the dev.to copy that points back at this page
+        self.date = ""
+        self.updated = ""
+        self.tags = []
+        self.devto = ""
         self.lastmod = SITE_DATE
         self.crumbs_html = ""
         self.facts_html = ""
@@ -627,8 +638,14 @@ class Builder:
 
     # -- page collection ---------------------------------------------------
 
+    def all_sources(self):
+        """Every page the site has, in the order it is written."""
+        sources = list(self.flat_nav()) + [(LAUNCH, "Launch"), ("blog/index.md", "Articles")]
+        return sources + [(post["src"], post["title"]) for post in blog_posts()]
+
     def load_content(self):
-        for src, _label in list(self.flat_nav()) + [(LAUNCH, "Launch")]:
+        posts = blog_by_src()
+        for src, _label in self.all_sources():
             if src in GENERATED:
                 continue
             path = CONTENT / src
@@ -643,6 +660,16 @@ class Builder:
             page.title = fm.get("title", src)
             page.description = fm.get("description", "")
             page.schema = fm.get("schema", "")
+            post = posts.get(src)
+            if post:
+                # the article's own frontmatter, which is also the only copy of
+                # these facts: nothing downstream restates them
+                page.title = post["title"]
+                page.description = post["description"]
+                page.date = post["date"]
+                page.updated = post["updated"]
+                page.tags = post["tags"]
+                page.devto = post["devto"]
             # the layout renders the title as the page's only H1
             body = re.sub(r"^\s*# [^\n]*\n+", "", body, count=1)
             page.raw = body
@@ -968,6 +995,7 @@ class Builder:
         self.generated["readiness.md"] = page_repo_doc(
             ROOT / "docs" / "READINESS-SCORE.md", "docs/READINESS-SCORE.md")
         self.generated["releases/index.md"] = page_releases(CHANGELOG_RELEASES)
+        self.generated["blog/index.md"] = page_blog_index(blog_posts())
         for release in CHANGELOG_RELEASES:
             self.generated[f"releases/{release_slug(release['version'])}.md"] = page_release(release)
         for row in codes["codes"]:
@@ -984,7 +1012,7 @@ class Builder:
         shutil.copy2(ASSETS / "og-image.png", self.root / "assets" / "og-image.png")
 
         pages = []
-        for src, label in list(self.flat_nav()) + [(LAUNCH, "Launch")]:
+        for src, label in self.all_sources():
             if src in self.generated:
                 page = Page(src, self)
                 page.title = self.generated_title(src)
@@ -1077,6 +1105,13 @@ class Builder:
                 "toc": emit_app.toc_of(page.toc),
                 "blocks": app_blocks(emit_app.blocks_of(body), page.src),
                 "jsonld": app_jsonld(page.ld),
+                # the head the app writes: a section index is a website, a page of
+                # content is an article, and an article carries its own dates
+                "ogType": "website" if page.src in ("index.md", LAUNCH, "blog/index.md") else "article",
+                "fullTitle": (f"{page.title} - midad" if is_blog(page.src)
+                              else f"{page.title} - midad docs"),
+                "published": page.date or None,
+                "modified": (page.updated or page.date) or None,
                 "prev": neighbour(page.src, -1),
                 "next": neighbour(page.src, 1),
             }
@@ -1145,7 +1180,7 @@ class Builder:
             for row in rows:
                 url = row.get("u") or ""
                 url = url[:-5] if url.endswith(".html") else url
-                if url.startswith("releases/"):
+                if url.startswith("releases/") or url.startswith("blog/"):
                     row["u"] = "/" + url.rstrip("/") + "/"
                 else:
                     row["u"] = "/docs/" if url in ("", "index") else "/docs/" + url.rstrip("/") + "/"
@@ -1183,6 +1218,12 @@ class Builder:
         if len(page.description) > 200:
             page.description = make_description(page.description)
         page.lastmod = SITE_DATE
+        if is_blog(page.src):
+            # an article's lastmod is the day it changed, not the day the language
+            # last shipped: a sitemap that says every page moved on release day is
+            # telling a crawler something that is not true
+            page.lastmod = ((blog_posts()[0]["updated"] if blog_posts() else SITE_DATE)
+                            if page.src == "blog/index.md" else (page.updated or page.date))
         url = page_url(page.src)
         page.crumbs_html = breadcrumb_html(self.breadcrumbs(page.src), url)
         if is_reference(page.src):
@@ -1260,6 +1301,13 @@ class Builder:
     def breadcrumbs(self, src):
         if src == LAUNCH:
             return [("midad", SITE_URL + "/"), ("Launch", None)]
+        if is_blog(src):
+            trail = [("midad", SITE_URL + "/"), ("Articles", SITE_URL + "/blog/")]
+            if src == "blog/index.md":
+                return trail
+            page = self.pages.get(src)
+            trail.append((page.title if page else src, None))
+            return trail
         if src.startswith("releases/"):
             trail = [("midad", SITE_URL + "/"), ("Releases", SITE_URL + "/releases/")]
             if src == "releases/index.md":
@@ -1294,6 +1342,8 @@ class Builder:
     def section_of(self, src):
         if src == LAUNCH:
             return "Launch"
+        if is_blog(src):
+            return "Blog"
         for section, items in NAV:
             for s, _label in items:
                 if s == src:
@@ -1301,6 +1351,8 @@ class Builder:
         return "Reference"
 
     def generated_title(self, src):
+        if src == "blog/index.md":
+            return "Articles"
         if src == "releases/index.md":
             return "Releases"
         if src.startswith("releases/"):
@@ -1320,6 +1372,9 @@ class Builder:
         }[src]
 
     def generated_description(self, src):
+        if src == "blog/index.md":
+            return ("Writing about how midad is built: one article per decision that was hard, "
+                    "each with the code it was made in and what it does not prove.")
         if src == "releases/index.md":
             return (f"Every midad release, newest first: {', '.join(r['version'] for r in CHANGELOG_RELEASES)}, "
                     "each with its date, its install command and its changelog entry.")
@@ -1364,6 +1419,20 @@ class Builder:
         title = esc(page.title)
         desc = esc_attr(page.description)
         url = page_url(src)
+        # The page's name in a browser tab, in a share card and in a search result
+        # is one string, computed once: an article is its own title, because a
+        # reader who sees "- midad docs" on a dev.to copy has been told the wrong
+        # site, and the docs are "- midad docs" because that is what they are.
+        full_title = f"{page.title} - midad" if is_blog(src) else f"{page.title} - midad docs"
+        og_type = "website" if src in ("index.md", LAUNCH, "blog/index.md") else "article"
+        article_meta = ""
+        if is_blog(src) and page.date:
+            article_meta = (f'\n    <meta property="article:published_time" content="{page.date}">'
+                            f'\n    <meta property="article:modified_time" content="{page.updated or page.date}">')
+            if page.tags:
+                article_meta += "".join(
+                    f'\n    <meta property="article:tag" content="{esc_attr(tag)}">'
+                    for tag in page.tags)
         facts = page.facts_html
         limits_note = ("" if src in ("limits.md", "readiness.md") else
                        '<aside class="limits-note">This page describes what works. '
@@ -1374,20 +1443,23 @@ class Builder:
     <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>{title} - midad docs</title>
+    <title>{full_title}</title>
     <meta name="description" content="{desc}">
     <link rel="canonical" href="{url}">
-    <meta property="og:type" content="article">
-    <meta property="og:site_name" content="midad docs">
-    <meta property="og:title" content="{title} - midad docs">
+    <meta property="og:type" content="{og_type}">
+    <meta property="og:site_name" content="midad">
+    <meta property="og:title" content="{full_title}">
     <meta property="og:description" content="{desc}">
     <meta property="og:url" content="{url}">
     <meta property="og:image" content="{LOGO}">
     <meta property="og:image:alt" content="midad">
-    <meta name="twitter:card" content="summary">
-    <meta name="twitter:title" content="{title} - midad docs">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="{full_title}">
     <meta name="twitter:description" content="{desc}">
     <meta name="twitter:image" content="{LOGO}">
+    <meta name="twitter:image:alt" content="midad">{article_meta}
     <link rel="preload" href="{rel_href(src, 'assets/fonts/plex-sans-var.woff2')}" as="font" type="font/woff2" crossorigin>
     <link rel="stylesheet" href="{rel_href(src, 'assets/docs.css')}">
     <link rel="icon" type="image/png" sizes="32x32" href="{rel_href(src, 'assets/favicon-32.png')}">
@@ -1410,6 +1482,7 @@ class Builder:
            aria-autocomplete="list" aria-label="Search the docs">
     <nav class="top-links" aria-label="Project">
       <a href="{SITE_URL}/">Home</a>
+      <a href="{SITE_URL}/blog/">Articles</a>
       <a href="{REPO}">GitHub</a>
       <a href="{RELEASES}">Releases</a>
     </nav>
@@ -1489,7 +1562,7 @@ def search_entry(page, section):
 
 SHARD_KEYS = {"Start": "start", "Learn": "learn", "Handbook": "handbook",
               "Reference": "reference", "CLI": "cli", "Releases": "releases",
-              "Status": "status"}
+              "Status": "status", "Blog": "blog"}
 
 
 def shard_of(src, section):
@@ -2131,6 +2204,32 @@ one. <a href="../getting-started/install.html">Every install path</a> is on the 
 """
 
 
+def page_blog_index(posts):
+    """The /blog/ index, built from the articles' own frontmatter.
+
+    A post that exists is listed and a post that does not cannot be: the same
+    read of website/content/blog/ produces the page, its sitemap entry and its
+    llms.txt line, so there is nothing to keep in step by hand.
+    """
+    items = []
+    for post in posts:
+        tags = "".join(f'<span class="tag">{esc(tag)}</span>' for tag in post["tags"])
+        items.append(f"""<section class="post">
+<h2><a href="{post['slug']}.html">{esc(post['title'])}</a></h2>
+<p class="post-meta"><time datetime="{post['date']}">{post['date']}</time>{tags}</p>
+<p>{esc(post['description'])}</p>
+<p><a href="{post['slug']}.html">Read the article</a></p>
+</section>""")
+    return f"""<p>How midad is built, one article per decision that was hard. Each one is
+published here first, and the code in it was run against the version this site
+documents; a copy may appear elsewhere with this page as its canonical URL.</p>
+<p>For what the language is rather than how it was made, start at the
+<a href="../index.html">documentation</a>. For what it does not do yet, there is
+<a href="../limits.html">one page</a>.</p>
+{chr(10).join(items)}
+"""
+
+
 def page_releases(releases):
     rows = []
     for release in releases:
@@ -2205,9 +2304,66 @@ def markdown_inline(text):
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------
+# articles: the /blog section
+# ---------------------------------------------------------------------------
+
+BLOG_DIR = CONTENT / "blog"
+_BLOG_POSTS = None
+
+
+def is_blog(src):
+    return src.startswith("blog/")
+
+
+def blog_posts():
+    """Every article in website/content/blog/, newest first.
+
+    One file is the whole job. The file name is the slug and the frontmatter
+    carries the title, the description, the date, the tags and the dev.to copy
+    once it exists; the index, the sitemap entry, the canonical, the JSON-LD,
+    the llms.txt line and the search row are all read out of that one file. An
+    article is never described in two places, so the two can never disagree.
+    """
+    global _BLOG_POSTS
+    if _BLOG_POSTS is not None:
+        return _BLOG_POSTS
+    posts = []
+    for path in sorted(BLOG_DIR.glob("*.md")):
+        fm, _body = split_frontmatter(path.read_text())
+        title = fm.get("title", "").strip()
+        if not title:
+            sys.exit(f"{path}: an article needs a title in its frontmatter")
+        date = fm.get("date", "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", date):
+            sys.exit(f"{path}: an article needs date: YYYY-MM-DD in its frontmatter, got {date!r}")
+        updated = fm.get("updated", "").strip() or date
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", updated):
+            sys.exit(f"{path}: updated: must be YYYY-MM-DD when it is written, got {updated!r}")
+        posts.append({
+            "src": f"blog/{path.stem}.md",
+            "slug": path.stem,
+            "title": title,
+            "description": fm.get("description", "").strip(),
+            "date": date,
+            "updated": updated,
+            "tags": [t.strip() for t in fm.get("tags", "").split(",") if t.strip()],
+            "devto": fm.get("devto", "").strip(),
+        })
+    posts.sort(key=lambda post: (post["date"], post["slug"]), reverse=True)
+    _BLOG_POSTS = posts
+    return posts
+
+
+def blog_by_src():
+    return {post["src"]: post for post in blog_posts()}
+
+
 def page_url(src):
     if src == LAUNCH:
         return SITE_URL + "/launch/"
+    if is_blog(src):
+        return SITE_URL + app_route_of(src)
     if src == "index.md":
         return DOCS_URL + "/"
     return f"{DOCS_URL}/{src[:-3]}.html"
@@ -2312,7 +2468,7 @@ def tech_article(page, url):
 
 
 def website_node():
-    return {"@type": "WebSite", "@id": SITE_URL + "/#website", "name": "midad docs",
+    return {"@type": "WebSite", "@id": SITE_URL + "/#website", "name": "midad",
             "url": SITE_URL + "/", "description": ONE_LINE,
             "inLanguage": "en", "publisher": ORGANIZATION}
 
@@ -2384,8 +2540,62 @@ def faq_page(url, pairs):
     }
 
 
+def blog_node(posts):
+    """The Blog the articles belong to, with each one named as a member.
+
+    Built from the same frontmatter the pages are built from, so the node cannot
+    describe an article the site does not serve, or miss one it does.
+    """
+    return {
+        "@type": "Blog",
+        "@id": SITE_URL + "/blog/#blog",
+        "name": "midad articles",
+        "description": ("Writing about how midad is built: the decisions that were hard, "
+                        "the code they were made in, and what each one does not prove."),
+        "url": SITE_URL + "/blog/",
+        "inLanguage": "en",
+        "publisher": ORGANIZATION,
+        "isPartOf": {"@type": "WebSite", "@id": SITE_URL + "/#website"},
+        "blogPost": [
+            {"@type": "BlogPosting", "@id": page_url(post["src"]),
+             "url": page_url(post["src"]), "headline": post["title"],
+             "datePublished": post["date"]}
+            for post in posts
+        ],
+    }
+
+
+def blog_posting(page, url):
+    """One article. Everything here is a fact from its frontmatter or its file."""
+    node = {
+        "@type": "BlogPosting",
+        "@id": url + "#article",
+        "headline": page.title,
+        "description": page.description,
+        "url": url,
+        "mainEntityOfPage": {"@type": "WebPage", "@id": url},
+        "inLanguage": "en",
+        "datePublished": page.date,
+        "dateModified": page.updated or page.date,
+        "author": ORGANIZATION,
+        "publisher": {**ORGANIZATION, "logo": {"@type": "ImageObject", "url": LOGO}},
+        "isPartOf": {"@type": "Blog", "@id": SITE_URL + "/blog/#blog"},
+        "about": {"@type": "SoftwareSourceCode", "name": "midad", "codeRepository": REPO,
+                  "programmingLanguage": "midad", "softwareVersion": VERSION},
+        "image": LOGO,
+    }
+    if page.tags:
+        node["keywords"] = page.tags
+    return node
+
+
 def jsonld(builder, page):
     url = page_url(page.src)
+    if is_blog(page.src):
+        graph = ([blog_node(blog_posts()), website_node()]
+                 if page.src == "blog/index.md" else [blog_posting(page, url)])
+        graph.append(breadcrumb_list(builder.breadcrumbs(page.src), url))
+        return {"@context": "https://schema.org", "@graph": graph}
     graph = [tech_article(page, url)]
     if page.src == "index.md":
         graph += [website_node(), software_source_code(), software_application()]
@@ -2543,6 +2753,22 @@ def robots_txt():
     return "\n".join(lines)
 
 
+# The install commands a model should be able to quote, and the page they have to
+# come from. The build checks every one of them against that page's source, so
+# llms.txt cannot name a command the install page no longer gives.
+INSTALL_PAGE = "getting-started/install.md"
+INSTALL_COMMANDS = [
+    "cargo install midad --locked",
+    "brew install midadlang/tap/midad",
+]
+
+
+def limits_sections():
+    """How many areas docs/LIMITS.md records as not working yet."""
+    text = (ROOT / "docs" / "LIMITS.md").read_text()
+    return len(re.findall(r"^## ", text, re.M))
+
+
 def llms_txt(pages):
     by_src = {p.src: p for p in pages}
     codes = [p for p in pages if p.src.startswith("reference/diagnostics/")]
@@ -2550,6 +2776,14 @@ def llms_txt(pages):
            f"Version {VERSION}. Repository: {REPO}. Documentation: {DOCS_URL}/. "
            "License: MIT. Every code example on these pages is executed by the build "
            "that produced them, and the output printed next to it is what it produced.", ""]
+    out += ["## Install", "",
+            "The commands the install page gives, verbatim. The build checks each one against "
+            "that page, so a command that stops being there cannot be quoted here:",
+            "", "```console"]
+    out += [f"$ {command}" for command in INSTALL_COMMANDS]
+    out += ["```", "",
+            "Every way to install, including the release archive and a source checkout: "
+            f"{DOCS_URL}/getting-started/install.html", ""]
     for section, items in NAV:
         out.append(f"## {section}")
         out.append("")
@@ -2563,6 +2797,21 @@ def llms_txt(pages):
             f"- [Diagnostic codes]({DOCS_URL}/reference/diagnostics.html): all {len(codes)} "
             f"codes in one table, one page per code at {DOCS_URL}/reference/diagnostics/CODE.html "
             f"(for example {DOCS_URL}/reference/diagnostics/E0402.html)", ""]
+    posts = blog_posts()
+    if posts:
+        out += ["## Articles", "",
+                "How midad is built, one article per decision that was hard. Published here "
+                "first; a copy elsewhere points back at these URLs as its canonical.", ""]
+        for post in posts:
+            syndicated = f" Copy: {post['devto']}" if post["devto"] else ""
+            out.append(f"- [{post['title']}]({page_url(post['src'])}): {post['description']} "
+                       f"Published {post['date']}.{syndicated}")
+        out.append("")
+    out += ["## Limits", "",
+            f"What does not work yet is one page: {DOCS_URL}/limits.html, generated from "
+            f"docs/LIMITS.md in the repository, {limits_sections()} sections long. It is the "
+            "file to read before saying midad does something: it records what is missing, "
+            "what is measured rather than assumed, and what is deliberately absent.", ""]
     faq = by_src.get("faq.md")
     if faq is not None:
         pairs = faq_pairs(faq.body_html, page_url("faq.md"))
@@ -2843,6 +3092,74 @@ def audit_page(page, html):
     return problems
 
 
+def check_blog(builder, pages):
+    """The articles, checked against the one file each of them is.
+
+    Everything an article needs downstream is generated from its frontmatter, so
+    the only way any of it can be wrong is if something stopped reading that
+    frontmatter. These checks are what notices: an article on disk that the index
+    does not list, a canonical that is not its own URL, a date the sitemap or the
+    structured data disagrees with, an article missing from llms.txt.
+    """
+    problems = []
+    posts = blog_posts()
+    if not posts:
+        return problems
+    root = builder.root
+    by_src = {page.src: page for page in pages}
+    index = by_src.get("blog/index.md")
+    sitemap = (root / "sitemap.xml").read_text() if (root / "sitemap.xml").exists() else ""
+    llms = (root / "llms.txt").read_text() if (root / "llms.txt").exists() else ""
+
+    if index is None:
+        problems.append("blog: there are articles on disk but no blog/index.md was written")
+    for post in posts:
+        page = by_src.get(post["src"])
+        if page is None:
+            problems.append(f"{post['src']}: the article is on disk but was not written as a page")
+            continue
+        if not 40 <= len(page.description) <= 200:
+            problems.append(f"{post['src']}: its description is {len(page.description)} "
+                            "characters, outside 40-200")
+        if page_url(post["src"]) != SITE_URL + app_route_of(post["src"]):
+            problems.append(f"{post['src']}: its canonical is {page_url(post['src'])}, "
+                            "which is not the URL the app serves")
+        block = re.search(rf"<loc>{re.escape(page_url(post['src']))}</loc>\s*"
+                          r"<lastmod>([^<]+)</lastmod>", sitemap)
+        if not block:
+            problems.append(f"sitemap.xml: {post['src']} is not in it")
+        elif block.group(1) != (post["updated"] or post["date"]):
+            problems.append(f"sitemap.xml: {post['src']} says lastmod {block.group(1)}, "
+                            f"and the article says {post['updated'] or post['date']}")
+        if page_url(post["src"]) not in llms:
+            problems.append(f"llms.txt: {post['src']} is not in it")
+        if index is not None and f'href="{post["slug"]}.html"' not in index.body_html:
+            problems.append(f"blog/index.html: {post['src']} is not linked from the index")
+        # the structured data says what the article's own file says
+        try:
+            graph = json.loads(page.ld)["@graph"]
+        except Exception:
+            continue   # audit_page already reports a block that does not parse
+        posting = next((node for node in graph if node.get("@type") == "BlogPosting"), None)
+        if posting is None:
+            problems.append(f"{post['src']}: its JSON-LD has no BlogPosting node")
+            continue
+        if posting.get("datePublished") != post["date"]:
+            problems.append(f"{post['src']}: datePublished is {posting.get('datePublished')}, "
+                            f"and the article says {post['date']}")
+        if posting.get("headline") != post["title"]:
+            problems.append(f"{post['src']}: the headline and the frontmatter title disagree")
+
+    # the blog index describes exactly the articles that exist
+    if index is not None:
+        listed = set(re.findall(r'href="([^"]+)\.html"', index.body_html))
+        listed = {name for name in listed if name in {post["slug"] for post in posts}}
+        for post in posts:
+            if post["slug"] not in listed:
+                problems.append(f"blog/index.html: {post['slug']} is missing")
+    return problems
+
+
 def check_site(builder, pages):
     """The files and the cross-references, checked against what was written."""
     problems = []
@@ -2892,7 +3209,12 @@ def check_site(builder, pages):
         rel = path.relative_to(out).as_posix()
         if rel == "404.html":
             continue
-        url = DOCS_URL + "/" if rel == "index.html" else f"{DOCS_URL}/{rel}"
+        if rel.startswith("blog/"):
+            # an article is served at /blog/slug/, not under /docs/
+            slug = rel[len("blog/"):-len(".html")]
+            url = SITE_URL + "/blog/" if slug == "index" else SITE_URL + f"/blog/{slug}/"
+        else:
+            url = DOCS_URL + "/" if rel == "index.html" else f"{DOCS_URL}/{rel}"
         if url not in in_sitemap:
             problems.append(f"sitemap.xml: {url} is on disk but not in the sitemap")
 
@@ -2907,6 +3229,26 @@ def check_site(builder, pages):
     index = root / "llms.txt"
     if index.exists() and not index.read_text().startswith("# midad"):
         problems.append("llms.txt: does not start with an # midad heading")
+    if index.exists():
+        text = index.read_text()
+        install = (CONTENT / INSTALL_PAGE).read_text()
+        for command in INSTALL_COMMANDS:
+            if command not in install:
+                problems.append(f"llms.txt: quotes `{command}`, which the install page "
+                                f"({INSTALL_PAGE}) does not give")
+
+    # Two pages with one title, or one description, are two pages a search engine
+    # has to choose between; the choice is not the site's to leave to it.
+    titles, descriptions = {}, {}
+    for page in pages:
+        title_key = page.title.strip().lower()
+        desc_key = page.description.strip().lower()
+        if title_key in titles:
+            problems.append(f"{page.src}: the title {page.title!r} is also {titles[title_key]}'s")
+        titles.setdefault(title_key, page.src)
+        if desc_key and desc_key in descriptions:
+            problems.append(f"{page.src}: the description is also {descriptions[desc_key]}'s")
+        descriptions.setdefault(desc_key, page.src)
 
     manifest_path = out / "search-index.json"
     if not manifest_path.exists():
@@ -2948,6 +3290,13 @@ def url_to_file(root, out, url):
         return root / "index.html"
     if url == SITE_URL + "/launch/":
         return root / "launch" / "index.html"
+    if url.startswith(SITE_URL + "/blog/"):
+        # an article is served at /blog/slug/; the static tree holds it at
+        # docs/blog/slug.html, which is the file the build wrote
+        rest = url[len(SITE_URL) + 1:].strip("/")
+        if rest == "blog":
+            return out / "blog" / "index.html"
+        return out / (rest + ".html")
     if url.startswith(DOCS_URL + "/"):
         rest = url[len(DOCS_URL) + 1:]
         return out / (rest or "index.html")
@@ -3004,7 +3353,7 @@ def run_build(midad, root):
         builder.render_page(page)
     pages = builder.write_site()
     examples = sum(p.examples for p in builder.pages.values())
-    return builder, pages, examples, builder.problems + check_site(builder, pages)
+    return builder, pages, examples, builder.problems + check_site(builder, pages) + check_blog(builder, pages)
 
 
 def print_failures(builder, problems):

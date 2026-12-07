@@ -47,6 +47,13 @@ export interface PageData {
   description: string;
   canonical: string;
   section: string;
+  /** The whole title, when the page already carries it. */
+  fullTitle?: string;
+  /** "website" for a section index, "article" for a page of content. */
+  ogType?: string;
+  /** An article's own dates, as its frontmatter gives them. */
+  published?: string | null;
+  modified?: string | null;
   generated: boolean;
   /** The one line under the H1 saying where the page came from, or "". */
   caption: string;
