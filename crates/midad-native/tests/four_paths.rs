@@ -472,3 +472,33 @@ e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n\
         }
     }
 }
+
+/// `crypto.hmac_sha256` on every path, held to RFC 4231's second vector.
+/// Cranelift used to refuse it by name while the interpreter and the C backend
+/// answered, so a refusal here fails the test rather than counting as allowed.
+#[test]
+fn crypto_hmac_sha256_agrees_on_every_path() {
+    let src: &'static str = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\n\
+print(crypto.hmac_sha256(\"Jefe\", \"what do ya want for nothing?\"));\n\
+```\n";
+    let want = String::from(
+        "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843\n",
+    );
+    assert_eq!(interp(src), Ok(want.clone()), "interpreter");
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    if cc_ready() {
+        let out = tmp("hmac-c").join("prog");
+        midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8"))
+            .expect("c build");
+        assert_eq!(run_bin(&out), Ok(want.clone()), "C backend");
+    }
+    if archive_ready() {
+        let out = tmp("hmac-cl").join("prog");
+        match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => assert_eq!(run_bin(&out), Ok(want.clone()), "Cranelift backend"),
+            Err(e) => panic!("cranelift must build crypto.hmac_sha256: {e:?}"),
+        }
+    }
+}

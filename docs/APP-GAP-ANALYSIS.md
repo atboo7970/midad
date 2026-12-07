@@ -8,7 +8,7 @@ sign-up and sign-in, sessions, posts, a feed of other people's posts, an image
 upload, and a database behind it, serving several users at once from one server.
 Every row below was checked against the tree, not remembered: the builtin
 coverage comes from the measured table in [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md)
-(74 builtins, C builds 54 of them, Cranelift builds 36), and the caps come from
+(74 builtins, C builds 54 of them, Cranelift builds 37), and the caps come from
 [LIMITS.md](LIMITS.md) and [READINESS.md](READINESS.md).
 
 The size column is a working estimate in days for one person who knows this

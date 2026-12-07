@@ -19,8 +19,8 @@ if these rows disagree with it.
 | C builds | 54 |
 | C refuses by name | 15 |
 | C refuses, Cranelift builds (the documented fallback) | 5 |
-| Cranelift builds | 36 |
-| Cranelift refuses by name | 38 |
+| Cranelift builds | 37 |
+| Cranelift refuses by name | 37 |
 | cells that are a probe error rather than an answer | 0 |
 
 How to read a cell:
@@ -51,7 +51,7 @@ call site. `none` means no grant is needed in any backend.
 | `at` | ok | yes | yes | none |
 | `chars` | ok | yes | yes | none |
 | `contains` | ok | yes | yes | none |
-| `crypto.hmac_sha256` | ok | no, refused | yes | none |
+| `crypto.hmac_sha256` | ok | yes | yes | none |
 | `crypto.pbkdf2_sha256` | ok | no, refused | no, refused | none |
 | `crypto.sha256` | ok | yes | yes | none |
 | `db.begin` | ok | no, refused | yes | none |

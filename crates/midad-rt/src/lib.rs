@@ -1372,6 +1372,15 @@ pub extern "C" fn midad_rt_sha256_hex(s: i64) -> i64 {
     alloc_block(sha256::to_hex(&sha256::sha256(bytes)).as_bytes())
 }
 
+/// `crypto.hmac_sha256(key, msg)`: the lowercase hex HMAC-SHA-256, in a new
+/// block. The interpreter's answer is the one every path has to print.
+#[no_mangle]
+pub extern "C" fn midad_rt_hmac_sha256_hex(key: i64, msg: i64) -> i64 {
+    let k = unsafe { block_bytes(key) };
+    let m = unsafe { block_bytes(msg) };
+    alloc_block(sha256::to_hex(&sha256::hmac_sha256(k, m)).as_bytes())
+}
+
 #[no_mangle]
 pub extern "C" fn midad_rt_bad_replace() -> ! {
     runtime_fail("`replace`: expected (string, non-empty string, string)")
