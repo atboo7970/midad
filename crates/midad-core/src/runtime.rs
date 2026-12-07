@@ -1067,7 +1067,23 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                             return rt(*span, format!("`par` bounds must be numbers, found {}", a.type_name()));
                         }
                     };
-                    let Some(start) = self.lookup(scopes, acc) else {
+                    // The C backend refuses an accumulator that is not a local
+                    // (`c_backend/stmt.rs`: "a `par` accumulator that is not a
+                    // local number"). The interpreter used to accept a state
+                    // variable here and then drop the write-back, so the same
+                    // program printed 0 instead of refusing. Both paths now
+                    // follow one rule: the accumulator is a local, and a state
+                    // variable is refused by name.
+                    let local = scopes.iter().rev().find_map(|m| m.get(acc)).cloned();
+                    let Some(start) = local else {
+                        if self.state.contains_key(acc) {
+                            return rt(
+                                *span,
+                                format!(
+                                    "a `par` accumulator that is not a local number: `{acc}` is a state variable, so the loop cannot fold into it"
+                                ),
+                            );
+                        }
                         return rt(*span, format!("the `par` accumulator `{acc}` is not declared"));
                     };
                     let mut inner: Scopes<'a> = vec![Scope::new()];

@@ -511,3 +511,29 @@ fn direct_json_text_equals_the_serde_tree_text() {
         assert_eq!(x.to_json_string(), x.to_json().to_string());
     }
 }
+
+#[test]
+fn par_folds_the_same_total_as_the_serial_loop() {
+    let out = run(
+        "```exec\nlet serial = 0;\nlet i = 0;\nwhile (i < 100) {\n  serial = serial + i;\n  i = i + 1;\n}\nlet sum = 0;\npar k in 0..100 with sum {\n  sum = sum + k;\n}\nprint(str(serial) + \" \" + str(sum));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("4950 4950\n".to_string()));
+}
+
+#[test]
+fn par_refuses_a_state_accumulator_by_name() {
+    let out = run(
+        "```state\ntotal: number = 0;\n```\n```exec\npar k in 0..100 with total {\n  total = total + k;\n}\nprint(str(total));\n```\n",
+        "",
+    );
+    let err = out.expect_err("a state accumulator must be refused, not answered");
+    assert!(
+        err.contains("not a local number"),
+        "unexpected message: {err}"
+    );
+    assert!(
+        err.contains("total"),
+        "the refusal must name the accumulator: {err}"
+    );
+}
