@@ -114,7 +114,7 @@ somewhere else without handing it your whole machine.
 ## Install
 
 Prebuilt binaries are attached to
-[v0.2.6](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
+[v0.2.7](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
 next to it:
 
 | archive | what it needs |
@@ -123,6 +123,12 @@ next to it:
 | `midad-aarch64-unknown-linux-gnu.tar.gz` | glibc 2.39 or newer (Ubuntu 24.04+) |
 | `midad-aarch64-apple-darwin.tar.gz` | macOS on Apple silicon |
 | `midad-x86_64-apple-darwin.tar.gz` | macOS on Intel |
+
+Each archive holds two files: the `midad` binary and `libmidad_rt.a`, the runtime
+archive a whole-program Cranelift build links against. Keep them in the same
+directory. The compiler looks for the archive next to the running binary first,
+then where the build tree was, and `MIDAD_RT_A` overrides both; without it a
+`--native-all --backend cranelift` build fails with the paths it tried.
 
 The two floors differ because the jobs build on different runner images; the
 numbers above are read off the binaries with `readelf --version-info`, not
@@ -370,7 +376,7 @@ it is not an audit. Treat this as pre-1.0 software.
 
 ## Status and roadmap
 
-Status: **early, not production-ready.** The tree is at 0.2.6, and 0.2.6 is the
+Status: **early, not production-ready.** The tree is at 0.2.7, and 0.2.7 is the
 last release. The language is settled enough to write real programs; the tooling
 and the native backend are still filling in.
 

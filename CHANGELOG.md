@@ -4,6 +4,31 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.2.7 - 2026-12-07
+
+Every release archive now carries `libmidad_rt.a`, the runtime archive a
+whole-program Cranelift build links against, and the Homebrew formula installs
+it beside the binary. Before this, `midad build --native-all --backend cranelift`
+failed on any machine that did not have a midad build tree.
+
+- The release workflow builds the archive for each of the four targets and puts
+  it in the tarball next to `midad`. It also proves the pairing in the same job:
+  it copies both files into an empty directory and compiles and runs a
+  whole-program binary there, which is the arrangement a stranger gets after
+  extracting the tarball.
+- The formula installs `midad` and `libmidad_rt.a` into `libexec` and symlinks
+  the command from `bin`, so the archive sits beside the binary that searches for
+  it. Its `test` block now compiles a whole-program Cranelift binary, which fails
+  if the archive is missing.
+- Route handlers and the C backend's whole-program build never needed the
+  archive, so nothing about them changes.
+
+The search order is unchanged: `MIDAD_RT_A`, then next to the running binary,
+then the build tree the binary was compiled in. That last candidate is a
+`/home/runner/...` path baked in at compile time, which is why the error message
+used to name a directory on a CI machine; it still does, but the archive is now
+found before it is reached.
+
 ## 0.2.6 - 2026-12-07
 
 `native-handlers` is genuinely optional now, so `--no-default-features` is a

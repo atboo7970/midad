@@ -68,6 +68,11 @@ Copy `packaging/homebrew/midad.rb` into the `midadlang/homebrew-tap` repository 
 `Formula/midad.rb`, byte for byte, after filling in the four checksums from the
 release assets. Commit and push the tap.
 
+The formula installs both files of the archive, `midad` and `libmidad_rt.a`, into
+`libexec` and symlinks the command from `bin`, because the binary looks for the
+archive next to itself. Its `test` block compiles a whole-program Cranelift
+binary, which is the check that fails if the archive is missing from the release.
+
 ## Credentials
 
 Both pushes in a release need a token, and the rule for it is simple: the token
