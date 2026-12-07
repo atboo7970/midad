@@ -167,28 +167,83 @@ Parentheses group as usual.
 
 ## Builtins
 
-| builtin | does |
-| --- | --- |
-| `print(x)` | prints one line |
-| `len(x)` | length of a string, list or map |
-| `str(x)`, `int(x)`, `float(x)` | convert between scalar types |
-| `split(s, sep)` | list of pieces of `s` |
-| `join(list, sep)` | string from a list |
-| `push(list, v)` | list with `v` appended |
-| `at(list, i)` | element `i`, typed `any` |
-| `get(map, k)` | option: the value at key `k`, `None` if absent |
-| `put(map, k, v)` | map with `k` set to `v` |
-| `has(map, k)` | whether the key exists |
-| `keys(map)` | list of keys |
-| `chars(s)` | list of one-character strings |
-| `trim(s)`, `upper(s)`, `lower(s)` | string transforms |
-| `replace(s, from, to)` | string replace |
-| `contains(s, x)` | substring or membership test |
-| `Some(x)`, `Ok(x)`, `Err(e)`, `None` | build options and results |
-| `is_some(x)`, `is_none(x)`, `is_ok(x)`, `is_err(x)` | test them |
-| `unwrap_or(opt, default)` | the value inside, or `default` |
-| `json_get(doc, key)` | option: a top-level JSON key's value, `None` if absent or unparsable |
-| `type_of(x)` | the value's type as a string |
+All 72, with the argument types and the return type taken from `midad spec
+--json`. `None` is a value, not a builtin. A call that answers `void` mutates in
+place and answers nothing, and a call that answers `any` needs a cast before it
+is used as a number or a string.
+
+- `len(x: list|string|map) -> number` The number of elements, characters or keys.
+- `read_file(x: string) -> option` Reads a file as text; `None` when it cannot be read. Needs `fs_read`.
+- `write_file(x: string, y: string) -> boolean` Writes text to a file and answers whether it worked. Needs `fs_write`.
+- `http_get(x: string) -> option` Fetches a URL and answers the body as text, or `None`. Needs `net`.
+- `json_get(x: string, y: string) -> option` Reads one key out of JSON text; `None` when the text or the key is missing.
+- `html(x: string) -> string` Renders an `html:NAME` template, optionally binding its holes from a map.
+- `str(x: number|float|string|boolean|list|map|option|result|any) -> string` Any value as a string; lists and maps come out as compact JSON.
+- `int(x: number|float|string) -> number` A number from a number, a float or a whole-number string. A bad string is a runtime error.
+- `int.parse(x: string) -> option` A number as an option: `None` for anything that is not a whole number.
+- `float.parse(x: string) -> option` A float as an option: `None` for anything that is not a number.
+- `int_or(x: string, y: number) -> number` A number from a string, or the fallback when it cannot be parsed.
+- `float_or(x: string, y: float|number) -> float` A float from a string, or the fallback.
+- `float(x: number|float|string) -> float` A float from a number, a float or a numeric string.
+- `print(x: number|float|string|boolean|list|map|option|result|any) -> void` Writes a value and a newline to standard output.
+- `push(x: list, y: number|float|string|boolean|list|map|option|result|any) -> void` Adds one element to the end of the list, in place; the call answers nothing.
+- `at(x: list, y: number) -> any` The element at an index, as `any`. A bad index is a runtime error.
+- `idiv(x: number, y: number) -> number` Integer division, floored: `idiv(-7, 2)` is `-4`. A zero denominator is a runtime error.
+- `set_at(x: list, y: number, z: number|float|string|boolean|list|map|option|result|any) -> void` Replaces the element at an index, in place; the call answers nothing.
+- `remove_at(x: list, y: number) -> any` Removes the element at an index, in place, and answers the element it removed.
+- `get(x: map, y: string) -> any` The value for a key, as `any`; `None` when the key is absent.
+- `has(x: map, y: string) -> boolean` Whether a map has a key.
+- `put(x: map, y: string, z: number|float|string|boolean|list|map|option|result|any) -> map` A new map with a key set to a value.
+- `del(x: map, y: string) -> map` A new map without a key.
+- `keys(x: map) -> list` The keys of a map, in byte order.
+- `Some(x: number|float|string|boolean|list|map|option|result|any) -> option` Wraps a value in a non-empty option.
+- `Ok(x: number|float|string|boolean|list|map|option|result|any) -> result` Wraps a value in a successful result.
+- `Err(x: number|float|string|boolean|list|map|option|result|any) -> result` Wraps a reason in a failed result.
+- `is_some(x: option) -> boolean` Whether an option holds a value.
+- `is_none(x: option) -> boolean` Whether an option is empty.
+- `unwrap_or(x: option|result, y: number|float|string|boolean|list|map|option|result|any) -> any` The value inside an option or result, or the fallback.
+- `is_ok(x: result) -> boolean` Whether a result is `Ok`.
+- `is_err(x: result) -> boolean` Whether a result is `Err`.
+- `json.parse(x: string) -> any` Parses JSON text into a value; `None` when the text is not JSON.
+- `json.at(x: number|float|string|boolean|list|map|option|result|any, y: string) -> any` Reads one key out of a parsed JSON value.
+- `json.stringify(x: number|float|string|boolean|list|map|option|result|any) -> string` A value as JSON text.
+- `respond(x: number, y: number|float|string|boolean|list|map|option|result|any, z: number|float|string|boolean|list|map|option|result|any) -> map` A response for a route: status 100 to 599, a body, and optionally headers.
+- `respond_html(x: number, y: string) -> map` A response whose body is sent as HTML.
+- `eval_source(x: string) -> map` Runs a string as a program and answers a map with its output. Needs `eval`.
+- `split(x: string, y: string) -> list` Splits a string on a non-empty separator.
+- `trim(x: string) -> string` The string without leading and trailing whitespace.
+- `contains(x: string|list, y: number|float|string|boolean|list|map|option|result|any) -> boolean` Whether a string contains a substring, or a list an element.
+- `is_null(x: number|float|string|boolean|list|map|option|result|any) -> boolean` Whether a value is `null`: a SQL `NULL` from `db.query`, a JSON null, or the `null` literal. Not true of `None`.
+- `type_of(x: number|float|string|boolean|list|map|option|result|any) -> string` The runtime kind: `int`, `float`, `string`, `bool`, `list`, `map`, `option`, `result`, `null`.
+- `chars(x: string) -> list` A list of one-character strings.
+- `join(x: list, y: string) -> string` Joins a list of strings with a separator.
+- `upper(x: string) -> string` The string in upper case. A native C build refuses it.
+- `lower(x: string) -> string` The string in lower case. A native C build refuses it by name, and `--native-all` builds it with Cranelift instead, so it runs natively either way.
+- `replace(x: string, y: string, z: string) -> string` Every occurrence of a substring replaced with another.
+- `substr(x: string, y: number, z: number) -> string` A slice: start index and length.
+- `sort(x: list) -> void` Sorts the list in place; the call answers nothing.
+- `starts_with(x: string, y: string) -> boolean` Whether a string starts with a prefix.
+- `db.open(x: string) -> number` Opens a SQLite database and answers a connection. Needs `db`.
+- `db.close(x: number) -> any` Closes a connection.
+- `db.query(x: number, y: string, z: list) -> list` Runs a query with bound parameters and answers a list of row maps, at most 10,000.
+- `db.exec(x: number, y: string, z: list) -> number` Runs a statement with bound parameters and answers the affected row count.
+- `db.begin(x: number) -> any` Opens a transaction on a connection.
+- `db.commit(x: number) -> any` Commits the open transaction.
+- `db.rollback(x: number) -> any` Rolls the open transaction back.
+- `crypto.sha256(x: string) -> string` The SHA-256 of a string, as hex.
+- `crypto.hmac_sha256(x: string, y: string) -> string` The HMAC-SHA256 of a message under a key, as hex.
+- `crypto.pbkdf2_sha256(x: string, y: string, z: number, w: number) -> string` PBKDF2-HMAC-SHA256 from a password, a salt, an iteration count and a key length.
+- `hex.encode(x: string) -> string` The bytes of a string as hex.
+- `hex.decode(x: string) -> option` Hex as a string, or `None` when it is not valid hex.
+- `random.hex(x: number) -> string` Random bytes as hex: the argument is how many bytes.
+- `time.now() -> number` The current time in milliseconds since the epoch.
+- `time.iso(x: number) -> string` An ISO-8601 timestamp with milliseconds, in UTC.
+- `time.date(x: number) -> string` The date part, `YYYY-MM-DD`.
+- `time.parse(x: string) -> option` A timestamp string as an option of milliseconds.
+- `time.add_days(x: number, y: number) -> number` A time in milliseconds moved by a number of days.
+- `fs.read(x: string) -> string` Reads a file as text and fails with a runtime error when it cannot. Needs `fs_read`.
+- `fs.write(x: string, y: string) -> boolean` Writes text to a file. Needs `fs_write`.
+- `env.get(x: string) -> string` An environment variable as a string. Needs `env`.
 
 `get` and `json_get` return an option, so they combine with `if let Some(v) =`
 and with `unwrap_or(get(m, "k"), default)`. `at`, the payload of an option, and
