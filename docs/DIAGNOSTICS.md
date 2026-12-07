@@ -207,3 +207,4 @@ at the call site and carries its own advice.
 | `W008` | warning | `/` now yields a float, so this is not integer division | write `idiv(a, b)` for integer division; it floors, so `idiv(-7, 2)` is -4 |
 | `W009` | warning | `{}` takes a `fn` parameter and is never called, so its body is not checked | a function with a `fn` parameter is checked once per function it is called with |
 | `W010` | warning | unknown block tag `{tag}`: this block is prose, so its code does not run | spell the tag as a block tag: `state`, `exec`, `fn`, `types`, `before`, `ai:intent`, `route:METHOD PATH`, `command:NAME`, `native:NAME` or `html:NAME` |
+| `W011` | warning | `str` prints the {option,result} itself, so this shows `Some(12)` or `None` | write `unwrap_or(o, "")` for the text, or `is_some(o)` to test it first |

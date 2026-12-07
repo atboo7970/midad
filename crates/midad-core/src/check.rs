@@ -1201,6 +1201,27 @@ impl<'p, 'a> Ctx<'p, 'a> {
         }
         for (i, (want, got)) in params.iter().zip(arg_types.iter()).enumerate() {
             let Some(got) = got else { continue };
+            // An option and a result have no text of their own, and printing
+            // `Some(12)` or `None` into a page is how a missing value reaches a
+            // reader looking like data. This is checked before `compat`,
+            // because `any` in the list would otherwise accept them.
+            // The output does not change: a program that prints an option
+            // today keeps printing it. What it gets is the sentence that says
+            // so, because `Some(12)` in a page is how a missing value reaches a
+            // reader looking like data.
+            if name == "str" && i == 0 && matches!(got, Opt | Res) {
+                if let Some(a) = args.get(i) {
+                    self.diags.push(
+                        Diagnostic::warn(
+                            "W011",
+                            format!("`str` prints the {} itself, so this shows `Some(12)` or `None`", got.name()),
+                            a.span.start,
+                            a.span.len,
+                        )
+                        .help("write `unwrap_or(o, \"\")` for the text, or `is_some(o)` to test it first"),
+                    );
+                }
+            }
             // `compat`, not equality: a parameter declared `any` accepts a
             // value of any type. Membership alone made `function ok(x: any)`
             // reject a list, which is the one thing `any` exists to allow.

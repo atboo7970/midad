@@ -84,10 +84,10 @@ prints! {
     // friction-log 10: int()/float() aborted on bad input. The parse form
     // returns None; int() itself still aborts, which is the documented split.
     int_parse_of_text_is_none:
-        "```exec\nprint(str(int.parse(\"abc\")));\n```\n" => "None\n";
+        "```exec\nprint(str(is_some(int.parse(\"abc\"))));\n```\n" => "false\n";
 
     int_parse_of_a_number_is_some:
-        "```exec\nprint(str(int.parse(\"12\")));\n```\n" => "Some(12)\n";
+        "```exec\nif let Some(n) = int.parse(\"12\") {\n  print(str(n));\n}\n```\n" => "12\n";
 
     int_or_gives_a_fallback:
         "```exec\nprint(str(int_or(\"abc\", 7)));\n```\n" => "7\n";
@@ -102,7 +102,7 @@ prints! {
         "```exec\nprint(unwrap_or(None, \"none\"));\n```\n" => "none\n";
 
     some_prints_with_its_payload:
-        "```exec\nprint(str(Some(3)));\n```\n" => "Some(3)\n";
+        "```exec\nif let Some(n) = Some(3) {\n  print(str(n));\n}\n```\n" => "3\n";
 
     // checker: Result<T,E> used to resolve to `any`, which turned off `?`
     // inside the function that declared it.
@@ -145,4 +145,19 @@ refused! {
     // one host does not cover another.
     a_net_grant_does_not_cover_another_host:
         "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  net: [\"https://example.com\"]\n---\n```exec\nlet r = http_get(\"https://elsewhere.test/x\");\n```\n" => "E0300";
+}
+
+// #41: `str` of an option printed `Some(12)` with nothing to say the page
+// would show that. The output stays what it was; the warning is the fix.
+#[test]
+fn str_of_an_option_warns_and_still_prints() {
+    let src = format!("{HEAD}```exec\nprint(str(int.parse(\"12\")));\n```\n");
+    let (prog, d) = analyze(&src);
+    assert!(d.iter().any(|x| x.code == "W011"), "expected W011, got {d:?}");
+    let prog = prog.expect("no program");
+    let mut rt = Runtime::new(&prog).expect("runtime");
+    rt.capture = Some(String::new());
+    rt.fuel = 1_000_000;
+    rt.run_main().expect("run");
+    assert_eq!(rt.capture.unwrap_or_default(), "Some(12)\n");
 }
