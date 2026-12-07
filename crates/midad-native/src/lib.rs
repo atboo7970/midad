@@ -115,6 +115,13 @@ pub enum Ty {
     ResB,
     /// Result with string Ok payload and string Err.
     ResS,
+    /// A result whose Ok payload type the backend was not told: `Err(x)` used
+    /// where neither the expected parameter type nor the enclosing function's
+    /// return type is a result. Every value of this type comes from `Err`, so
+    /// the tag is always Err and the block is laid out like any other result;
+    /// reading an Ok payload out of one is refused by name, because the type of
+    /// that payload is genuinely unknown here.
+    ResAny,
 }
 
 impl Ty {
@@ -135,11 +142,12 @@ impl Ty {
                 | Ty::ResF
                 | Ty::ResB
                 | Ty::ResS
+                | Ty::ResAny
         )
     }
     /// Result types (tagged midad_rt_res blocks).
     fn is_res(self) -> bool {
-        matches!(self, Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS)
+        matches!(self, Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS | Ty::ResAny)
     }
     /// Option types (None sentinel or payload block).
     fn is_opt(self) -> bool {
@@ -995,7 +1003,7 @@ impl Ty {
             Ty::Int => types::I64,
             Ty::Float => types::F64,
             Ty::Bool => types::I8,
-            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => types::I64, // block pointer / option sentinel / list / map / result block
+            Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS | Ty::ResAny => types::I64, // block pointer / option sentinel / list / map / result block
         }
     }
 }
@@ -1416,6 +1424,13 @@ impl Jit {
                 // crosses back matches the interpreter's BTreeMap order
                 entries.sort_by(|a, b| a.0.cmp(&b.0));
                 Ret::Map(entries)
+            }
+            // A result whose Ok payload type is unknown cannot be the return
+            // type of a call: every function's return type is declared.
+            (Some(Ty::ResAny), _) => {
+                return Err(NativeError::Backend(
+                    "a native call returned a result whose Ok payload type is unknown".into(),
+                ))
             }
             (Some(t @ (Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS)), _) => {
                 let r = unsafe { call_any(ptr, &ints) };
@@ -2247,7 +2262,7 @@ fn ctype(t: Ty) -> &'static str {
         Ty::Int => "long",
         Ty::Float => "double",
         Ty::Bool => "signed char",
-        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => "long", // block pointer / option sentinel / list / map / result block
+        Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS | Ty::ResAny => "long", // block pointer / option sentinel / list / map / result block
     }
 }
 
@@ -2296,7 +2311,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
                 i = i + 1
             )),
             // lists/maps/results are never function parameters in native v1
-            Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => c.push_str(&format!("  long {v} = 0;\n")),
+            Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS | Ty::ResAny => c.push_str(&format!("  long {v} = 0;\n")),
         }
         call_args.push(v);
     }
@@ -2512,7 +2527,7 @@ pub fn c_main(fname: &str, params: &[Ty], ret: Option<Ty>, ret_err: Option<Ty>) 
             c.push_str("    printf(\"Ok(%s)\\n\", midad_rt_res_payload(r) ? \"true\" : \"false\");\n");
             c.push_str("  }\n");
         }
-        Some(Ty::ResS) => {
+        Some(Ty::ResS | Ty::ResAny) => {
             c.push_str(&format!("  long r = {call};\n"));
             c.push_str("  if (midad_rt_res_is_err(r)) {\n");
             c.push_str("    if (midad_rt_res_tag(r) == 2) {\n");
@@ -3471,6 +3486,11 @@ fn zero<M: Module>(
         Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB => emit_opt_none(cx, helpers, module),
         Ty::ListI | Ty::ListS | Ty::ListF => emit_list_new(cx, helpers, module),
         Ty::MapS => emit_map_new(cx, helpers, module),
+        // a variable is declared with a type the checker wrote down, so its
+        // result always names an Ok payload; nothing to zero for the unknown one
+        Ty::ResAny => Err(NativeError::Backend(
+            "a variable cannot hold a result whose Ok payload type is unknown".into(),
+        )),
         // a throwaway Ok(0) block; every declared variable holds a valid result
         Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
             let z = cx.builder.ins().iconst(types::I64, 0);
@@ -4094,7 +4114,7 @@ fn build_expr<'s, M: Module>(
                     V::plain(cx.builder.ins().ineg(v.val), Ty::Int)
                 }
                 Ty::Float => V::plain(cx.builder.ins().fneg(v.val), Ty::Float),
-                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS => {
+                Ty::Bool | Ty::Str | Ty::OptS | Ty::OptI | Ty::OptF | Ty::OptB | Ty::ListI | Ty::ListS | Ty::ListF | Ty::MapS | Ty::ResI | Ty::ResF | Ty::ResB | Ty::ResS | Ty::ResAny => {
                     return Err(NativeError::Unsupported(
                         "cannot negate this type in native subset".into(),
                     ))
@@ -4252,11 +4272,10 @@ fn build_expr<'s, M: Module>(
             let rty = match (cx.expect, cx.fn_ret) {
                 (Some(t), _) if t.is_res() => t,
                 (_, Some(t)) if t.is_res() => t,
-                _ => {
-                    return Err(NativeError::Unsupported(
-                        "native Err() needs the function to return a result".into(),
-                    ))
-                }
+                // No context names the Ok payload type, so the value is typed
+                // as a result whose Ok type is unknown. The block is the same
+                // for every payload type, and this value is always an Err.
+                _ => Ty::ResAny,
             };
             match v.ty {
                 Ty::Str => {
@@ -4791,6 +4810,11 @@ fn build_expr<'s, M: Module>(
                     }
                     _ => return Err(NativeError::Backend("unreachable unwrap_or option".into())),
                 });
+            }
+            if o.ty == Ty::ResAny {
+                return Err(NativeError::Unsupported(
+                    "unwrap_or on a result whose Ok payload type is unknown: give the enclosing function a result return type".into(),
+                ));
             }
             if o.ty != Ty::OptS || d.ty != Ty::Str {
                 return Err(NativeError::Unsupported(

@@ -535,3 +535,34 @@ print(str(len(keys(del(n, \"zz\")))));\n\
         }
     }
 }
+
+/// `Err(...)` where nothing names the Ok payload type, which is what a reader
+/// writes when the value only ever goes to `is_err`. The interpreter is the
+/// spec here; Cranelift used to refuse the whole program, and a refusal now
+/// fails this test rather than counting as allowed.
+#[test]
+fn a_context_free_err_agrees_on_every_path() {
+    let src: &'static str = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\n\
+print(str(is_err(Err(\"boom\"))));\n\
+print(str(is_err(Err(\"\"))));\n\
+print(str(is_err(Ok(\"fine\"))));\n\
+```\n";
+    let want = String::from("true\ntrue\nfalse\n");
+    assert_eq!(interp(src), Ok(want.clone()), "interpreter");
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    if cc_ready() {
+        let out = tmp("err-c").join("prog");
+        midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8"))
+            .expect("c build");
+        assert_eq!(run_bin(&out), Ok(want.clone()), "C backend");
+    }
+    if archive_ready() {
+        let out = tmp("err-cl").join("prog");
+        match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => assert_eq!(run_bin(&out), Ok(want.clone()), "Cranelift backend"),
+            Err(e) => panic!("cranelift must build a context-free Err: {e:?}"),
+        }
+    }
+}

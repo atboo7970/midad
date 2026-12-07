@@ -19,8 +19,8 @@ if these rows disagree with it.
 | C builds | 54 |
 | C refuses by name | 15 |
 | C refuses, Cranelift builds (the documented fallback) | 5 |
-| Cranelift builds | 38 |
-| Cranelift refuses by name | 36 |
+| Cranelift builds | 39 |
+| Cranelift refuses by name | 35 |
 | cells that are a probe error rather than an answer | 0 |
 
 How to read a cell:
@@ -45,7 +45,7 @@ call site. `none` means no grant is needed in any backend.
 
 | builtin | interpreter | Cranelift | C | check |
 | --- | --- | --- | --- | --- |
-| `Err` | ok | no, refused | yes | none |
+| `Err` | ok | yes | yes | none |
 | `Ok` | ok | yes | yes | none |
 | `Some` | ok | yes | yes | none |
 | `at` | ok | yes | yes | none |
