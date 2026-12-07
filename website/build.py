@@ -39,6 +39,7 @@ point at it.
 """
 
 import argparse
+import gzip
 import html as htmlmod
 import json
 import posixpath
@@ -222,6 +223,31 @@ def workspace_version():
 
 
 VERSION = workspace_version()
+
+PLAYGROUND_WASM = APP_DIR / "public" / "playground" / "midad.wasm"
+
+
+def fill_wasm_size(body):
+    """The playground module's size, read from the module the site serves.
+
+    The page used to type this number, and it drifted the first time the module
+    grew. The number comes from the file the page will actually fetch, so there
+    is nothing to keep in step; a build with no module fails instead of printing
+    a size from nowhere.
+    """
+    if "{{wasm_" not in body:
+        return body
+    if not PLAYGROUND_WASM.exists():
+        sys.exit(f"missing playground module: {PLAYGROUND_WASM}\n"
+                 "  build it first: sh website/playground/build.sh")
+    raw = PLAYGROUND_WASM.stat().st_size
+    gzipped = len(gzip.compress(PLAYGROUND_WASM.read_bytes(), 9))
+    body = body.replace("{{wasm_mb}}", f"{raw / (1024 * 1024):.1f}")
+    body = body.replace("{{wasm_kb}}", str(round(gzipped / 1024)))
+    if "{{wasm_" in body:
+        sys.exit("a page asks for a module size this build does not fill: "
+                 "only {{wasm_mb}} and {{wasm_kb}} are known")
+    return body
 
 
 def long_description():
@@ -612,6 +638,7 @@ class Builder:
             fm, body = split_frontmatter(text)
             # the version is written once, in the workspace Cargo.toml
             body = body.replace("{{version}}", VERSION)
+            body = fill_wasm_size(body)
             page.title = fm.get("title", src)
             page.description = fm.get("description", "")
             page.schema = fm.get("schema", "")

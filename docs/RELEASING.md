@@ -59,6 +59,15 @@ the last word on whether it passes. What the sandbox does locally is the debug
 suite, the clippy pair and the cells above; the release tests are read from CI
 on the pushed commit, and the release notes say so.
 
+### Steps that feed other steps run in dependency order
+
+A build step that produces an input for another step is ordered by that
+dependency, not by convenience. The pages job learned it the hard way: the docs
+build states the playground module's size, and the module was built after the
+docs, so the page had to type the number, and the typed number went stale the
+first time the module grew. The module now builds first, and a sentence that
+needs a build's output is filled from that output instead of written by hand.
+
 ## 1. Version and changelog
 
 The version is written by hand in five places. A release that misses one leaves

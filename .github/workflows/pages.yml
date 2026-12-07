@@ -61,6 +61,15 @@ jobs:
         run: cargo build --release -p midad
       - name: markdown dependency
         run: pip install -r website/requirements.txt
+      - name: the playground's interpreter, compiled to WebAssembly
+        # The docs build states the module's size, so this runs before it: a step
+        # that produces another step's input is ordered by that dependency, not
+        # by convenience. The page fetches the module when a reader presses Run,
+        # so the prerender stays HTML. The check runs the module against programs
+        # whose answers are known, and against the size the page states about it.
+        run: |
+          rustup target add wasm32-unknown-unknown
+          sh website/playground/build.sh --check
       - name: build the docs, run every example, check every page
         run: python3 website/build.py --midad target/release/midad
       - name: the build must be deterministic
@@ -73,14 +82,6 @@ jobs:
       - name: install the app's dependencies from the lockfile
         working-directory: website/app
         run: npm ci
-      - name: the playground's interpreter, compiled to WebAssembly
-        # Nothing reads this at build time: the page fetches the module when a
-        # reader presses Run, so the prerender stays HTML. The check after it
-        # runs the module against programs whose answers are known, and against
-        # the size the page states about itself.
-        run: |
-          rustup target add wasm32-unknown-unknown
-          sh website/playground/build.sh --check
       - name: build the app's content from the pages this build wrote
         run: python3 website/build.py --midad target/release/midad
       - name: prerender every route
