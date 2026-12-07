@@ -288,6 +288,15 @@ fn emit_c(program: &Program<'_>, checks: bool, lib: bool) -> Result<String, Nati
     // file the interpreter's check holds it to: the literal path, with no
     // symlink standing in it.
     em.out.push_str("#define MX_GRANTS_DEFINED 1\n");
+    // The directory the source came from: the runtime anchors a relative path
+    // and a relative grant to it, the way the interpreter does.
+    em.out.push_str("#define MX_PROGRAM_DIR_DEFINED 1\n");
+    let dir = program.dir.to_string_lossy().into_owned();
+    let _ = writeln!(
+        em.out,
+        "static const char *mx_program_dir = \"{}\";",
+        c_escape(&dir)
+    );
     for (name, list) in [
         ("read", &program.front.permissions.fs_read),
         ("write", &program.front.permissions.fs_write),

@@ -1132,6 +1132,25 @@ static const char *const mx_grant_write[] = {0};
 static const size_t mx_grant_write_n = 0;
 #endif
 
+/* The directory the `.md` came from, baked into the program by the codegen.
+   A relative grant and a relative path both mean a path in that directory,
+   which is the rule the interpreter applies (`check::anchored`), so a compiled
+   program opens the same files as the interpreted one wherever the process was
+   started. Empty means the working directory. */
+#ifndef MX_PROGRAM_DIR_DEFINED
+static const char *mx_program_dir = "";
+#endif
+
+/* `path` as the program means it: an absolute path stands as written, a
+   relative one joins the program's directory. Returns `buf` when it joined, or
+   `path` itself when there was nothing to join or the result does not fit. */
+static const char *mx_anchor(const char *path, char *buf, size_t n) {
+  if (path[0] == '/' || mx_program_dir[0] == '\0') return path;
+  int written = snprintf(buf, n, "%s/%s", mx_program_dir, path);
+  if (written < 0 || (size_t)written >= n) return path;
+  return buf;
+}
+
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -1176,7 +1195,9 @@ static void mx_resolve_grants(void) {
   if (mx_grant_read_n > MX_GRANTS_MAX) return;
   mx_grant_read_slots_n = mx_grant_read_n;
   for (size_t i = 0; i < mx_grant_read_n; i++) {
-    mx_grant_read_slots[i] = mx_grant_read[i] ? mx_slot_of(mx_grant_read[i]) : NULL;
+    char gbuf[4200];
+    mx_grant_read_slots[i] =
+        mx_grant_read[i] ? mx_slot_of(mx_anchor(mx_grant_read[i], gbuf, sizeof gbuf)) : NULL;
   }
 }
 
@@ -1196,7 +1217,9 @@ static int mx_last_is_symlink(const char *path) {
   return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
 }
 
-static int mx_granted(const char *path) {
+static int mx_granted(const char *path_raw) {
+  char buf[4200];
+  const char *path = mx_anchor(path_raw, buf, sizeof buf);
   mx_resolve_grants();
   if (mx_last_is_symlink(path)) return 0;
   char *slot = mx_slot_of(path);
@@ -1204,7 +1227,9 @@ static int mx_granted(const char *path) {
     /* Nothing resolves, so there is no file there to open: the text is all
        there is, and the name has to be one the program was granted. */
     for (size_t i = 0; i < mx_grant_read_n; i++) {
-      if (mx_grant_read[i] && strcmp(mx_grant_read[i], path) == 0) return 1;
+      char gbuf[4200];
+      const char *g = mx_grant_read[i] ? mx_anchor(mx_grant_read[i], gbuf, sizeof gbuf) : NULL;
+      if (g && strcmp(g, path) == 0) return 1;
     }
     return 0;
   }
@@ -1226,7 +1251,9 @@ static MxVal mx_read_file(MxStr *p) {
   if (!mx_granted(p->p)) {
     mx_deny("read_file", p->p, "fs_read");
   }
-  FILE *f = fopen(p->p, "rb");
+  char abuf[4200];
+  const char *at = mx_anchor(p->p, abuf, sizeof abuf);
+  FILE *f = fopen(at, "rb");
   if (!f) return mx_none();
   if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return mx_none(); }
   long n = ftell(f);

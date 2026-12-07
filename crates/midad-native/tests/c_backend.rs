@@ -575,9 +575,15 @@ fn examples_match_the_interpreter() {
         }
         let leaked: &'static str = Box::leak(text.into_boxed_str());
         let (program, diags) = midad_core::analyze(leaked);
-        let Some(program) = program else { continue };
+        let Some(mut program) = program else { continue };
         if !diags.is_empty() {
             continue;
+        }
+        // A program means the directory its file lives in: a relative grant and
+        // a relative path resolve against it, so a program built from the text
+        // alone would read whatever directory the test happened to run in.
+        if let Some(parent) = path.parent() {
+            program.dir = parent.to_path_buf();
         }
         // build into the temp dir, never next to the source: an artifact in the
         // tree is one `git add -A` away from being committed

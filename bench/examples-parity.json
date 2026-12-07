@@ -1,11 +1,14 @@
 {
-  "examples": 11,
+  "examples": 14,
   "buildable": 5,
   "covered": 5,
   "servers_interpreter_only": [
     "http_routes.md",
     "links-app/main.md",
     "notes-app/main.md",
+    "sidecar/main.md",
+    "signin/signin.md",
+    "site-demo/main.md",
     "static_files.md",
     "todo_api.md"
   ],
@@ -96,11 +99,11 @@
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
+        "error": "native build failed: unsupported in native subset: a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)"
       },
       "c": {
         "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
+        "error": "the C backend does not cover this program (route:GET /health: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body); `--native-all` withou"
       },
       "match": false,
       "agree": true
@@ -139,11 +142,11 @@
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
+        "error": "native build failed: unsupported in native subset: a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)"
       },
       "c": {
         "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
+        "error": "the C backend does not cover this program (route:GET /: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body); `--native-all` without `--b"
       },
       "match": false,
       "agree": true
@@ -158,11 +161,11 @@
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
+        "error": "native build failed: unsupported in native subset: a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)"
       },
       "c": {
         "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
+        "error": "the C backend does not cover this program (route:GET /: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body); `--native-all` without `--b"
       },
       "match": false,
       "agree": true
@@ -212,6 +215,63 @@
       "agree": true
     },
     {
+      "example": "sidecar/main.md",
+      "kind": "server",
+      "interpreter": {
+        "exit": null,
+        "stdout": "",
+        "stderr": "timed out"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)"
+      },
+      "c": {
+        "built": false,
+        "error": "the C backend does not cover this program (route:GET /health: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body); `--native-all` withou"
+      },
+      "match": false,
+      "agree": true
+    },
+    {
+      "example": "signin/signin.md",
+      "kind": "server",
+      "interpreter": {
+        "exit": 1,
+        "stdout": "",
+        "stderr": "midad: route handlers stay interpreted: unsupported in native subset: a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact path"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the progr"
+      },
+      "c": {
+        "built": false,
+        "error": "the C backend does not cover this program (a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the program inter"
+      },
+      "match": false,
+      "agree": true
+    },
+    {
+      "example": "site-demo/main.md",
+      "kind": "server",
+      "interpreter": {
+        "exit": null,
+        "stdout": "",
+        "stderr": "timed out"
+      },
+      "cranelift": {
+        "built": false,
+        "error": "native build failed: unsupported in native subset: a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)"
+      },
+      "c": {
+        "built": false,
+        "error": "the C backend does not cover this program (route:GET /: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body); `--native-all` without `--b"
+      },
+      "match": false,
+      "agree": true
+    },
+    {
       "example": "static_files.md",
       "kind": "server",
       "interpreter": {
@@ -221,11 +281,11 @@
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
+        "error": "native build failed: unsupported in native subset: a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the progr"
       },
       "c": {
         "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
+        "error": "the C backend does not cover this program (a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the program inter"
       },
       "match": false,
       "agree": true
@@ -240,11 +300,11 @@
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a whole-program native build covers `exec` and functions, not routes or commands"
+        "error": "native build failed: unsupported in native subset: a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)"
       },
       "c": {
         "built": false,
-        "error": "c backend failed: unsupported in native subset: the C backend does not cover this yet: routes or commands: a native build runs `exec` and functions only, and cannot serve HTTP (run it interpreted with"
+        "error": "the C backend does not cover this program (route:GET /todos: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body); `--native-all` without"
       },
       "match": false,
       "agree": true

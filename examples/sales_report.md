@@ -6,7 +6,7 @@ permissions:
   # a native build refuses it: it bakes the allowed paths into the binary and
   # cannot enforce a grant that covers every file (docs/LIMITS.md). So this
   # example reads one file, by a literal path.
-  fs_read: ["examples/sales.json"]
+  fs_read: ["sales.json"]
 ---
 
 # Sales report
@@ -21,7 +21,7 @@ function field(doc: string, path: string): string {
 }
 
 function report(): string {
-  if let Some(doc) = read_file("examples/sales.json") {
+  if let Some(doc) = read_file("sales.json") {
     let out = "Sales report: " + field(doc, "product");
     out = out + " (" + field(doc, "currency") + ")\n";
     out = out + "- " + field(doc, "sales.0.month") + ": " + field(doc, "sales.0.units") + " units, revenue " + field(doc, "sales.0.revenue") + "\n";
@@ -29,7 +29,7 @@ function report(): string {
     out = out + "- " + field(doc, "sales.2.month") + ": " + field(doc, "sales.2.units") + " units, revenue " + field(doc, "sales.2.revenue") + "\n";
     return out;
   }
-  return "could not read examples/sales.json";
+  return "could not read sales.json";
 }
 ```
 
