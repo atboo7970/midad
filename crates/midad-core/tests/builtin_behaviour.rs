@@ -1,0 +1,105 @@
+//! Behaviour for the builtins no other test names: `respond_html`,
+//! `eval_source`, `crypto.pbkdf2_sha256` and `env.get`. Each test drives the
+//! builtin through the runtime and asserts what it does, not that the name
+//! exists, so a change that breaks one of them fails here.
+#![allow(clippy::expect_used)]
+use midad_core::analyze;
+use midad_core::runtime::Runtime;
+
+fn run(body: &str, head_extra: &str) -> Result<String, String> {
+    let src = format!("---\nmidad: \"0.1\"\nmodule: t\n{head_extra}---\n{body}");
+    let (prog, d) = analyze(&src);
+    assert!(d.iter().all(|d| d.is_warning()), "static errors: {d:?}");
+    let prog = prog.ok_or("no program")?;
+    let mut rt = Runtime::new(&prog).map_err(|e| e.message)?;
+    rt.capture = Some(String::new());
+    rt.fuel = 1_000_000;
+    rt.run_main().map_err(|e| e.message)?;
+    Ok(rt.capture.unwrap_or_default())
+}
+
+#[test]
+fn respond_html_marks_the_body_as_html() {
+    let out = run(
+        "```exec\nlet r = respond_html(200, \"<b>hi</b>\");\nprint(json.stringify(r));\n```\n",
+        "",
+    )
+    .expect("respond_html runs");
+    assert!(out.contains("\"content_type\":\"text/html; charset=utf-8\""), "{out}");
+    assert!(out.contains("\"body\":\"<b>hi</b>\""), "{out}");
+    assert!(out.contains("\"status\":200"), "{out}");
+}
+
+#[test]
+fn respond_html_refuses_a_status_outside_the_http_range() {
+    let err = run(
+        "```exec\nlet r = respond_html(99, \"x\");\nprint(\"unreachable\");\n```\n",
+        "",
+    )
+    .expect_err("status 99 is refused");
+    assert!(err.contains("status must be an int from 100 to 599"), "{err}");
+}
+
+#[test]
+fn eval_source_is_refused_without_the_eval_grant() {
+    // The refusal is static: the checker sees the call and refuses the program
+    // before anything runs, so the grant cannot be discovered at run time.
+    let src = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nlet r = eval_source(\"print(1);\");\n```\n";
+    let (prog, d) = analyze(src);
+    let _ = prog; // analyze still returns a program; the error is what stops it
+    let err = d.iter().find(|d| !d.is_warning()).expect("a static error");
+    assert_eq!(err.code, "E0300");
+    assert!(err.message.contains("eval: true"), "{}", err.message);
+}
+
+#[test]
+fn eval_source_runs_the_source_when_the_grant_is_there() {
+    // eval_source takes a whole midad source, so the string carries an exec
+    // block of its own and the sandbox runs it.
+    let out = run(
+        r#"```exec
+let inner = "```exec\nprint(7);\n```\n";
+let r = eval_source(inner);
+print(json.stringify(r));
+```"#,
+        "permissions:\n  eval: true\n",
+    )
+    .expect("runs with eval");
+    assert!(out.contains("\"ok\":true"), "{out}");
+    assert!(out.contains("7"), "{out}");
+}
+
+#[test]
+fn pbkdf2_is_deterministic_and_depends_on_the_salt() {
+    let out = run(
+        "```exec\nlet a = crypto.pbkdf2_sha256(\"password\", \"salt\", 1000, 32);\nlet b = crypto.pbkdf2_sha256(\"password\", \"salt\", 1000, 32);\nlet c = crypto.pbkdf2_sha256(\"password\", \"pepper\", 1000, 32);\nprint(a);\nprint(str(len(a)));\nprint(str(a == b));\nprint(str(a == c));\n```\n",
+        "",
+    )
+    .expect("pbkdf2 runs");
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines.len(), 4, "{out}");
+    assert!(lines[0].chars().all(|c| c.is_ascii_hexdigit()), "{}", lines[0]);
+    assert_eq!(lines[1], "64");
+    assert_eq!(lines[2], "true");
+    assert_eq!(lines[3], "false");
+}
+
+#[test]
+fn pbkdf2_refuses_iterations_over_the_cap() {
+    let err = run(
+        "```exec\nprint(crypto.pbkdf2_sha256(\"p\", \"s\", 5000001, 32));\n```\n",
+        "",
+    )
+    .expect_err("over the cap");
+    assert!(err.contains("iterations must be 1 to 5000000"), "{err}");
+}
+
+#[test]
+fn env_get_reads_a_granted_variable_and_returns_empty_for_a_missing_one() {
+    let out = run(
+        "```exec\nprint(str(len(env.get(\"PATH\")) > 0));\nprint(str(len(env.get(\"MIDAD_TEST_MISSING\"))));\n```\n",
+        "permissions:\n  env: [\"PATH\", \"MIDAD_TEST_MISSING\"]\n",
+    )
+    .expect("env.get runs");
+    assert_eq!(out, "true\n0\n");
+}

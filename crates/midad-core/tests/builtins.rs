@@ -64,3 +64,72 @@ fn the_list_is_not_empty_and_has_no_duplicates() {
     let unique: BTreeSet<&&str> = BUILTIN_NAMES.iter().collect();
     assert_eq!(unique.len(), BUILTIN_NAMES.len(), "a name is listed twice");
 }
+
+/// Every builtin named in `BUILTIN_NAMES` has to be named in a test file, or
+/// the claim "74 builtins, all exercised by a test" is a sentence in a report
+/// that nothing checks. This walks the test corpus of every crate, drops
+/// comments so a passing mention in prose cannot satisfy it, and fails on the
+/// first name with no test behind it.
+#[test]
+fn every_builtin_is_named_in_a_test() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .expect("the workspace root");
+    let mut corpus = String::new();
+    let mut files = 0usize;
+    let crates = std::fs::read_dir(root.join("crates")).expect("crates/");
+    for entry in crates {
+        let dir = entry.expect("a crate").path().join("tests");
+        let Ok(tests) = std::fs::read_dir(&dir) else { continue };
+        for f in tests {
+            let path = f.expect("a test file").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            if path.file_name().and_then(|n| n.to_str()) == Some("builtins.rs") {
+                // this file names the builtins it checks, so it cannot be the
+                // evidence that they are exercised
+                continue;
+            }
+            let src = std::fs::read_to_string(&path).expect("read a test file");
+            for line in src.lines() {
+                let code = match line.find("//") {
+                    Some(at) => &line[..at],
+                    None => line,
+                };
+                corpus.push_str(code);
+                corpus.push('\n');
+            }
+            files += 1;
+        }
+    }
+    assert!(files > 10, "the test corpus was not found: {files} files");
+    let mut missing: Vec<&str> = Vec::new();
+    for name in BUILTIN_NAMES {
+        let mut found = false;
+        let mut from = 0usize;
+        while let Some(at) = corpus[from..].find(name) {
+            let start = from + at;
+            let end = start + name.len();
+            let before_ok = start == 0
+                || !corpus.as_bytes()[start - 1].is_ascii_alphanumeric()
+                    && corpus.as_bytes()[start - 1] != b'_';
+            let after_ok = end >= corpus.len()
+                || !corpus.as_bytes()[end].is_ascii_alphanumeric()
+                    && corpus.as_bytes()[end] != b'_';
+            if before_ok && after_ok {
+                found = true;
+                break;
+            }
+            from = end;
+        }
+        if !found {
+            missing.push(name);
+        }
+    }
+    assert!(
+        missing.is_empty(),
+        "these builtins are in BUILTIN_NAMES but no test names them, so nothing would notice if they broke: {missing:?}"
+    );
+}
