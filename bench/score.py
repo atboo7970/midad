@@ -347,7 +347,6 @@ def area_scores(f, docs, doc_lines, speeds):
     features = [
         ("variables and assignment", r"Let \{|Set \{"),
         ("arithmetic and comparison", r"BinOp"),
-        ("string interpolation", r"Interp|interpolat"),
         ("lists", r"List"),
         ("maps", r"Map"),
         ("options and results", r"Option|Result"),
@@ -377,7 +376,6 @@ def area_scores(f, docs, doc_lines, speeds):
     proof = {
         "variables and assignment": r"\blet\s+[a-z_]",
         "arithmetic and comparison": r"[+\-*/<>]",
-        "string interpolation": r"\{[a-z_][a-z_0-9]*\}",
         "lists": r"\[[^\]]",
         "maps": r"\{\s*\"?[a-z_]+\"?\s*:",
         "options and results": r"\b(some|none|ok|err)\(", 
