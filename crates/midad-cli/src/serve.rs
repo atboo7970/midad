@@ -567,6 +567,13 @@ fn content_type_of(p: &std::path::Path) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         Some("js") | Some("mjs") => "text/javascript; charset=utf-8",
         Some("json") => "application/json",
+        // A web app manifest has its own type; served as octet-stream a browser
+        // will not treat it as a manifest and the install prompt never appears
+        // (#48).
+        Some("webmanifest") => "application/manifest+json",
+        Some("map") => "application/json",
+        Some("xml") => "application/xml",
+        Some("csv") => "text/csv; charset=utf-8",
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
         Some("jpg") | Some("jpeg") => "image/jpeg",
@@ -855,5 +862,26 @@ mod form_tests {
     #[test]
     fn a_missing_content_type_is_not_a_form() {
         assert_eq!(media_type(&BTreeMap::new()), "");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::content_type_of;
+    use std::path::Path;
+
+    /// #48: the extensions a small web app actually ships, including the
+    /// manifest, whose type a browser checks before it will install anything.
+    #[test]
+    fn the_static_table_knows_what_a_web_app_ships() {
+        for (name, want) in [
+            ("app.webmanifest", "application/manifest+json"),
+            ("bundle.js.map", "application/json"),
+            ("sitemap.xml", "application/xml"),
+            ("report.csv", "text/csv; charset=utf-8"),
+            ("a.css", "text/css; charset=utf-8"),
+        ] {
+            assert_eq!(content_type_of(Path::new(name)), want, "{name}");
+        }
     }
 }
