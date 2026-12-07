@@ -321,6 +321,7 @@ NAV = [
     ("Handbook", [
         ("handbook/types.md", "Types and values"),
         ("handbook/strings.md", "Strings"),
+        ("handbook/time.md", "Time"),
         ("handbook/control-flow.md", "Control flow"),
         ("handbook/mutation.md", "Mutation and copying"),
         ("handbook/functions.md", "Functions"),
