@@ -108,12 +108,11 @@ def artifact_stamp(path):
     """
     rel = os.path.relpath(path, ROOT)
     if repo_is_shallow():
-        # Never a placeholder. A stamp that says "no history" in the place a
-        # date goes is a page that cannot tell a reader when the number was
-        # measured, and `main` refuses to run on a clone like this anyway.
-        raise RuntimeError(
-            "cannot date %s: this clone has no history. Run `git fetch --unshallow` "
-            "first." % rel)
+        # A shallow clone cannot date a measurement, and `main` still refuses to
+        # write a page here, so this only runs while checking: the numbers are
+        # compared, the date is not reproduced, and the note on stderr says so.
+        # Never a placeholder like "(no history)" in the place a date goes (#25).
+        return ""
     try:
         import subprocess
         r = subprocess.run(["git", "-C", ROOT, "log", "-1", "--format=%h %cs", "--", rel],
@@ -653,18 +652,27 @@ VOLATILE = [
 ]
 
 
+# What a stamp looks like in a committed page: " as of 4e210e0 2026-12-06".
+STAMP = re.compile(r" as of [0-9a-f]{7,40} \d{4}-\d{2}-\d{2}| \(no commit yet\)")
+
+
 def normalize(text):
     for pattern, replacement in VOLATILE:
         text = pattern.sub(replacement, text)
+    if repo_is_shallow():
+        # The committed page carries dates this clone cannot reproduce. The
+        # numbers are what the check is for; the dates are compared on a clone
+        # that has the history to know them (#25).
+        text = STAMP.sub("", text)
     return text
 
 
 def check(text, history):
     """Fail when the committed files are not what this run would write."""
     if repo_is_shallow():
-        print("cannot check: this clone has no history, so the dated stamps cannot be "
-              "reproduced. Run `git fetch --unshallow` first.")
-        return 2
+        print("note: this clone has no history, so the dated stamps are not reproduced. "
+              "The numbers are still compared; run `git fetch --unshallow` to check the "
+              "dates too.", file=sys.stderr)
     if "probes not run" in text:
         print("cannot check: the four refusal probes did not run, so the Safety "
               "score in this checkout is not the one on the page. Build a binary "
@@ -735,10 +743,14 @@ def main():
     # run could not check what it wrote. Refuse before anything is rendered or
     # written: a shallow clone is a checkout that cannot know when a number was
     # measured, and guessing is the one thing this file exists to avoid.
-    if repo_is_shallow():
-        print("cannot %s: this clone has no history, so the dated stamps cannot be "
-              "reproduced. Run `git fetch --unshallow` first."
-              % ("check the scoreboard" if args.check else "write the scoreboard"),
+    # A page written here would carry a stamp in the place a date goes, so
+    # writing is refused: a shallow clone cannot know when a number was
+    # measured, and guessing is the one thing this file exists to avoid. A
+    # check is not refused, because it compares the numbers against the
+    # committed page and normalizes the stamps away (#25).
+    if repo_is_shallow() and not args.check:
+        print("cannot write the scoreboard: this clone has no history, so the dated "
+              "stamps cannot be reproduced. Run `git fetch --unshallow` first.",
               file=sys.stderr)
         return 2
 

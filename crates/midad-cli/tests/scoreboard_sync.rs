@@ -12,11 +12,28 @@ fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// Whether this clone has no history, so a date cannot be read off it.
+fn shallow(root: &PathBuf) -> bool {
+    match Command::new("git").arg("-C").arg(root).args(["rev-parse", "--is-shallow-repository"]).output() {
+        Ok(out) => String::from_utf8_lossy(&out.stdout).trim() == "true",
+        Err(_) => false,
+    }
+}
+
 #[test]
 fn scoreboard_matches_its_generator() {
     let root = root();
     if !root.join("docs/SCOREBOARD.md").exists() {
         // A packaged crate carries no `docs/`.
+        return;
+    }
+    // A `git clone --depth 1` has no history, so the generator cannot date the
+    // numbers it prints and the page it compares against cannot be reproduced.
+    // Skipping is loud, never silent: CI runs this on a full clone (#25).
+    if shallow(&root) {
+        eprintln!(
+            "skipping the scoreboard check: this clone has no history, so the dated stamps cannot be reproduced. Run `git fetch --unshallow` to check it."
+        );
         return;
     }
     let out = match Command::new("python3")

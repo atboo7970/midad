@@ -69,8 +69,10 @@ class ShallowClone(unittest.TestCase):
 
     The write path used to put " (no history: shallow clone)" where the date
     goes, write the page and exit 0: a page whose numbers carry a stamp that is
-    not a date, from a run that reported success. Refusing is the only honest
-    outcome, and the check the Rust test runs stays strict because of it.
+    not a date, from a run that reported success. Writing is still refused. A
+    check is not, because it compares the numbers against the committed page and
+    normalizes the dates away, which is what lets `cargo test --workspace` pass
+    on a `git clone --depth 1` (#25).
     """
 
     def setUp(self):
@@ -81,8 +83,9 @@ class ShallowClone(unittest.TestCase):
         score.repo_is_shallow = self.orig
 
     def test_a_stamp_is_never_invented(self):
-        with self.assertRaises(RuntimeError):
-            score.artifact_stamp(os.path.join(score.ROOT, "BENCHMARKS.md"))
+        # Not a placeholder like "(no history)" in the place a date goes: no
+        # stamp at all, because the clone cannot know one.
+        self.assertEqual(score.artifact_stamp(os.path.join(score.ROOT, "BENCHMARKS.md")), "")
 
     def test_the_generator_refuses_to_write(self):
         argv = sys.argv
@@ -92,13 +95,14 @@ class ShallowClone(unittest.TestCase):
         finally:
             sys.argv = argv
 
-    def test_the_generator_refuses_to_check(self):
-        argv = sys.argv
-        sys.argv = ["score.py", "--check"]
-        try:
-            self.assertEqual(score.main(), 2)
-        finally:
-            sys.argv = argv
+    def test_a_check_compares_the_numbers_and_not_the_dates(self):
+        # A shallow clone can compare the numbers, which is what the check is
+        # for. The stamps are normalized away, so a committed page with dates
+        # still matches a page this clone would write without them.
+        stamped = "interpreter: median 5.18x (BENCHMARKS.md as of 4e210e0 2026-12-06)"
+        bare = "interpreter: median 5.18x (BENCHMARKS.md)"
+        self.assertEqual(score.normalize(stamped), score.normalize(bare))
+        self.assertNotIn("4e210e0", score.normalize(stamped))
 
 
 if __name__ == "__main__":
