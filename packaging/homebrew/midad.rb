@@ -7,7 +7,7 @@
 class Midad < Formula
   desc "A Markdown file that runs"
   homepage "https://github.com/midadlang/midad"
-  version "0.2.7"
+  version "0.2.8"
   license "MIT"
 
   on_macos do

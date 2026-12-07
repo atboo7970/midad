@@ -4,6 +4,39 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.2.8 - 2026-12-07
+
+A build that said it was falling back and then failed, and a documentation set
+that described 29 of the 72 builtins. Both are fixed; nothing in the language
+changed.
+
+- `midad build --native-all` printed "using the Cranelift backend" before trying
+  it, so a program neither backend covers was told it was falling back and then
+  failed with "unsupported in native subset". The attempt comes first now: if
+  Cranelift builds it the build says so and `--json` carries the C refusal as a
+  warning; if Cranelift refuses too, the error names both refusals and points at
+  `midad run`. `--backend c` says "does not cover this program" rather than
+  "failed" when the construct is outside the C subset.
+- `docs/LLM-BRIEF.md` lists all 72 builtins with the signature from `midad spec
+  --json` and the one-line behaviour from the reference page. It listed 29, so a
+  model writing midad had no way to know `time.parse`, `json.parse`, `int.parse`,
+  `http_get`, `read_file` or `sort` exist.
+- Three handbook chapters: strings, time, and hashing/hex/randomness. Every
+  example is run by the site build and its output compared.
+- The site has not deployed since 0.2.2: `site/landing.html` still carried the
+  old version badge, and four release-note links resolved one directory short.
+  The badge, the footer, the download line and the links are fixed, so the pages
+  workflow is green again.
+- `docs/RELEASING.md` names every place the version is written instead of saying
+  "every place it appears", and `docs_claims.rs` fails when the landing badge,
+  the formula version or the README status line disagree with `Cargo.toml`.
+- Three claims that had stopped being true are gone from `docs/READINESS.md` and
+  `docs/ROADMAP.md`, with STALE guards so they cannot come back: `random.bytes(n)`
+  was named beside builtins that ship (`random.hex(n)` is the one that exists),
+  cookie/session helpers and password hashing were listed as unbuilt after
+  `lib/midad-web` shipped them, and the roadmap claimed there was no stdlib
+  table while `docs/BUILTIN-SUPPORT.md` was one.
+
 ## 0.2.7 - 2026-12-07
 
 Every release archive now carries `libmidad_rt.a`, the runtime archive a
