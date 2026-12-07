@@ -1,0 +1,39 @@
+{
+  "headline": "the checker says what to write",
+  "why": "0.5.0 is the release where the compiler stops being the thing that knows and starts saying it. A warning that could not fire now fires, a permission error no longer blames a grant you already had, a fence tag with one wrong character is named instead of silently deleting a function, and every one of the 91 diagnostic codes prints a fix line. The frontmatter parser changed because the old one carries an unpatched advisory, and the native builds got both broader (four more builtins) and faster (the render path allocates once per render, not once per piece).",
+  "numbers": [
+    {
+      "what": "200,000 template renders, Cranelift backend",
+      "value": "93",
+      "unit": "ms",
+      "source": "BENCHMARKS.md",
+      "needle": "| midad, Cranelift backend | 406 ms | 93 ms |"
+    },
+    {
+      "what": "200,000 template renders, Go 1.26.6",
+      "value": "149",
+      "unit": "ms",
+      "source": "BENCHMARKS.md",
+      "needle": "| Go 1.26.6 | 147 ms | 149 ms |"
+    },
+    {
+      "what": "builtins Cranelift builds",
+      "value": "39",
+      "unit": "of 74",
+      "source": "docs/BUILTIN-SUPPORT.md",
+      "needle": "| Cranelift builds | 39 |"
+    },
+    {
+      "what": "the scoreboard total",
+      "value": "89",
+      "unit": "/100",
+      "source": "docs/SCOREBOARD.md",
+      "needle": "## 89/100"
+    }
+  ],
+  "limits": [
+    "Backends",
+    "Concurrency",
+    "Uploads"
+  ]
+}

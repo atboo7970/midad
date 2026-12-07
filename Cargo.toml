@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/midad-core", "crates/midad-cli", "crates/midad-bench", "crates/midad-native", "crates/midad-net", "crates/midad-rt", "crates/midad-wasm"]
 
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/midadlang/midad"

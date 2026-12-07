@@ -4,10 +4,21 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
-## Unreleased
+## 0.5.0 - 2026-12-07
+
+The release that makes the checker say what to write. Most of it is messages: a warning that could not fire, a permission error that sent you looking for a grant you already had, a fence tag with one wrong character that turned code into prose, and `explain` printing a dash where the fix belongs. The frontmatter parser is new, because the old one is deprecated and carries an unpatched advisory.
 
 ### Changed
 
+- **The frontmatter is read by a new parser, because the old one is deprecated.**
+  `serde_yaml` is unmaintained and reaches `unsafe-libyaml`, which
+  RUSTSEC-2024-0449 flags for every version with no patched release; the
+  advisory names the forks too. The reader is now a small one over `saphyr`'s
+  parser events, and `cargo tree -i unsafe-libyaml` finds nothing in the tree.
+  `cargo audit` runs in CI. What you notice is a better sentence when the
+  frontmatter is wrong: a duplicate key says which lines, a wrong type says
+  which field must be a string, and a missing one says `` `module` is required ``.
+  Spans are unchanged, so the error still lands on the line it did before.
 - **`W002` fires for a file named on its own, and `W007` no longer does.**
   `midad run tests/t.md` used to take the file's own directory as the project
   root, so `../lib/f.md` was reported as an import that leaves the project
@@ -22,7 +33,7 @@ what changed and what to do about it.
   "native map literals only hold string keys and number values for now"; it now
   says a compiled program cannot hold a map of strings yet, though the
   interpreter can, and names `midad run`. The gap itself is unchanged and is
-  listed in [docs/LIMITS.md](docs/LIMITS.md).
+  listed in [docs/LIMITS.md](https://github.com/midadlang/midad/blob/main/docs/LIMITS.md).
 
 ### Added
 
@@ -30,6 +41,18 @@ what changed and what to do about it.
   itself, so a page shows `Some(12)` or `None`. The output does not change;
   `unwrap_or(o, "")` is the text you probably meant.
 
+- **`W010`**: a fence tag that is a typo of a block tag is named instead of
+  quietly turning the block into prose. `fnx`, `fn:x` and a bare `route` are
+  prose and `W010` says which tag was probably meant, because one wrong
+  character used to drop a function from the program and leave only
+  `E0222: no entry point` behind. A fence tagged with a real documentation
+  language (`sh`, `json`, `html`, `python`, `output`, ...) stays quiet.
+- **Cranelift builds four more builtins**: `crypto.sha256`,
+  `crypto.hmac_sha256`, `del`, and an `Err` with no message. 39 of the 74
+  builtins build on Cranelift now, up from 35. Each is checked the way the
+  interpreter is: the published SHA-256 vectors and RFC 4231's second HMAC
+  vector run through the interpreter, the C backend and Cranelift, and a
+  disagreement on any path fails the build.
 ### Fixed
 
 - A `before` block can call an imported module function. It was `E0242: unknown
@@ -57,6 +80,26 @@ what changed and what to do about it.
   every function in every imported module, so a helper outside the native
   subset no longer fails a build that never calls it. A refusal now names the
   function it came from.
+- `write_file` into a directory that does not exist names the directory instead
+  of a missing `fs_write` permission. The grant check resolves the part of a
+  path that exists, so a target whose parent is absent could not resolve and the
+  refusal blamed the grant, which sent the reader looking for a permission that
+  was in the frontmatter all along. The check itself is untouched: a path
+  outside the grant is still a permission refusal, and a symlink at a granted
+  path is refused as it was.
+- A path outside the grant keeps its permission refusal even when its directory
+  is missing. The first cut of the message above chose the words from the
+  filesystem alone, so a program granted one file that read `/etc/hostname` was
+  told a directory did not exist, which both misleads the reader and answers a
+  question the program was never granted. The text-level grant is asked first
+  now. The compiled paths keep the message they had: a directory grant does not
+  build for them and an exact grant is compared as text, so they cannot reach
+  this refusal at all.
+- `midad explain` prints a fix for every code. 46 of the 91 rows carried a dash
+  in the fix column and printed `fix: -`; each states what to do now, in
+  `E0001`'s voice, and two rows (`E0100`, `E0311`) had no message either. Two
+  tests hold it: one rejects a placeholder anywhere in the table, and one runs
+  the binary for all 91 codes and asserts the printed fix is the table's.
 
 ## 0.4.0 - 2026-12-07
 
