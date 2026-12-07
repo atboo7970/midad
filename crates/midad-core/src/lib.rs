@@ -24,6 +24,7 @@ pub mod runtime;
 pub mod sha256;
 pub mod value;
 pub mod sandbox;
+pub mod uploads;
 mod vm;
 pub mod fmt;
 

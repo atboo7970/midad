@@ -2,23 +2,23 @@
 
 One number for how close midad is to being a language you can put in front of someone else, and the working behind it. Six dimensions, fixed weights that add to 100. Every dimension is a short list of checks, each worth a fixed number of points, and each check prints what it measured and the file it measured it in. The score is the sum of the rows. Nothing here is a feeling, and nothing is rounded to make a round number.
 
-## 61.36 of 100
+## 62.86 of 100
 
 | dimension | weight | score | what it asks |
 | --- | ---: | ---: | --- |
-| Install and run | 15 | 10.5 | can someone go from nothing to a running program on the platforms we name |
+| Install and run | 15 | 12 | can someone go from nothing to a running program on the platforms we name |
 | Documentation | 15 | 14.86 | can someone learn the language from the site, and is it still true |
 | Tests and CI | 15 | 12 | does the suite catch what breaks, and does a gate stop it |
 | The language surface | 20 | 12.5 | can the language express the programs people write |
 | Tooling | 15 | 9.5 | diagnostics, a formatter, an editor, a playground |
 | Ecosystem | 20 | 2 | does anyone who is not us use it |
-| **total** | **100** | **61.36** | |
+| **total** | **100** | **62.86** | |
 
-The arithmetic, in one line: 10.5 + 14.86 + 12 + 12.5 + 9.5 + 2 = 61.36.
+The arithmetic, in one line: 12 + 14.86 + 12 + 12.5 + 9.5 + 2 = 62.86.
 
 A check earns the share of its points its measurement supports, and a check that cannot be counted earns nothing and says so in its row; no dimension is renormalised to hide a hole. The external numbers - stars, downloads, dependents - were read on 2026-12-06 and every one carries the URL it came from in `docs/readiness-external.json`.
 
-## 1. Install and run - 10.5 of 15
+## 1. Install and run - 12 of 15
 
 **Bands**, as a share of the 15 points. **0-25** nothing downloadable: a source build is the only way in. **25-50** one platform has a binary, or the documented commands are stale. **50-75** every platform the release claims has a binary and a checksum, the commands on the install page are the ones the binary takes, and at least one path is exercised by a workflow. **75-100** every documented path is exercised end to end on the platform it names, so a path cannot rot without a red run.
 
@@ -27,8 +27,8 @@ A check earns the share of its points its measurement supports, and a check that
 | release assets complete | 4 of 4 targets carry both the archive and its checksum on v0.2.2 (`.github/workflows/release.yml` matrix, `docs/readiness-external.json`) | 4 of 4 |
 | binary proven before it is published | a release step runs `--version`, `midad new` and `midad check` on each of the 4 targets before the upload (`.github/workflows/release.yml`) | 4 of 4 |
 | install paths a workflow exercises | 1 of 4 paths: Prebuilt archives, half: the release job runs the binary it just built, not the published archive, so nothing proves the archive unpacks to a binary that runs; With cargo, none: no workflow runs `cargo install midad`; With Homebrew, none: no workflow runs `brew install`; From a checkout, half: CI runs `cargo build --release` on Linux and macOS, which is what `install.sh` does, but the script itself is never run (`website/content/getting-started/install.md`, `.github/workflows/`) | 1 of 4 |
-| install page matches the binary | the page's version comes from `{{version}}`, which the site build refuses to render unless the binary agrees; no test runs the binary with no arguments (`website/content/getting-started/install.md`, `website/build.py`, `crates/midad-cli/tests/`) | 1.5 of 3 |
-| **dimension** | **the rows above, added up** | **10.5 of 15** |
+| install page matches the binary | the page's version comes from `{{version}}`, which the site build refuses to render unless the binary agrees; a test runs the binary with no arguments and checks the usage exit code (`website/content/getting-started/install.md`, `website/build.py`, `crates/midad-cli/tests/`) | 3 of 3 |
+| **dimension** | **the rows above, added up** | **12 of 15** |
 
 **How to move it.** Run each path on a clean machine in a workflow: download the published archive and unpack it, `cargo install midad`, `brew install midadlang/tap/midad`, and `sh install.sh` from a fresh clone. Each path that gets a job is worth another point on the install-paths row, and downloading and unpacking the published archive in that job is what turns the prebuilt archive from half a point into one.
 
@@ -54,7 +54,7 @@ A check earns the share of its points its measurement supports, and a check that
 
 | check | measured, and where it came from | earned |
 | --- | --- | ---: |
-| suite size | 600 tests in 60 integration files; 11671 test lines against 24318 lines of Rust outside `tests/` (0.48 lines per line) (`crates/*/tests/`, `crates/*/src/`) | 4 of 4 |
+| suite size | 608 tests in 62 integration files; 12037 test lines against 24595 lines of Rust outside `tests/` (0.49 lines per line) (`crates/*/tests/`, `crates/*/src/`) | 4 of 4 |
 | gates on every push | 10 of 10: clippy, warnings as errors, the whole test suite, native-handler parity, framework copies identical, example parity across backends, the permission corpus, the site build and its determinism, every prerendered page is visible, the eval reference solutions, the committed site page is the export of site.md (`.github/workflows/ci.yml`, `.github/workflows/pages.yml`) | 4 of 4 |
 | a second operating system | the macOS job runs clippy and the whole suite with no `continue-on-error`, so a macOS-only failure fails the run (`.github/workflows/ci.yml` (`test-macos`)) | 3 of 3 |
 | coverage | no coverage tool is configured (`.github/workflows/`, `Cargo.toml`) | 0 of 2 |

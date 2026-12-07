@@ -174,6 +174,25 @@ here.
   program that fetches pays it. Test:
   `a_compiled_binary_refuses_a_private_address` in `four_paths.rs`.
 
+## Uploads
+
+- **A file part's bytes cannot be a string.** A multipart body's text fields
+  land in the body map exactly as a urlencoded form's do, but a file part lands
+  as `{filename, content_type, size, part}`, where `part` is a handle. `upload(part, path)`
+  is the only way to the bytes, and it writes them under the program's
+  `fs_write` grant through the same check `fs.write` uses.
+- **A handle lives only inside its request.** The server stores a request's
+  parts under an epoch it allocates and drops when the response is built, and
+  taking a part removes it, so a handle that a client keeps and sends again
+  names nothing rather than the next request's bytes.
+- **The caps are the body's and the file's.** A body over 1 MiB is a 413 before
+  a program sees it, and `upload` refuses a part over 16 MiB, the same ceiling
+  `write_file` has. There is no streaming: the whole body is read before the
+  route runs, so a 1 MiB upload is the largest a request can carry.
+- **The C backend and Cranelift refuse `upload` by name**, as they refuse the
+  other builtins that need the interpreter's capability checks. `docs/BUILTIN-SUPPORT.md`
+  carries the measured row.
+
 ## Request parsing
 
 - A query string over 8,192 bytes, more than 128 fields (1,024 in a form body),

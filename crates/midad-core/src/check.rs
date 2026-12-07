@@ -35,7 +35,7 @@ const ALL: &[Type] = &[Int, Float, Str, Bool, List, Map, Opt, Res, Any];
 /// source and fails if the two disagree in either direction, because a spec that
 /// silently omits `fs.read` teaches a model that `fs.read` is not a function.
 pub const BUILTIN_NAMES: &[&str] = &[
-    "len", "read_file", "write_file", "http_get", "http_post", "json_get", "html", "str", "int", "int.parse", "float.parse",
+    "len", "read_file", "write_file", "upload", "http_get", "http_post", "json_get", "html", "str", "int", "int.parse", "float.parse",
     "int_or", "float_or", "float", "print", "push", "at", "idiv", "set_at", "remove_at", "get", "has", "put",
     "del", "keys", "Some", "Ok", "Err", "is_some", "is_none", "unwrap_or", "is_ok", "is_err", "json.parse",
     "json.at", "json.stringify", "respond", "respond_html", "eval_source", "split", "trim", "contains", "is_null",
@@ -65,6 +65,9 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "len" => (vec![&[List, Str, Map]], Int),
         "read_file" => (vec![&[Str]], Opt),
         "write_file" => (vec![&[Str], &[Str]], Bool),
+        // The part is a number: a handle the server issued for this request,
+        // because a file part's bytes cannot be a string.
+        "upload" => (vec![&[Int], &[Str]], Bool),
         "http_get" => (vec![&[Str]], Opt),
         "http_post" => (vec![&[Str], &[Str], &[Str]], Opt),
         "json_get" => (vec![&[Str], &[Str]], Opt),
@@ -141,9 +144,24 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
     })
 }
 
+/// The argument that names the target a permission covers.
+///
+/// Every builtin that needs a grant names its target first except `upload`,
+/// which names the part's handle first and the path second. The check itself is
+/// one function for all of them; this is only where to look, and it lives in one
+/// place so a second builtin with an unusual shape has one line to change rather
+/// than a second copy of the check.
+fn target_index(name: &str) -> usize {
+    if name == "upload" {
+        1
+    } else {
+        0
+    }
+}
+
 fn capability(name: &str) -> Option<&'static str> {    Some(match name {
         "fs.read" | "read_file" => "fs_read",
-        "fs.write" | "write_file" => "fs_write",
+        "fs.write" | "write_file" | "upload" => "fs_write",
         "env.get" => "env",
         "db.open" => "db",
         "http_get" => "net",
@@ -1112,14 +1130,18 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 "db" => &perms.db,
                 _ => &perms.env,
             };
-            match args.first().map(|a| &a.kind) {
+            // `upload(part, path)` names its target second: the first argument
+            // is the handle the server issued, which is not a path, so reading
+            // it as one made every literal target look computed.
+            let target = args.get(target_index(name));
+            match target.map(|a| &a.kind) {
                 Some(ExprKind::Str(t)) => {
-                    if !perm_ok(cap, list, t, &self.prog.dir) {
+                    if !perm_ok(cap, list, t.as_str(), &self.prog.dir) {
                         let mut d = Diagnostic::new("E0300", format!("`{name}` on \"{t}\" is not permitted: missing `{cap}` permission"), e.span.start, e.span.len)
                             .help(format!("add `{cap}: [\"{t}\"]` under `permissions:` in the frontmatter"));
                         // The two sides for a reader that is not a person: what
                         // is granted today, and the target the call needs.
-                        d.set_sides(&format!("{cap}: {list:?}"), t);
+                        d.set_sides(&format!("{cap}: {list:?}"), t.as_str());
                         self.diags.push(d);
                     }
                 }

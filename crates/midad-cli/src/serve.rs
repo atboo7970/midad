@@ -165,6 +165,114 @@ fn media_type(headers: &BTreeMap<Key, Value>) -> String {
     }
 }
 
+/// The most a request body may be. Named because it is the number a route's
+/// upload cap is really made of: the reader answers 413 past it before a
+/// program sees anything, so a part larger than this never reaches `upload`.
+const MAX_BODY_BYTES: usize = 1 << 20;
+
+/// A `multipart/form-data` body, split into the fields a form would have sent
+/// and the file parts, whose bytes cannot travel as a string.
+///
+/// A text field lands in the map exactly as a urlencoded field would. A file
+/// part lands as its own map: `filename`, `content_type`, `size`, and `part`,
+/// the handle `upload` takes. The bytes are stored under `epoch`, which the
+/// caller drops once the response is sent, so the handle cannot outlive the
+/// request that produced it.
+fn multipart_body(bytes: &[u8], headers: &BTreeMap<Key, Value>, epoch: u64) -> Result<Value, &'static str> {
+    let content_type = match headers.get("content-type") {
+        Some(Value::Str(s)) => s.clone(),
+        _ => return Err("multipart body without a content-type"),
+    };
+    let boundary = match content_type.split(';').find_map(|p| p.trim().strip_prefix("boundary=")) {
+        Some(b) => b.trim().trim_matches('"').to_string(),
+        None => return Err("multipart/form-data without a boundary"),
+    };
+    if boundary.is_empty() || boundary.len() > 70 {
+        return Err("multipart boundary is empty or longer than 70 bytes");
+    }
+    let delimiter = format!("--{boundary}");
+    let mut fields: BTreeMap<Key, Value> = BTreeMap::new();
+    let mut rest = bytes;
+    let mut index: u64 = 0;
+    let mut seen = false;
+    while let Some(at) = find_bytes(rest, delimiter.as_bytes()) {
+        seen = true;
+        let after = &rest[at + delimiter.len()..];
+        // Two dashes right after a delimiter close the body.
+        if after.starts_with(b"--") {
+            break;
+        }
+        let after = after.strip_prefix(b"\r\n").unwrap_or(after);
+        let head_end = match find_bytes(after, b"\r\n\r\n") {
+            Some(i) => i,
+            None => return Err("multipart part without a header block"),
+        };
+        let head = std::str::from_utf8(&after[..head_end]).map_err(|_| "multipart part headers are not UTF-8")?;
+        let content = &after[head_end + 4..];
+        let next = match find_bytes(content, delimiter.as_bytes()) {
+            Some(i) => i,
+            None => return Err("multipart part with no closing delimiter"),
+        };
+        let end = if next >= 2 && &content[next - 2..next] == b"\r\n" { next - 2 } else { next };
+        let data = &content[..end];
+
+        let mut name = String::new();
+        let mut filename: Option<String> = None;
+        let mut part_type = "application/octet-stream".to_string();
+        for line in head.split("\r\n") {
+            let lower = line.to_ascii_lowercase();
+            if let Some(value) = lower.strip_prefix("content-disposition:") {
+                // The header is re-read from the original line so the case of a
+                // filename survives; the lowercased copy is only for matching.
+                let original = &line[line.len() - value.len()..];
+                for piece in original.split(';').skip(1) {
+                    let piece = piece.trim();
+                    if let Some(v) = piece.strip_prefix("name=") {
+                        name = v.trim().trim_matches('"').to_string();
+                    } else if let Some(v) = piece.strip_prefix("filename=") {
+                        filename = Some(v.trim().trim_matches('"').to_string());
+                    }
+                }
+            } else if let Some(value) = lower.strip_prefix("content-type:") {
+                let original = &line[line.len() - value.len()..];
+                part_type = original.trim().to_string();
+            }
+        }
+        if name.is_empty() {
+            return Err("multipart part without a name");
+        }
+        match filename {
+            None => {
+                let text = std::str::from_utf8(data).map_err(|_| "multipart field is not valid UTF-8")?;
+                fields.insert(Key::from(name.as_str()), Value::Str(text.to_string()));
+            }
+            Some(file) => {
+                let handle = midad_core::uploads::put(epoch, index, data.to_vec());
+                index += 1;
+                let mut part: BTreeMap<Key, Value> = BTreeMap::new();
+                part.insert(Key::from("filename"), Value::Str(file));
+                part.insert(Key::from("content_type"), Value::Str(part_type));
+                part.insert(Key::from("size"), Value::Int(data.len() as i64));
+                part.insert(Key::from("part"), Value::Int(handle));
+                fields.insert(Key::from(name.as_str()), Value::Map(Arc::new(part)));
+            }
+        }
+        rest = &content[next..];
+    }
+    if !seen {
+        return Err("multipart body has no part delimited by the boundary in its header");
+    }
+    Ok(Value::Map(Arc::new(fields)))
+}
+
+/// The first offset of `needle` in `hay`, or None.
+fn find_bytes(hay: &[u8], needle: &[u8]) -> Option<usize> {
+    if needle.is_empty() || hay.len() < needle.len() {
+        return None;
+    }
+    hay.windows(needle.len()).position(|w| w == needle)
+}
+
 async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     let rt: Shared = state.rt.clone();
     let method = req.method().as_str().to_string();
@@ -199,7 +307,7 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     }
     let timing = std::env::var_os("MX_TIMING").is_some();
     let t_read = Instant::now();
-    let bytes = match Limited::new(req.into_body(), 1 << 20).collect().await {
+    let bytes = match Limited::new(req.into_body(), MAX_BODY_BYTES).collect().await {
         Ok(c) => c.to_bytes(),
         Err(_) => return error_response(413),
     };
@@ -212,6 +320,9 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     let body_deferred = !bytes.is_empty()
         && state.routes.native_matches(&method, &path)
         && matches!(media_type(&headers).as_str(), "" | "application/json");
+    // Set when the body carried file parts: the epoch those parts live under,
+    // dropped as soon as the response exists.
+    let mut upload_epoch: Option<u64> = None;
     let body = if bytes.is_empty() || body_deferred {
         Value::Null
     } else if media_type(&headers) == "application/x-www-form-urlencoded" {
@@ -219,6 +330,21 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
         match form_body(&bytes) {
             Ok(v) => v,
             Err(why) => return bad_request(why),
+        }
+    } else if media_type(&headers) == "multipart/form-data" {
+        // A form with a file in it. The parts go into the upload table under
+        // this request's epoch, and the epoch is dropped once the response is
+        // built, so a handle cannot outlive the request that carried it.
+        let epoch = midad_core::uploads::new_epoch();
+        match multipart_body(&bytes, &headers, epoch) {
+            Ok(v) => {
+                upload_epoch = Some(epoch);
+                v
+            }
+            Err(why) => {
+                midad_core::uploads::drop_epoch(epoch);
+                return bad_request(why);
+            }
         }
     } else {
         match serde_json::from_slice::<serde_json::Value>(&bytes) {
@@ -281,6 +407,11 @@ async fn handler(state: AppState, req: Request<Incoming>) -> Reply {
     };
     if timing {
         eprintln!("mx-timing: dispatch {:?}", t_disp.elapsed());
+    }
+    // The response exists, so the parts it may have written are done with: a
+    // handle from this request names nothing from here on.
+    if let Some(epoch) = upload_epoch {
+        midad_core::uploads::drop_epoch(epoch);
     }
     // a route can ask for a non-JSON body (respond_html sets this);
     // everything else stays JSON

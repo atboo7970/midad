@@ -1615,6 +1615,33 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     _ => bad("expected (string path, string contents)"),
                 }
             }
+            "upload" => {
+                need(2)?;
+                match (&a[0], &a[1]) {
+                    (Value::Int(handle), Value::Str(p)) => {
+                        // The grant is checked before the part is touched, so a
+                        // refused write does not consume the handle and the
+                        // message is about the permission rather than the part.
+                        if !fs_ok_runtime(&perms.fs_write, p, &self.prog.dir) {
+                            return rt(span, format!("`upload` on \"{p}\" denied: missing `fs_write` permission"));
+                        }
+                        let bytes = match crate::uploads::take(*handle) {
+                            Some(b) => b,
+                            None => {
+                                return rt(
+                                    span,
+                                    "`upload` refused: that part is not from this request".to_string(),
+                                )
+                            }
+                        };
+                        if bytes.len() as u64 > MAX_FILE_BYTES {
+                            return rt(span, format!("`upload` refused \"{p}\": {} bytes is over the 16 MiB (16777216 byte) limit", bytes.len()));
+                        }
+                        Ok(Value::Bool(std::fs::write(crate::check::anchored(&self.prog.dir, p), &bytes).is_ok()))
+                    }
+                    _ => bad("expected (number part, string path)"),
+                }
+            }
             "http_get" => {
                 need(1)?;
                 match &a[0] {

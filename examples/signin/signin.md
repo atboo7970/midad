@@ -9,6 +9,9 @@ imports:
 permissions:
   listen: ["127.0.0.1:8797"]
   db: ["signin.db"]
+  fs_read: ["./public/"]
+  fs_write: ["./public/"]
+static: "./public"
 ---
 
 # Sign in, end to end
@@ -216,6 +219,28 @@ function view_escape(text: string): string {
   out = replace(out, ">", "&gt;");
   return out;
 }
+```
+
+## Photos
+
+A photo arrives as a multipart part, and the bytes never become a string: the
+server keeps them and hands the route a handle, and `upload` writes them where
+the route says. The write is checked against this program's `fs_write` grant,
+the same check `fs.write` gets, so the grant above is the whole story about
+where an upload can land.
+
+```route:POST /photos
+let body = get(req, "body");
+let photo = get(body, "photo");
+if (type_of(photo) != "map") {
+  return responses.bad_request("send one file part named photo");
+}
+let part = int_or(str(get(photo, "part")), 0);
+let name = str(get(photo, "filename"));
+if (not upload(part, "public/" + name)) {
+  return responses.server_error("the upload could not be written");
+}
+return responses.created({"url": "/" + name, "size": get(photo, "size")});
 ```
 
 ```route:GET /signin form_page

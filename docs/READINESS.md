@@ -60,6 +60,7 @@ Verified in the tree at the time of writing.
 | Templates | No partials, includes or layout inheritance: every page is one full template. No whitespace control | Friction |
 | Request logs and request ids | Built: `MIDAD_REQUEST_LOG=1` writes one stderr line per request (method, path without the query, status, milliseconds, id) and the response carries `x-request-id`. Off by default | Done |
 | Metrics and health | Health is a route you write; there is no metrics surface | Small |
+| Photo upload | Built: a multipart part reaches the route as a handle and `upload(part, path)` writes it under the program's `fs_write` grant, the same check `fs.write` gets; `examples/signin` takes a photo and serves it back, and `crates/midad-cli/tests/serve_multipart.rs` holds a non-UTF-8 payload to a byte-for-byte round trip | Done for one file per request, with the 1 MiB body cap as the real ceiling and no streaming |
 | Email (signup verification, password reset) | `http_post` calls a provider's HTTP API, so a reset email can be sent from the app. SMTP is not built, and there is no queue or retry around the call | Small |
 | Schema changes | No migrations; the JSON shape is whatever the program wrote | Follows the database |
 | Tests | No test framework in the language: `midad check`, `midad fmt` and running the program. The parity suites are Rust-side, inside this repo | Friction |
