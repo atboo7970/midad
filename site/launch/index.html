@@ -1,0 +1,364 @@
+<!doctype html>
+    <html lang="en">
+    <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>midad: a Markdown file that runs - midad docs</title>
+    <meta name="description" content="A small language where the file that explains the program is the program: the launch post, with the first-try eval and both tables.">
+    <link rel="canonical" href="https://midad.dev/launch/">
+    <meta property="og:type" content="article">
+    <meta property="og:site_name" content="midad docs">
+    <meta property="og:title" content="midad: a Markdown file that runs - midad docs">
+    <meta property="og:description" content="A small language where the file that explains the program is the program: the launch post, with the first-try eval and both tables.">
+    <meta property="og:url" content="https://midad.dev/launch/">
+    <meta property="og:image" content="https://midad.dev/assets/og-image.png">
+    <meta property="og:image:alt" content="midad">
+    <meta name="twitter:card" content="summary">
+    <meta name="twitter:title" content="midad: a Markdown file that runs - midad docs">
+    <meta name="twitter:description" content="A small language where the file that explains the program is the program: the launch post, with the first-try eval and both tables.">
+    <meta name="twitter:image" content="https://midad.dev/assets/og-image.png">
+    <link rel="preload" href="assets/fonts/plex-sans-var.woff2" as="font" type="font/woff2" crossorigin>
+    <link rel="stylesheet" href="assets/docs.css">
+    <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+    <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#fbfaf6" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#101214" media="(prefers-color-scheme: dark)">
+    <script>try{var t=localStorage.getItem("midad-theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t;}catch(e){}</script>
+    <script type="application/ld+json">
+    {
+ "@context": "https://schema.org",
+ "@graph": [
+  {
+   "@type": "TechArticle",
+   "@id": "https://midad.dev/launch/#article",
+   "headline": "midad: a Markdown file that runs",
+   "description": "A small language where the file that explains the program is the program: the launch post, with the first-try eval and both tables.",
+   "url": "https://midad.dev/launch/",
+   "mainEntityOfPage": {
+    "@type": "WebPage",
+    "@id": "https://midad.dev/launch/"
+   },
+   "inLanguage": "en",
+   "dateModified": "2026-12-07",
+   "author": {
+    "@type": "Organization",
+    "name": "midadlang",
+    "url": "https://github.com/midadlang/midad"
+   },
+   "publisher": {
+    "@type": "Organization",
+    "name": "midadlang",
+    "url": "https://github.com/midadlang/midad",
+    "logo": {
+     "@type": "ImageObject",
+     "url": "https://midad.dev/assets/og-image.png"
+    }
+   },
+   "isPartOf": {
+    "@type": "WebSite",
+    "@id": "https://midad.dev/#website",
+    "name": "midad docs",
+    "url": "https://midad.dev/"
+   },
+   "about": {
+    "@type": "SoftwareSourceCode",
+    "name": "midad",
+    "codeRepository": "https://github.com/midadlang/midad",
+    "programmingLanguage": "midad",
+    "softwareVersion": "0.2.7"
+   }
+  },
+  {
+   "@type": "BreadcrumbList",
+   "itemListElement": [
+    {
+     "@type": "ListItem",
+     "position": 1,
+     "name": "midad",
+     "item": "https://midad.dev/"
+    },
+    {
+     "@type": "ListItem",
+     "position": 2,
+     "name": "Launch",
+     "item": "https://midad.dev/launch/"
+    }
+   ]
+  }
+ ]
+}
+    </script>
+    </head>
+    <body>
+    <header class="top">
+      <div class="top-inner">
+    <a class="brand" href="index.html"><svg class="mark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 208 128"><path d="M27.5 7.5 H180.5 L200.5 27.5 V100.5 L180.5 120.5 H27.5 L7.5 100.5 V27.5 Z" fill="none" stroke="currentColor" stroke-width="15" stroke-linejoin="miter" stroke-linecap="butt"/><path d="M30 98 V30 H50 L70 55 L90 30 H110 V98 H90 V59 L78 71 H62 L50 59 V98 Z" fill="currentColor"/><path class="accent" d="M145.0 28 H165.0 V44 L145.0 68 Z" fill="currentColor"/><circle class="accent" cx="156" cy="92" r="12" fill="currentColor"/></svg><svg class="wordmark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2244 773" role="img" aria-label="midad"><g transform="translate(-3.0 -8.0)" fill="currentColor"><path d="M30.0 720.0Q15.0 720.0 15.0 709.0Q15.0 700.0 28.0 697.0L40.0 695.0Q61.0 691.0 67.5 682.5Q74.0 674.0 74.0 653.0V317.0Q74.0 299.0 68.5 292.5Q63.0 286.0 49.0 284.0L28.0 281.0Q15.0 280.0 15.0 270.0Q15.0 262.0 31.0 259.0Q62.0 254.0 78.5 243.0Q95.0 232.0 113.0 216.0Q122.0 207.0 128.0 207.0Q137.0 207.0 137.0 219.0V264.0Q137.0 271.0 143.0 274.5Q149.0 278.0 156.0 271.0Q197.0 232.0 227.5 218.0Q258.0 204.0 289.0 204.0Q318.0 204.0 340.5 219.5Q363.0 235.0 374.0 266.0Q377.0 274.0 384.5 275.5Q392.0 277.0 399.0 270.0Q440.0 232.0 470.0 218.0Q500.0 204.0 531.0 204.0Q573.0 204.0 599.5 235.5Q626.0 267.0 626.0 328.0V653.0Q626.0 674.0 632.5 682.5Q639.0 691.0 660.0 694.0L682.0 697.0Q693.0 699.0 693.0 709.0Q693.0 720.0 681.0 720.0H510.0Q496.0 720.0 496.0 709.0Q496.0 699.0 507.0 697.0L521.0 695.0Q544.0 692.0 551.0 683.0Q558.0 674.0 558.0 653.0V339.0Q558.0 290.0 540.5 270.0Q523.0 250.0 493.0 250.0Q463.0 250.0 438.5 268.5Q414.0 287.0 399.0 317.5Q384.0 348.0 384.0 385.0V653.0Q384.0 674.0 391.0 682.5Q398.0 691.0 420.0 694.0L442.0 697.0Q453.0 699.0 453.0 709.0Q453.0 720.0 441.0 720.0H271.0Q257.0 720.0 257.0 709.0Q257.0 699.0 268.0 697.0L282.0 695.0Q303.0 692.0 309.5 683.0Q316.0 674.0 316.0 653.0V339.0Q316.0 290.0 298.5 270.0Q281.0 250.0 251.0 250.0Q221.0 250.0 196.5 268.5Q172.0 287.0 157.0 317.5Q142.0 348.0 142.0 385.0V653.0Q142.0 674.0 148.5 683.0Q155.0 692.0 176.0 694.0L203.0 697.0Q214.0 699.0 214.0 708.0Q214.0 720.0 199.0 720.0Z M817.988 115.0Q796.988 115.0 782.488 100.0Q767.988 85.0 767.988 62.0Q767.988 39.0 782.488 24.5Q796.988 10.0 817.988 10.0Q838.988 10.0 852.988 24.5Q866.988 39.0 866.988 62.0Q866.988 85.0 852.988 100.0Q838.988 115.0 817.988 115.0ZM733.988 720.0Q718.988 720.0 718.988 709.0Q718.988 700.0 731.988 697.0L743.988 695.0Q768.988 691.0 775.988 682.5Q782.988 674.0 782.988 653.0V317.0Q782.988 299.0 777.488 292.5Q771.988 286.0 757.988 284.0L736.988 281.0Q723.988 280.0 723.988 270.0Q723.988 262.0 739.988 259.0Q770.988 254.0 789.988 243.0Q808.988 232.0 826.988 216.0Q835.988 207.0 841.988 207.0Q850.988 207.0 850.988 219.0V653.0Q850.988 674.0 856.988 683.0Q862.988 692.0 879.988 694.0L904.988 697.0Q915.988 699.0 915.988 708.0Q915.988 720.0 900.988 720.0Z M1107.976 729.0Q1063.976 729.0 1029.476 698.5Q994.9760000000001 668.0 975.9760000000001 613.5Q956.9760000000001 559.0 956.9760000000001 487.0Q956.9760000000001 403.0 982.9760000000001 339.5Q1008.9760000000001 276.0 1054.976 240.0Q1100.976 204.0 1158.976 204.0Q1172.976 204.0 1186.976 206.5Q1200.976 209.0 1213.976 215.0Q1229.976 223.0 1229.976 208.0V80.0Q1229.976 62.0 1224.476 55.0Q1218.976 48.0 1204.976 47.0L1178.976 44.0Q1167.976 42.0 1167.976 32.0Q1167.976 22.0 1178.976 20.0Q1210.976 14.0 1230.476 6.0Q1249.976 -2.0 1262.976 -10.0Q1278.976 -20.0 1286.976 -20.0Q1297.976 -20.0 1297.976 -4.0V625.0Q1297.976 667.0 1318.976 667.0Q1331.976 667.0 1342.976 649.5Q1353.976 632.0 1353.976 590.0Q1353.976 574.0 1366.976 574.0Q1378.976 574.0 1378.976 591.0Q1378.976 664.0 1353.976 696.5Q1328.976 729.0 1296.976 729.0Q1267.976 729.0 1252.976 709.5Q1237.976 690.0 1232.976 663.0Q1231.976 655.0 1225.976 654.5Q1219.976 654.0 1214.976 662.0Q1186.976 701.0 1163.976 715.0Q1140.976 729.0 1107.976 729.0ZM1129.976 683.0Q1155.976 683.0 1178.476 665.5Q1200.976 648.0 1215.476 618.0Q1229.976 588.0 1229.976 551.0V326.0Q1229.976 281.0 1209.476 255.0Q1188.976 229.0 1155.976 229.0Q1099.976 229.0 1065.476 294.5Q1030.976 360.0 1030.976 473.0Q1030.976 576.0 1057.476 629.5Q1083.976 683.0 1129.976 683.0Z M1503.9640000000002 729.0Q1461.9640000000002 729.0 1434.9640000000002 702.5Q1407.9640000000002 676.0 1407.9640000000002 632.0Q1407.9640000000002 589.0 1434.9640000000002 550.5Q1461.9640000000002 512.0 1508.9640000000002 481.0Q1555.9640000000002 450.0 1615.9640000000002 431.0Q1628.9640000000002 427.0 1628.9640000000002 414.0V323.0Q1628.9640000000002 275.0 1613.9640000000002 254.5Q1598.9640000000002 234.0 1572.9640000000002 234.0Q1547.9640000000002 234.0 1527.4640000000002 256.5Q1506.9640000000002 279.0 1497.9640000000002 332.0Q1492.9640000000002 364.0 1476.4640000000002 378.5Q1459.9640000000002 393.0 1442.9640000000002 393.0Q1414.9640000000002 393.0 1414.9640000000002 365.0Q1414.9640000000002 336.0 1431.4640000000002 307.5Q1447.9640000000002 279.0 1474.9640000000002 255.5Q1501.9640000000002 232.0 1533.9640000000002 218.0Q1565.9640000000002 204.0 1597.9640000000002 204.0Q1696.9640000000002 204.0 1696.9640000000002 319.0V625.0Q1696.9640000000002 667.0 1717.9640000000002 667.0Q1730.9640000000002 667.0 1741.9640000000002 649.5Q1752.9640000000002 632.0 1752.9640000000002 590.0Q1752.9640000000002 574.0 1765.9640000000002 574.0Q1777.9640000000002 574.0 1777.9640000000002 591.0Q1777.9640000000002 664.0 1752.4640000000002 696.5Q1726.9640000000002 729.0 1694.9640000000002 729.0Q1670.9640000000002 729.0 1656.9640000000002 709.5Q1642.9640000000002 690.0 1637.9640000000002 663.0Q1636.9640000000002 653.0 1629.4640000000002 652.5Q1621.9640000000002 652.0 1614.9640000000002 662.0Q1590.9640000000002 695.0 1565.9640000000002 712.0Q1540.9640000000002 729.0 1503.9640000000002 729.0ZM1530.9640000000002 683.0Q1556.9640000000002 683.0 1578.9640000000002 664.5Q1600.9640000000002 646.0 1614.9640000000002 615.0Q1628.9640000000002 584.0 1628.9640000000002 545.0V472.0Q1628.9640000000002 453.0 1607.9640000000002 461.0Q1546.9640000000002 483.0 1513.4640000000002 521.5Q1479.9640000000002 560.0 1479.9640000000002 614.0Q1479.9640000000002 683.0 1530.9640000000002 683.0Z M1963.9520000000002 729.0Q1919.9520000000002 729.0 1885.4520000000002 698.5Q1850.9520000000002 668.0 1831.9520000000002 613.5Q1812.9520000000002 559.0 1812.9520000000002 487.0Q1812.9520000000002 403.0 1838.9520000000002 339.5Q1864.9520000000002 276.0 1910.9520000000002 240.0Q1956.9520000000002 204.0 2014.9520000000002 204.0Q2028.9520000000002 204.0 2042.9520000000002 206.5Q2056.952 209.0 2069.952 215.0Q2085.952 223.0 2085.952 208.0V80.0Q2085.952 62.0 2080.452 55.0Q2074.952 48.0 2060.952 47.0L2034.9520000000002 44.0Q2023.9520000000002 42.0 2023.9520000000002 32.0Q2023.9520000000002 22.0 2034.9520000000002 20.0Q2066.952 14.0 2086.452 6.0Q2105.952 -2.0 2118.952 -10.0Q2134.952 -20.0 2142.952 -20.0Q2153.952 -20.0 2153.952 -4.0V625.0Q2153.952 667.0 2174.952 667.0Q2187.952 667.0 2198.952 649.5Q2209.952 632.0 2209.952 590.0Q2209.952 574.0 2222.952 574.0Q2234.952 574.0 2234.952 591.0Q2234.952 664.0 2209.952 696.5Q2184.952 729.0 2152.952 729.0Q2123.952 729.0 2108.952 709.5Q2093.952 690.0 2088.952 663.0Q2087.952 655.0 2081.952 654.5Q2075.952 654.0 2070.952 662.0Q2042.9520000000002 701.0 2019.9520000000002 715.0Q1996.9520000000002 729.0 1963.9520000000002 729.0ZM1985.9520000000002 683.0Q2011.9520000000002 683.0 2034.4520000000002 665.5Q2056.952 648.0 2071.452 618.0Q2085.952 588.0 2085.952 551.0V326.0Q2085.952 281.0 2065.452 255.0Q2044.9520000000002 229.0 2011.9520000000002 229.0Q1955.9520000000002 229.0 1921.4520000000002 294.5Q1886.9520000000002 360.0 1886.9520000000002 473.0Q1886.9520000000002 576.0 1913.4520000000002 629.5Q1939.9520000000002 683.0 1985.9520000000002 683.0Z"/></g></svg><span class="docs">docs</span></a>
+    <input id="q" type="search" placeholder="Search the docs" autocomplete="off"
+           spellcheck="false" role="combobox" aria-expanded="false" aria-controls="results"
+           aria-autocomplete="list" aria-label="Search the docs">
+    <nav class="top-links" aria-label="Project">
+      <a href="https://midad.dev/">Home</a>
+      <a href="https://github.com/midadlang/midad">GitHub</a>
+      <a href="https://github.com/midadlang/midad/releases">Releases</a>
+    </nav>
+    <button class="theme" id="theme" type="button" aria-label="Switch between light and dark">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3v18" /><path d="M12 3a9 9 0 0 1 0 18" fill="currentColor" stroke="none"/></svg>
+    </button>
+      </div>
+      <div id="results" class="results" role="listbox" aria-label="Search results" hidden></div>
+    </header>
+    <div class="shell">
+      <details class="nav" id="nav" open>
+    <summary><span>Documentation menu</span></summary>
+    <aside class="side"><div class="group"><div class="group-title">Start</div><ul><li><a href="index.html">Overview</a></li><li><a href="getting-started/install.html">Install</a></li><li><a href="getting-started/first-program.html">Your first program</a></li><li><a href="playground.html">Playground</a></li><li><a href="getting-started/project.html">A project</a></li><li><a href="getting-started/deployment.html">Deploying a site</a></li><li><a href="faq.html">FAQ</a></li><li><a href="upgrading.html">Upgrading from 0.1.x</a></li></ul></div><div class="group"><div class="group-title">Learn</div><ul><li><a href="learn/index.html">Start here</a></li><li><a href="learn/01-run-a-program.html">1. Run a program</a></li><li><a href="learn/02-values.html">2. Values and types</a></li><li><a href="learn/03-decisions.html">3. Decisions and loops</a></li><li><a href="learn/04-functions.html">4. Functions</a></li><li><a href="learn/05-lists-and-maps.html">5. Lists, maps and copies</a></li><li><a href="learn/06-missing-and-errors.html">6. Missing values and errors</a></li><li><a href="learn/07-files-and-grants.html">7. Files and grants</a></li><li><a href="learn/08-a-project-and-a-server.html">8. A project and a server</a></li><li><a href="learn/09-state-build-ship.html">9. State, build and ship</a></li><li><a href="tour/index.html">The whole language in one program</a></li></ul></div><div class="group"><div class="group-title">Handbook</div><ul><li><a href="handbook/types.html">Types and values</a></li><li><a href="handbook/strings.html">Strings</a></li><li><a href="handbook/control-flow.html">Control flow</a></li><li><a href="handbook/mutation.html">Mutation and copying</a></li><li><a href="handbook/functions.html">Functions</a></li><li><a href="handbook/modules.html">Modules and imports</a></li><li><a href="handbook/permissions.html">Permissions and the frontmatter</a></li><li><a href="handbook/security.html">The security model</a></li><li><a href="handbook/routes.html">Routes and serving</a></li><li><a href="handbook/templates.html">HTML templates</a></li><li><a href="handbook/native.html">Calling a native library</a></li><li><a href="handbook/intents.html">AI intents</a></li><li><a href="handbook/database.html">The database layer</a></li><li><a href="handbook/errors.html">Errors and diagnostics</a></li><li><a href="cookbook.html">Cookbook</a></li><li><a href="handbook/layout.html">Project layout</a></li><li><a href="handbook/performance.html">Measured performance</a></li></ul></div><div class="group"><div class="group-title">Web library</div><ul><li><a href="web/index.html">midad-web</a></li><li><a href="web/request.html">Reading a request</a></li><li><a href="web/responses.html">Responses</a></li><li><a href="web/validate.html">Validation</a></li><li><a href="web/session.html">Sessions and cookies</a></li><li><a href="web/passwords.html">Passwords</a></li><li><a href="web/view.html">Views and escaping</a></li><li><a href="web/demo.html">A demo app</a></li></ul></div><div class="group"><div class="group-title">Reference</div><ul><li><a href="reference/index.html">Reference home</a></li><li><a href="reference/types.html">Types</a></li><li><a href="reference/builtins.html">Builtins</a></li><li><a href="reference/operators.html">Operators</a></li><li><a href="reference/layout.html">Layout rules</a></li><li><a href="reference/diagnostics.html">Diagnostic codes</a></li></ul></div><div class="group"><div class="group-title">CLI</div><ul><li><a href="cli/index.html">Command overview</a></li><li><a href="cli/check.html">midad check</a></li><li><a href="cli/run.html">midad run</a></li><li><a href="cli/build.html">midad build</a></li><li><a href="cli/fmt.html">midad fmt</a></li><li><a href="cli/new.html">midad new</a></li><li><a href="cli/vendor.html">midad vendor</a></li><li><a href="cli/ast.html">midad ast</a></li><li><a href="cli/explain.html">midad explain</a></li><li><a href="cli/spec.html">midad spec</a></li></ul></div><div class="group"><div class="group-title">Releases</div><ul><li><a href="releases/index.html">All releases</a></li><li><a href="releases/0-2-7.html">midad 0.2.7</a></li><li><a href="releases/0-2-6.html">midad 0.2.6</a></li><li><a href="releases/0-2-5.html">midad 0.2.5</a></li><li><a href="releases/0-2-4.html">midad 0.2.4</a></li><li><a href="releases/0-2-3.html">midad 0.2.3</a></li><li><a href="releases/0-2-2.html">midad 0.2.2</a></li><li><a href="releases/0-2-1.html">midad 0.2.1</a></li><li><a href="releases/0-2-0.html">midad 0.2.0</a></li><li><a href="releases/0-1-2.html">midad 0.1.2</a></li><li><a href="releases/0-1-1.html">midad 0.1.1</a></li><li><a href="releases/0-1-0.html">midad 0.1.0</a></li></ul></div><div class="group"><div class="group-title">Status</div><ul><li><a href="limits.html">What does not work yet</a></li><li><a href="readiness.html">Readiness score</a></li><li><a href="security.html">What is checked, and what is not</a></li></ul></div></aside>
+      </details>
+      <main id="main">
+    <nav class="crumbs" aria-label="Breadcrumb"><ol><li><a href="https://midad.dev/">midad</a></li><li aria-current="page">Launch</li></ol></nav>
+    <article>
+      <h1>midad: a Markdown file that runs</h1>
+      
+      <p>A small language where the file that explains the program is the program.</p>
+<p>midad is a programming language whose source files are Markdown. A <code>.md</code> file
+with an <code>midad:</code> header is a program: the prose is the documentation, and the
+fenced blocks are the code. <code>midad check</code> type-checks every block before
+anything runs. <code>midad run</code> executes the file. <code>midad build --native-all</code>
+compiles the typed subset to a native binary.</p>
+<figure class="video-embed">
+  <iframe src="https://www.youtube-nocookie.com/embed/GVWy9hwtpIE" title="One Markdown file is the whole program — midad" loading="lazy" allowfullscreen></iframe>
+</figure>
+
+<figure class="code plain" data-lang="text"><pre><code class="language-text">---
+midad: "0.1"
+module: hello
+---
+
+# Order report
+
+The prose stays. `total` adds the prices. The `exec` block prints.
+
+```fn
+function total(prices: list): number {
+  let sum = 0;
+  for p in prices {
+    sum = sum + int(p);
+  }
+  return sum;
+}
+```
+
+```exec
+let prices = [120, 45, 300, 16];
+print("orders: " + str(len(prices)));
+print("total: " + str(total(prices)));
+```
+</code></pre></figure>
+<figure class="code plain" data-lang="text"><pre><code class="language-text">$ midad run hello.md
+orders: 4
+total: 481
+</code></pre></figure>
+<p>The same program runs in the browser, on the playground page: write it, press Run,
+read the output. https://midad.dev/docs/playground/</p>
+<p>A file can also be a server. A route is a block, not a decorator:</p>
+<figure class="code plain" data-lang="text"><pre><code class="language-text">---
+midad: "0.1"
+module: api
+permissions:
+  listen: ["127.0.0.1:8787"]
+---
+
+# Todos
+
+```route:GET /todos/:id
+let id = get(get(req, "params"), "id");
+return respond(200, {"id": id});
+```
+</code></pre></figure>
+<figure class="code plain" data-lang="text"><pre><code class="language-text">$ curl http://127.0.0.1:8787/todos/42
+{"id":"42"}
+</code></pre></figure>
+<h2 id="two-properties-worth-having">Two properties worth having</h2>
+<p><strong>The documentation cannot drift.</strong> There is no second file to keep in sync,
+because the file that explains the program is the program. This site is built the
+same way: every code example on it is executed by the build, the build fails if
+an example stops printing the output printed next to it, and it runs twice so the
+two outputs have to match byte for byte.</p>
+<p>The same gate covers the web library at
+<a href="https://midad.dev/docs/web/">docs/web</a>: eight pages on the framework that ships
+with the language, every example on them executed by the build.</p>
+<p><strong>A program declares what it may touch.</strong> File, network, process and listen
+access is granted per program in the header, checked by <code>midad check</code> before
+anything runs, and enforced again at runtime. There is no ambient authority, and
+a native build refuses a wildcard grant outright, because a compiled binary has
+no permission table to consult. If a model wrote the file, the header is the part
+you can read before you run it.</p>
+<h2 id="what-it-does-not-do">What it does not do</h2>
+<ul>
+<li>No package manager, no registry, no lockfile. Also no libraries.</li>
+<li>No structs, records or enums. A map with string keys is the only record.</li>
+<li>Lists and maps are untyped, so <code>at(list, i)</code> returns <code>any</code> and needs a cast.</li>
+<li>No generics, no closures, no threads you create. <code>par</code> is the only parallel
+  construct.</li>
+<li>The native path is narrower than the language: routes with inline bodies, FFI,
+  blocking builtins and state persistence are refused by name.</li>
+<li>No debugger and no test framework. <code>midad check</code>, <code>midad fmt</code> and running the
+  program are the tooling.</li>
+</ul>
+<p>The full list is at <a href="https://midad.dev/docs/limits/">docs/limits</a>.</p>
+<h2 id="speed">Speed</h2>
+<p><code>midad run</code> interprets, and the interpreter is the slow path: on a loop it is
+tens of times slower than the same program compiled. <code>midad build --native-all</code>
+compiles the typed subset through <code>cc -O2</code> or through Cranelift, and a compiled
+route handler runs about three times the interpreted handler on the same work.
+That ratio held when the same driver was run on a second machine; the absolute
+milliseconds did not, which is why none are quoted here. The compiled path covers
+a subset and refuses the rest by name.</p>
+<p>Speed is not the claim of this launch. The measured numbers, the method and the
+caveats are at <a href="https://midad.dev/docs/handbook/performance/">docs/handbook/performance</a>,
+including the rows where midad is ahead and the rows where it is behind.</p>
+<h2 id="install">Install</h2>
+<figure class="code plain" data-lang="text"><pre><code class="language-text">cargo install midad
+</code></pre></figure>
+<p>Or take a prebuilt binary for Linux (x86-64, arm64) or macOS (Apple silicon,
+Intel) from the <a href="https://github.com/midadlang/midad/releases/latest">latest release</a>;
+each archive has a <code>.sha256</code> next to it. There is also a Homebrew tap and a
+build-from-source path on the
+<a href="https://midad.dev/docs/getting-started/install/">install page</a>.</p>
+<p>The C backend needs <code>cc</code>. The interpreter needs nothing.</p>
+<figure class="code plain" data-lang="text"><pre><code class="language-text">$ midad new notes
+$ cd notes &amp;&amp; midad run .
+</code></pre></figure>
+<h2 id="status">Status</h2>
+<p>Early, pre-1.0, version 0.2.2. One maintainer. No known users. No external
+security audit: the review in the repo was written by the authors. MIT licensed.</p>
+<p>There is an eval below this line, in the same post: pre-registered before the
+first run, one task, four languages, three models, one attempt each, both tables
+and every raw reply. It does not go the way we wanted, and it is the part worth
+reading.</p>
+<p>The code, the pre-registration and the raw replies:
+https://github.com/midadlang/midad</p>
+<h2 id="eval">The eval</h2>
+
+<p>The claim: a model writes midad right on the first attempt more often than Python,
+Go or TypeScript. The task, the prompts, the scoring rule and the definition of a
+first attempt were committed before a cell ran: one task, four languages, three
+models signed out on the same interface, one attempt per cell, no retries, no
+feedback. midad's prompt carries the language's own brief, because no model has
+seen midad; the other three get the task alone, which favours midad.</p>
+<table>
+<thead>
+<tr>
+<th>run 1</th>
+<th>midad</th>
+<th>Python</th>
+<th>Go</th>
+<th>TypeScript</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPT-6 Luna</td>
+<td>fail</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+</tr>
+<tr>
+<td>Claude Haiku 5.5</td>
+<td>fail</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+</tr>
+<tr>
+<td>Mistral Small 4</td>
+<td>fail</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+</tr>
+</tbody>
+</table>
+<p>All three midad failures are at line 1, in the frontmatter: <code>docs/LLM-BRIEF.md</code>
+said a frontmatter was required and never printed one, and pointed at an example
+file a model reading a pasted brief does not have. Three models, three different
+wrong shapes, the language never reached. That is a defect on our side, and the
+most useful thing run 1 produced.</p>
+<p>One disclosure that belongs with the numbers rather than in a footnote: the
+interface renders Markdown, and a midad program is fenced Markdown, so midad
+replies were mangled in capture. Python, Go and TypeScript contain no fences and
+were not affected, and the midad column is a lower bound rather than a clean
+result.</p>
+<p>Run 2, with the brief printing the frontmatter block verbatim and the answer
+format changed to a tilde fence with sentinel lines, the same instruction for all
+four languages:</p>
+<table>
+<thead>
+<tr>
+<th>run 2</th>
+<th>midad</th>
+<th>Python</th>
+<th>Go</th>
+<th>TypeScript</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GPT-6 Luna</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+</tr>
+<tr>
+<td>Claude Haiku 5.5</td>
+<td>fail</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+</tr>
+<tr>
+<td>Mistral Small 4</td>
+<td>not counted</td>
+<td>pass</td>
+<td>pass</td>
+<td>pass</td>
+</tr>
+</tbody>
+</table>
+<p>Luna passed first try with no feedback: correct frontmatter, correct tie-break,
+byte-identical output. Haiku failed on real code, writing <code>words = push(words, x)</code>
+when push mutates in place and returns nothing; <code>midad check</code> named the fix, one
+step after the point a first attempt is scored. Mistral's cell was lost to the
+interface: correct frontmatter, but the reply came back as bare Markdown and the
+closing <code>---</code> was rendered as a horizontal rule and dropped.</p>
+<p>Across both runs midad passed once in five scored cells, with one further run-2
+cell lost to the interface. Python, Go and TypeScript each passed all six of
+theirs. So this does not show that a model writes midad first time more often than
+the languages it is compared with; on this evidence it does not. What it shows is
+narrower: a model with no exposure to the language, given the language's own
+brief, produced a correct program on the first attempt with no feedback, and the
+one failure was a real mistake the checker described exactly.</p>
+<p>The brief now prints the frontmatter block, and the next run is the same task at a
+larger size, with more models, published the same way whichever way it goes.</p>
+<p>The pre-registration, all three amendments, every prompt, every raw reply and
+every extracted program are in the repository:
+https://github.com/midadlang/midad/tree/eval/preregistration-first-try</p>
+      
+    </article>
+    <aside class="limits-note">This page describes what works. What does not work yet is on <a href="limits.html">one page</a>.</aside>
+    <nav class="pager" aria-label="Previous and next page"></nav>
+    <footer>
+      <span>midad 0.2.7 &middot; MIT</span>
+      <a href="https://github.com/midadlang/midad/blob/main/website/content/launch.md">Edit this page</a>
+      <a href="https://github.com/midadlang/midad/blob/main/docs/LIMITS.md">Known limits</a>
+      <a href="security.html">Security record</a>
+    </footer>
+      </main>
+    <details class="toc" id="toc" open><summary>On this page</summary><ul><li class="l2"><a href="#two-properties-worth-having">Two properties worth having</a></li><li class="l2"><a href="#what-it-does-not-do">What it does not do</a></li><li class="l2"><a href="#speed">Speed</a></li><li class="l2"><a href="#install">Install</a></li><li class="l2"><a href="#status">Status</a></li></ul></details>
+    </div>
+    <script src="assets/docs.js"></script>
+    </body>
+    </html>
+    
