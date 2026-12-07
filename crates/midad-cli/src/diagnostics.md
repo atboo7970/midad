@@ -159,6 +159,7 @@ at the call site and carries its own advice.
 | `E0242` | error | unknown function `{name}` | `{name}` is declared in module `{module}`: call it as `{module}.{name}` |
 | `E0243` | error | `if let {}` needs {}, found {} | the value after `if let` is not the shape the pattern needs: `Some(...)` matches an option, `Ok(...)` and `Err(...)` match a result |
 | `E0260` | error | `{name}(...)` changes its first argument in place and answers nothing, so it has no value to use here | write `{name}(...)` as a statement of its own instead of `x = {name}(...)` |
+| `E0244` | error | the result of this call is unused | test it with `is_ok(...)`, or handle both sides with `if let Err(e) = ...` |
 | `E0245` | error | `?` needs an option or result value, found {} | `?` unwraps an option or a result; on any other value, write the check out with `if` |
 | `E0246` | error | `?` can only be used in a function that returns an option or result (this one returns {}) | make the enclosing function return an option or a result, or handle the failure where it happens |
 | `E0247` | error | the `par` accumulator `{acc}` is {}; only a number can be summed across threads | declare it as a number first: `let total = 0;` |

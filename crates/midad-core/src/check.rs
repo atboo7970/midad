@@ -726,6 +726,9 @@ impl<'p, 'a> Ctx<'p, 'a> {
         if want == Float && got == Int {
             d = d.help("write the literal with a decimal point, e.g. `1.0`");
         }
+        if want == Bool && got == Res {
+            d = d.help("a result is not a boolean: test it with `is_ok(...)`, or handle both sides with `if let Ok(v) = ...` and `if let Err(e) = ...`");
+        }
         // The hidden list a `for` loop binds is named by the parser; say what
         // the programmer wrote, not the spelled-out form.
         if matches!(&e.kind, ExprKind::Ident(n) if n.starts_with("__for_l")) {
@@ -883,8 +886,18 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 Stmt::Call { expr, .. } => {
                     let was = self.stmt_pos;
                     self.stmt_pos = true;
-                    self.expr(expr, scope);
+                    let ty = self.expr(expr, scope);
                     self.stmt_pos = was;
+                    // A result thrown away is a failure thrown away: `?`, `if let`
+                    // and `is_ok` are the three ways to spend one. An option is
+                    // not held to this rule; ignoring a missing file is a choice
+                    // the language has always allowed.
+                    if ty == Some(Res) {
+                        self.diags.push(
+                            Diagnostic::new("E0244", "the result of this call is unused", expr.span.start, expr.span.len)
+                                .help("test it with `is_ok(...)`, or handle both sides with `if let Err(e) = ...`"),
+                        );
+                    }
                 }
             }
         }
