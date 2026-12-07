@@ -960,6 +960,13 @@ impl<'p, 'a> Ctx<'p, 'a> {
                         d = Diagnostic::new("E0341", format!("`{n}` is a function, and a function name is not a value here"), e.span.start, e.span.len)
                             .help(format!("a function name can only be an argument for a `fn` parameter; to call it, write `{n}(...)`"));
                     }
+                    // `none` is the spelling everyone reaches for, and the
+                    // plain unknown-variable message sends them looking for a
+                    // missing import instead of the predicate (#47).
+                    if *n == "none" {
+                        d = Diagnostic::new("E0241", "`none` is not a value", e.span.start, e.span.len)
+                            .help("use `is_none(x)` to ask whether an option is empty, or `None` for the empty option itself");
+                    }
                     self.diags.push(d);
                     None
                 }

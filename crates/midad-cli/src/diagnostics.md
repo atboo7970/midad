@@ -155,7 +155,7 @@ at the call site and carries its own advice.
 | `E0234` | error | cannot assign to `{name}`: it is a `const` | declare it with `let {name} = ...` to make it mutable |
 | `E0235` | error | `{word}` outside a loop | `break` and `continue` only work inside a `while` loop |
 | `E0240` | error | assignment to undeclared variable `{name}` | declare it first with `let {name} = ...` |
-| `E0241` | error | unknown variable `{n}` | state `{n}` is declared in module `{module}`: write `{module}.{n}` |
+| `E0241` | error | unknown variable `{n}`; `none` is not a value | state `{n}` is declared in module `{module}`: write `{module}.{n}`; for `none`, use `is_none(x)` to ask whether an option is empty, or `None` for the empty option itself |
 | `E0242` | error | unknown function `{name}` | `{name}` is declared in module `{module}`: call it as `{module}.{name}` |
 | `E0243` | error | `if let {}` needs {}, found {} | the value after `if let` is not the shape the pattern needs: `Some(...)` matches an option, `Ok(...)` and `Err(...)` match a result |
 | `E0260` | error | `{name}(...)` changes its first argument in place and answers nothing, so it has no value to use here | write `{name}(...)` as a statement of its own instead of `x = {name}(...)` |

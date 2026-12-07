@@ -971,6 +971,9 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         *slot = v;
                         self.dirty = true;
                     } else {
+                        if *name == "none" {
+                            return rt(*span, "`none` is not a value: use `is_none(x)` to ask whether an option is empty".to_string());
+                        }
                         return rt(*span, format!("unknown variable `{name}`"));
                     }
                 }
@@ -1144,6 +1147,9 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
             },
             ExprKind::Ident(n) => match self.lookup(scopes, n) {
                 Some(v) => v,
+                None if *n == "none" => {
+                    return rt(e.span, "`none` is not a value: use `is_none(x)` to ask whether an option is empty".to_string())
+                }
                 None => return rt(e.span, format!("unknown variable `{n}`")),
             },
             ExprKind::List(items) => Value::List(Arc::new(items.iter().map(|i| self.eval(i, scopes)).collect::<R<Vec<_>>>()?)),

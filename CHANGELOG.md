@@ -32,6 +32,9 @@ what changed and what to do about it.
 
 ### Fixed
 
+- `none` gets a message of its own: "`none` is not a value", with `is_none(x)`
+  and `None` in the help. It used to read as an unknown variable, which sent
+  people looking for a missing import.
 - A `{{ ... }}` hole inside an attribute value parses when the expression holds
   a string literal, e.g. `div(data-id="{{ get(p, "id") }}")`. It was reported as
   an unclosed `{{`.

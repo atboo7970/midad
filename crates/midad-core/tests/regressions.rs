@@ -168,3 +168,13 @@ fn str_of_an_option_warns_and_still_prints() {
     rt.run_main().expect("run");
     assert_eq!(rt.capture.unwrap_or_default(), "Some(12)\n");
 }
+
+// #47: `none` is the spelling everyone reaches for, and the error has to say
+// what to write instead of sending them looking for a missing import.
+#[test]
+fn none_says_use_is_none() {
+    let src = format!("{HEAD}```exec\nlet r = read_file(\"a.txt\");\nif (r == none) {{\n  print(\"down\");\n}}\n```\n");
+    let (_p, d) = analyze(&src);
+    let hit = d.iter().find(|x| x.message.contains("`none` is not a value")).expect("a message about `none`");
+    assert!(hit.help.as_deref().unwrap_or("").contains("is_none"), "the help should name is_none: {hit:?}");
+}
