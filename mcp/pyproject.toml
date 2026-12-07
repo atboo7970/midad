@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "midad-mcp"
+version = "0.1.0"
+description = "An MCP server for midad, the AI-native language: the language agents write"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+authors = [{ name = "Mohamed Elbayoumi" }]
+keywords = ["mcp", "ai-native", "agents", "language", "markdown"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Topic :: Software Development :: Compilers",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://midad.dev"
+Repository = "https://github.com/midadlang/midad"
+Documentation = "https://midad.dev/docs/"
+
+[project.scripts]
+midad-mcp = "midad_mcp:main"
+
+[tool.setuptools]
+py-modules = ["midad_mcp"]
