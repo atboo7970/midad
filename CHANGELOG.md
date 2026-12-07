@@ -32,6 +32,13 @@ what changed and what to do about it.
 
 ### Fixed
 
+- `static:` serves `.webmanifest` as `application/manifest+json`, so a web app
+  can be installed. `.map`, `.xml` and `.csv` got types too; they were
+  `application/octet-stream` and are `application/json`, `application/xml` and
+  `text/csv`.
+- A function of your own whose name is a builtin's shadows it, and the type
+  error now says so: "`x.has` here is your own function, and its name shadows
+  the builtin `has(...)`".
 - `none` gets a message of its own: "`none` is not a value", with `is_none(x)`
   and `None` in the help. It used to read as an unknown variable, which sent
   people looking for a missing import.
