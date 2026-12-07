@@ -25,6 +25,15 @@ Where that holds today:
 - The audit of the dependency set runs in CI, not at run time
   (`.github/workflows/ci.yml`, the `audit` job).
 
+A macOS job that never got a runner is not a macOS failure. GitHub cancels
+hosted macOS jobs before the first step at about fifteen minutes, with no log
+archive at all (actions/runner#4833), so the result of `test-macos` alone cannot
+be read as "macOS broke". `ci.yml` therefore reports what that job actually did
+in a separate check, `macos-gate`: a real macOS failure blocks the merge, a
+cancellation with zero executed steps passes with a warning that names the run,
+and `.github/workflows/macos-nightly.yml` runs the same macOS work daily so a
+break that provisioning hid at merge time still surfaces within a day.
+
 The one check that is not settled before the program runs, named rather than
 hidden: a `net` grant is re-read at the `http_get`/`http_post` call
 (`crates/midad-core/src/runtime.rs`), because the URL can be built at run time

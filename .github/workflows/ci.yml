@@ -118,6 +118,51 @@ jobs:
       - name: test
         run: cargo test --workspace
 
+  # The required macOS check. A hosted macOS job can be cancelled before a
+  # single step runs: GitHub fails to assign a runner and cancels the job after
+  # about fifteen minutes, with no log archive (actions/runner#4833). That is a
+  # provisioning failure, not a macOS failure, and it must not block a merge;
+  # a macOS-only break still must. So this job decides from what test-macos
+  # actually did: failure blocks, success passes, and a cancellation with zero
+  # executed steps passes with a warning that names the run.
+  macos-gate:
+    needs: [test-macos]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: what the macOS job actually did
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RESULT: ${{ needs.test-macos.result }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          echo "test-macos concluded: $RESULT"
+          case "$RESULT" in
+            success)
+              echo "macOS ran and passed."
+              exit 0
+              ;;
+            failure)
+              echo "macOS ran and failed: a macOS-only break blocks this merge." >&2
+              exit 1
+              ;;
+          esac
+          steps=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100" \
+            --jq '[.jobs[] | select(.name == "test-macos")][0].steps | length')
+          echo "test-macos executed $steps step(s)"
+          if [ "$steps" = "0" ]; then
+            url="https://github.com/$REPO/actions/runs/$RUN_ID"
+            echo "::warning title=macOS job never got a runner::test-macos was cancelled before any step ran, which is the hosted-macOS provisioning bug (actions/runner#4833), not a macOS failure. See $url"
+            exit 0
+          fi
+          echo "macOS started work and was cancelled: treating it as a failure." >&2
+          exit 1
+
   # The release profile is a different optimisation level, which is where a
   # release-only path shows up. It is its own job because it is slow: the whole
   # suite built for release, which no sandbox with a command cap can finish.
