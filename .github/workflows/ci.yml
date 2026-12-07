@@ -118,6 +118,24 @@ jobs:
       - name: test
         run: cargo test --workspace
 
+  # The release profile is a different optimisation level, which is where a
+  # release-only path shows up. It is its own job because it is slow: the whole
+  # suite built for release, which no sandbox with a command cap can finish.
+  test-release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --release -- -D warnings
+      - name: test
+        run: cargo test --workspace --release
+
   # Known-vulnerability check on the dependency set. Advisory only for now: an
   # advisory in a transitive crate should be read, not block an unrelated change.
   audit:

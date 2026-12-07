@@ -50,11 +50,14 @@ What covers those cells instead:
 
 | cell | what runs | what stays uncovered |
 | --- | --- | --- |
-| `cargo test --release` on `midad-core`, `midad-rt`, `midad-native` and `midad` | `cargo test --workspace` in debug on Linux and macOS, and `cargo build --release`, which compiles every crate in the release profile and runs no release-profile test (`.github/workflows/ci.yml`) | a test that only fails under optimisation, which is the reason the pair exists |
+| `cargo test --release` on `midad-core`, `midad-rt`, `midad-native` and `midad` | the `test-release` job: `cargo clippy --workspace --all-targets --release` and `cargo test --workspace --release` on every push (`.github/workflows/ci.yml`) | nothing, once the job is green on the commit |
 | `cargo clippy --workspace --release --all-targets` | it has been cheap enough to run everywhere; a cap hit is handled the same way, one attempt and a stated gap | nothing, when it runs |
 
-A release-profile test job in CI would close the first row. It is not there
-yet, so the gap is real and written down rather than assumed away.
+The `test-release` job closes that row: it runs the whole suite in the release
+profile on every push, so a sandbox that cannot finish it locally is no longer
+the last word on whether it passes. What the sandbox does locally is the debug
+suite, the clippy pair and the cells above; the release tests are read from CI
+on the pushed commit, and the release notes say so.
 
 ## 1. Version and changelog
 
