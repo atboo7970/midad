@@ -846,6 +846,14 @@ fn rename_program<'a>(p: &mut Program<'a>, alias: Option<&str>, aliases: &BTreeS
         }
     }
     r.stmts(&mut p.exec);
+    // A `before` body runs in the same scope a route body does, so a call to an
+    // imported module function has to resolve there too. Without this the same
+    // call was E0242 in `before` and fine in a route or a function (#50).
+    for b in &mut p.before {
+        let mut locals: BTreeSet<&'a str> = BTreeSet::from(["req"]);
+        collect_locals(&b.body, &mut locals);
+        r.nested(locals).stmts(&mut b.body);
+    }
     for rt in &mut p.routes {
         // A route's handler is a name in the fence line, not an expression, so
         // the renamer has to resolve it here: `api.list` becomes the merged

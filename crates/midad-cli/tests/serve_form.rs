@@ -268,3 +268,59 @@ fn a_static_file_is_served_without_the_page_policy() {
     assert!(!r.contains("x-midad-static"), "the marker must not reach a client: {r}");
     drop(guard);
 }
+
+/// #50: a `before` block is a route body's scope, so it can call an imported
+/// module function, and the value it gets is that function's answer.
+#[test]
+fn a_before_block_calls_an_imported_function() {
+    let port = 0;
+    let d = tmp("before_import");
+    let errlog = d.join("stderr.log");
+    std::fs::create_dir_all(d.join("lib")).expect("mkdir");
+    std::fs::write(
+        d.join("lib/mw.md"),
+        "---\nmidad: \"0.1\"\nmodule: mw\n---\n\n```fn\nfunction stamp(): string {\n  return \"stamped\";\n}\n```\n",
+    )
+    .expect("write");
+    let file = d.join("main.md");
+    let src = format!(
+        "---\nmidad: \"0.1\"\nmodule: main\nimports: [\"./lib/mw.md\"]\npermissions:\n  listen: [\"127.0.0.1:{port}\"]\n---\n\n```before\nlet t = mw.stamp();\n```\n\n```route:GET /x\nreturn respond(200, t);\n```\n"
+    );
+    std::fs::write(&file, src).expect("write");
+    let child = Command::new(bin())
+        .arg("run")
+        .arg(&file)
+        .arg("--listen")
+        .arg(format!("127.0.0.1:{port}"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(std::fs::File::create(&errlog).expect("log file")))
+        .spawn()
+        .expect("spawn");
+    let guard = Guard(child);
+    let addr = bound_addr(&errlog);
+    assert!(wait_ready(addr, Duration::from_secs(15)), "the server never accepted a connection");
+    let r = request(addr, "GET", "/x", "text/plain", "");
+    assert!(r.starts_with("HTTP/1.1 200"), "{r}");
+    assert!(r.contains("stamped"), "the before block should have called the imported function: {r}");
+    drop(guard);
+}
+
+/// The same call resolves in all three places, which is the bug in #50: it
+/// resolved in a route and a function and not in `before`.
+#[test]
+fn an_imported_call_resolves_in_before_a_route_and_a_function() {
+    let d = tmp("before_three");
+    std::fs::create_dir_all(d.join("lib")).expect("mkdir");
+    std::fs::write(
+        d.join("lib/mw.md"),
+        "---\nmidad: \"0.1\"\nmodule: mw\n---\n\n```fn\nfunction stamp(): string {\n  return \"s\";\n}\n```\n",
+    )
+    .expect("write");
+    let file = d.join("main.md");
+    let src = "---\nmidad: \"0.1\"\nmodule: main\nimports: [\"./lib/mw.md\"]\npermissions:\n  listen: [\"127.0.0.1:8999\"]\n---\n\n```fn\nfunction go(): string {\n  return mw.stamp();\n}\n```\n\n```before\nlet t = mw.stamp();\n```\n\n```route:GET /x\nlet u = mw.stamp();\nreturn respond(200, u);\n```\n";
+    std::fs::write(&file, src).expect("write");
+    let out = Command::new(bin()).arg("check").arg(&file).output().expect("run check");
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(!err.contains("E0242"), "an imported function should resolve in all three places:\n{err}");
+    assert!(out.status.success(), "check failed:\n{err}");
+}

@@ -32,6 +32,9 @@ what changed and what to do about it.
 
 ### Fixed
 
+- A `before` block can call an imported module function. It was `E0242: unknown
+  function` there and fine in a route body and in a function body, because the
+  pass that resolves `module.fn` names never walked `before` blocks.
 - `http_get`/`http_post` accept a URL built from a granted prefix:
   `"https://api.example.test/" + path` checks clean when that host is granted,
   because the runtime checks the URL it actually requests against the same
