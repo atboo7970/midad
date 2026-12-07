@@ -115,6 +115,31 @@ has to be named, with the reason it could not be done earlier.
   replacing them, and `random.hex` stops the program when `/dev/urandom` cannot be
   read instead of returning something that only looks random.
 
+## The dependency floor, and why it is written down
+
+`cargo audit` runs in CI on every push, and it fails the run rather than warning:
+no workflow sets `continue-on-error`, so a red audit is a red build. It is only
+useful if the next person can tell a real advisory from a version we chose on
+purpose, so the floor is recorded here.
+
+**`serde_json` is pinned at 1.0.157, which is the patched version for both open
+advisories:**
+
+| advisory | what it is | patched in |
+| --- | --- | --- |
+| RUSTSEC-2026-0649 | a `RawValue` deserialized from a `serde_json::Map` can skip JSON validation and come out holding content that is not one valid JSON value | `>= 1.0.157` |
+| RUSTSEC-2026-0650 | a crafted nested `Value` with `"$serde_json::private::RawValue"` bypasses the 128-deep nesting limit and can overflow the stack (denial of service) | `>= 1.0.157` |
+
+Both were published 2026-12-06 and both are closed by 1.0.157, which is the
+newest published version of the crate. Nothing in the tree is on an affected
+version: there is one `serde_json` in `Cargo.lock`, at 1.0.157.
+
+When the audit goes red next, the order is: read the advisory id, check whether a
+newer version is patched, and move to it in the same commit as the lockfile
+change. If no patched version exists, the advisory and the exposure get written
+in this section in the same commit that records the decision, never by leaving
+the job allowed to fail.
+
 ## What a pinned artifact passes, measured
 
 A release is an artifact, not a commit, so this is what three pinned artifacts
