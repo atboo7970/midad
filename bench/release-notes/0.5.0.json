@@ -26,7 +26,7 @@
     {
       "what": "the scoreboard total",
       "value": "89",
-      "unit": "/100",
+      "unit": "of 100",
       "source": "docs/SCOREBOARD.md",
       "needle": "## 89/100"
     }

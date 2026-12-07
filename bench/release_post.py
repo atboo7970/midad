@@ -47,16 +47,29 @@ def changelog_section(version):
     end = re.search(r"^##\s", body, re.M)
     if end:
         body = body[: end.start()]
+    return date, bullets_of(body), []
+
+
+def bullets_of(body):
+    """The bullets of a changelog section, in order.
+
+    A section groups its bullets under `### Changed`, `### Added` and
+    `### Fixed`. A heading is not a wrapped tail of the bullet above it: the
+    first version of this reader glued "### Added" onto the end of the last
+    bullet before it, so the 0.5.0 post lost the break between groups.
+    """
     bullets = []
     for line in body.splitlines():
         s = line.strip()
+        if s.startswith("#"):
+            continue
         if s.startswith("- ") or s.startswith("* "):
             bullets.append(s[2:].strip())
         elif s and bullets:
             # the changelog wraps a bullet over several lines; the wrapped part
             # belongs to the bullet above it, not to a sentence of its own
             bullets[-1] = bullets[-1] + " " + s
-    return date, bullets, []
+    return bullets
 
 
 def manifest(version):
