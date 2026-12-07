@@ -4841,7 +4841,7 @@ fn build_expr<'s, M: Module>(
                 let vv = build_expr(cx, x, funcs, helpers, module)?;
                 if kv.ty != Ty::Str || vv.ty != Ty::Int {
                     return Err(NativeError::Unsupported(
-                        "native map literals only hold string keys and number values for now".into(),
+                        "a compiled program cannot hold a map of strings yet, though the interpreter can: run this program with `midad run` to use one".into(),
                     ));
                 }
                 let k_owned = own(cx, kv, helpers, module);
