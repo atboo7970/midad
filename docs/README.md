@@ -37,6 +37,9 @@ do yet. When a page and the code disagree, the code wins and the page is a bug.
 | [READINESS-SCORE.md](READINESS-SCORE.md) | The readiness score: one number for launch, six dimensions, and every measurement behind it |
 | [friction-log.md](friction-log.md) | What got in the way while writing real programs |
 | [APP-GAP-ANALYSIS.md](APP-GAP-ANALYSIS.md) | Could a Facebook-shaped multi-user app be built on this today, capability by capability |
+| [AGENTS.md](AGENTS.md) | Where midad stands next to Spring AI Agent, Koog, LangGraph, Mastra and Pydantic AI, and how to measure the one claim that can be a number |
+| [POSITION.md](POSITION.md) | The position in one page: a step a model wrote, in a file, that the runtime can refuse to run, and why the agent frameworks cannot |
+| [THESIS.md](THESIS.md) | The thesis, the antithesis and what survives: why the criterion moves when a model writes the code, with sources |
 
 ## Plans and work in progress
 
@@ -54,6 +57,7 @@ do yet. When a page and the code disagree, the code wins and the page is a bug.
 | --- | --- |
 | [macos.md](macos.md) | Install and run on macOS |
 | [vps-deploy.md](vps-deploy.md) | Put a site on a VPS |
+| [SEO.md](SEO.md) | How midad.dev is built for search engines and AI answer engines, and how to verify a page is live and correct |
 | [architecture.md](architecture.md) | How the pieces fit together |
 
 ## Elsewhere
