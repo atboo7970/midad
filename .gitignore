@@ -35,3 +35,4 @@ website/app/public/robots.txt
 website/app/public/sitemap.xml
 site/[0-9a-f]*.txt
 bench/rust/Cargo.lock
+website/app/public/assets/
