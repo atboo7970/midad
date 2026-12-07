@@ -66,6 +66,7 @@ CONTENT = ROOT / "website" / "content"
 # than restating them.
 WEB_LIB = ROOT / "lib" / "midad-web"
 ASSETS = ROOT / "website" / "assets"
+PUBLIC = ROOT / "website" / "app" / "public"
 SITE = ROOT / "site" / "docs"
 SITE_ROOT = ROOT / "site"
 
@@ -1007,9 +1008,13 @@ class Builder:
         if self.out.exists():
             shutil.rmtree(self.out)
         self.out.mkdir(parents=True)
-        shutil.copytree(ASSETS, self.out / "assets")
-        (self.root / "assets").mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ASSETS / "og-image.png", self.root / "assets" / "og-image.png")
+        # The assets have to land where Pages actually serves them: the app's
+        # own public directory, which the Angular build copies to the root of
+        # the artifact. Writing them under the static tree alone left every
+        # /assets/ URL - the og:image in every page head among them - a 404 on
+        # the live site.
+        shutil.copytree(ASSETS, self.out / "assets", dirs_exist_ok=True)
+        shutil.copytree(ASSETS, PUBLIC / "assets", dirs_exist_ok=True)
 
         pages = []
         for src, label in self.all_sources():
@@ -3164,6 +3169,19 @@ def check_site(builder, pages):
     """The files and the cross-references, checked against what was written."""
     problems = []
     root, out = builder.root, builder.out
+
+    # The og:image every page head advertises has to be a PNG where Pages
+    # serves it. A file in the repository is not the claim; the artifact is.
+    shipped_logo = PUBLIC / "assets" / "og-image.png"
+    if not shipped_logo.exists():
+        problems.append(f"og:image: {LOGO} is advertised but nothing ships at "
+                        f"{os.path.relpath(shipped_logo, ROOT)}")
+    elif shipped_logo.read_bytes()[:8] != b"\x89PNG\r\n\x1a\n":
+        problems.append(f"og:image: {LOGO} ships "
+                        f"{os.path.relpath(shipped_logo, ROOT)}, which is not a PNG")
+    for name in ("favicon-32.png", "docs.css"):
+        if not (PUBLIC / "assets" / name).exists():
+            problems.append(f"assets/{name}: advertised in every page head, not shipped")
 
     for name in ROOT_OUTPUTS:
         path = root / name
