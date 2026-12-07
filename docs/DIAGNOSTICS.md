@@ -107,67 +107,67 @@ at the call site and carries its own advice.
 | code | severity | message | fix |
 | --- | --- | --- | --- |
 | `E0001` | error | not an executable midad file: missing YAML frontmatter with a `midad:` version key | plain Markdown is never executed; start the file with `---`, `midad: "0.1"`, `module: name`, `---`. A file written before the rename may say `mdx: "0.1"` instead; that still works |
-| `E0002` | error | frontmatter is never closed with `---` | - |
-| `E0003` | error | unsupported language version `{}` (this parser supports "0.1") | - |
+| `E0002` | error | frontmatter is never closed with `---` | close the frontmatter with a line that is exactly `---`, then leave a blank line before the prose |
+| `E0003` | error | unsupported language version `{}` (this parser supports "0.1") | write `midad: "0.1"` in the frontmatter; that is the only language version this parser reads |
 | `E0004` | error | invalid module name `{}` | use letters, digits and underscores, starting with a letter |
-| `E0005` | error | invalid frontmatter: {e} | - |
+| `E0005` | error | invalid frontmatter: {e} | the message names the field: add a `module:` line, close the frontmatter with `---`, and keep every key at the left margin |
 | `E0006` | error | frontmatter has both `midad:` and `mdx:` version keys | keep one: `midad: "0.1"`. `mdx:` is only for files written before the rename |
-| `E0100` | error | - | - |
+| `E0100` | error | expression cannot be parsed | check the brackets and operators around the caret; a missing `)` or `,` is the usual cause |
 | `E0101` | error | `{open}` is never closed | add `{close}` where this `{open}` ends |
 | `E0102` | error | blocks are nested too deeply | move the inner part into its own function |
-| `E0110` | error | invalid command name `{name}` | - |
-| `E0111` | error | a ```fn block holds `function name(param: type): return {` declarations | - |
-| `E0120` | error | expected `name: type = value;` | - |
+| `E0110` | error | invalid command name `{name}` | use letters, digits and underscores, starting with a letter |
+| `E0111` | error | a ```fn block holds `function name(param: type): return {` declarations | a `fn` block holds `function name(param: type): return { ... }`; move statements into an `exec` block or into a function body |
+| `E0120` | error | expected `name: type = value;` | a declaration reads `let name: type = value;` inside a function body; `let` is required |
 | `E0121` | error | unknown type `{t}` | types: number, float, string, boolean, list, map, any |
-| `E0130` | error | parameter must look like `name: type` | - |
-| `E0140` | error | signature must look like `(number, float) -> float` | - |
-| `E0141` | error | unknown native field; expected lib, symbol or sig | - |
-| `E0142` | error | native block needs both `lib:` and `symbol:` | - |
-| `E0150` | error | unknown ai:intent field; expected name, input, output, prompt or fallback | - |
-| `E0151` | error | ai:intent needs `name:`, `output:` and `prompt:` | - |
-| `E0160` | error | invalid variable name `{name}` | - |
+| `E0130` | error | parameter must look like `name: type` | write the parameter as `name: type`, for example `id: number` |
+| `E0140` | error | signature must look like `(number, float) -> float` | write the signature as `(number, float) -> float`: the parameter types in brackets, then `->`, then the return type |
+| `E0141` | error | unknown native field; expected lib, symbol or sig | a `native` block takes `lib:`, `symbol:` and `sig:`, and nothing else |
+| `E0142` | error | native block needs both `lib:` and `symbol:` | a `native` block needs `lib:` naming the library and `symbol:` naming the function |
+| `E0150` | error | unknown ai:intent field; expected name, input, output, prompt or fallback | an `ai:intent` block takes `name:`, `input:`, `output:`, `prompt:` and `fallback:` |
+| `E0151` | error | ai:intent needs `name:`, `output:` and `prompt:` | add the three required keys: `name:`, `output:` and `prompt:` |
+| `E0160` | error | invalid variable name `{name}` | use letters, digits and underscores, starting with a letter; a name cannot start with a digit |
 | `E0161` | error | `{kw}` wants the `{{` at the end of the line, with the body on the lines below | put the opening brace last on its line, the statements under it, and `}` on its own line; a body on the same line as the `{` is not supported |
-| `E0162` | error | `{kw}` block is missing a closing `}}` | - |
-| `E0163` | error | unexpected text after `}}`: `{rest}` | - |
-| `E0164` | error | `if let` supports the `Some(name)`, `Ok(name)` and `Err(name)` patterns | - |
+| `E0162` | error | `{kw}` block is missing a closing `}}` | close the block with `}}` on a line of its own |
+| `E0163` | error | unexpected text after `}}`: `{rest}` | `}}` ends the block; move anything after it onto its own line |
+| `E0164` | error | `if let` supports the `Some(name)`, `Ok(name)` and `Err(name)` patterns | `if let` takes `Some(name)`, `Ok(name)` or `Err(name)`; write `if let Some(x) = value {` |
 | `E0165` | error | expected `;` at the end of the statement | terminate let/const/assignment/return/call statements with `;` |
-| `E0166` | error | `for` needs an opening brace at the end of the line: `for x in xs {` | - |
-| `E0170` | error | unknown HTTP method `{method}` | - |
-| `E0171` | error | route path must start with `/`, e.g. ```route:GET /items/:id | - |
-| `E0172` | error | invalid route handler `{h}` | - |
+| `E0166` | error | `for` needs an opening brace at the end of the line: `for x in xs {` | end the line with an opening brace: `for x in xs {` |
+| `E0170` | error | unknown HTTP method `{method}` | a route names one of GET, POST, PUT, PATCH or DELETE, in capitals |
+| `E0171` | error | route path must start with `/`, e.g. ```route:GET /items/:id | write the path with a leading slash, for example `route:GET /items/:id` |
+| `E0172` | error | invalid route handler `{h}` | a route takes a method, a path and at most a handler name: `route:GET /items api.list` |
 | `E0173` | error | route {} {} names handler `{}` and also has statements | keep one: either the handler name in the fence, or the statements in the body |
-| `E0180` | error | invalid type name `{n}` | - |
-| `E0181` | error | invalid interface name `{name}` | - |
-| `E0182` | error | a ```types block holds `type Name = <type>;` and `interface Name {` declarations | - |
-| `E0200` | error | `{name}` is already defined | - |
-| `E0201` | error | state `{}` is declared twice | - |
-| `E0202` | error | state initializers must be constant literals | - |
-| `E0203` | error | `{name}` is already declared in this scope | - |
-| `E0204` | error | route {} {} is defined twice | - |
-| `E0210` | error | function `{}` returns {} but not every path returns a value | - |
-| `E0220` | error | entry point `{e}` is not defined by any fn block | - |
-| `E0221` | error | entry point `{e}` must take no parameters | - |
-| `E0222` | error | no entry point: set `entry:` in the frontmatter, define fn:main, a route, a command, or an exec block | - |
+| `E0180` | error | invalid type name `{n}` | a type name starts with a letter and holds letters, digits and underscores |
+| `E0181` | error | invalid interface name `{name}` | an interface name starts with a letter and holds letters, digits and underscores |
+| `E0182` | error | a ```types block holds `type Name = <type>;` and `interface Name {` declarations | a `types` block holds `type Name = <type>;` and `interface Name { ... }` declarations, and nothing else |
+| `E0200` | error | `{name}` is already defined | rename one of the two definitions, or remove the duplicate |
+| `E0201` | error | state `{}` is declared twice | keep one `state:` block; a second one is refused because it would silently replace the first |
+| `E0202` | error | state initializers must be constant literals | start the state with a literal: a number, a string, a boolean, null, or a list or map of those |
+| `E0203` | error | `{name}` is already declared in this scope | rename the second declaration, or assign to the first one without `let` |
+| `E0204` | error | route {} {} is defined twice | two routes answer the same method and path: remove one, or change the path |
+| `E0210` | error | function `{}` returns {} but not every path returns a value | add a `return` at the end of the function, or make the last statement the returned value |
+| `E0220` | error | entry point `{e}` is not defined by any fn block | define the function named in `entry:`, or remove `entry:` and use a route, a command or an `exec` block |
+| `E0221` | error | entry point `{e}` must take no parameters | declare it with no parameters: `function main(): number {` |
+| `E0222` | error | no entry point: set `entry:` in the frontmatter, define fn:main, a route, a command, or an exec block | add `entry:`, a `fn:main` block, a `route:` block, a `command:` block or an `exec` block |
 | `E0230` | error | type mismatch: expected {}, found {} | write the literal with a decimal point, e.g. `1.0` |
-| `E0231` | error | cannot bind a void value | - |
-| `E0232` | error | `return` needs a {} value | - |
-| `E0233` | error | this block returns no value | - |
+| `E0231` | error | cannot bind a void value | the right-hand side returns nothing: call it as a statement, or call a function that returns a value |
+| `E0232` | error | `return` needs a {} value | `return` needs a value of the declared type; a function that returns nothing uses a bare `return;` |
+| `E0233` | error | this block returns no value | the block is used where a value is needed: return one, or use the block as a statement |
 | `E0234` | error | cannot assign to `{name}`: it is a `const` | declare it with `let {name} = ...` to make it mutable |
 | `E0235` | error | `{word}` outside a loop | `break` and `continue` only work inside a `while` loop |
 | `E0240` | error | assignment to undeclared variable `{name}` | declare it first with `let {name} = ...` |
 | `E0241` | error | unknown variable `{n}` | state `{n}` is declared in module `{module}`: write `{module}.{n}` |
 | `E0242` | error | unknown function `{name}` | `{name}` is declared in module `{module}`: call it as `{module}.{name}` |
-| `E0243` | error | `if let {}` needs {}, found {} | - |
+| `E0243` | error | `if let {}` needs {}, found {} | the value after `if let` is not the shape the pattern needs: `Some(...)` matches an option, `Ok(...)` and `Err(...)` match a result |
 | `E0260` | error | `{name}(...)` changes its first argument in place and answers nothing, so it has no value to use here | write `{name}(...)` as a statement of its own instead of `x = {name}(...)` |
-| `E0245` | error | `?` needs an option or result value, found {} | - |
-| `E0246` | error | `?` can only be used in a function that returns an option or result (this one returns {}) | - |
+| `E0245` | error | `?` needs an option or result value, found {} | `?` unwraps an option or a result; on any other value, write the check out with `if` |
+| `E0246` | error | `?` can only be used in a function that returns an option or result (this one returns {}) | make the enclosing function return an option or a result, or handle the failure where it happens |
 | `E0247` | error | the `par` accumulator `{acc}` is {}; only a number can be summed across threads | declare it as a number first: `let total = 0;` |
 | `E0248` | error | in a `par` body `{acc}` can only be updated as `{acc} = {acc} + value` | each thread keeps its own copy and the copies are added together at the end |
-| `E0249` | error | `return` is not allowed inside a `par` body | - |
-| `E0250` | error | a `par` body cannot contain another `par` | - |
-| `E0251` | error | `html:{name}` block is empty | - |
-| `E0252` | error | `html:{name}` is defined twice | - |
-| `E0253` | error | `html:{name}`: {m} | - |
+| `E0249` | error | `return` is not allowed inside a `par` body | a `par` body cannot return: give each branch a value and read the list `par` answers |
+| `E0250` | error | a `par` body cannot contain another `par` | flatten it: one `par` body, with the work inside it in a loop or a function |
+| `E0251` | error | `html:{name}` block is empty | an `html:` block needs its markup; an empty block renders nothing |
+| `E0252` | error | `html:{name}` is defined twice | two `html:` blocks carry the same name: rename one or remove it |
+| `E0253` | error | `html:{name}`: {m} | the message names the template problem; check the `{{ }}` placeholders and close every tag |
 | `E0254` | error | no `html:{t}` block in this program | add a ```html:NAME block with that name |
 | `E0255` | error | a `before` block runs before a route, and this program has no routes | add a `route:` block, or move this code into `exec` |
 | `E0256` | error | route handler `{}` is not a function in this program | a handler must be declared in a `fn` block and imported if it lives in a library |
@@ -179,9 +179,9 @@ at the call site and carries its own advice.
 | `E0304` | error | `persist: {p}` needs both `fs_read` and `fs_write` permission for that path | add "{p}" to `fs_read` and `fs_write` |
 | `E0305` | error | `static: "{dir}"` serves a directory, so it needs an `fs_read` grant that covers it | add `fs_read: ["{dir}/"]` under `permissions:` in the frontmatter |
 | `E0310` | error | import cycle: {} | a file cannot import itself, directly or through another file |
-| `E0311` | error | - | - |
+| `E0311` | error | cannot read an imported file | check that the path in `imports:` is relative to this file and that the file exists |
 | `E0312` | error | two imported files are both module `{alias}` | `{other_path}` and `{}`; import one of them `as another_name` |
-| `E0313` | error | import `{imp}` must name a `.md` file | - |
+| `E0313` | error | import `{imp}` must name a `.md` file | an import names a `.md` file, with the path relative to the importing file |
 | `E0314` | error | `{}` is imported but is not a midad program | an imported file needs the same YAML frontmatter as any other program: `---`, `midad: "0.1"`, `module: name`, `---` |
 | `E0315` | error | this file is imported, so its `exec` block will not run | an import adds declarations only: move the `exec` block to the program that runs, or make this file the entry point |
 | `E0316` | error | this file is imported, so its routes will not be served | an import adds declarations only: move the route to the program that serves it |
