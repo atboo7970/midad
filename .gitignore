@@ -3,6 +3,7 @@ target/
 todos.json
 examples/job-tracker/tracker
 *.o
+examples/notes.txt
 *.main.c
 
 
