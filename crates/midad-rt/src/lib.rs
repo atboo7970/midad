@@ -411,6 +411,62 @@ pub extern "C" fn midad_rt_map_put(m: i64, key: i64, v: i64) -> i64 {
     m
 }
 
+/// `del(m, key)`: the map without that key. Borrows `m` and `key`, returns an
+/// owned map, the convention `map_put` follows.
+///
+/// Deletion is by backward shift, the same as the C runtime's `mx_del`: after
+/// the hole is closed, every entry in the cluster behind it moves back into the
+/// hole unless its own home slot lies on the way. That keeps the probe loops in
+/// `map_find`, `map_put` and `midad_rt_map_has` free of a third slot state.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_del(m: i64, key: i64) -> i64 {
+    let m = map_reserve_owned(m);
+    let (len, slots) = unsafe { map_parts(m) };
+    if slots == 0 {
+        return m;
+    }
+    let mask = slots - 1;
+    let mut i = (map_hash(key) & mask as u64) as i64;
+    loop {
+        let (k, _) = map_slot(m, i);
+        if k == 0 {
+            // the key is not in the map; nothing to delete
+            return m;
+        }
+        if midad_rt_streq(k, key) == 1 {
+            break;
+        }
+        i = (i + 1) & mask;
+    }
+    let (k, _) = map_slot(m, i);
+    map_set_slot(m, i, 0, 0);
+    midad_rt_str_decref(k);
+    unsafe { std::ptr::write_unaligned((m + 16) as *mut i64, len - 1) };
+    let mut hole = i;
+    let mut scan = (hole + 1) & mask;
+    loop {
+        let (k, v) = map_slot(m, scan);
+        if k == 0 {
+            break;
+        }
+        let h = (map_hash(k) & mask as u64) as i64;
+        // `scan` keeps its slot when its home lies on the way from the hole to
+        // it; otherwise it moves back into the hole, which becomes the new one.
+        let stays = if hole <= scan {
+            h > hole && h <= scan
+        } else {
+            h > hole || h <= scan
+        };
+        if !stays {
+            map_set_slot(m, hole, k, v);
+            map_set_slot(m, scan, 0, 0);
+            hole = scan;
+        }
+        scan = (scan + 1) & mask;
+    }
+    m
+}
+
 /// The value for `key`; traps when the key is missing.
 #[no_mangle]
 pub extern "C" fn midad_rt_map_get(m: i64, key: i64) -> i64 {

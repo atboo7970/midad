@@ -19,8 +19,8 @@ if these rows disagree with it.
 | C builds | 54 |
 | C refuses by name | 15 |
 | C refuses, Cranelift builds (the documented fallback) | 5 |
-| Cranelift builds | 37 |
-| Cranelift refuses by name | 37 |
+| Cranelift builds | 38 |
+| Cranelift refuses by name | 36 |
 | cells that are a probe error rather than an answer | 0 |
 
 How to read a cell:
@@ -61,7 +61,7 @@ call site. `none` means no grant is needed in any backend.
 | `db.open` | ok | no, refused | yes | `db` plus the run-time path check |
 | `db.query` | ok | no, refused | yes | none |
 | `db.rollback` | ok | no, refused | yes | none |
-| `del` | ok | no, refused | yes | none |
+| `del` | ok | yes | yes | none |
 | `env.get` | ok | no, refused | no, refused | `env` |
 | `eval_source` | ok | no, refused | no, refused | `eval` |
 | `float` | ok | no, refused | yes | none |

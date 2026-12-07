@@ -502,3 +502,36 @@ print(crypto.hmac_sha256(\"Jefe\", \"what do ya want for nothing?\"));\n\
         }
     }
 }
+
+/// `del` on every path. Cranelift used to refuse it by name while the
+/// interpreter and the C backend answered, so a refusal here fails the test.
+/// The program never reads the map it deleted from, so it does not depend on
+/// whether a backend copies the map or works in place.
+#[test]
+fn del_agrees_on_every_path() {
+    let src: &'static str = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\n\
+let m = {\"a\": 1, \"b\": 2, \"c\": 3};\n\
+let n = del(m, \"b\");\n\
+print(join(keys(n), \",\"));\n\
+print(str(has(n, \"b\")));\n\
+print(str(len(keys(del(n, \"zz\")))));\n\
+```\n";
+    let want = String::from("a,c\nfalse\n2\n");
+    assert_eq!(interp(src), Ok(want.clone()), "interpreter");
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    if cc_ready() {
+        let out = tmp("del-c").join("prog");
+        midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8"))
+            .expect("c build");
+        assert_eq!(run_bin(&out), Ok(want.clone()), "C backend");
+    }
+    if archive_ready() {
+        let out = tmp("del-cl").join("prog");
+        match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => assert_eq!(run_bin(&out), Ok(want.clone()), "Cranelift backend"),
+            Err(e) => panic!("cranelift must build del: {e:?}"),
+        }
+    }
+}

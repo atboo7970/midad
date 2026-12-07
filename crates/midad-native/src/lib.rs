@@ -1129,6 +1129,7 @@ struct Helpers {
     map_keys: FuncId,
     map_new: FuncId,
     map_put: FuncId,
+    map_del: FuncId,
     map_get: FuncId,
     map_has: FuncId,
     map_decref: FuncId,
@@ -1741,6 +1742,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_map_keys", midad_rt::midad_rt_map_keys as *const u8);
     jb.symbol("midad_rt_map_new", midad_rt::midad_rt_map_new as *const u8);
     jb.symbol("midad_rt_map_put", midad_rt::midad_rt_map_put as *const u8);
+    jb.symbol("midad_rt_map_del", midad_rt::midad_rt_map_del as *const u8);
     jb.symbol("midad_rt_map_get", midad_rt::midad_rt_map_get as *const u8);
     jb.symbol("midad_rt_map_has", midad_rt::midad_rt_map_has as *const u8);
     jb.symbol("midad_rt_map_decref", midad_rt::midad_rt_map_decref as *const u8);
@@ -2025,6 +2027,9 @@ fn compile_into<M: Module>(
         let map_put = module
             .declare_function("midad_rt_map_put", Linkage::Import, &three)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let map_del = module
+            .declare_function("midad_rt_map_del", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let map_get = module
             .declare_function("midad_rt_map_get", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -2097,7 +2102,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, hmac_sha256_hex, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, hmac_sha256_hex, str_list_decref, map_keys, map_new, map_put, map_del, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
@@ -4840,6 +4845,25 @@ fn build_expr<'s, M: Module>(
             }
             let k_owned = own(cx, k, helpers, module);
             emit_builder_call(cx, helpers.map_put, m, &[k_owned, v.val], Ty::MapS, helpers, module)?
+        }
+        ExprKind::Call("del", args) if args.len() == 2 => {
+            let m = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let k = build_expr(cx, &args[1], funcs, helpers, module)?;
+            if m.ty != Ty::MapS || k.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native del() needs (map, string key)".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.map_del, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[m.val, k.val]);
+            drop_temp(cx, k, helpers, module);
+            let results = cx.builder.inst_results(call);
+            let raw = match results.first() {
+                Some(r) => *r,
+                None => return Err(NativeError::Backend("map_del produced no value".into())),
+            };
+            drop_temp(cx, m, helpers, module);
+            V { val: raw, ty: Ty::MapS, owned: true }
         }
         ExprKind::Call("get", args) if args.len() == 2 => {
             let m = build_expr(cx, &args[0], funcs, helpers, module)?;
