@@ -373,6 +373,7 @@ NAV = [
         ("web/session.md", "Sessions and cookies"),
         ("web/passwords.md", "Passwords"),
         ("web/view.md", "Views and escaping"),
+        ("web/uploads.md", "Uploads"),
         ("web/demo.md", "A demo app"),
     ]),
     ("Reference", [
@@ -906,10 +907,30 @@ class Builder:
                     continue
                 parts = line.split(None, 2)
                 method, path = parts[0], parts[1]
-                body = parts[2].encode() if len(parts) > 2 else None
+                body = None
+                content_type = None
+                if len(parts) > 2:
+                    rest = parts[2]
+                    if rest.startswith("file "):
+                        # `file FIELD NAME BYTES`: a multipart body carrying one
+                        # file part, so a page can exercise `upload` for real.
+                        # BYTES is written literally and cannot contain a space.
+                        _, field, filename, payload = rest.split(None, 3)
+                        boundary = "midad-example-boundary"
+                        body = (
+                            f"--{boundary}\r\n"
+                            f'Content-Disposition: form-data; name="{field}"; filename="{filename}"\r\n'
+                            "Content-Type: application/octet-stream\r\n\r\n"
+                            f"{payload}\r\n"
+                            f"--{boundary}--\r\n"
+                        ).encode()
+                        content_type = f"multipart/form-data; boundary={boundary}"
+                    else:
+                        body = rest.encode()
+                        content_type = "application/json"
                 req = urllib.request.Request(f"http://{addr}{path}", data=body, method=method)
-                if body is not None:
-                    req.add_header("content-type", "application/json")
+                if content_type is not None:
+                    req.add_header("content-type", content_type)
                 try:
                     with urllib.request.urlopen(req, timeout=10) as r:
                         status, payload = r.status, r.read().decode()

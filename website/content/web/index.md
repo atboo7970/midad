@@ -22,6 +22,10 @@ renders its own file from the repository.
 [A demo app](demo.md) is the seventh file: six routes and one piece of state,
 served by the build on every run of this site, with the responses asserted.
 
+[Uploads](uploads.md) is not a module: `upload` is a builtin. That page covers
+the one thing the modules cannot, a file part that arrives as a handle rather
+than a string, and the grant and the two caps that come with writing it.
+
 Every module is reached by name, because midad has modules: a route says
 `responses.ok(...)`, not `web_ok(...)`. That is the difference between a library
 that asks you to remember its prefix and one that has a name of its own.

@@ -39,7 +39,7 @@ A check earns the share of its points its measurement supports, and a check that
 | check | measured, and where it came from | earned |
 | --- | --- | ---: |
 | page validation | every page is checked for one H1, a description, a canonical URL, a table header, a language on every code block and a link target that exists, and the site workflow builds twice and compares the bytes (`website/build.py`, `.github/workflows/pages.yml`) | 3 of 3 |
-| examples executed | 110 examples across the site's pages, each run at build time with its output compared against the text printed next to it (`website/content/`, `website/build.py`) | 3 of 3 |
+| examples executed | 112 examples across the site's pages, each run at build time with its output compared against the text printed next to it (`website/content/`, `website/build.py`) | 3 of 3 |
 | reference generated from the compiler | 5 reference pages from `midad spec` and `midad explain`, one page per diagnostic code (91 codes), and the CLI page from the binary's own usage text (`website/build.py` (`build_generated`), `midad spec --json`, `midad explain --json`) | 3 of 3 |
 | surface and gaps covered | 18 of 18 capabilities have a page; 8 of 10 gaps are named in docs/LIMITS.md (not named there: time zones and local time, structured diagnostics in JSON for editors) (`website/content/`, `docs/LIMITS.md`) | 1.86 of 2 |
 | claims tested | 10 claim tests in `docs_claims.rs` (permissions, sentences, links), and 4 test files that hold a document to the thing that generates it (`crates/midad-cli/tests/`) | 2 of 2 |
