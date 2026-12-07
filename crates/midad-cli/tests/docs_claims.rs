@@ -328,3 +328,69 @@ fn every_page_that_names_the_version_names_the_workspace_one() {
         "README.md does not say the tree is at {v}"
     );
 }
+
+/// The landing page's claim about the backends, held to the report that
+/// measures it.
+///
+/// The page used to say that on every example on the site the interpreter and
+/// both native backends print the same output. Nothing measured that: the site
+/// build runs the interpreter only and compares it to the output printed beside
+/// the example, and the three-path comparison is CI's, over the examples that
+/// build, which is what `bench/examples-parity.json` records. So the page may
+/// state the report's count and nothing wider, and a report that changes
+/// without the sentence changing fails here.
+#[test]
+fn the_landing_page_states_what_the_parity_report_measures() {
+    let report: serde_json::Value = serde_json::from_str(&read("bench/examples-parity.json"))
+        .expect("bench/examples-parity.json is one JSON object");
+    let covered = report["covered"]
+        .as_u64()
+        .expect("the report counts the examples it covered");
+    let buildable = report["buildable"]
+        .as_u64()
+        .expect("the report counts the examples that build");
+    assert_eq!(
+        buildable, covered,
+        "the parity report built {buildable} examples and covered {covered}"
+    );
+    let mismatched = report["mismatched"]
+        .as_array()
+        .expect("the report lists mismatches");
+    assert!(
+        mismatched.is_empty(),
+        "the parity report has mismatches: {mismatched:?}"
+    );
+    for row in report["rows"].as_array().expect("the report has rows") {
+        let name = row["example"].as_str().unwrap_or("?");
+        for path in ["interpreter", "cranelift", "c"] {
+            assert!(
+                row[path].is_object(),
+                "the report's row for {name} does not name the {path} path"
+            );
+        }
+    }
+
+    let html = read("site/landing.html");
+    assert!(
+        !html.contains("On every example on this site"),
+        "site/landing.html claims every example on the site runs on all three paths"
+    );
+
+    // Each language's sentence, and the count in it, has to be the report's.
+    for (anchor, lang) in [
+        ("examples that build on all three paths", "en"),
+        ("التي تُبنى على المسارات الثلاثة", "ar"),
+    ] {
+        let at = html
+            .find(anchor)
+            .unwrap_or_else(|| panic!("site/landing.html has no {lang} sentence about the three paths"));
+        let before = html[..at].trim_end();
+        let reversed: String = before.chars().rev().take_while(char::is_ascii_digit).collect();
+        let digits: String = reversed.chars().rev().collect();
+        assert_eq!(
+            digits,
+            covered.to_string(),
+            "the {lang} sentence in site/landing.html says {digits:?} examples; the parity report covered {covered}"
+        );
+    }
+}
