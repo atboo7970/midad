@@ -438,3 +438,37 @@ fn a_compiled_binary_refuses_a_private_address() {
         Err(e) => panic!("cranelift build: {e:?}"),
     }
 }
+
+/// `crypto.sha256` on every path, held to the published vectors. Cranelift used
+/// to refuse it by name while the interpreter and the C backend answered, so a
+/// refusal here fails the test rather than counting as allowed.
+#[test]
+fn crypto_sha256_agrees_on_every_path() {
+    let src: &'static str = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\n\
+print(crypto.sha256(\"abc\"));\n\
+print(crypto.sha256(\"\"));\n\
+print(crypto.sha256(\"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq\"));\n\
+print(crypto.sha256(\"é\"));\n\
+```\n";
+    let want = String::from("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n\
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n\
+248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1\n\
+4a99557e4033c3539de2eb65472017cad5f9557f7a0625a09f1c3f6e2ba69c4c\n");
+    assert_eq!(interp(src), Ok(want.clone()), "interpreter");
+    let (p, d) = midad_core::analyze(src);
+    assert!(d.iter().all(|x| x.is_warning()), "{d:?}");
+    let p = p.expect("program");
+    if cc_ready() {
+        let out = tmp("sha256-c").join("prog");
+        midad_native::c_backend::build_program_c(&p, out.to_str().expect("utf-8"))
+            .expect("c build");
+        assert_eq!(run_bin(&out), Ok(want.clone()), "C backend");
+    }
+    if archive_ready() {
+        let out = tmp("sha256-cl").join("prog");
+        match midad_native::build_program_executable(&p, out.to_str().expect("utf-8")) {
+            Ok(_) => assert_eq!(run_bin(&out), Ok(want.clone()), "Cranelift backend"),
+            Err(e) => panic!("cranelift must build crypto.sha256: {e:?}"),
+        }
+    }
+}

@@ -1123,6 +1123,7 @@ struct Helpers {
     replace: FuncId,
     substr: FuncId,
     chars: FuncId,
+    sha256_hex: FuncId,
     str_list_decref: FuncId,
     map_keys: FuncId,
     map_new: FuncId,
@@ -1733,6 +1734,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_replace", midad_rt::midad_rt_replace as *const u8);
     jb.symbol("midad_rt_substr", midad_rt::midad_rt_substr as *const u8);
     jb.symbol("midad_rt_chars", midad_rt::midad_rt_chars as *const u8);
+    jb.symbol("midad_rt_sha256_hex", midad_rt::midad_rt_sha256_hex as *const u8);
     jb.symbol("midad_rt_str_list_decref", midad_rt::midad_rt_str_list_decref as *const u8);
     jb.symbol("midad_rt_map_keys", midad_rt::midad_rt_map_keys as *const u8);
     jb.symbol("midad_rt_map_new", midad_rt::midad_rt_map_new as *const u8);
@@ -1994,6 +1996,9 @@ fn compile_into<M: Module>(
         let lower = module
             .declare_function("midad_rt_lower", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let sha256_hex = module
+            .declare_function("midad_rt_sha256_hex", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let replace = module
             .declare_function("midad_rt_replace", Linkage::Import, &three)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -2087,7 +2092,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
@@ -4498,6 +4503,27 @@ fn build_expr<'s, M: Module>(
             match cx.builder.inst_results(call).first() {
                 Some(r) => V { val: *r, ty: Ty::Str, owned: true },
                 None => return Err(NativeError::Backend(format!("{name} produced no value"))),
+            }
+        }
+        // crypto.sha256(s): the interpreter's lowercase hex digest, from the
+        // runtime's copy of the same algorithm.
+        ExprKind::Call("crypto.sha256", args) if args.len() == 1 => {
+            let s = build_expr(cx, &args[0], funcs, helpers, module)?;
+            if s.ty != Ty::Str {
+                return Err(NativeError::Unsupported(
+                    "native crypto.sha256() needs a string".into(),
+                ));
+            }
+            let callee = module.declare_func_in_func(helpers.sha256_hex, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[s.val]);
+            drop_temp(cx, s, helpers, module);
+            match cx.builder.inst_results(call).first() {
+                Some(r) => V { val: *r, ty: Ty::Str, owned: true },
+                None => {
+                    return Err(NativeError::Backend(
+                        "crypto.sha256 produced no value".into(),
+                    ))
+                }
             }
         }
         // chars(s): a list of one-character strings, each owned by the list.

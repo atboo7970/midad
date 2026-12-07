@@ -28,6 +28,8 @@
 //!   callers check `is_some` first.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
+mod sha256;
+
 /// The shared empty string block: static, never freed.
 static EMPTY: [i64; 2] = [-1, 0];
 
@@ -1359,6 +1361,15 @@ pub extern "C" fn midad_rt_upper(s: i64) -> i64 {
 #[no_mangle]
 pub extern "C" fn midad_rt_lower(s: i64) -> i64 {
     alloc_block(block_to_string(s).to_lowercase().as_bytes())
+}
+
+/// `crypto.sha256(s)`: the lowercase hex digest of the string's bytes, in a new
+/// block. Same answer as the interpreter's `crypto.sha256`, which is the only
+/// thing the paths are required to share.
+#[no_mangle]
+pub extern "C" fn midad_rt_sha256_hex(s: i64) -> i64 {
+    let bytes = unsafe { block_bytes(s) };
+    alloc_block(sha256::to_hex(&sha256::sha256(bytes)).as_bytes())
 }
 
 #[no_mangle]
