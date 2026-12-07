@@ -103,6 +103,13 @@ generated page by hand.
 | `docs/READINESS-SCORE.md` | `python3 bench/readiness.py` | the `the readiness score reproduces its own page` step in `.github/workflows/ci.yml` |
 | `docs/readiness-external.json` | `python3 bench/readiness.py --online` | nothing automatic: it is a dated read of GitHub and crates.io, and each entry carries its URL and the date it was read |
 | the reference pages, `limits`, `security` and the releases pages | `python3 website/build.py` | `.github/workflows/pages.yml` |
+| `site/index.html` | `cd site && ../target/release/midad run site.md export` | the `the published page is the export of site.md` step in `.github/workflows/ci.yml` |
+
+A claim can also live in a file generated *from* the page that holds it.
+`site/site.md` carries the landing copy, so a sentence changed in
+`site/landing.html` is also in `site/index.html`, the export of `site.md`. Change
+the source, then regenerate every export of it; the ci step named above fails
+until you do, and it names the file.
 
 `bench/score.py` dates what it prints from the commit that last touched the
 artifact it measured, so a page goes stale without anyone editing it. It goes
