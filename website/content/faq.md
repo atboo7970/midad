@@ -16,7 +16,7 @@ same questions are in the machine-readable index at
 
 midad is a programming language whose source files are Markdown. A `.md` file
 with a `midad:` header is a program: the prose is documentation and the fenced
-blocks are the code, with `state`, `fn`, `route:`, `cmd` and `exec` blocks each
+blocks are the code, with `state`, `fn`, `route:`, `command:` and `exec` blocks each
 in the place a reader would look for them. There is no second file to keep in
 sync, because the document and the program are the same document. The
 [tour](tour/index.md) builds one program in steps, and the
