@@ -17,7 +17,7 @@
 //! by their consumer when not stored.
 #![deny(clippy::unwrap_used, clippy::expect_used)]
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The phase a long build is in, when a caller wants to say so. The CLI
 /// installs a hook so its progress line can name the step; a library caller
@@ -1797,7 +1797,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_parse_int", midad_rt::midad_rt_parse_int as *const u8);
     jb.symbol("midad_rt_float_to_int", midad_rt::midad_rt_float_to_int as *const u8);
     let mut module = JITModule::new(jb);
-    let funcs = compile_into(program, &mut module, None, &[], &HashMap::new())?;
+    let funcs = compile_into(program, &mut module, None, &[], &HashMap::new(), None)?;
     module
         .finalize_definitions()
         .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -1837,7 +1837,13 @@ pub fn compile_object_with(
     )
     .map_err(|e| NativeError::Backend(e.to_string()))?;
     let mut module = ObjectModule::new(builder);
-    let funcs = compile_into(program, &mut module, Some(entry), extra_exports, overrides)?;
+    // Only what `entry` can reach, plus the exports the caller asked for: a
+    // helper in an imported module that `entry` never calls is not this
+    // build's business (#38).
+    let mut roots: Vec<&str> = vec![entry];
+    roots.extend(extra_exports.iter().copied());
+    let allow = reachable(program, &roots);
+    let funcs = compile_into(program, &mut module, Some(entry), extra_exports, overrides, Some(&allow))?;
     let product = module.finish();
     let bytes = product
         .emit()
@@ -1851,6 +1857,115 @@ pub fn export_name(name: &str) -> String {
     format!("midad_fn_{name}")
 }
 
+/// Whether a function is part of this build.
+fn allowed(allow: Option<&HashSet<String>>, name: &str) -> bool {
+    match allow {
+        Some(a) => a.contains(name),
+        None => true,
+    }
+}
+
+/// Every function the roots can reach, directly or through a call.
+///
+/// `--native FN` compiled every function in every imported module, so a helper
+/// `FN` never calls could fail the build (#38). A program that passes functions
+/// as arguments is left alone: the compiler makes a copy per function passed to
+/// a `fn` parameter, and a name-based walk cannot see those copies, so guessing
+/// there would drop a body that is called.
+fn reachable(program: &Program<'_>, roots: &[&str]) -> HashSet<String> {
+    if program.functions.iter().any(|f| !f.with.is_empty()) {
+        return program.functions.iter().map(|f| f.name.to_string()).collect();
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut queue: Vec<String> = roots.iter().map(|r| (*r).to_string()).collect();
+    while let Some(n) = queue.pop() {
+        if !seen.insert(n.clone()) {
+            continue;
+        }
+        let Some(f) = program.functions.iter().find(|f| f.name == n) else {
+            continue;
+        };
+        let mut called: Vec<&str> = Vec::new();
+        for s in &f.body {
+            called_in_stmt(s, &mut called);
+        }
+        for c in called {
+            if !seen.contains(c) && program.functions.iter().any(|f| f.name == c) {
+                queue.push(c.to_string());
+            }
+        }
+    }
+    seen
+}
+
+fn called_in_stmt<'a>(s: &'a Stmt<'a>, out: &mut Vec<&'a str>) {
+    match s {
+        Stmt::Let { expr, .. } | Stmt::Set { expr, .. } => called_in_expr(expr, out),
+        Stmt::Return { expr: Some(e), .. } => called_in_expr(e, out),
+        Stmt::Return { expr: None, .. } | Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        Stmt::If { cond, then, els, .. } => {
+            called_in_expr(cond, out);
+            for s in then {
+                called_in_stmt(s, out);
+            }
+            for s in els {
+                called_in_stmt(s, out);
+            }
+        }
+        Stmt::IfLet { expr, then, els, .. } => {
+            called_in_expr(expr, out);
+            for s in then {
+                called_in_stmt(s, out);
+            }
+            for s in els {
+                called_in_stmt(s, out);
+            }
+        }
+        Stmt::While { cond, body, .. } => {
+            called_in_expr(cond, out);
+            for s in body {
+                called_in_stmt(s, out);
+            }
+        }
+        Stmt::Par { lo, hi, body, .. } => {
+            called_in_expr(lo, out);
+            called_in_expr(hi, out);
+            for s in body {
+                called_in_stmt(s, out);
+            }
+        }
+        Stmt::Call { expr, .. } => called_in_expr(expr, out),
+    }
+}
+
+fn called_in_expr<'a>(e: &'a Expr<'a>, out: &mut Vec<&'a str>) {
+    match &e.kind {
+        ExprKind::Call(n, args) => {
+            out.push(n);
+            for a in args {
+                called_in_expr(a, out);
+            }
+        }
+        ExprKind::List(items) => {
+            for a in items {
+                called_in_expr(a, out);
+            }
+        }
+        ExprKind::Map(pairs) => {
+            for (k, v) in pairs {
+                called_in_expr(k, out);
+                called_in_expr(v, out);
+            }
+        }
+        ExprKind::Unary(_, a) | ExprKind::Try(a) => called_in_expr(a, out),
+        ExprKind::Binary(_, a, b) => {
+            called_in_expr(a, out);
+            called_in_expr(b, out);
+        }
+        _ => {}
+    }
+}
+
 /// Shared compilation pipeline: declares helpers, then every scalar-subset
 /// function, then builds bodies. Generic over the module backend (JIT or
 /// object). `export` names the single function to give external linkage.
@@ -1860,6 +1975,7 @@ fn compile_into<M: Module>(
     export: Option<&str>,
     extra_exports: &[&str],
     overrides: &ParamMap<'_>,
+    allow: Option<&HashSet<String>>,
 ) -> Result<HashMap<String, FuncSig>, NativeError> {
     let helpers = {
         let mut cat_sig = Signature::new(CallConv::SystemV);
@@ -2128,7 +2244,7 @@ fn compile_into<M: Module>(
     // Pass 1: declare every scalar-subset function.
     let mut funcs: HashMap<String, FuncSig> = HashMap::new();
     for f in &program.functions {
-        if !native_with(&rets, &param_map, &err_map, f) {
+        if !native_with(&rets, &param_map, &err_map, f) || !allowed(allow, f.name) {
             continue;
         }
         let params: Vec<Ty> = match param_map.get(f.name) {
@@ -2204,7 +2320,7 @@ fn compile_into<M: Module>(
     let mut ctx = module.make_context();
     let mut fb_ctx = FunctionBuilderContext::new();
     for f in &program.functions {
-        if !native_with(&rets, &param_map, &err_map, f) {
+        if !native_with(&rets, &param_map, &err_map, f) || !allowed(allow, f.name) {
             continue;
         }
         let sig = match funcs.get(f.name) {
@@ -2224,7 +2340,15 @@ fn compile_into<M: Module>(
         );
         {
             let mut b = FunctionBuilder::new(&mut ctx.func, &mut fb_ctx);
-            build_body(&mut b, f, &funcs, &helpers, &program.html, &states, &program.intents, &mut *module)?;
+            build_body(&mut b, f, &funcs, &helpers, &program.html, &states, &program.intents, &mut *module)
+                .map_err(|e| match e {
+                    // The message says what the backend cannot do; without the
+                    // function it is impossible to find (#38).
+                    NativeError::Unsupported(m) => {
+                        NativeError::Unsupported(format!("{m} (in function `{}`)", f.name))
+                    }
+                    other => other,
+                })?;
             b.finalize();
         }
         module
