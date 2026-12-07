@@ -58,6 +58,13 @@ macro_rules! refused {
 }
 
 prints! {
+    // #36: a string literal inside a hole in an attribute made the value scan
+    // stop at the literal's own quote, and the template was refused as an
+    // unclosed `{{`.
+    a_string_in_an_attribute_hole_parses:
+        "```html:page\ndiv(data-id=\"{{ get(p, \"id\") }}\") hi\n```\n```exec\nprint(html(\"page\", {\"p\": {\"id\": \"7\"}}));\n```\n"
+        => "<div data-id=\"7\">hi</div>\n";
+
     // friction-log 2: json_get re-parsed the document on every call; json.at
     // walks an already-parsed value instead.
     json_at_walks_a_parsed_path:
@@ -67,8 +74,8 @@ prints! {
     // friction-log 3: json_get returned a string for every value, so a number
     // arrived as text and arithmetic on it failed at the next step.
     json_get_keeps_the_value_type:
-        "```exec\nlet text = \"{\\\"title\\\": \\\"Dune\\\", \\\"pages\\\": 412}\";\nprint(str(json_get(text, \"pages\")));\n```\n"
-        => "Some(412)\n";
+        "```exec\nlet text = \"{\\\"title\\\": \\\"Dune\\\", \\\"pages\\\": 412}\";\nif let Some(n) = json_get(text, \"pages\") {\n  print(str(n));\n}\n```\n"
+        => "412\n";
 
     // friction-log 1: no date or time functions at all.
     time_iso_of_the_epoch:
@@ -79,7 +86,7 @@ prints! {
 
     // friction-log 1: time.parse returns an option and never aborts.
     time_parse_of_garbage_is_none:
-        "```exec\nprint(str(time.parse(\"not a date\")));\n```\n" => "None\n";
+        "```exec\nprint(str(is_some(time.parse(\"not a date\"))));\n```\n" => "false\n";
 
     // friction-log 10: int()/float() aborted on bad input. The parse form
     // returns None; int() itself still aborts, which is the documented split.

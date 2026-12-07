@@ -257,8 +257,21 @@ fn parse_attrs<'a>(rest: &'a str, off: usize) -> Result<(Vec<Attr<'a>>, &'a str)
     }
     let b = rest.as_bytes();
     let mut quote: Option<u8> = None;
+    // A `{{ ... }}` hole may hold a string literal, and its quote is not the
+    // quote that ends the attribute value (#36).
+    let mut hole = false;
     let mut close = None;
     for (i, &c) in b.iter().enumerate().skip(1) {
+        if !hole && c == b'{' && b.get(i + 1) == Some(&b'{') {
+            hole = true;
+            continue;
+        }
+        if hole {
+            if c == b'}' && b.get(i + 1) == Some(&b'}') {
+                hole = false;
+            }
+            continue;
+        }
         match quote {
             Some(q) if c == q => quote = None,
             Some(_) => {}
@@ -299,7 +312,23 @@ fn parse_attrs<'a>(rest: &'a str, off: usize) -> Result<(Vec<Attr<'a>>, &'a str)
                 let q = ib[i];
                 i += 1;
                 let vs = i;
-                while i < ib.len() && ib[i] != q {
+                let mut hole = false;
+                while i < ib.len() {
+                    if !hole && ib[i] == b'{' && ib.get(i + 1) == Some(&b'{') {
+                        hole = true;
+                        i += 2;
+                        continue;
+                    }
+                    if hole && ib[i] == b'}' && ib.get(i + 1) == Some(&b'}') {
+                        hole = false;
+                        i += 2;
+                        continue;
+                    }
+                    // Inside a hole the value ends at `}}`, not at a quote:
+                    // `data-id="{{ get(p, "id") }}"` is one value (#36).
+                    if !hole && ib[i] == q {
+                        break;
+                    }
                     i += 1;
                 }
                 if i >= ib.len() {
