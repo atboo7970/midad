@@ -1180,6 +1180,14 @@ fn build(sources: &Sources, path: &str, flags: &[String], mut rep: Option<CmdRep
                         Some(format!("built {out} (native executable via C, whole program)")),
                         0,
                     ),
+                    Err(midad_native::NativeError::Unsupported(why)) => bail(
+                        rep,
+                        format!(
+                            "the C backend does not cover this program ({why}); `--native-all` without `--backend` tries the Cranelift fallback, and `midad run` runs it in the interpreter"
+                        ),
+                        None,
+                        1,
+                    ),
                     Err(e) => bail(rep, format!("c backend failed: {e}"), None, 1),
                 };
             }
@@ -1199,11 +1207,40 @@ fn build(sources: &Sources, path: &str, flags: &[String], mut rep: Option<CmdRep
                         );
                     }
                     Err(midad_native::NativeError::Unsupported(why)) => {
-                        let note = format!("c backend cannot build this program ({why}); using the Cranelift backend");
-                        match rep.as_mut() {
-                            Some(r) => r.note(note),
-                            None => outln!("{note}"),
-                        }
+                        // The note used to say "using the Cranelift backend"
+                        // before the attempt, so a program that neither backend
+                        // covers was told it was falling back and then failed
+                        // with "unsupported in native subset". The attempt comes
+                        // first now, and the message describes what happened.
+                        return match midad_native::build_program_executable(&prog, &out) {
+                            Ok(()) => {
+                                if let Some(r) = rep.as_mut() {
+                                    r.note(format!(
+                                        "the C backend does not cover this program ({why}); the Cranelift backend built it"
+                                    ));
+                                }
+                                done(
+                                    rep,
+                                    "done",
+                                    vec![
+                                        ("out", serde_json::json!(out)),
+                                        ("backend", serde_json::json!("cranelift")),
+                                    ],
+                                    Some(format!(
+                                        "built {out} (native executable via Cranelift; the C backend does not cover this program: {why})"
+                                    )),
+                                    0,
+                                )
+                            }
+                            Err(e) => bail(
+                                rep,
+                                format!(
+                                    "no native build for this program: the C backend does not cover it ({why}), and the Cranelift backend refused it too ({e}); `midad run` runs it in the interpreter"
+                                ),
+                                None,
+                                1,
+                            ),
+                        };
                     }
                     Err(e) => {
                         return bail(rep, format!("c backend failed: {e}"), None, 1);
