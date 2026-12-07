@@ -132,3 +132,11 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+      - uses: actions/checkout@v4
+      - name: tell IndexNow what this deploy published
+        # After the deploy, not before: IndexNow fetches the key file from the
+        # site to prove the submitter owns it, so a submission only counts once
+        # the new build is what the host serves. The script waits for that file
+        # and submits every URL in the live sitemap, which is the list the build
+        # generated, not a list kept by hand.
+        run: python3 website/indexnow_ping.py
