@@ -161,3 +161,24 @@ fn a_post_to_a_host_outside_the_grant_is_a_static_error() {
 fn a_post_to_a_dead_port_answers_none() {
     assert_eq!(run_post("http://127.0.0.1:1/x", "b", "text/plain", "http://127.0.0.1:1"), Ok("none\n".to_string()));
 }
+
+/// A grant that ends in `/` is a prefix, and the checker promises exactly that
+/// to a computed target: `"http://h:1/" + path` is accepted because the runtime
+/// checks the URL it actually requests against the same grant (#54). Before the
+/// fix this file checked green and then failed at run time with "denied".
+#[test]
+fn a_prefix_grant_covers_a_url_built_by_concatenation() {
+    let port = serve(1);
+    let net = format!("http://127.0.0.1:{port}/");
+    let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  net: [\"{net}\"]\n---\n```exec\nconst p = \"ok\";\nprint(unwrap_or(http_get(\"{net}\" + p), \"none\"));\n```\n");
+    let (prog, d) = analyze(&src);
+    assert!(d.iter().all(|d| d.is_warning()), "static errors: {d:?}");
+    let prog = prog.expect("program");
+    let mut rt = Runtime::new(&prog).expect("runtime");
+    rt.capture = Some(String::new());
+    rt.fuel = 1_000_000;
+    if let Err(e) = rt.run_main() {
+        panic!("run failed: {}", e.message);
+    }
+    assert_eq!(rt.capture.unwrap_or_default(), "hello\n");
+}

@@ -133,7 +133,18 @@ pub fn plan_with(url: &str, policy: Policy<'_>) -> Result<Option<Pin>, Refusal> 
         Policy::Grants(net) => net,
         Policy::PublicOnly => &[],
     };
-    let explicit = net.iter().any(|p| p.eq_ignore_ascii_case(&format!("{scheme}://{auth}")));
+    // A grant that names this authority counts, whether it stops at the origin
+    // (`http://127.0.0.1:8811`) or carries a path (`http://127.0.0.1:8811/`).
+    // The second form is a prefix grant the checker promises to a computed
+    // target (#54); refusing it here for a private address made the promise
+    // false one layer down. Which URLs it covers is still `net_ok`'s decision.
+    let explicit = net.iter().any(|p| match p.split_once("://") {
+        Some((s, rest)) => {
+            let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+            s.eq_ignore_ascii_case(scheme) && host.eq_ignore_ascii_case(&auth)
+        }
+        None => false,
+    });
     let literal = host.parse::<IpAddr>().ok();
     let local_name = host.eq_ignore_ascii_case("localhost");
     let addrs: Vec<SocketAddr> = match literal {
