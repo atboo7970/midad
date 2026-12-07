@@ -160,3 +160,16 @@ string, number or float, so a loop over a list of lists is refused by name on a
 native build.
 
 Next: [Routes and serving](routes.md).
+
+## Rules that cost people a day
+
+Two things about a template line that the syntax section leaves implicit, both
+reported after a two-day build (#50):
+
+- **A line is an element, or text after `|`.** A line that begins with a hole is
+  neither, so a comment on its own line is refused: `{{! note }}` alone is
+  `E0253: does not start with an element name`. Write `| {{! note }}` to keep it
+  as text, or put the comment inside an element's text.
+- **A hole is an expression, not a statement.** `{{ get(p, "id") }}` is fine; a
+  `let` inside a hole is not a template line. Compute in code, then bind the
+  value for the hole.
