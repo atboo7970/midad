@@ -210,10 +210,5 @@
     "failures": []
    }
   ]
- },
- "js": {
-  "passed": 0,
-  "total": 0,
-  "detail": []
  }
 }
