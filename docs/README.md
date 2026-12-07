@@ -36,6 +36,7 @@ do yet. When a page and the code disagree, the code wins and the page is a bug.
 | [SCOREBOARD.md](SCOREBOARD.md) | The scoreboard, and `scoreboard-history.json` behind it |
 | [READINESS-SCORE.md](READINESS-SCORE.md) | The readiness score: one number for launch, six dimensions, and every measurement behind it |
 | [friction-log.md](friction-log.md) | What got in the way while writing real programs |
+| [APP-GAP-ANALYSIS.md](APP-GAP-ANALYSIS.md) | Could a Facebook-shaped multi-user app be built on this today, capability by capability |
 
 ## Plans and work in progress
 
