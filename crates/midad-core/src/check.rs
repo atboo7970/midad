@@ -176,6 +176,16 @@ pub fn net_ok(list: &[String], url: &str) -> bool {
     if list.iter().any(|p| p == "*" || p == url) {
         return true;
     }
+    // A grant that ends in `/` carries a path, so it is a prefix: every URL
+    // built under it is covered. The checker already promises that to a
+    // computed target (`"http://h:1/" + path`), and the runtime checks the URL
+    // it actually requests through this same function, so the promise has to
+    // hold here too (#54). A grant without the trailing `/` is an origin and is
+    // matched exactly below, because a text prefix would also cover a longer
+    // host that merely starts with the same letters.
+    if list.iter().any(|p| p.ends_with('/') && url.starts_with(p.as_str())) {
+        return true;
+    }
     let base = match url.split_once("://") {
         Some((scheme, rest)) => {
             let host = rest.split(['/', '?', '#']).next().unwrap_or("");
