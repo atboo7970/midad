@@ -4,6 +4,14 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.5.1 - 2026-12-07
+
+0.5.0 shipped with `serde_json` 1.0.154, which has two open advisories. This release moves to 1.0.157 and changes nothing else.
+
+### Changed
+
+- **`serde_json` 1.0.154 to 1.0.157**, which closes RUSTSEC-2026-0649 and RUSTSEC-2026-0650 ("Deserializing RawValue from Map skips JSON validation"). The crate reaches the tree through `midad-rt`, which links into emitted code, and through the CLI. No language, checker, runtime or backend behaviour changes: the upgrade is the whole diff outside the version numbers, and every gate runs again on it. The audit job on this commit is the proof that both IDs are gone; it was red on 0.5.0 with exactly these two.
+
 ## 0.5.0 - 2026-12-07
 
 The release that makes the checker say what to write. Most of it is messages: a warning that could not fire, a permission error that sent you looking for a grant you already had, a fence tag with one wrong character that turned code into prose, and `explain` printing a dash where the fix belongs. The frontmatter parser is new, because the old one is deprecated and carries an unpatched advisory.

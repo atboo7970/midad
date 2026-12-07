@@ -1,0 +1,11 @@
+{
+  "headline": "two advisories closed, nothing else",
+  "why": "0.5.0 shipped with serde_json 1.0.154, which carries two advisories, and the audit job that would have said so was allowed to fail. 0.5.1 moves the crate to 1.0.157 and changes nothing else: same language, same checker, same runtime, same backends, every gate run again. The point of the release is that a dependency tree is part of what a release is, and the numbers below are unchanged because nothing about performance or surface moved.",
+  "numbers": [
+    {"what": "200,000 template renders, Cranelift backend", "value": "93", "unit": "ms", "source": "BENCHMARKS.md", "needle": "| midad, Cranelift backend | 406 ms | 93 ms |"},
+    {"what": "200,000 template renders, Go 1.26.6", "value": "149", "unit": "ms", "source": "BENCHMARKS.md", "needle": "| Go 1.26.6 | 147 ms | 149 ms |"},
+    {"what": "builtins Cranelift builds", "value": "39", "unit": "of 74", "source": "docs/BUILTIN-SUPPORT.md", "needle": "| Cranelift builds | 39 |"},
+    {"what": "the scoreboard total", "value": "89", "unit": "of 100", "source": "docs/SCOREBOARD.md", "needle": "## 89/100"}
+  ],
+  "limits": ["Backends", "Concurrency", "Uploads"]
+}
