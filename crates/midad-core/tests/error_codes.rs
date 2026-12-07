@@ -375,3 +375,8 @@ fn e0248_par_accumulator_updated_in_a_non_additive_way() {
         &format!("{HEAD}\n```exec\nlet total = 0;\npar i in 0..2 with total {{\n  total = i;\n}}\nprint(str(total));\n```\n"),
     );
 }
+
+#[test]
+fn e0244_result_is_ignored() {
+    expect("E0244", &format!("{HEAD}\n```exec\nOk(1);\n```\n"));
+}
