@@ -181,14 +181,15 @@ if let Some(text) = read_file("books.json") {
 
 ```exec
 let book = {"title": "Dune", "pages": 412, "read": false};
-let ok = write_file("books.json", json.stringify(book));
+let ok = is_ok(write_file("books.json", json.stringify(book)));
 print(str(ok));
 ```
 
     true
 
-`write_file` returns `boolean`, not an option: it reports success and nothing
-else. Map keys are sorted on output, so the same value always produces the same
+`write_file` returns a `result`: `Ok(bytes written)` on success, `Err` with the
+OS message on failure, so `is_ok` answers the question the old boolean answered
+and the message is there when the answer is no. Map keys are sorted on output, so the same value always produces the same
 bytes and a test can compare strings.
 
 ## A subcommand in the same file

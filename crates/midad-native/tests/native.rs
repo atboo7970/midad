@@ -148,7 +148,7 @@ fn string_memory_is_reclaimed() {
 
 #[test]
 fn stdlib_files_roundtrip() {
-    let p = prog("```fn\nfunction roundtrip(data: string): string {\n  if (write_file(\"/tmp/mdx_stdlib_test.txt\", data)) {\n    return unwrap_or(read_file(\"/tmp/mdx_stdlib_test.txt\"), \"read failed\");\n  }\n  return \"write failed\";\n}\n```\n");
+    let p = prog("```fn\nfunction roundtrip(data: string): string {\n  if (is_ok(write_file(\"/tmp/mdx_stdlib_test.txt\", data))) {\n    return unwrap_or(read_file(\"/tmp/mdx_stdlib_test.txt\"), \"read failed\");\n  }\n  return \"write failed\";\n}\n```\n");
     let mut j = compile(&p).expect("compile");
     assert_eq!(
         j.call("roundtrip", &[Ret::Str("hello mdx".to_string())]),

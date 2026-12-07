@@ -180,7 +180,7 @@ not declared.
 
 ```exec
 let doc = "{\"books\": [{\"title\": \"Dune\", \"pages\": 412}]}";
-let ok = write_file("books.json", doc);
+let ok = is_ok(write_file("books.json", doc));
 print(str(ok));
 if let Some(text) = read_file("books.json") {
   print(text);

@@ -16,7 +16,7 @@ permissions:
   fs_write: ["data/out.txt"]
 ---
 ```exec
-print(write_file("data/out.txt", "OVERWRITTEN"));
+print(is_ok(write_file("data/out.txt", "OVERWRITTEN")));
 ```
 MD
 cd "$ARENA/proj"

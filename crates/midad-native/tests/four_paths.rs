@@ -221,7 +221,7 @@ fn runtime_refusals_use_one_scheme_and_the_same_message() {
 fn a_write_into_a_missing_directory_names_the_directory() {
     let dir = format!("midad-no-such-dir-{}", std::process::id());
     let text = format!(
-        "---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  fs_write: [\"./{dir}/\"]\n---\n\n```exec\nprint(str(write_file(\"./{dir}/x.txt\", \"hi\")));\n```\n"
+        "---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  fs_write: [\"./{dir}/\"]\n---\n\n```exec\nprint(is_ok(write_file(\"./{dir}/x.txt\", \"hi\")));\n```\n"
     );
     let src: &'static str = Box::leak(text.into_boxed_str());
     let err = interp(src).expect_err("a write into a missing directory must be refused");

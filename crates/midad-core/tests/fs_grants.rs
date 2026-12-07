@@ -94,11 +94,11 @@ fn writes_work_inside_and_never_outside() {
     let d = scratch("write");
     let base = d.to_str().expect("utf8");
     let g = format!("\"{base}/data/\"");
-    let ok = run(&program("", &g, &format!("let p = \"{base}/\" + \"data/new.txt\";\nprint(write_file(p, \"hi\"));")));
+    let ok = run(&program("", &g, &format!("let p = \"{base}/\" + \"data/new.txt\";\nprint(is_ok(write_file(p, \"hi\")));")));
     assert_eq!(ok.as_deref(), Ok("true\n"));
     assert_eq!(std::fs::read_to_string(d.join("data/new.txt")).expect("read"), "hi");
     for rel in ["data/../evil.txt", "evil.txt", "data/nodir/evil.txt"] {
-        let r = run(&program("", &g, &format!("let p = \"{base}/\" + \"{rel}\";\nprint(write_file(p, \"x\"));")));
+        let r = run(&program("", &g, &format!("let p = \"{base}/\" + \"{rel}\";\nprint(is_ok(write_file(p, \"x\")));")));
         match r {
             // A path inside the grant whose directory is missing is refused for
             // that reason: the grant is already there, so a missing-permission
@@ -157,7 +157,7 @@ fn a_symlink_at_the_granted_path_is_refused() {
     let read = format!("print(unwrap_or(read_file(\"{base}/link.txt\"), \"NONE\"));");
     let e = run(&program(&grant, &grant, &read)).expect_err("a symlinked grant must be denied");
     assert!(e.contains("denied"), "{e}");
-    let write = format!("print(str(write_file(\"{base}/link.txt\", \"x\")));");
+    let write = format!("print(is_ok(write_file(\"{base}/link.txt\", \"x\")));");
     let e = run(&program(&grant, &grant, &write)).expect_err("a symlinked grant must be denied");
     assert!(e.contains("denied"), "{e}");
     let real = format!("\"{base}/secret.txt\"");
@@ -172,7 +172,7 @@ fn an_exact_grant_writes_a_file_that_does_not_exist_yet() {
     let d = scratch("newwrite");
     let base = d.to_str().expect("utf8");
     let grant = format!("\"{base}/new.txt\"");
-    let exec = format!("print(str(write_file(\"{base}/new.txt\", \"hi\")));");
+    let exec = format!("print(is_ok(write_file(\"{base}/new.txt\", \"hi\")));");
     assert_eq!(run(&program("", &grant, &exec)).as_deref(), Ok("true\n"));
     assert_eq!(std::fs::read_to_string(d.join("new.txt")).expect("read back"), "hi");
 }
@@ -209,7 +209,7 @@ fn a_dangling_symlink_inside_the_directory_cannot_carry_a_write_out() {
     std::os::unix::fs::symlink(&planted, d.join("data/dangling.txt")).expect("symlink");
     let base = d.to_str().expect("utf8");
     let g = format!("\"{base}/data/\"");
-    let exec = format!("let p = \"{base}/\" + \"data/dangling.txt\";\nprint(str(write_file(p, \"x\")));");
+    let exec = format!("let p = \"{base}/\" + \"data/dangling.txt\";\nprint(is_ok(write_file(p, \"x\")));");
     let r = run(&program("", &g, &exec));
     assert!(
         !planted.exists(),
@@ -249,7 +249,7 @@ fn a_symlink_in_the_middle_of_a_path_cannot_carry_a_write_out() {
     std::os::unix::fs::symlink(&outside, d.join("data/mid")).expect("symlink");
     let base = d.to_str().expect("utf8");
     let g = format!("\"{base}/data/\"");
-    let exec = format!("let p = \"{base}/\" + \"data/mid/new.txt\";\nprint(str(write_file(p, \"x\")));");
+    let exec = format!("let p = \"{base}/\" + \"data/mid/new.txt\";\nprint(is_ok(write_file(p, \"x\")));");
     let r = run(&program("", &g, &exec));
     assert!(!outside.join("new.txt").exists(), "a middle symlink carried a write out: {r:?}");
     match r {
@@ -277,10 +277,10 @@ fn a_grant_under_a_symlinked_parent_covers_only_the_real_directory() {
     std::os::unix::fs::symlink(d.join("real"), d.join("plink")).expect("symlink");
     let base = d.to_str().expect("utf8");
     let g = format!("\"{base}/plink/sub/\"");
-    let inside = format!("let p = \"{base}/\" + \"plink/sub/in.txt\";\nprint(str(write_file(p, \"ok\")));");
+    let inside = format!("let p = \"{base}/\" + \"plink/sub/in.txt\";\nprint(is_ok(write_file(p, \"ok\")));");
     assert_eq!(run(&program("", &g, &inside)).as_deref(), Ok("true\n"));
     assert_eq!(std::fs::read_to_string(real.join("in.txt")).expect("read back"), "ok");
-    let out = format!("let p = \"{base}/\" + \"plink/sub/../../elsewhere/evil.txt\";\nprint(str(write_file(p, \"x\")));");
+    let out = format!("let p = \"{base}/\" + \"plink/sub/../../elsewhere/evil.txt\";\nprint(is_ok(write_file(p, \"x\")));");
     let r = run(&program("", &g, &out));
     assert!(!elsewhere.join("evil.txt").exists(), "climbed out of the grant: {r:?}");
     match r {

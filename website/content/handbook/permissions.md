@@ -103,7 +103,7 @@ permissions:
 ---
 
 ```exec
-fs.write("out.txt", "next to the program");
+let w = fs.write("out.txt", "next to the program");
 print(fs.read("out.txt"));
 ```
 ````

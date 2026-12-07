@@ -29,7 +29,7 @@ failures return `""`/`false`. This design replaces both.
 ## Stdlib signatures after the change
 
     read_file(path: string): string?
-    write_file(path: string, contents: string): boolean
+    write_file(path: string, contents: string): result
     http_get(url: string): string?
     json_get(json: string, path: string): string?
 
