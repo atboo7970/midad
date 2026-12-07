@@ -178,3 +178,21 @@ fn none_says_use_is_none() {
     let hit = d.iter().find(|x| x.message.contains("`none` is not a value")).expect("a message about `none`");
     assert!(hit.help.as_deref().unwrap_or("").contains("is_none"), "the help should name is_none: {hit:?}");
 }
+
+// #45: a granted prefix covers every URL the concatenation can build, because
+// the runtime checks the URL it actually requests against the same grant.
+#[test]
+fn a_granted_prefix_covers_a_computed_url() {
+    let ok = "---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  net: [\"http://127.0.0.1:8811\"]\n---\n```fn\nfunction get_it(path: string): option {\n  return http_get(\"http://127.0.0.1:8811/\" + path);\n}\n```\n".to_string();
+    let d = analyze(&ok).1;
+    assert!(!d.iter().any(|x| x.code == "E0300"), "a granted prefix should pass: {d:?}");
+    let bad = ok.replace("http://127.0.0.1:8811/\" + path", "http://elsewhere.test/\" + path");
+    let d = analyze(&bad).1;
+    assert!(d.iter().any(|x| x.code == "E0300"), "a prefix the grant does not cover must still be refused: {d:?}");
+    // A prefix that does not close the authority is refused: `"http://h:1" +
+    // "@evil.test"` is a different host, and a native build has no net check at
+    // run time.
+    let open_host = ok.replace("http://127.0.0.1:8811/\" + path", "http://127.0.0.1:8811\" + path");
+    let d = analyze(&open_host).1;
+    assert!(d.iter().any(|x| x.code == "E0300"), "a prefix without the slash must be refused: {d:?}");
+}

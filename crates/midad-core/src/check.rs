@@ -202,6 +202,23 @@ pub fn perm_ok(cap: &str, list: &[String], target: &str, dir: &std::path::Path) 
     has_perm(list, target)
 }
 
+/// The leftmost literal of a `+` chain: what a computed URL is built on.
+fn literal_prefix_of<'a>(e: &'a Expr<'a>) -> Option<&'a str> {
+    match &e.kind {
+        ExprKind::Str(s) => Some(s.as_str()),
+        ExprKind::Binary(BinOp::Add, l, _) => literal_prefix_of(l),
+        _ => None,
+    }
+}
+
+/// Whether a URL's literal prefix ends after its authority, so nothing a suffix
+/// adds can change the host. `"http://h:1" + "@evil.test"` parses as userinfo
+/// and a host of `evil.test`, and a native build has no net check at run time
+/// to catch that, so the prefix has to carry the `/`.
+fn authority_closed(u: &str) -> bool {
+    u.split_once("://").is_some_and(|(_, rest)| rest.contains('/'))
+}
+
 /// A file grant that ends in `/` or `/**` names a directory: every path under it
 /// is allowed, nothing outside it.
 pub fn is_dir_grant(grant: &str) -> bool {
@@ -1183,10 +1200,22 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     // a directory grant covers a computed file path: the runtime
                     // checks the real path against it before touching the file
                     let dir_ok = matches!(cap, "fs_read" | "fs_write" | "db") && list.iter().any(|p| is_dir_grant(p));
-                    if !dir_ok && !list.iter().any(|p| p == "*") {
+                    // `"http://h:8811/" + path` can only change the path, and the
+                    // runtime checks the URL it actually requests against the
+                    // same grant, so a granted prefix covers every URL the
+                    // concatenation can build (#45).
+                    let net_prefix_ok = cap == "net"
+                        && literal_prefix_of(target.unwrap_or(e)).is_some_and(|pre| {
+                            authority_closed(pre) && perm_ok("net", list, pre, &self.prog.dir)
+                        });
+                    if !dir_ok && !net_prefix_ok && !list.iter().any(|p| p == "*") {
                         self.diags.push(
                             Diagnostic::new("E0300", format!("`{name}` with a computed target needs `{cap}: [\"*\"]` or a directory grant such as `{cap}: [\"data/\"]`"), e.span.start, e.span.len)
-                                .help("either use a literal target, grant a directory, or grant the wildcard explicitly"),
+                                .help(if cap == "net" {
+                                "either use a literal target, grant the wildcard explicitly, or build the URL from a granted prefix that ends after the host, e.g. `\"https://api.example.test/\" + path`"
+                            } else {
+                                "either use a literal target, grant a directory, or grant the wildcard explicitly"
+                            }),
                         );
                     }
                 }

@@ -32,6 +32,11 @@ what changed and what to do about it.
 
 ### Fixed
 
+- `http_get`/`http_post` accept a URL built from a granted prefix:
+  `"https://api.example.test/" + path` checks clean when that host is granted,
+  because the runtime checks the URL it actually requests against the same
+  grant. The prefix has to end after the host, since `"https://h:1" +
+  "@evil.test"` is a different host.
 - `static:` serves `.webmanifest` as `application/manifest+json`, so a web app
   can be installed. `.map`, `.xml` and `.csv` got types too; they were
   `application/octet-stream` and are `application/json`, `application/xml` and
