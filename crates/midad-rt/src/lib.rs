@@ -793,13 +793,20 @@ pub fn set_program_dir(dir: &str) {
 /// generated entry calls this once, before the program runs.
 #[no_mangle]
 pub extern "C" fn midad_rt_program_dir_set(dir: *const u8, len: usize) {
-    if dir.is_null() || len == 0 {
-        return;
+    if let Some(d) = str_from_raw(dir, len) {
+        set_program_dir(&d);
+    }
+}
+
+/// The bytes of a data-section string a generated entry passed in.
+fn str_from_raw(ptr: *const u8, len: usize) -> Option<String> {
+    if ptr.is_null() || len == 0 {
+        return None;
     }
     // SAFETY: the generated entry passes a data-section string of `len` bytes
     // that outlives the call.
-    let bytes = unsafe { std::slice::from_raw_parts(dir, len) };
-    set_program_dir(&String::from_utf8_lossy(bytes));
+    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
+    Some(String::from_utf8_lossy(bytes).into_owned())
 }
 
 /// A path as the program means it: an absolute path stands as written, and a
