@@ -14,8 +14,10 @@ The release that makes the checker say what to write. Most of it is messages: a 
   `serde_yaml` is unmaintained and reaches `unsafe-libyaml`, which
   RUSTSEC-2024-0449 flags for every version with no patched release; the
   advisory names the forks too. The reader is now a small one over `saphyr`'s
-  parser events, and `cargo tree -i unsafe-libyaml` finds nothing in the tree.
-  `cargo audit` runs in CI. What you notice is a better sentence when the
+  parser events, and `cargo tree -i unsafe-libyaml` finds nothing in the tree,
+  which is the proof the dependency is gone. `cargo audit` is not a gate yet: the
+  job is allowed to fail and is failing, so it proves nothing either way. What you
+  notice is a better sentence when the
   frontmatter is wrong: a duplicate key says which lines, a wrong type says
   which field must be a string, and a missing one says `` `module` is required ``.
   Spans are unchanged, so the error still lands on the line it did before.
