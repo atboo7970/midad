@@ -82,11 +82,30 @@ sentence:
 | `site/landing.html` | the badge (both language spans), the download line's release tag, the footer, and a new row in the release list |
 | `README.md` | the status line, "The tree is at X.Y.Z, and X.Y.Z is the last release" |
 
+`site/index.html` is the export of `site/landing.html`, so it is edited by
+editing the landing page and re-running the export, never by hand.
 `website/app/src/content/landing.json` carries the version too, but
-`website/build.py` writes it from `site/landing.html`; do not edit it by hand.
-`crates/midad-cli/tests/docs_claims.rs` fails when the badge, the footer, the
-formula version or the README status line disagree with `Cargo.toml`, so a
-missed place is caught by `cargo test` before it reaches a reader.
+`website/build.py` writes it from the version in `Cargo.toml`; do not edit it.
+`website/content/launch.md` says `version {{version}}` and the build fills it
+from the same place.
+
+`crates/midad-cli/tests/docs_claims.rs` is the gate, and it covers every place a
+version is shown rather than a sample of them:
+
+- the badge and the footer of `site/landing.html`, against `Cargo.toml`
+- every `releases/tag/vX` and `releases/download/vX` URL on that page, and the
+  link text beside it, so a page cannot say "v0.3.0 release" over an href that
+  points at v0.4.0
+- `site/index.html` byte for byte against `site/landing.html`, so an export that
+  was not re-run fails the build instead of serving last release's page
+- the formula's `version`, and the README's status line
+- `website/content/launch.md` carrying `{{version}}` and not a typed number, and
+  the generated `site/launch/index.html` agreeing with it
+
+A stale version anywhere is a defect, not a cosmetic issue: a reader who copies
+"v0.3.0 release" lands on a page that is not the release they are being offered.
+The audit for a release is `cargo test -p midad --test docs_claims`, and it runs
+inside the normal gate.
 
 Then write the changelog section, and regenerate the scoreboard and the
 readiness page if a measured number or a line count moved.
@@ -163,6 +182,41 @@ pass of its own, not an afterthought to the publish.
 
 4. Shred the file that held it, and delete it from any other place it was copied
    to.
+
+## 7. The release post
+
+A release is not done when the binaries are up. It is done when there is a short
+post that says what changed, why it matters, and what it cost, with the numbers
+this release measured. Without that, the only record of a release is a changelog
+that says what moved and a reader who cannot tell whether it was worth moving.
+
+The post is generated, not written from scratch. One command:
+
+    python3 bench/release_post.py --version 0.4.0 > /tmp/post-0.4.0.md
+
+It reads two inputs and writes one Markdown file:
+
+- the `## <version> - <date>` section of `CHANGELOG.md`, which is already the
+  list of what changed, one bullet per change;
+- `bench/release-notes/<version>.json`, which carries the two things a changelog
+  does not: the numbers this release measured, each with the file it came from,
+  and the one paragraph that says why the release matters.
+
+The output has a fixed shape, so the writing is the manifest and nothing else:
+
+| section | where it comes from | who writes it |
+| --- | --- | --- |
+| title: `midad <version>: <headline>` | the changelog section's first bullet | nobody, it is copied |
+| What changed | the changelog bullets, verbatim | nobody |
+| What it cost, measured | a small table from the manifest's numbers | the manifest, from a measured file |
+| What is still not there | two or three limits from `docs/LIMITS.md` named in the manifest | the manifest, by section name |
+| Install | the three install lines, version stamped | nobody |
+| Where to read more | the release URL and the changelog URL | nobody |
+
+So a release post costs about six lines of JSON and a read of the numbers, and
+the gate is that every number in the manifest names a file in the tree that
+carries it. A release with no post is an unfinished release, and the next
+release's post says what the last one shipped.
 
 ## Credentials
 

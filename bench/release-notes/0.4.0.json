@@ -1,0 +1,29 @@
+{
+  "headline": "the upload builtin, and a POST that does not follow a redirect",
+  "why": "0.4.0 is the release a small web app needed: a route can take a file part and write it under the program's own grant, and a program can POST to a provider's API, which is the half of sign-up and password reset that was missing. Both are interpreter builtins and both are refused by name by the compiled backends, so nothing silently does nothing.",
+  "numbers": [
+    {
+      "what": "200,000 template renders, Cranelift backend",
+      "value": "93",
+      "unit": "ms",
+      "source": "BENCHMARKS.md"
+    },
+    {
+      "what": "200,000 template renders, Go",
+      "value": "149",
+      "unit": "ms",
+      "source": "BENCHMARKS.md"
+    },
+    {
+      "what": "builtins Cranelift builds",
+      "value": "35",
+      "unit": "of 74",
+      "source": "docs/BUILTIN-SUPPORT.md",
+      "needle": "| Cranelift builds | 35 |"
+    }
+  ],
+  "limits": [
+    "Concurrency",
+    "Uploads"
+  ]
+}
