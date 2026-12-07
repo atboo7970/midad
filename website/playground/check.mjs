@@ -194,22 +194,24 @@ check(
   { ok: false, error: 'call depth limit' },
 );
 
-// The page states the module's size. A typed size drifts the first time the
-// module grows, which is what happened, so the page no longer carries one: the
-// site build fills {{wasm_mb}} and {{wasm_kb}} from the module it serves. What
-// this checks is that nobody typed the number back in.
+// The page states the module's size, and a size that drifts from the file is a
+// page that lies. Rounding: one decimal place for the raw size, whole kB for
+// gzipped.
 const gzipped = execFileSync('gzip', ['-9', '-c', wasmPath]).length;
 const page = fs.readFileSync(pagePath, 'utf8');
-const typed = page.match(/([\d.]+) MB, (\d+) kB gzipped/);
-if (typed) {
-  failures.push(
-    `the page types the module size (${typed[1]} MB, ${typed[2]} kB gzipped) instead of taking it from the module; ` +
-      'it should say "{{wasm_mb}} MB, {{wasm_kb}} kB gzipped"',
-  );
-} else if (!page.includes('{{wasm_mb}} MB, {{wasm_kb}} kB gzipped')) {
-  failures.push('the page does not state the module size as "{{wasm_mb}} MB, {{wasm_kb}} kB gzipped"');
+const stated = page.match(/([\d.]+) MB, (\d+) kB gzipped/);
+if (!stated) {
+  failures.push('the page does not state the module size in the form "N.N MB, NNN kB gzipped"');
+} else {
+  const mb = (bytes.length / (1024 * 1024)).toFixed(1);
+  const kb = Math.round(gzipped / 1024);
+  if (stated[1] !== mb || Number(stated[2]) !== kb) {
+    failures.push(
+      `the page says ${stated[1]} MB and ${stated[2]} kB gzipped; the module is ${mb} MB and ${kb} kB gzipped`,
+    );
+  }
+  checked += 1;
 }
-checked += 1;
 
 const raw = (bytes.length / (1024 * 1024)).toFixed(1);
 console.log(`playground module: midad ${version}, ${raw} MB (${Math.round(gzipped / 1024)} kB gzipped)`);

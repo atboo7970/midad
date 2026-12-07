@@ -74,7 +74,7 @@ Stop kills the run immediately.
 
 ## How it runs
 
-The module is {{wasm_mb}} MB, {{wasm_kb}} kB gzipped, and the page does not fetch it until you
+The module is 1.1 MB, 358 kB gzipped, and the page does not fetch it until you
 press Run. Each run gets a fresh Web Worker, so a program that loops forever
 cannot freeze the page and one that crashes the interpreter cannot leave a
 half-broken instance behind: Stop kills the worker, and the next Run starts a
