@@ -1,7 +1,7 @@
 # Memory
 
-What a midad program's memory goes to, what frees it, and the one path that does
-not. Measured, not read off the source: every number here comes from
+What a midad program's memory goes to, and what frees it. Measured, not read off
+the source: every number here comes from
 `bench/memory/run.sh`, and each table names the row of that script that produced
 it. The shapes travel; the absolute kilobytes are this machine's (Linux, 2 GB of
 RAM, no swap).
@@ -11,10 +11,11 @@ The short answer, in four lines:
 - **The C backend frees everything it allocates.** A whole program that made
   three billion objects in one `exec` loop held none of them at exit, and its
   resident set did not move across ninety-two seconds.
-- **The Cranelift whole-program backend frees nothing it allocates inside a loop
-  body.** It leaks a fixed number of bytes an iteration, and the kernel kills the
-  process when the loop runs long enough. This is a bug, and the last section
-  says where it is and what fixing it costs.
+- **The Cranelift whole-program backend frees everything too, since 0.2.5.**
+  Before that it leaked a fixed number of bytes an iteration and the kernel
+  killed the process when the loop ran long enough. The section below keeps that
+  measurement, because a fixed bug that was measured is worth more than one that
+  quietly stops being mentioned, and says what the two bugs were.
 - **The route-handler library frees everything and keeps the high-water mark.**
   It reclaims a call's objects for the next call rather than returning them to
   the operating system, so one large request raises the resident set for the life
@@ -88,16 +89,22 @@ row to a few seconds so the harness can be checked.
 | engine | iterations | wall | resident set | bytes/iteration |
 | --- | ---: | ---: | --- | ---: |
 | C whole program | 1,000,000,000 | 92.2 s | 1220 → 1220 kB, 19 samples | 0 |
-| Cranelift whole program | did not finish | killed at about 2.8M | see below | 672 |
+| Cranelift whole program | 200,000,000 | 31.9 s | 2032 → 2032 kB, 7 samples | 0 |
 | interpreter | 100,000,000 | 82.1 s | 10,108 → 5,340 kB | 0 |
 
 The interpreter's first sample catches its startup; it settles at 5.3 MB and
 stays there for the remaining eighty seconds. The C row is flat from the first
-sample to the last, at 1.2 MB.
+sample to the last, at 1.2 MB. The Cranelift row is the 0.2.5 build; on 0.2.4
+that row did not finish at all, and the next section is what it measured
+instead.
 
-### The Cranelift whole-program build leaks
+### The Cranelift leak, and the fix
 
-The same program built with `--backend cranelift` grows without bound. Peak
+Everything from here to the end of the construct table is what the leak was,
+measured on 0.2.4 and earlier. It is kept because the two bugs behind it were
+only found by measuring, and the numbers are the evidence that they are gone.
+
+The same program built with `--backend cranelift` grew without bound. Peak
 resident set, from `bench/rusage.c`, on the same program with different
 iteration counts:
 
@@ -109,13 +116,13 @@ iteration counts:
 | 800,000 | 525,812 kB |
 | 1,600,000 | 1,050,940 kB |
 
-Doubling the iterations doubles the memory: **672 bytes an iteration**, all of
+Doubling the iterations doubled the memory: **672 bytes an iteration**, all of
 it leaked. At that rate two hundred million iterations needs 134 GB, which is
-why the long row in the table above has no numbers: the kernel kills the process
-before it finishes. On a machine with 2 GB the limit is about 2.8 million
-iterations, or about 1.2 seconds of work.
+why the long row in the table above had no numbers on 0.2.4: the kernel killed
+the process before it finished. On a machine with 2 GB the limit was about 2.8
+million iterations, or about 1.2 seconds of work.
 
-Which construct leaks, at 400,000 iterations, against a control loop that
+Which construct leaked, at 400,000 iterations, against a control loop that
 allocates nothing (2,292 kB):
 
 | loop body | peak resident set | bytes/iteration |
@@ -128,15 +135,46 @@ allocates nothing (2,292 kB):
 | `let s = "abc" + str(i);` | 19,536 kB | 44 |
 | a two-key map declared inside an `if` in the loop | 139,740 kB | 352 |
 
-Every map, list and string a loop body binds is leaked, and the cost is the size
-of the object: a two-key map costs twice a one-key map. A map declared inside an
-`if` inside the loop leaks the same as one declared directly in the body. The
-control loop is flat at 2,292 kB at 400,000 iterations and 2,288 kB at
-2,000,000: nothing in the loop machinery itself grows.
+Every map, list and string a loop body bound was leaked, and the cost was the
+size of the object plus one reference per element: a two-key map cost twice a
+one-key map, because each `map_put` left a reference behind as well as the
+container itself. A map declared inside an `if` inside the loop leaked the same
+as one declared directly in the body. The control loop was flat at 2,292 kB at
+400,000 iterations and 2,288 kB at 2,000,000: nothing in the loop machinery
+itself grew.
 
-A `command:` block leaks the same way: 263,348 kB at 400,000 iterations, 668
+A `command:` block leaked the same way: 263,348 kB at 400,000 iterations, 668
 bytes an iteration. The same block through the C backend makes 1,200,002 objects
 and holds one at exit (the argument list it was handed), with a peak of 1,508 kB.
+
+There were two bugs, and they were independent:
+
+- **A block exit jumped past the release of what the block had built.** The
+  generated code released its locals at a `return` and where a function fell off
+  its end, but not at a loop body's back edge, the end of an `if` arm, a `break`
+  or a `continue`. `decref_introduced` now releases what the block added and
+  nothing else, and it is called at all five of those exits.
+- **The runtime's builders hand back a reference, and the code kept both.**
+  `list_push`, `list_set` and `map_put` borrow their container and return a
+  reference the caller owns. All five call sites took the new reference and kept
+  the old one, so a container ended every iteration one reference short of free.
+  `emit_builder_call` now states that convention in one place and releases the
+  borrow, so no call site repeats the two steps.
+
+After both, the same three constructs, peak resident set at two iteration
+counts:
+
+| loop body | 2,000,000 iterations | 10,000,000 iterations | bytes/iteration |
+| --- | ---: | ---: | ---: |
+| `let m = {"k": i, "j": i + 1};` | 1,940 kB | 1,880 kB | -0.01 |
+| `let l = [i, i + 1, i + 2];` | 1,904 kB | 1,872 kB | -0.00 |
+| `let s = "abc" + str(i);` | 2,072 kB | 2,056 kB | -0.00 |
+
+The negative figures are the sampling floor: the second run is not smaller, it
+is the same size measured twice. `crates/midad-cli/tests/memory_loop.rs` asserts
+this at 2,000,000 and 8,000,000 iterations for all three constructs, and fails
+at one byte an iteration or more, so the next regression is caught by `cargo
+test` rather than by a long run.
 
 ### A server under load
 
@@ -176,33 +214,6 @@ server that answers one large export is 70 MB heavier for as long as it runs,
 even if it never sees a large request again. That is the honest form of "the
 native build does not reclaim memory": it reclaims for the next call, not for the
 machine.
-
-## Where the Cranelift leak is
-
-The generated code owns its values and releases them through `decref_all`
-(`crates/midad-native/src/lib.rs:3247`), which walks every pointer-typed local in
-scope. It is called at a `return` (`:3586`, `:3590`) and where a function falls
-off its end (`:3377`, `:5020`, `:5058`). It is **not** called where a block ends:
-
-- the `while` arm drops the body's locals from the compile-time map with
-  `cx.vars.retain(|k, _| pre_body.contains(k))` (`:3675`) and jumps back to the
-  head without releasing them, so every iteration leaks the values the body
-  bound;
-- the `if` arm does the same at `:3615` and `:3623`, so a value bound inside a
-  branch leaks on every execution of the branch;
-- `break` (`:3637`) and `continue` (`:3644`) jump out of or around the body
-  without releasing the locals the body had bound so far.
-
-The fix is one helper beside `decref_all` that releases the locals a block
-introduced, called at five exits: the `while` back edge, `break`, `continue`, and
-the end of each `if` branch. The loop form the parser expands `for` into is a
-`while`, so it is covered by the same call. A regression test can build a loop
-with `--backend cranelift`, run it at two iteration counts and compare peak
-resident set, which is what the table above already does by hand. Half a day with
-the test and the four gates.
-
-It is not fixed here because it is a change to generated code in the engine that
-ships fewer programs, and the honest order is to publish the measurement first.
 
 ## Reproducing
 

@@ -4,6 +4,43 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.2.5 - 2026-12-07
+
+The Cranelift whole-program build now frees what a loop body allocates. 0.2.4
+measured the leak and named it; this release fixes it. There were two
+independent bugs, and fixing either alone left the program growing:
+
+- **A block exit jumped past the release of what the block had built.** The
+  generated code released its locals at a `return` and where a function fell off
+  its end, but not at a loop body's back edge, the end of an `if` arm, a `break`
+  or a `continue`. `decref_introduced` releases what the block added and nothing
+  else, and is called at all five of those exits.
+- **The runtime's builders handed back a reference and the code kept both.**
+  `list_push`, `list_set` and `map_put` borrow their container and return a
+  reference the caller owns. All five call sites took the new reference and kept
+  the old one, so a container ended every iteration one reference short of free,
+  whatever it held. `emit_builder_call` states the convention in one place and
+  releases the borrow, so no call site repeats the two steps.
+
+Measured, peak resident set:
+
+- the allocating loop in `bench/memory/loop.md`, 200,000,000 iterations: 31.9 s,
+  2032 kB to 2032 kB, seven samples. On 0.2.4 the same program leaked 672 bytes
+  an iteration and the kernel killed it at about 2.8 million iterations on a
+  2 GB machine.
+- the three constructs at 2,000,000 and 10,000,000 iterations: map 1940 to 1880
+  kB, list 1904 to 1872 kB, string 2072 to 2056 kB. The differences are the
+  sampling floor, not shrinkage.
+
+`crates/midad-cli/tests/memory_loop.rs` builds each of the three with
+`--backend cranelift` at two iteration counts and fails at one byte an iteration
+or more, so this is caught by `cargo test` rather than by a long run.
+
+[docs/MEMORY.md](docs/MEMORY.md) and the memory section of
+[docs/LIMITS.md](docs/LIMITS.md) now say what is true, and keep the 0.2.4
+measurements as the record of what was wrong. There is no API change and
+nothing to do to upgrade.
+
 ## 0.2.4 - 2026-12-07
 
 Memory, measured rather than asserted, at [docs/MEMORY.md](docs/MEMORY.md). The
