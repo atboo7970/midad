@@ -12,8 +12,8 @@ readme = "README.md"
 description = "The midad command line: check, run, build, fmt, vendor"
 
 [dependencies]
-midad-core = { path = "../midad-core", version = "0.3.0" }
-midad-native = { path = "../midad-native", version = "0.3.0" }
+midad-core = { path = "../midad-core", version = "0.4.0" }
+midad-native = { path = "../midad-native", version = "0.4.0" }
 miette = { version = "7", features = ["fancy"] }
 thiserror = "2"
 # The progress line asks the terminal how wide it is and clears itself on a

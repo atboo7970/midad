@@ -4,6 +4,45 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.4.0 - 2026-12-07
+
+A form with a photo in it can be a midad route now. `upload` is the second
+builtin that reaches outside the program's own memory, and the first that takes
+bytes in rather than sending them out.
+
+- `multipart/form-data` is parsed by the server. A text field lands in the body
+  map exactly as a urlencoded form's field does, so a route that already reads
+  `get(body, "caption")` keeps working. A file part lands as its own map:
+  `{filename, content_type, size, part}`, where `part` is a handle.
+- `upload(part, path)` writes that part's bytes to a path the program names. The
+  bytes never become a string: the language's only byte carrier is UTF-8 text,
+  and a JPEG is not. The write goes through the same `fs_write` check `fs.write`
+  gets, so the grant is the whole story about where an upload can land, and a
+  refused write says which grant is missing.
+- A handle is live only inside the request that carried it. The server allocates
+  an epoch per request and drops it the moment the response exists, and taking a
+  part removes it, so a handle a client keeps and sends again names nothing
+  rather than the next request's bytes.
+- The caps are the body's and the file's: a body over 1 MiB is a 413 before a
+  program sees it, and `upload` refuses a part over 16 MiB, the ceiling
+  `write_file` has. A body whose delimiter disagrees with the boundary in its
+  header is a 400 and writes nothing.
+- The C backend and Cranelift refuse `upload` by name, as they refuse the other
+  builtins that need the interpreter's capability checks. The measured row and
+  the counts are in `docs/BUILTIN-SUPPORT.md` (74 builtins).
+- `examples/signin` takes a photo at `POST /photos` and serves it back from
+  `public/`, and its page is the curl sequence that proves each route.
+- The checker now reads a builtin's target argument by position rather than
+  always reading the first one: `upload(part, path)` names its path second, and
+  reading the handle as a path made every literal target look computed.
+  `crates/midad-cli/tests/upload_grants.rs` holds `upload` and `fs.write` to the
+  same answers for a literal path, a computed path, a directory grant and the
+  wildcard.
+- CI has a `test-release` job: the whole suite in the release profile on every
+  push, so a machine that cannot build it locally is no longer the last word.
+  Locally, the release-profile cells are attempted once and a run that cannot
+  finish them says so in one line.
+
 ## 0.3.0 - 2026-12-07
 
 `http_post` is the first new builtin since 0.2.0 that reaches the network with
