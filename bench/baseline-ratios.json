@@ -1,0 +1,30 @@
+{
+  "column": "native",
+  "commit": "ae4a259",
+  "gate_pct": 3.0,
+  "note": "Ratios, not times: midad over Go and midad over Node, measured in one run on one machine. The gate compares against these; absolute times live in the report.",
+  "ratios": {
+    "db/go": 2.1569,
+    "db/node": 0.632,
+    "fib/go": 2.1128,
+    "fib/node": 0.1492,
+    "heavy/go": 1.7821,
+    "heavy/node": 1.1858,
+    "json/go": 0.2472,
+    "json/node": 0.3104,
+    "lists/go": 0.9054,
+    "lists/node": 0.0395,
+    "loops/go": 2.2127,
+    "loops/node": 0.4052,
+    "maps/go": 1.7598,
+    "maps/node": 0.2309,
+    "routes/go": 0.9639,
+    "routes/node": 0.3983,
+    "splitjoin/go": 1.1306,
+    "splitjoin/node": 0.1026,
+    "strcat/go": 0.2202,
+    "strcat/node": 0.0568,
+    "template/go": 0.7611,
+    "template/node": 0.604
+  }
+}

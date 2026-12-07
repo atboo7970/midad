@@ -6,6 +6,36 @@ no claim of being free of vulnerabilities, and nothing here should be read as
 one. When something moves from the second list to the first, it moves with the
 test that shows it.
 
+## The rule: static, or once at startup, never per request
+
+A security check that runs on every request is a cost paid by every user for a
+decision that did not change. The rule this project holds itself to is: a check
+happens before the program runs, or once when the process starts. Nothing in the
+request path re-decides what was already decided.
+
+Where that holds today:
+
+- Grants (`file`, `db`, `net`, `env`) are read and enforced by `midad check`
+  before anything runs, and the compiled path refuses to build a program whose
+  grants do not cover a literal it can see.
+- The server resolves its routes, its static root and its size limits once, in
+  `serve()`. The request handler (`crates/midad-cli/src/serve.rs`, `handler`)
+  matches a route, caps the query string and the body, and calls the program.
+  It performs no permission check: there is nothing there to decide.
+- The audit of the dependency set runs in CI, not at run time
+  (`.github/workflows/ci.yml`, the `audit` job).
+
+The one check that is not settled before the program runs, named rather than
+hidden: a `net` grant is re-read at the `http_get`/`http_post` call
+(`crates/midad-core/src/runtime.rs`), because the URL can be built at run time
+and the grant is a prefix on that URL. That is once per outbound call in the
+program, not once per served request, and it is the only way to hold the grant
+exact without knowing the URL earlier. A server that makes N outbound calls
+makes N checks, by design.
+
+If a future change adds a check to the request path, this section is where it
+has to be named, with the reason it could not be done earlier.
+
 ## Checked, with the check named
 
 - **Integer arithmetic cannot wrap silently.** `+ - * / %` refuse to overflow in

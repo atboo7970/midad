@@ -39,13 +39,32 @@ jobs:
         run: cargo build --release -p midad
       - name: the suite, with the range behind every median
         env:
-          REPS: ${{ inputs.reps || '3' }}
+          REPS: ${{ inputs.reps || '7' }}
           ONLY: ${{ inputs.only }}
         run: |
           set -euo pipefail
           args=(--json "$RUNNER_TEMP/bench.json" --reps "$REPS")
           if [ -n "$ONLY" ]; then args+=(--only "$ONLY"); fi
           python3 bench/suite.py "${args[@]}" | tee "$RUNNER_TEMP/bench.txt"
+      - name: the ratio gate
+        # Ratios, not times: midad over Go and midad over Node from this same
+        # run, compared with bench/baseline-ratios.json. Machine drift moves
+        # both sides and cancels. A single-workload run cannot be gated,
+        # because the baseline covers the fixed set.
+        if: ${{ inputs.only == '' }}
+        env:
+          RECORD: ${{ runner.temp }}/bench.json
+        run: python3 bench/measure.py --check --from-record "$RECORD"
+      - name: the measurement page
+        if: always()
+        env:
+          RECORD: ${{ runner.temp }}/bench.json
+        run: |
+          if [ -f "$RECORD" ]; then
+            python3 bench/measure.py --report "$RUNNER_TEMP/measurements.md" --from-record "$RECORD"
+          else
+            echo "no suite record; nothing to report" >&2
+          fi
       - name: summary
         if: always()
         run: |
@@ -62,4 +81,5 @@ jobs:
           path: |
             ${{ runner.temp }}/bench.json
             ${{ runner.temp }}/bench.txt
+            ${{ runner.temp }}/measurements.md
           if-no-files-found: warn
