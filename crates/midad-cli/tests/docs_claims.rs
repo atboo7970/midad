@@ -329,6 +329,85 @@ fn every_page_that_names_the_version_names_the_workspace_one() {
     );
 }
 
+/// Every release URL, and the words that describe it, name the workspace version.
+///
+/// The badge and the footer were checked and the download line was not, so the
+/// page said "v0.3.0 release" beside an href that already pointed at v0.4.0. A
+/// version is load-bearing in the URL and in the words next to it: a reader
+/// copies the words into a search and gets last release's page.
+#[test]
+fn every_release_url_and_link_text_names_the_workspace_version() {
+    let v = workspace_version();
+    for file in ["site/landing.html", "site/index.html"] {
+        let html = read(file);
+        let mut urls = 0;
+        for marker in ["releases/tag/v", "releases/download/v"] {
+            let mut from = 0;
+            while let Some(i) = html[from..].find(marker) {
+                let start = from + i + marker.len();
+                let found: String = html[start..]
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                assert!(!found.is_empty(), "{file}: {marker} with no version after it");
+                assert_eq!(found, v, "{file}: {marker}{found} is not the workspace version {v}");
+                urls += 1;
+                from = start;
+            }
+        }
+        assert!(urls >= 2, "{file}: expected release URLs, found {urls}");
+
+        let mut texts = 0;
+        let mut from = 0;
+        while let Some(i) = html[from..].find(">v") {
+            let start = from + i + 2;
+            let found: String = html[start..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit() || *c == '.')
+                .collect();
+            if found.split('.').count() == 3 {
+                assert_eq!(found, v, "{file}: a link reads v{found} and Cargo.toml says {v}");
+                texts += 1;
+            }
+            from = start;
+        }
+        assert!(texts >= 1, "{file}: no versioned link text found");
+    }
+}
+
+/// The export is the page. A landing page edited without re-running the export
+/// leaves the copy GitHub Pages serves on the old version, which is how a stale
+/// version reached a reader once already.
+#[test]
+fn the_landing_export_is_the_landing_page() {
+    assert_eq!(
+        read("site/index.html"),
+        read("site/landing.html"),
+        "site/index.html is the export of site/landing.html: run `cd site && ../target/release/midad run site.md export` and commit both"
+    );
+}
+
+/// The launch post states its version, and it is generated, so the source is
+/// what has to be typed and the generated page is what has to agree.
+#[test]
+fn the_launch_post_states_the_workspace_version() {
+    let v = workspace_version();
+    let src = read("website/content/launch.md");
+    assert!(
+        src.contains("version {{version}}"),
+        "website/content/launch.md should say version {{{{version}}}} so the build fills it from Cargo.toml"
+    );
+    let page = read("site/launch/index.html");
+    assert!(
+        page.contains(&format!("\"softwareVersion\": \"{v}\"")),
+        "site/launch/index.html: softwareVersion is not {v}"
+    );
+    assert!(
+        page.contains(&format!("version {v}.")),
+        "site/launch/index.html does not say version {v}."
+    );
+}
+
 /// The landing page's claim about the backends, held to the report that
 /// measures it.
 ///

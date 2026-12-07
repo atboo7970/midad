@@ -42,7 +42,7 @@ A check earns the share of its points its measurement supports, and a check that
 | examples executed | 110 examples across the site's pages, each run at build time with its output compared against the text printed next to it (`website/content/`, `website/build.py`) | 3 of 3 |
 | reference generated from the compiler | 5 reference pages from `midad spec` and `midad explain`, one page per diagnostic code (91 codes), and the CLI page from the binary's own usage text (`website/build.py` (`build_generated`), `midad spec --json`, `midad explain --json`) | 3 of 3 |
 | surface and gaps covered | 18 of 18 capabilities have a page; 8 of 10 gaps are named in docs/LIMITS.md (not named there: time zones and local time, structured diagnostics in JSON for editors) (`website/content/`, `docs/LIMITS.md`) | 1.86 of 2 |
-| claims tested | 7 claim tests in `docs_claims.rs` (permissions, sentences, links), and 4 test files that hold a document to the thing that generates it (`crates/midad-cli/tests/`) | 2 of 2 |
+| claims tested | 10 claim tests in `docs_claims.rs` (permissions, sentences, links), and 4 test files that hold a document to the thing that generates it (`crates/midad-cli/tests/`) | 2 of 2 |
 | shipped library documented | `lib/midad-web` holds 8 pages (README.md, demo.md, passwords.md, request.md, responses.md, session.md, validate.md, view.md); 8 of them have a page on the site, linked from its navigation (`lib/midad-web/`, `website/content/web/`, `website/build.py` (`NAV`)) | 2 of 2 |
 | **dimension** | **the rows above, added up** | **14.86 of 15** |
 
@@ -54,7 +54,7 @@ A check earns the share of its points its measurement supports, and a check that
 
 | check | measured, and where it came from | earned |
 | --- | --- | ---: |
-| suite size | 609 tests in 62 integration files; 12103 test lines against 24595 lines of Rust outside `tests/` (0.49 lines per line) (`crates/*/tests/`, `crates/*/src/`) | 4 of 4 |
+| suite size | 612 tests in 62 integration files; 12182 test lines against 24595 lines of Rust outside `tests/` (0.50 lines per line) (`crates/*/tests/`, `crates/*/src/`) | 4 of 4 |
 | gates on every push | 10 of 10: clippy, warnings as errors, the whole test suite, native-handler parity, framework copies identical, example parity across backends, the permission corpus, the site build and its determinism, every prerendered page is visible, the eval reference solutions, the committed site page is the export of site.md (`.github/workflows/ci.yml`, `.github/workflows/pages.yml`) | 4 of 4 |
 | a second operating system | the macOS job runs clippy and the whole suite with no `continue-on-error`, so a macOS-only failure fails the run (`.github/workflows/ci.yml` (`test-macos`)) | 3 of 3 |
 | coverage | no coverage tool is configured (`.github/workflows/`, `Cargo.toml`) | 0 of 2 |

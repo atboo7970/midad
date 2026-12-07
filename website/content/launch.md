@@ -143,7 +143,7 @@ $ cd notes && midad run .
 
 ## Status
 
-Early, pre-1.0, version 0.2.2. One maintainer. No known users. No external
+Early, pre-1.0, version {{version}}. One maintainer. No known users. No external
 security audit: the review in the repo was written by the authors. MIT licensed.
 
 There is an eval below this line, in the same post: pre-registered before the
