@@ -25,9 +25,9 @@ if ! rustup target list --installed 2>/dev/null | grep -qx wasm32-unknown-unknow
 fi
 
 # `opt-level=z` because this file is downloaded by a reader who only wanted to
-# try a program: the module is 1.1 MB and 358 kB over the wire with gzip, and
-# size is the only thing this build trades away. Release LTO and one codegen unit
-# come from the workspace profile.
+# try a program, and size is the only thing this build trades away. The page
+# states the size it measures, so there is no number typed here to drift. Release
+# LTO and one codegen unit come from the workspace profile.
 RUSTFLAGS="-C opt-level=z" cargo build \
     --manifest-path "$root/Cargo.toml" \
     --package midad-wasm \
