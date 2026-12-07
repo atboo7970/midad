@@ -127,6 +127,51 @@ fn no_doc_claims_something_the_code_stopped_doing() {
     assert!(bad.is_empty(), "stale doc claims:\n{}", bad.join("\n"));
 }
 
+/// A doc sentence that says a library helper is missing, paired with the symbol
+/// that would make it false. The two must agree: the sentence belongs in the
+/// docs only while the symbol is absent, and it must be there when the symbol
+/// is. `docs/READINESS.md` went on saying there was no cookie parser for two
+/// releases after `cookie()` shipped in `lib/midad-web/session.md`; a list of
+/// sentences to avoid would not have caught a differently worded version of the
+/// same mistake, so the claim is held against the code instead.
+const HELPER_CLAIMS: &[(&str, &str, &str, &str)] = &[
+    (
+        "docs/READINESS.md",
+        "No cookie parser in the library yet",
+        "lib/midad-web/session.md",
+        "function cookie(",
+    ),
+    (
+        "docs/READINESS.md",
+        "No password hashing helper in the library yet",
+        "lib/midad-web/passwords.md",
+        "function hash_password(",
+    ),
+];
+
+#[test]
+fn a_doc_does_not_say_a_helper_is_missing_while_it_exists() {
+    let mut bad = Vec::new();
+    for (doc, sentence, helper, symbol) in HELPER_CLAIMS {
+        let says_missing = read(doc).contains(sentence);
+        let exists = read(helper).contains(symbol);
+        match (says_missing, exists) {
+            (true, true) => bad.push(format!(
+                "{doc} says {sentence:?}, but {helper} has {symbol}"
+            )),
+            (false, false) => bad.push(format!(
+                "{helper} has no {symbol}, and {doc} does not say {sentence:?}"
+            )),
+            _ => {}
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "doc claims about library helpers that disagree with the library:\n{}",
+        bad.join("\n")
+    );
+}
+
 /// Every relative link in the docs and the README points at a file that exists.
 /// A moved page is the cheapest way for docs to start lying.
 #[test]
