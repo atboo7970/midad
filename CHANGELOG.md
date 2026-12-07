@@ -4,6 +4,28 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.3.0 - 2026-12-07
+
+`http_post` is the first new builtin since 0.2.0 that reaches the network with
+something to say, and it is the one a signup or a password reset needed.
+
+- `http_post(url, body, content_type)` answers the body of a 2xx answer as text,
+  or `None`. It takes the same `net` grant as `http_get`, goes through the same
+  in-process client, and is checked and pinned the same way, so the address that
+  was validated is the address connected to.
+- A POST is never redirected. A redirect answers a POST without having taken its
+  body, and following it would send the body a second time to a host the program
+  never named, so a 3xx answers `None` and the program decides. `http_get` still
+  follows up to three hops.
+- The interpreter runs it and Cranelift builds it through `midad_rt_http_post`;
+  the C backend refuses it by name, exactly as it refuses `http_get`, and
+  `docs/BUILTIN-SUPPORT.md` carries the measured row and the counts it
+  summarises (73 builtins, Cranelift 35).
+- The CLI's release-profile test binary cannot finish inside the sandbox's 120 s
+  command cap, so that one cell of the release checklist was not run: the CLI
+  carries no `http_post` code, the four crates that do pass their release tests,
+  and CI runs the CLI tests in debug on the pushed commit.
+
 ## 0.2.8 - 2026-12-07
 
 A build that said it was falling back and then failed, and a documentation set
