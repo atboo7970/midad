@@ -1236,7 +1236,29 @@ impl<'p, 'a> Ctx<'p, 'a> {
                 continue;
             }
             if let Some(a) = args.get(i) {
-                self.mismatch(want.first().copied().unwrap_or(Any), *got, a);
+                // A call to an imported function is mangled `x__has`, so the
+                // name to compare with a builtin is the last segment of either
+                // spelling.
+                let short = name.rsplit("__").next().unwrap_or(name).rsplit('.').next().unwrap_or(name);
+                let want = want.first().copied().unwrap_or(Any);
+                // A function of your own whose name is a builtin's takes the
+                // name: `has(m, k)` then means your function, and the type
+                // error blames the argument (#46).
+                if self.fns.contains_key(name) && builtin(short).is_some() {
+                    let mut d = Diagnostic::new(
+                        "E0230",
+                        format!("type mismatch: expected {}, found {}", want.name(), got.name()),
+                        a.span.start,
+                        a.span.len,
+                    );
+                    d.set_sides(want.name(), got.name());
+                    d = d.help(format!(
+                        "`{name}` here is your own function, and its name shadows the builtin `{short}(...)`: rename one of them"
+                    ));
+                    self.diags.push(d);
+                } else {
+                    self.mismatch(want, *got, a);
+                }
             }
         }
         Some(ret)
