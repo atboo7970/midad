@@ -47,7 +47,7 @@ Nothing changes for a default build.
   and `cannot find value progress` at the line after it.
 
 `cargo test --workspace --no-default-features` and the matching clippy run are
-part of the release gates now, and [docs/RELEASING.md](docs/RELEASING.md) says
+part of the release gates now, and [docs/RELEASING.md](https://github.com/midadlang/midad/blob/main/docs/RELEASING.md) says
 what each gate covers.
 
 ## 0.2.5 - 2026-12-07
@@ -82,14 +82,14 @@ Measured, peak resident set:
 `--backend cranelift` at two iteration counts and fails at one byte an iteration
 or more, so this is caught by `cargo test` rather than by a long run.
 
-[docs/MEMORY.md](docs/MEMORY.md) and the memory section of
-[docs/LIMITS.md](docs/LIMITS.md) now say what is true, and keep the 0.2.4
+[docs/MEMORY.md](https://github.com/midadlang/midad/blob/main/docs/MEMORY.md) and the memory section of
+[docs/LIMITS.md](https://github.com/midadlang/midad/blob/main/docs/LIMITS.md) now say what is true, and keep the 0.2.4
 measurements as the record of what was wrong. There is no API change and
 nothing to do to upgrade.
 
 ## 0.2.4 - 2026-12-07
 
-Memory, measured rather than asserted, at [docs/MEMORY.md](docs/MEMORY.md). The
+Memory, measured rather than asserted, at [docs/MEMORY.md](https://github.com/midadlang/midad/blob/main/docs/MEMORY.md). The
 page answers one question - does a native build give memory back - for each of
 the four paths that can run a program, with the command that produced every
 number and the harness in `bench/memory/`.
