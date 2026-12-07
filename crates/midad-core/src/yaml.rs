@@ -15,10 +15,11 @@ use saphyr_parser::{Event, Parser, ScalarStyle};
 use std::collections::BTreeMap;
 
 /// The keys a frontmatter may carry, in the order the error lists them.
-const KEYS: [&str; 9] = ["midad", "mdx", "module", "entry", "persist", "static", "dependencies", "imports", "permissions"];
+const KEYS: [&str; 9] =
+    ["midad", "mdx", "module", "entry", "persist", "static", "dependencies", "imports", "permissions"];
 
 /// The permission keys, in the order the error lists them.
-const PERMISSIONS: [&str; 10] = ["fs_read", "fs_write", "net", "env", "ffi", "listen", "db", "ai", "eval", "vendor"];
+const PERMISSIONS: [&str; 9] = ["fs_read", "fs_write", "net", "env", "ffi", "listen", "db", "ai", "eval"];
 
 /// What a frontmatter turned out to be.
 pub enum Frontmatter {
@@ -26,7 +27,21 @@ pub enum Frontmatter {
     NotAProgram,
     /// Both version keys are there, so the file does not say which it means.
     BothVersionKeys,
-    Config(FrontmatterConfig),
+    Config(Box<FrontmatterConfig>),
+}
+
+/// Why a frontmatter could not be read: the message for `E0005`, and the line
+/// inside the frontmatter text it is about (`0` when no single line is to
+/// blame, which puts the span on the frontmatter itself).
+pub struct Failure {
+    pub message: String,
+    pub line: usize,
+}
+
+impl Failure {
+    fn at(line: usize, message: impl Into<String>) -> Self {
+        Failure { message: message.into(), line }
+    }
 }
 
 /// One value, with the line it started on so a message can point at it.
@@ -50,14 +65,15 @@ struct Entry {
     value: Node,
 }
 
-/// Read a frontmatter. `Err` carries the message for `E0005`; the caller adds
-/// the span, because only the caller knows where the frontmatter starts.
-pub fn read(text: &str) -> Result<Frontmatter, String> {
+/// Read a frontmatter. `Err` carries the message and the line for `E0005`; the
+/// caller turns the line into an offset, because only it knows where the
+/// frontmatter starts in the file.
+pub fn read(text: &str) -> Result<Frontmatter, Failure> {
     let events: Vec<(Event, usize)> = {
         let mut out = Vec::new();
         let mut parser = Parser::new_from_str(text);
         for item in parser.by_ref() {
-            let (event, span) = item.map_err(|e| format!("{e}"))?;
+            let (event, span) = item.map_err(|e| Failure::at(e.marker().line(), e.info().to_string()))?;
             out.push((event, span.start.line()));
         }
         out
@@ -67,18 +83,24 @@ pub fn read(text: &str) -> Result<Frontmatter, String> {
         Some(n) => n,
         None => return Ok(Frontmatter::NotAProgram),
     };
-    let Kind::Map(entries) = root.kind else {
-        return Err("the frontmatter must be a map of keys".to_string());
-    };
-    let has_midad = entries.iter().any(|e| e.key == "midad");
-    let has_mdx = entries.iter().any(|e| e.key == "mdx");
+    let has_midad = root.has("midad");
+    let has_mdx = root.has("mdx");
     if has_midad && has_mdx {
         return Ok(Frontmatter::BothVersionKeys);
     }
     if !has_midad && !has_mdx {
         return Ok(Frontmatter::NotAProgram);
     }
-    config(&entries).map(Frontmatter::Config)
+    let Kind::Map(entries) = root.kind else {
+        return Err(Failure::at(root.line, "the frontmatter must be a map of keys"));
+    };
+    config(&entries).map(|c| Frontmatter::Config(Box::new(c)))
+}
+
+impl Node {
+    fn has(&self, key: &str) -> bool {
+        matches!(&self.kind, Kind::Map(entries) if entries.iter().any(|e| e.key == key))
+    }
 }
 
 /// The event walker. Each call takes the events for one node.
@@ -95,7 +117,7 @@ impl<'a> Walker<'a> {
     }
 
     /// The first document's root value, or `None` when the text holds nothing.
-    fn document(&mut self) -> Result<Option<Node>, String> {
+    fn document(&mut self) -> Result<Option<Node>, Failure> {
         loop {
             match self.next() {
                 Some((Event::StreamStart, _)) | Some((Event::DocumentStart(_), _)) => continue,
@@ -105,7 +127,7 @@ impl<'a> Walker<'a> {
         }
     }
 
-    fn node(&mut self, event: Event<'a>, line: usize) -> Result<Node, String> {
+    fn node(&mut self, event: Event<'a>, line: usize) -> Result<Node, Failure> {
         match event {
             Event::Scalar(text, style, _, _) => Ok(Node { kind: scalar(&text, style), line }),
             Event::SequenceStart(_, _) => {
@@ -114,7 +136,7 @@ impl<'a> Walker<'a> {
                     match self.next() {
                         Some((Event::SequenceEnd, _)) => break,
                         Some((event, line)) => items.push(self.node(event, line)?),
-                        None => return Err("a list is never closed".to_string()),
+                        None => return Err(Failure::at(line, "a list is never closed")),
                     }
                 }
                 Ok(Node { kind: Kind::Seq(items), line })
@@ -125,29 +147,32 @@ impl<'a> Walker<'a> {
                     let (key_event, key_line) = match self.next() {
                         Some((Event::MappingEnd, _)) => break,
                         Some((event, line)) => (event, line),
-                        None => return Err("a map is never closed".to_string()),
+                        None => return Err(Failure::at(line, "a map is never closed")),
                     };
                     let key = match key_event {
                         Event::Scalar(text, _, _, _) => text.to_string(),
-                        _ => return Err("a map key must be a plain name".to_string()),
+                        _ => return Err(Failure::at(key_line, "a map key must be a plain name")),
                     };
                     if let Some(first) = entries.iter().find(|e| e.key == key) {
-                        return Err(format!(
-                            "duplicate key `{key}`: it is set on line {} and again on line {key_line}",
-                            first.line
+                        return Err(Failure::at(
+                            key_line,
+                            format!(
+                                "duplicate key `{key}`: it is set on line {} and again on line {key_line}",
+                                first.line
+                            ),
                         ));
                     }
                     let (value_event, value_line) = match self.next() {
                         Some((event, line)) => (event, line),
-                        None => return Err(format!("key `{key}` has no value")),
+                        None => return Err(Failure::at(key_line, format!("key `{key}` has no value"))),
                     };
                     let value = self.node(value_event, value_line)?;
                     entries.push(Entry { key, line: key_line, value });
                 }
                 Ok(Node { kind: Kind::Map(entries), line })
             }
-            Event::Alias(_) => Err("an alias is not supported in a frontmatter".to_string()),
-            _ => Err("the frontmatter holds a YAML form this reader does not accept".to_string()),
+            Event::Alias(_) => Err(Failure::at(line, "an alias is not supported in a frontmatter")),
+            _ => Err(Failure::at(line, "the frontmatter holds a YAML form this reader does not accept")),
         }
     }
 }
@@ -170,10 +195,10 @@ fn scalar(text: &str, style: ScalarStyle) -> Kind {
     }
 }
 
-fn config(entries: &[Entry]) -> Result<FrontmatterConfig, String> {
+fn config(entries: &[Entry]) -> Result<FrontmatterConfig, Failure> {
     for e in entries {
         if !KEYS.contains(&e.key.as_str()) {
-            return Err(unknown_key(&e.key, &KEYS, "key"));
+            return Err(Failure::at(e.line, unknown_key(&e.key, &KEYS, "key")));
         }
     }
     let version = string_of(entries, &["midad", "mdx"])?;
@@ -185,12 +210,12 @@ fn config(entries: &[Entry]) -> Result<FrontmatterConfig, String> {
         None => BTreeMap::new(),
         Some(n) => {
             let Kind::Map(items) = &n.kind else {
-                return Err("`dependencies` must be a map of names to versions".to_string());
+                return Err(Failure::at(n.line, "`dependencies` must be a map of names to versions"));
             };
             let mut out = BTreeMap::new();
             for item in items {
                 let Kind::Str(v) = &item.value.kind else {
-                    return Err(format!("`dependencies.{}` must be a string", item.key));
+                    return Err(Failure::at(item.value.line, format!("`dependencies.{}` must be a string", item.key)));
                 };
                 out.insert(item.key.clone(), v.clone());
             }
@@ -205,13 +230,13 @@ fn config(entries: &[Entry]) -> Result<FrontmatterConfig, String> {
     Ok(FrontmatterConfig { version, module, entry, persist, static_dir, dependencies, imports, permissions })
 }
 
-fn permissions(node: &Node) -> Result<Permissions, String> {
+fn permissions(node: &Node) -> Result<Permissions, Failure> {
     let Kind::Map(entries) = &node.kind else {
-        return Err("`permissions` must be a map".to_string());
+        return Err(Failure::at(node.line, "`permissions` must be a map"));
     };
     for e in entries {
         if !PERMISSIONS.contains(&e.key.as_str()) {
-            return Err(unknown_key(&e.key, &PERMISSIONS, "permission"));
+            return Err(Failure::at(e.line, unknown_key(&e.key, &PERMISSIONS, "permission")));
         }
     }
     let mut out = Permissions::default();
@@ -226,8 +251,7 @@ fn permissions(node: &Node) -> Result<Permissions, String> {
             "db" => out.db = list_of(&e.value, &e.key)?,
             "ai" => out.ai = bool_of(&e.value, &e.key)?,
             "eval" => out.eval = bool_of(&e.value, &e.key)?,
-            // `vendor` is accepted by the schema and read by the vendor tool,
-            // which does not go through this reader's config.
+            // Every key above is handled.
             _ => {}
         }
     }
@@ -238,38 +262,38 @@ fn find<'a>(entries: &'a [Entry], key: &str) -> Option<&'a Node> {
     entries.iter().find(|e| e.key == key).map(|e| &e.value)
 }
 
-fn string_of(entries: &[Entry], keys: &[&str]) -> Result<String, String> {
+fn string_of(entries: &[Entry], keys: &[&str]) -> Result<String, Failure> {
     for key in keys {
         if let Some(n) = find(entries, key) {
             return match &n.kind {
                 Kind::Str(s) => Ok(s.clone()),
                 Kind::Int(i) => Ok(i.to_string()),
-                _ => Err(format!("`{key}` must be a string")),
+                _ => Err(Failure::at(n.line, format!("`{key}` must be a string"))),
             };
         }
     }
-    Err(format!("`{}` is required", keys[0]))
+    Err(Failure::at(0, format!("`{}` is required", keys[0])))
 }
 
-fn optional_string(entries: &[Entry], key: &str) -> Result<Option<String>, String> {
+fn optional_string(entries: &[Entry], key: &str) -> Result<Option<String>, Failure> {
     match find(entries, key) {
         None => Ok(None),
         Some(n) => match &n.kind {
             Kind::Str(s) => Ok(Some(s.clone())),
             Kind::Null => Ok(None),
-            _ => Err(format!("`{key}` must be a string")),
+            _ => Err(Failure::at(n.line, format!("`{key}` must be a string"))),
         },
     }
 }
 
-fn string_list(entries: &[Entry], key: &str) -> Result<Vec<String>, String> {
+fn string_list(entries: &[Entry], key: &str) -> Result<Vec<String>, Failure> {
     match find(entries, key) {
         None => Ok(Vec::new()),
         Some(n) => list_of(n, key),
     }
 }
 
-fn list_of(node: &Node, key: &str) -> Result<Vec<String>, String> {
+fn list_of(node: &Node, key: &str) -> Result<Vec<String>, Failure> {
     match &node.kind {
         Kind::Null => Ok(Vec::new()),
         Kind::Seq(items) => items
@@ -277,18 +301,18 @@ fn list_of(node: &Node, key: &str) -> Result<Vec<String>, String> {
             .map(|i| match &i.kind {
                 Kind::Str(s) => Ok(s.clone()),
                 Kind::Int(n) => Ok(n.to_string()),
-                _ => Err(format!("`{key}` must be a list of strings")),
+                _ => Err(Failure::at(i.line, format!("`{key}` must be a list of strings"))),
             })
             .collect(),
-        _ => Err(format!("`{key}` must be a list of strings")),
+        _ => Err(Failure::at(node.line, format!("`{key}` must be a list of strings"))),
     }
 }
 
-fn bool_of(node: &Node, key: &str) -> Result<bool, String> {
+fn bool_of(node: &Node, key: &str) -> Result<bool, Failure> {
     match &node.kind {
         Kind::Bool(b) => Ok(*b),
         Kind::Null => Ok(false),
-        _ => Err(format!("`{key}` must be `true` or `false`")),
+        _ => Err(Failure::at(node.line, format!("`{key}` must be `true` or `false`"))),
     }
 }
 
@@ -299,13 +323,22 @@ fn unknown_key(key: &str, known: &[&str], what: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used)]
     use super::*;
 
     fn config_of(text: &str) -> Result<FrontmatterConfig, String> {
-        match read(text)? {
-            Frontmatter::Config(c) => Ok(c),
-            Frontmatter::NotAProgram => Err("not a program".to_string()),
-            Frontmatter::BothVersionKeys => Err("both keys".to_string()),
+        match read(text) {
+            Ok(Frontmatter::Config(c)) => Ok(*c),
+            Ok(Frontmatter::NotAProgram) => Err("not a program".to_string()),
+            Ok(Frontmatter::BothVersionKeys) => Err("both keys".to_string()),
+            Err(f) => Err(f.message),
+        }
+    }
+
+    fn line_of(text: &str) -> usize {
+        match read(text) {
+            Err(f) => f.line,
+            _ => 0,
         }
     }
 
@@ -340,12 +373,10 @@ mod tests {
         let e = config_of("midad: \"0.1\"\nmodule: a\nmodule: a\n").expect_err("duplicate");
         assert!(e.contains("duplicate key `module`"), "{e}");
         assert!(e.contains("line 2") && e.contains("line 3"), "{e}");
-        // Identical values are still a duplicate: the file says the key twice.
-        let e = config_of("midad: \"0.1\"\nmodule: a\nmodule: a\n").expect_err("duplicate");
-        assert!(e.contains("duplicate key"), "{e}");
-        // A repeated key inside a nested map is caught too.
+        // A repeated key inside a nested map is caught too, not only at the top.
         let e = config_of("midad: \"0.1\"\nmodule: a\npermissions:\n  ai: true\n  ai: true\n").expect_err("nested duplicate");
         assert!(e.contains("duplicate key `ai`"), "{e}");
+        assert_eq!(line_of("midad: \"0.1\"\nmodule: a\npermissions:\n  ai: true\n  ai: true\n"), 5);
     }
 
     #[test]
@@ -353,6 +384,7 @@ mod tests {
         let e = config_of("midad: \"0.1\"\nmodule: a\nmodul: b\n").expect_err("unknown");
         assert!(e.contains("unknown key `modul`"), "{e}");
         assert!(e.contains("`permissions`"), "{e}");
+        assert_eq!(line_of("mdx: \"0.1\"\nmodule: t\nbogus: 1\n"), 3);
         let e = config_of("midad: \"0.1\"\nmodule: a\npermissions:\n  fs_readd: [\"./\"]\n").expect_err("unknown permission");
         assert!(e.contains("unknown permission `fs_readd`"), "{e}");
         assert!(e.contains("`fs_read`"), "{e}");

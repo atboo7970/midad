@@ -141,7 +141,10 @@ pub fn frontmatter_of(src: &str) -> Option<FrontmatterConfig> {
     let mut fm = String::new();
     for l in lines {
         if l.trim_end() == "---" {
-            return serde_yaml::from_str(&fm).ok();
+            return match crate::yaml::read(&fm) {
+                Ok(crate::yaml::Frontmatter::Config(front)) => Some(*front),
+                _ => None,
+            };
         }
         fm.push_str(l);
     }

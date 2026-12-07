@@ -237,22 +237,20 @@ pub fn parse_at(src: &str, start: usize, end: usize) -> Result<(Program<'_>, Vec
     }
     let (fm_text_end, body_start) = fm_end.ok_or_else(|| err("E0002", "frontmatter is never closed with `---`", start, 3))?;
     let fm_text = &src[fm_start..fm_text_end];
-    let value: serde_yaml::Value = serde_yaml::from_str(fm_text).map_err(|e| yaml_err(&e, src, fm_start))?;
-    let mapping = value.as_mapping();
-    let has_key = mapping.is_some_and(|m| m.contains_key("midad") || m.contains_key("mdx"));
-    if !has_key {
-        return Err(not_exec());
-    }
-    if mapping.is_some_and(|m| m.contains_key("midad") && m.contains_key("mdx")) {
-        return Err(err(
-            "E0006",
-            "frontmatter has both `midad:` and `mdx:` version keys",
-            start,
-            3,
-        )
-        .help("keep one: `midad: \"0.1\"`. `mdx:` is only for files written before the rename"));
-    }
-    let front: FrontmatterConfig = serde_yaml::from_str(fm_text).map_err(|e| yaml_err(&e, src, fm_start))?;
+    let front = match crate::yaml::read(fm_text) {
+        Ok(crate::yaml::Frontmatter::Config(front)) => *front,
+        Ok(crate::yaml::Frontmatter::NotAProgram) => return Err(not_exec()),
+        Ok(crate::yaml::Frontmatter::BothVersionKeys) => {
+            return Err(err(
+                "E0006",
+                "frontmatter has both `midad:` and `mdx:` version keys",
+                start,
+                3,
+            )
+            .help("keep one: `midad: \"0.1\"`. `mdx:` is only for files written before the rename"));
+        }
+        Err(failure) => return Err(yaml_err(&failure, src, fm_start)),
+    };
     let front_span = Span { start, len: body_start.saturating_sub(start) };
 
     let mut diags = Vec::new();
@@ -302,16 +300,16 @@ pub fn parse_at(src: &str, start: usize, end: usize) -> Result<(Program<'_>, Vec
     Ok((prog, diags))
 }
 
-fn yaml_err(e: &serde_yaml::Error, src: &str, fm_start: usize) -> Diagnostic {
-    let line0 = e.location().map(|l| l.line()).unwrap_or(1).saturating_sub(1);
+fn yaml_err(e: &crate::yaml::Failure, src: &str, fm_start: usize) -> Diagnostic {
+    let line0 = if e.line == 0 { 0 } else { e.line - 1 };
     let mut off = fm_start;
     for (i, raw) in src[fm_start..].split_inclusive('\n').enumerate() {
         if i == line0 {
-            return err("E0005", format!("invalid frontmatter: {e}"), off, raw.trim_end().len());
+            return err("E0005", format!("invalid frontmatter: {}", e.message), off, raw.trim_end().len());
         }
         off += raw.len();
     }
-    err("E0005", format!("invalid frontmatter: {e}"), fm_start, 1)
+    err("E0005", format!("invalid frontmatter: {}", e.message), fm_start, 1)
 }
 
 fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &mut Program<'a>, diags: &mut Vec<Diagnostic>) {
