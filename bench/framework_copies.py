@@ -16,9 +16,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 MODULES = ["responses.md", "request.md", "validate.md", "view.md"]
 SOURCE = ROOT / "lib" / "midad-web"
+# Each app carries the modules it imports, so the list is per app rather than
+# one list for all of them: the sign-in app has no view or validate page but it
+# does carry the password and session helpers.
 COPIES = [
-    ROOT / "examples" / "notes-app" / "lib" / "web",
-    ROOT / "examples" / "links-app" / "lib" / "web",
+    (ROOT / "examples" / "notes-app" / "lib" / "web", MODULES),
+    (ROOT / "examples" / "links-app" / "lib" / "web", MODULES),
+    (
+        ROOT / "examples" / "signin" / "lib" / "web",
+        ["responses.md", "request.md", "passwords.md", "session.md"],
+    ),
 ]
 
 
@@ -30,7 +37,9 @@ def main() -> int:
             problems.append(f"{want.relative_to(ROOT)}: missing")
             continue
         base = want.read_bytes()
-        for copy_dir in COPIES:
+        for copy_dir, modules in COPIES:
+            if module not in modules:
+                continue
             got_path = copy_dir / module
             if not got_path.is_file():
                 problems.append(f"{got_path.relative_to(ROOT)}: missing")

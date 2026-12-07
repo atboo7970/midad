@@ -1,0 +1,5 @@
+# The sign-in app is its own project so it runs the way a user's app would:
+# `midad run .` from this directory.
+[project]
+name = "signin"
+entry = "signin.md"
