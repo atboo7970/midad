@@ -99,6 +99,21 @@ const STALE: &[(&str, &str, &str)] = &[
         "no LLM was run",
         "bench/llm runs are written up in docs/LLM-EVAL.md",
     ),
+    (
+        "docs/READINESS.md",
+        "`random.bytes(n)`, `crypto.sha256`",
+        "crypto.sha256, hmac, pbkdf2, hex and random.hex are built; the unbuilt one is random.bytes, and random.hex(n) is what ships",
+    ),
+    (
+        "docs/READINESS.md",
+        "Cookie and session helpers in `lib/midad-web`",
+        "lib/midad-web ships session.md and passwords.md",
+    ),
+    (
+        "docs/ROADMAP.md",
+        "Not built: a single stdlib table",
+        "BUILTIN-SUPPORT.md is the measured table and midad spec --json carries arity and types; what is missing is one source both read",
+    ),
 ];
 
 #[test]

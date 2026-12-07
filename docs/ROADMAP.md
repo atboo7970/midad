@@ -62,9 +62,11 @@ project owner sent after it.
 ## Verification
 
 - **Parity tests.** `four_paths.rs`, `differential.rs`, `native_handlers.rs` and
-  the examples parity script compare the interpreter and the native paths. Not
-  built: a single stdlib table (name, arity, types, permission, backends) that
-  the checker, the backends and the tests all read, and edge-case inputs (empty
+  the examples parity script compare the interpreter and the native paths.
+  [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md) is the measured table (name,
+  permission, backends) and `midad spec --json` carries every builtin's parameter
+  sets and return type, but they are two sources: not built is one table the
+  checker, the backends and the tests all read, and edge-case inputs (empty
   string, non-UTF-8, `i64::MIN`, NUL, negative index) in every parity suite.
 - **AI evaluation benchmark.** [LLM-EVAL.md](LLM-EVAL.md) describes a first
   evaluation; a repeatable benchmark (fixed tasks, several models, pass rate and

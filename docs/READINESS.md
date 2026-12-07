@@ -86,12 +86,16 @@ sprint. The unit of work is the same one `time.*` and `json.*` used.
 
 | Work | Estimate | Why |
 | --- | --- | --- |
-| `random.bytes(n)`, `crypto.sha256`, `crypto.hmac_sha256`, `hex.encode`/`decode` | 2-4 days | Four builtins, each in the interpreter and the C backend, plus parity tests. This is the piece that unblocks sessions |
-| Cookie and session helpers in `lib/midad-web` | 1-2 days | Parse `Cookie`, set `Set-Cookie`, sign and verify a session id, expiry through `time.now()` |
-| Password hashing | 1-3 days | PBKDF2-HMAC-SHA256 written over the new builtins is correct and slow; a dedicated builtin is faster to use and faster to run |
+| `random.bytes(n)` | half a day | The one piece of that row that is not built: `random.hex(n)` answers hex of `n` bytes, and nothing needs the raw bytes yet |
 | Request logging and request ids | 1 day | One middleware point in the server, one env var for the format |
 | `http_post` for a mail provider | 1-2 days | Same shape as `http_get`, with a body and a content type |
 | SQLite | 1-3 weeks | Either buffer support in `native:` FFI plus a connection pool that is safe across workers, or a dedicated builtin API. Transactions, WAL, migrations, and a decision the owner has to make first ([SQLITE.md](SQLITE.md)) |
+
+Built since this list was written: `crypto.sha256`, `crypto.hmac_sha256`,
+`crypto.pbkdf2_sha256`, `hex.encode`, `hex.decode` and `random.hex`, and the two
+pieces above them — cookie and session helpers (`lib/midad-web/session.md`) and
+password hashing (`lib/midad-web/passwords.md`) — so the account route is
+documented in the framework rather than planned here.
 
 So: the two rows that were blocking for accounts are built, and SQLite answers
 queries in the interpreter. What is left before a real first project is the
