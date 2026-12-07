@@ -133,6 +133,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: clippy
         run: cargo clippy --workspace --all-targets --release -- -D warnings
+      - name: runtime archive
+        # The native tests link against libmidad_rt.a, which only a release build
+        # produces; without it they fail here rather than skip, which is what the
+        # first run of this job did. Build it before the tests, as the debug job does.
+        run: cargo build --release
       - name: test
         run: cargo test --workspace --release
 
