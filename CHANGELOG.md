@@ -4,6 +4,42 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## Unreleased
+
+### Changed
+
+- **`W002` fires for a file named on its own, and `W007` no longer does.**
+  `midad run tests/t.md` used to take the file's own directory as the project
+  root, so `../lib/f.md` was reported as an import that leaves the project
+  (`W002`), and a file with no `midad.toml` above it got the layout warning
+  (`W007`) instead, because the root it compared against was empty. The root is
+  now the nearest directory at or above the file that holds `midad.toml`, so a
+  file inside a project imports its own project's files with no warning, and an
+  import that really climbs out of a directory with no manifest above it is
+  `W002`, which is the accurate code. What to do: nothing, unless you were
+  matching on `W007` for an import that climbs out; that case is `W002`.
+- **The Cranelift refusal for a map of strings says what it means.** It read
+  "native map literals only hold string keys and number values for now"; it now
+  says a compiled program cannot hold a map of strings yet, though the
+  interpreter can, and names `midad run`. The gap itself is unchanged and is
+  listed in [docs/LIMITS.md](docs/LIMITS.md).
+
+### Added
+
+- **`W011`**: `str` of an `option` or a `result` warns that it prints the value
+  itself, so a page shows `Some(12)` or `None`. The output does not change;
+  `unwrap_or(o, "")` is the text you probably meant.
+
+### Fixed
+
+- A `{{ ... }}` hole inside an attribute value parses when the expression holds
+  a string literal, e.g. `div(data-id="{{ get(p, "id") }}")`. It was reported as
+  an unclosed `{{`.
+- `midad build --native FN` compiles the functions `FN` can reach instead of
+  every function in every imported module, so a helper outside the native
+  subset no longer fails a build that never calls it. A refusal now names the
+  function it came from.
+
 ## 0.4.0 - 2026-12-07
 
 A form with a photo in it can be a midad route now. `upload` is the second
