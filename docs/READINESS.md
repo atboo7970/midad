@@ -60,7 +60,7 @@ Verified in the tree at the time of writing.
 | Templates | No partials, includes or layout inheritance: every page is one full template. No whitespace control | Friction |
 | Request logs and request ids | Built: `MIDAD_REQUEST_LOG=1` writes one stderr line per request (method, path without the query, status, milliseconds, id) and the response carries `x-request-id`. Off by default | Done |
 | Metrics and health | Health is a route you write; there is no metrics surface | Small |
-| Email (signup verification, password reset) | `http_get` is the only HTTP client: no POST, no SMTP. A reset email cannot be sent from the app | Small to medium |
+| Email (signup verification, password reset) | `http_post` calls a provider's HTTP API, so a reset email can be sent from the app. SMTP is not built, and there is no queue or retry around the call | Small |
 | Schema changes | No migrations; the JSON shape is whatever the program wrote | Follows the database |
 | Tests | No test framework in the language: `midad check`, `midad fmt` and running the program. The parity suites are Rust-side, inside this repo | Friction |
 | TLS | Not in the server; terminate at a proxy | None, by design |
@@ -88,11 +88,11 @@ sprint. The unit of work is the same one `time.*` and `json.*` used.
 | --- | --- | --- |
 | `random.bytes(n)` | half a day | The one piece of that row that is not built: `random.hex(n)` answers hex of `n` bytes, and nothing needs the raw bytes yet |
 | Request logging and request ids | 1 day | One middleware point in the server, one env var for the format |
-| `http_post` for a mail provider | 1-2 days | Same shape as `http_get`, with a body and a content type |
 | SQLite | 1-3 weeks | Either buffer support in `native:` FFI plus a connection pool that is safe across workers, or a dedicated builtin API. Transactions, WAL, migrations, and a decision the owner has to make first ([SQLITE.md](SQLITE.md)) |
 
-Built since this list was written: `crypto.sha256`, `crypto.hmac_sha256`,
-`crypto.pbkdf2_sha256`, `hex.encode`, `hex.decode` and `random.hex`, and the two
+Built since this list was written: `http_post`, `crypto.sha256`,
+`crypto.hmac_sha256`, `crypto.pbkdf2_sha256`, `hex.encode`, `hex.decode` and
+`random.hex`, and the two
 pieces above them — cookie and session helpers (`lib/midad-web/session.md`) and
 password hashing (`lib/midad-web/passwords.md`) — so the account route is
 documented in the framework rather than planned here.

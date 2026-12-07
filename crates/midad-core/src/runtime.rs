@@ -1622,6 +1622,15 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     _ => bad("expected string url"),
                 }
             }
+            "http_post" => {
+                need(3)?;
+                match (&a[0], &a[1], &a[2]) {
+                    (Value::Str(u), Value::Str(b), Value::Str(ct)) => {
+                        http_post_value(u, b, ct, &perms.net, span, &self.prog.dir, self.deadline)
+                    }
+                    _ => bad("expected (string url, string body, string content type)"),
+                }
+            }
             "json_get" => {
                 need(2)?;
                 fn none() -> R<Value> {
@@ -2334,6 +2343,64 @@ fn http_get_follow(url: &str, net: &[String], span: Span, dir: &std::path::Path)
         return Ok(None);
     }
     Ok(None)
+}
+
+#[cfg(feature = "http")]
+fn http_post_follow(url: &str, body: &str, ctype: &str, net: &[String], span: Span, dir: &std::path::Path) -> R<Option<String>> {
+    if !perm_ok("net", net, url, dir) {
+        return rt(span, format!("`http_post` on \"{url}\" denied: missing `net` permission"));
+    }
+    let pin = match crate::netguard::plan(url, net) {
+        Ok(p) => p,
+        Err(crate::netguard::Refusal::NoHost) => return Ok(None),
+        Err(crate::netguard::Refusal::Denied(why)) => return rt(span, format!("`http_post` on \"{url}\" denied: {why}")),
+    };
+    let Some((status, out)) = midad_net::client::fetch_post(url, pin.as_ref(), body, ctype) else { return Ok(None) };
+    if (200..300).contains(&status) {
+        return Ok(Some(out));
+    }
+    Ok(None)
+}
+
+/// `http_post` as a value: the body of a 2xx answer, None for anything else,
+/// including a redirect. A POST that is answered with a redirect was not
+/// delivered, and following it would send the body twice.
+#[cfg(feature = "http")]
+fn http_post_value(url: &str, body: &str, ctype: &str, net: &[String], span: Span, dir: &std::path::Path, deadline: Option<crate::clock::Instant>) -> R<Value> {
+    Ok(match http_post_with_deadline(url, body, ctype, net, span, dir, deadline)? {
+        Some(s) => Value::Option(Some(Box::new(Value::Str(s)))),
+        None => Value::Option(None),
+    })
+}
+
+/// The same builtin in a build with no HTTP client, refused by name.
+#[cfg(not(feature = "http"))]
+fn http_post_value(url: &str, _body: &str, _ctype: &str, _net: &[String], span: Span, _dir: &std::path::Path, _deadline: Option<crate::clock::Instant>) -> R<Value> {
+    rt(span, format!("`http_post` on \"{url}\" is not available in this build: it has no network access"))
+}
+
+#[cfg(feature = "http")]
+fn http_post_with_deadline(url: &str, body: &str, ctype: &str, net: &[String], span: Span, dir: &std::path::Path, deadline: Option<crate::clock::Instant>) -> R<Option<String>> {
+    let Some(deadline) = deadline else {
+        return http_post_follow(url, body, ctype, net, span, dir);
+    };
+    let remaining = deadline.saturating_duration_since(crate::clock::Instant::now());
+    if remaining.is_zero() {
+        return rt(span, format!("`http_post` on \"{url}\" ran out of time before the request could be made"));
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let target = url.to_string();
+    let payload = body.to_string();
+    let kind = ctype.to_string();
+    let grants = net.to_vec();
+    let base = dir.to_path_buf();
+    let _worker = std::thread::spawn(move || {
+        let _ = tx.send(http_post_follow(&target, &payload, &kind, &grants, span, &base));
+    });
+    match rx.recv_timeout(remaining) {
+        Ok(r) => r,
+        Err(_) => rt(span, format!("`http_post` on \"{url}\" did not answer within the request budget")),
+    }
 }
 
 

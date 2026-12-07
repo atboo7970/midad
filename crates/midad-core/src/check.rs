@@ -35,7 +35,7 @@ const ALL: &[Type] = &[Int, Float, Str, Bool, List, Map, Opt, Res, Any];
 /// source and fails if the two disagree in either direction, because a spec that
 /// silently omits `fs.read` teaches a model that `fs.read` is not a function.
 pub const BUILTIN_NAMES: &[&str] = &[
-    "len", "read_file", "write_file", "http_get", "json_get", "html", "str", "int", "int.parse", "float.parse",
+    "len", "read_file", "write_file", "http_get", "http_post", "json_get", "html", "str", "int", "int.parse", "float.parse",
     "int_or", "float_or", "float", "print", "push", "at", "idiv", "set_at", "remove_at", "get", "has", "put",
     "del", "keys", "Some", "Ok", "Err", "is_some", "is_none", "unwrap_or", "is_ok", "is_err", "json.parse",
     "json.at", "json.stringify", "respond", "respond_html", "eval_source", "split", "trim", "contains", "is_null",
@@ -66,6 +66,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "read_file" => (vec![&[Str]], Opt),
         "write_file" => (vec![&[Str], &[Str]], Bool),
         "http_get" => (vec![&[Str]], Opt),
+        "http_post" => (vec![&[Str], &[Str], &[Str]], Opt),
         "json_get" => (vec![&[Str], &[Str]], Opt),
         "html" => (vec![&[Str]], Str),
         "str" => (vec![ALL], Str),
@@ -146,6 +147,7 @@ fn capability(name: &str) -> Option<&'static str> {    Some(match name {
         "env.get" => "env",
         "db.open" => "db",
         "http_get" => "net",
+        "http_post" => "net",
         _ => return None,
     })
 }

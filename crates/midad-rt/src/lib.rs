@@ -855,12 +855,12 @@ pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
 /// address is the only answer that cannot be widened. The pin is what closes the
 /// window between the check and the connection: the client connects to the
 /// address that was checked, not to a second DNS answer.
-fn checked_pin(u: &str) -> Option<midad_net::Pin> {
+fn checked_pin(what: &str, u: &str) -> Option<midad_net::Pin> {
     match midad_net::plan_with(u, midad_net::Policy::PublicOnly) {
         Ok(pin) => pin,
         Err(midad_net::Refusal::NoHost) => None,
         Err(midad_net::Refusal::Denied(why)) => {
-            runtime_fail(&format!("`http_get` on \"{u}\" denied: {why}"))
+            runtime_fail(&format!("`{what}` on \"{u}\" denied: {why}"))
         }
     }
 }
@@ -875,9 +875,27 @@ fn checked_pin(u: &str) -> Option<midad_net::Pin> {
 #[no_mangle]
 pub extern "C" fn midad_rt_http_get(url: i64) -> i64 {
     let u = block_to_string(url);
-    let pin = checked_pin(&u);
+    let pin = checked_pin("http_get", &u);
     match midad_net::fetch_once(&u, pin.as_ref()) {
         Some((status, _location, body)) if (200..300).contains(&status) => alloc_block(body.as_bytes()),
+        _ => midad_rt_opt_none(),
+    }
+}
+
+/// HTTP POST `body` to the URL with `ctype` as its content type, the 2xx answer
+/// in a new owned block; None on failure.
+///
+/// Same address check and pin as `http_get`, and no redirect is followed: a POST
+/// answered with a redirect was not delivered, and following it would send the
+/// body a second time to a host the program never named.
+#[no_mangle]
+pub extern "C" fn midad_rt_http_post(url: i64, body: i64, ctype: i64) -> i64 {
+    let u = block_to_string(url);
+    let b = block_to_string(body);
+    let ct = block_to_string(ctype);
+    let pin = checked_pin("http_post", &u);
+    match midad_net::fetch_post(&u, pin.as_ref(), &b, &ct) {
+        Some((status, answer)) if (200..300).contains(&status) => alloc_block(answer.as_bytes()),
         _ => midad_rt_opt_none(),
     }
 }

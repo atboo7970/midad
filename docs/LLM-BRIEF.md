@@ -176,6 +176,7 @@ is used as a number or a string.
 - `read_file(x: string) -> option` Reads a file as text; `None` when it cannot be read. Needs `fs_read`.
 - `write_file(x: string, y: string) -> boolean` Writes text to a file and answers whether it worked. Needs `fs_write`.
 - `http_get(x: string) -> option` Fetches a URL and answers the body as text, or `None`. Needs `net`.
+- `http_post(x: string, body: string, content_type: string) -> option` POSTs the body with that content type and answers a 2xx body as text, or `None`. Needs `net`. A redirect answers `None` and the body is not sent twice.
 - `json_get(x: string, y: string) -> option` Reads one key out of JSON text; `None` when the text or the key is missing.
 - `html(x: string) -> string` Renders an `html:NAME` template, optionally binding its holes from a map.
 - `str(x: number|float|string|boolean|list|map|option|result|any) -> string` Any value as a string; lists and maps come out as compact JSON.

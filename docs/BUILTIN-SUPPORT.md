@@ -15,11 +15,11 @@ if these rows disagree with it.
 
 | measured | count |
 | --- | ---: |
-| builtins in the table | 72 |
+| builtins in the table | 73 |
 | C builds | 54 |
 | C refuses by name | 14 |
-| C refuses, Cranelift builds (the documented fallback) | 4 |
-| Cranelift builds | 34 |
+| C refuses, Cranelift builds (the documented fallback) | 5 |
+| Cranelift builds | 35 |
 | Cranelift refuses by name | 38 |
 | cells that are a probe error rather than an answer | 0 |
 
@@ -75,6 +75,7 @@ call site. `none` means no grant is needed in any backend.
 | `hex.encode` | ok | no, refused | yes | none |
 | `html` | ok | yes | yes | none |
 | `http_get` | ok | yes | no in C, Cranelift yes | `net` |
+| `http_post` | ok | yes | no in C, Cranelift yes | `net` |
 | `idiv` | ok | yes | yes | none |
 | `int` | ok | yes | yes | none |
 | `int.parse` | ok | no, refused | yes | none |

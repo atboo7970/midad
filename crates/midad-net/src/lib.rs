@@ -174,7 +174,7 @@ pub const MAX_BODY: u64 = 16 * 1024 * 1024;
 pub const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 #[cfg(feature = "client")]
-pub use client::{absolute_location, fetch_once};
+pub use client::{absolute_location, fetch_once, fetch_post};
 
 /// The one HTTP client. In-process: no `curl` binary on the host, no proxy
 /// environment variables, no `~/.curlrc`.
@@ -222,6 +222,32 @@ pub mod client {
             return None;
         }
         Some((status, location, String::from_utf8_lossy(&buf).into_owned()))
+    }
+
+    /// One POST, no redirect following: the status and the body. `None` for any
+    /// failure or a body over the cap.
+    ///
+    /// A 3xx comes back as a status and is not followed. A redirect answers a
+    /// POST without having taken its body, and following it would send the body
+    /// a second time to a host the caller never named, so the caller answers
+    /// `None` and the program decides what to do.
+    pub fn fetch_post(url: &str, pin: Option<&Pin>, body: &str, content_type: &str) -> Option<(u16, String)> {
+        let mut b = ureq::AgentBuilder::new().redirects(0).timeout(TIMEOUT).user_agent("midad");
+        if let Some(p) = pin {
+            b = b.resolver(Pinned { netloc: p.netloc(), addr: p.socket() });
+        }
+        let resp = match b.build().post(url).set("content-type", content_type).send_string(body) {
+            Ok(r) => r,
+            Err(ureq::Error::Status(c, r)) if (300..400).contains(&c) => r,
+            Err(_) => return None,
+        };
+        let status = resp.status();
+        let mut buf = Vec::new();
+        resp.into_reader().take(MAX_BODY + 1).read_to_end(&mut buf).ok()?;
+        if buf.len() as u64 > MAX_BODY {
+            return None;
+        }
+        Some((status, String::from_utf8_lossy(&buf).into_owned()))
     }
 
     /// A `location` header as an absolute URL. curl did this for us; the

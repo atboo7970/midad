@@ -1096,6 +1096,7 @@ struct Helpers {
     read_file: FuncId,
     write_file: FuncId,
     http_get: FuncId,
+    http_post: FuncId,
     json_get: FuncId,
     div_zero: FuncId,
     depth_enter: FuncId,
@@ -1705,6 +1706,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_read_file", midad_rt::midad_rt_read_file as *const u8);
     jb.symbol("midad_rt_write_file", midad_rt::midad_rt_write_file as *const u8);
     jb.symbol("midad_rt_http_get", midad_rt::midad_rt_http_get as *const u8);
+    jb.symbol("midad_rt_http_post", midad_rt::midad_rt_http_post as *const u8);
     jb.symbol("midad_rt_json_get", midad_rt::midad_rt_json_get as *const u8);
     jb.symbol("midad_rt_div_zero", midad_rt::midad_rt_div_zero as *const u8);
     jb.symbol("midad_rt_depth_enter", midad_rt::midad_rt_depth_enter as *const u8);
@@ -1953,6 +1955,9 @@ fn compile_into<M: Module>(
         three.params.push(AbiParam::new(types::I64));
         three.params.push(AbiParam::new(types::I64));
         three.returns.push(AbiParam::new(types::I64));
+        let http_post = module
+            .declare_function("midad_rt_http_post", Linkage::Import, &three)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let list_new = module
             .declare_function("midad_rt_list_new", Linkage::Import, &noarg)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -2082,7 +2087,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, str_list_decref, map_keys, map_new, map_put, map_get, map_has, map_decref, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
@@ -4092,6 +4097,32 @@ fn build_expr<'s, M: Module>(
             V::plain(cx.builder.ins().bxor(v.val, one), Ty::Bool)
         }
         ExprKind::Binary(op, l, r) => build_binary(cx, op.clone(), l, r, funcs, helpers, module)?,
+        ExprKind::Call("http_post", args) => {
+            if args.len() != 3 {
+                return Err(NativeError::Unsupported("http_post takes 3 string args".into()));
+            }
+            let mut argv = Vec::new();
+            let mut temps = Vec::new();
+            for a in args {
+                let v = build_expr(cx, a, funcs, helpers, module)?;
+                if v.ty != Ty::Str {
+                    return Err(NativeError::Unsupported("http_post takes string args".into()));
+                }
+                argv.push(v.val);
+                temps.push(v);
+            }
+            let callee = module.declare_func_in_func(helpers.http_post, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &argv);
+            for t in temps {
+                drop_temp(cx, t, helpers, module);
+            }
+            let results = cx.builder.inst_results(call);
+            let raw = match results.first() {
+                Some(v) => *v,
+                None => return Err(NativeError::Backend("stdlib call produced no value".into())),
+            };
+            V { val: raw, ty: Ty::OptS, owned: true }
+        }
         ExprKind::Call(name @ ("read_file" | "write_file" | "http_get" | "json_get"), args) => {
             let want = if matches!(*name, "write_file" | "json_get") { 2 } else { 1 };
             if args.len() != want {
