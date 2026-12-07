@@ -30,6 +30,7 @@ Then the scoreboard, which refuses to check if it disagrees with the tree:
 
     cargo build --release
     python3 bench/score.py --check
+    python3 bench/readiness.py --check
 
 ## 1. Version and changelog
 
@@ -54,7 +55,22 @@ missed place is caught by `cargo test` before it reaches a reader.
 Then write the changelog section, and regenerate the scoreboard and the
 readiness page if a measured number or a line count moved.
 
-## 2. Push and tag
+## 2. The published page
+
+`site/index.html` is what Pages serves, and it is generated: `site/site.md` reads
+`site/landing.html` and exports it, so the two files carry the same page.
+`landing.html` is the one edited by hand (step 1), and the export is what keeps
+`index.html` in step with it:
+
+    (cd site && ../target/release/midad run site.md export)
+
+Commit the regenerated `site/index.html`. `ci` runs the same export and fails on
+any diff, so a forgotten export is a red build rather than a page that lies.
+This has gone wrong twice: once after the `sameAs` change, and again in 0.2.8,
+where `landing.html` said 0.2.8 and the served page still said 0.2.2 in the
+badge, the footer, the download line and the updates list.
+
+## 3. Push and tag
 
 Push `main`, then tag the pushed commit and push the tag:
 
@@ -65,7 +81,7 @@ Push `main`, then tag the pushed commit and push the tag:
 The release workflow builds the four targets and attaches the archives and
 their `.sha256` files.
 
-## 3. crates.io
+## 4. crates.io
 
 Publish in dependency order, so each crate can be resolved when the next one
 needs it:
@@ -80,7 +96,7 @@ than from the local path:
 
     cd /tmp && cargo info -q midad
 
-## 4. Homebrew
+## 5. Homebrew
 
 Copy `packaging/homebrew/midad.rb` into the `midadlang/homebrew-tap` repository as
 `Formula/midad.rb`, byte for byte, after filling in the four checksums from the
@@ -90,6 +106,27 @@ The formula installs both files of the archive, `midad` and `libmidad_rt.a`, int
 `libexec` and symlinks the command from `bin`, because the binary looks for the
 archive next to itself. Its `test` block compiles a whole-program Cranelift
 binary, which is the check that fails if the archive is missing from the release.
+
+## 6. Revoke the crates.io token
+
+A crates.io token outlives the release that minted it, and one left behind is a
+publish-capable credential sitting on the account. The 0.2.7 token was still
+live three days later; this step is what stops that happening again, so it is a
+pass of its own, not an afterthought to the publish.
+
+1. Open <https://crates.io/settings/tokens> and delete every entry used for this
+   release. Regenerating a token creates a **second** entry with the same name
+   and leaves the original live, so read the list instead of assuming one row
+   per name.
+2. Reload the page and confirm it says no tokens are left. That list is the
+   account's state; a delete that did not land shows up here.
+3. Prove the old value is dead against the registry, expecting `403` with
+   `authentication failed`:
+
+       curl -s -H "Authorization: $TOKEN" https://crates.io/api/v1/me
+
+4. Shred the file that held it, and delete it from any other place it was copied
+   to.
 
 ## Credentials
 
@@ -106,7 +143,8 @@ terminal log, a shell history, a commit, or any transcript.
 - `chmod 600` anything that holds it, and delete it as soon as the pushes are
   done.
 - Revoke on the settings page, confirm the token is gone from the list, and
-  shred the files.
+  shred the files. Step 6 is that step for crates.io, with the check that the
+  value is dead.
 
 An account-wide SSH key or a token with org-wide scope is not a shortcut worth
 taking here: if the narrow route looks impossible, stop and say so instead of
