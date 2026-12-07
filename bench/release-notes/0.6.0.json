@@ -1,0 +1,12 @@
+{
+  "headline": "a write that fails now says why, and a dropped result is a compile error",
+  "why": "0.6.0 is about the two places where midad used to throw information away. write_file and fs.write answered a boolean, so a permission problem, a full disk, a read-only mount and the 16 MiB cap all arrived as the same false; they now answer a result carrying the OS message, in the interpreter and in a compiled program alike, and the grant refusal is untouched because refusing authority is not an error to report. E0244 makes an unused result a static error, so the new shape cannot be ignored by accident. No performance number moved: the same template benchmark, the same builtin coverage, the same scoreboard, run again on this tree.",
+  "numbers": [
+    {"what": "200,000 template renders, Cranelift backend", "value": "406", "unit": "ms", "source": "BENCHMARKS.md", "needle": "| midad, Cranelift backend | 406 ms |"},
+    {"what": "200,000 template renders, Go 1.26.6", "value": "147", "unit": "ms", "source": "BENCHMARKS.md", "needle": "| Go 1.26.6 | 147 ms |"},
+    {"what": "builtins Cranelift builds", "value": "39", "unit": "of 74", "source": "docs/BUILTIN-SUPPORT.md", "needle": "| Cranelift builds | 39 |"},
+    {"what": "the scoreboard total", "value": "89", "unit": "of 100", "source": "docs/SCOREBOARD.md", "needle": "## 89/100"},
+    {"what": "the readiness score", "value": "62.86", "unit": "of 100", "source": "docs/READINESS-SCORE.md", "needle": "## 62.86 of 100"}
+  ],
+  "limits": ["Backends", "Runtime behaviour", "Uploads"]
+}
