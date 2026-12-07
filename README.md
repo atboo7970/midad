@@ -4,9 +4,14 @@
 
 <p align="center">A Markdown file that runs.</p>
 
+<p align="center"><strong>Try it in the browser:</strong> <a href="https://midad.dev/docs/playground/">midad.dev/docs/playground</a>. Nothing to install.</p>
+
+<p align="center"><img src="assets/demo.gif" width="620" alt="midad check, run and build on one Markdown file"></p>
+
 <p align="center"><strong>Documentation:</strong> <a href="https://midad.dev/">https://midad.dev/</a></p>
 
 <p align="center">
+  <a href="https://midad.dev/docs/playground/">Playground</a> ·
   <a href="https://midad.dev/">Website</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#the-language">The language</a> ·

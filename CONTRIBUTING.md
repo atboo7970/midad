@@ -22,6 +22,26 @@ that only builds in one variant is a broken change.
 undefined reference at link time until the staticlib is rebuilt, and that error
 reads exactly like a codegen bug.
 
+## Start here
+
+Nothing on this list needs a meeting, and none of it needs the whole language in
+your head. Issues labelled `good first issue` are the ones somebody has already
+worked out the shape of; this is the kind of work behind them.
+
+| Start with | What a first change looks like |
+| --- | --- |
+| A builtin a backend refuses | `docs/BUILTIN-SUPPORT.md` has a row per builtin and a column per backend. Pick one the interpreter has and a backend refuses by name, add it to that backend, and add the test that runs it on that backend. The measured table and its counts move together. |
+| A missing example | `examples/` is the set CI holds to identical output on the interpreter, the C backend and Cranelift. A small program that shows one thing well, passing `python3 bench/examples_parity.py --check`, is a real contribution. |
+| A limit that is out of date | `docs/LIMITS.md` is meant to be honest. An entry that is no longer true is a docs bug, and the fix names the code that made it untrue. |
+| A diagnostic with no fix | `midad explain CODE` prints what the code means and what to do about it. A code whose second half is thin is a small, self-contained change; `docs/DIAGNOSTICS.md` is generated from it. |
+| A page in the web library | `docs/web/` is eight pages on the server framework, and the build runs every example on them. A page that is missing a case you hit is a page worth adding. |
+| A case for the fuzzers | `crates/midad-core/tests/fuzz_structured.rs` and its neighbours take inputs and assert the parser and interpreter do not panic. A shape that used to break is a case that stays. |
+
+Two things make a first pull request easy to land: it changes one thing, and it
+says which file it changed and why. The four commands under "Build and test" run
+before you push; the docs tests will hold you to any number you write, so write
+the number the tool prints.
+
 ## Rules
 
 - **No `unwrap` or `expect` outside tests.** The workspace denies both
