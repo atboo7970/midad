@@ -1590,7 +1590,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         if !fs_ok_runtime(&perms.fs_read, p, &self.prog.dir) {
                             return rt(
                                 span,
-                                match crate::check::missing_parent(p, &self.prog.dir) {
+                                match crate::check::missing_parent(&perms.fs_read, p, &self.prog.dir) {
                                     Some(d) => format!(
                                         "`read_file` refused \"{p}\": the directory \"{d}\" does not exist"
                                     ),
@@ -1615,7 +1615,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         if !fs_ok_runtime(&perms.fs_write, p, &self.prog.dir) {
                             return rt(
                                 span,
-                                match crate::check::missing_parent(p, &self.prog.dir) {
+                                match crate::check::missing_parent(&perms.fs_write, p, &self.prog.dir) {
                                     Some(d) => format!(
                                         "`write_file` refused \"{p}\": the directory \"{d}\" does not exist"
                                     ),
@@ -1641,7 +1641,7 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         if !fs_ok_runtime(&perms.fs_write, p, &self.prog.dir) {
                             return rt(
                                 span,
-                                match crate::check::missing_parent(p, &self.prog.dir) {
+                                match crate::check::missing_parent(&perms.fs_write, p, &self.prog.dir) {
                                     Some(d) => format!(
                                         "`upload` refused \"{p}\": the directory \"{d}\" does not exist"
                                     ),

@@ -253,9 +253,16 @@ pub fn anchored(dir: &std::path::Path, p: &str) -> std::path::PathBuf {
 /// would send the reader looking for a grant that is already in the
 /// frontmatter. The message keeps the path as written so every path says the
 /// same thing.
-pub fn missing_parent(target: &str, dir: &std::path::Path) -> Option<String> {
+pub fn missing_parent(list: &[String], target: &str, dir: &std::path::Path) -> Option<String> {
     let raw = std::path::Path::new(target).parent()?;
     if raw.as_os_str().is_empty() {
+        return None;
+    }
+    // Only a path the grant covers by text can be a missing directory. A path
+    // outside the grant is a permission refusal whatever its directory looks
+    // like, and saying otherwise would both mislead the reader and tell them
+    // whether a directory they were never granted exists.
+    if !fs_ok_lexical(list, target, dir) {
         return None;
     }
     let parent = anchored(dir, target);
