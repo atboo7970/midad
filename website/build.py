@@ -94,7 +94,7 @@ WORDMARK = ((ASSETS / "midad-mark-optical.svg").read_text().replace(
 
 # The one sentence the whole site repeats, because it is the sentence a model
 # should be able to quote back.
-ONE_LINE = ("midad is a programming language whose source files are Markdown: a .md file "
+ONE_LINE = ("midad is the AI-native language, the language agents write: a .md file "
             "with a midad: header is a program, the prose is its documentation, and the "
             "fenced blocks are the code.")
 

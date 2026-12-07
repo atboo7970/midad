@@ -9,7 +9,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
-description = "Parser, checker and interpreter for midad, a Markdown file that runs"
+description = "Parser, checker and interpreter for midad, the AI-native language: the language agents write"
 
 [dependencies]
 pulldown-cmark = { version = "0.13", default-features = false }

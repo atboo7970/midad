@@ -1,4 +1,4 @@
-# midad: language brief for writing programs
+# midad: language brief for writing programs in the AI-native language, the language agents write
 
 This is everything you need to write a correct midad program. It is a language
 brief only: no build tooling, no repository layout, no discussion of the
