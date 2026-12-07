@@ -4,6 +4,10 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 UA = {"User-Agent": "Mozilla/5.0"}
+# The version on the card is read from the workspace manifest, so a regenerated
+# card cannot state a version the tree no longer has.
+VERSION = re.search(r'^version\s*=\s*"([^"]+)"',
+                    (ROOT / "Cargo.toml").read_text(), re.M).group(1)
 
 
 def ttf(spec, slug):
@@ -29,10 +33,10 @@ def main():
 
     d.text((72, 176), "midad", font=display, fill=ink)
     d.line([(76, 392), (1124, 392)], fill=rule, width=2)
-    d.text((76, 424), "Markdown files that run.", font=text, fill=ink)
+    d.text((76, 424), "The AI-native language.", font=text, fill=ink)
     d.text((76, 496), "$ midad run report.md", font=mono, fill=muted)
     d.rectangle([76, 556, 116, 560], fill=accent)
-    d.text((132, 546), "midad 0.2.0  ·  MIT  ·  github.com/midadlang/midad", font=mono, fill=muted)
+    d.text((132, 546), f"midad {VERSION}  ·  MIT  ·  github.com/midadlang/midad", font=mono, fill=muted)
     out = ROOT / "website" / "assets" / "og-image.png"
     img.save(out, optimize=True)
     print(out, out.stat().st_size)

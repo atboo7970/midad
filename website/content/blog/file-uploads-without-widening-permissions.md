@@ -1,13 +1,13 @@
 ---
 title: "File uploads without widening a language's permission model"
-description: "How midad added photo uploads without a second permission model: the bytes never become a value, and the grant is checked before the part is touched."
+description: "midad is the AI-native language, the language agents write. How it added photo uploads without a second permission model: the bytes never become a value, and the grant is checked before the part is touched."
 date: 2026-12-07
 tags: permissions, uploads, security, design
 ---
 
 # File uploads without widening a language's permission model
 
-midad programs declare what they may touch in the frontmatter. A file that wants to write needs an `fs_write` grant naming where it may write. A file that wants to make an HTTP request needs `net`; one that wants to serve needs `listen`. The checker reads that block before anything runs, and the interpreter checks the same grants again at the call site, because a path can be built from a request.
+midad, the AI-native language, is built so that programs declare what they may touch in the frontmatter. A file that wants to write needs an `fs_write` grant naming where it may write. A file that wants to make an HTTP request needs `net`; one that wants to serve needs `listen`. The checker reads that block before anything runs, and the interpreter checks the same grants again at the call site, because a path can be built from a request.
 
 So the awkward request, when it came, was a photo upload. A route that saves a file needs to write bytes that arrived over HTTP, to a path that depends on the request. There are three ways to build that, and two of them are how languages usually lose this property.
 

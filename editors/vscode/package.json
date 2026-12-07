@@ -1,7 +1,7 @@
 {
   "name": "midad",
   "displayName": "midad",
-  "description": "Syntax highlighting for midad, a Markdown file that runs.",
+  "description": "Syntax highlighting for midad, the AI-native language: the language agents write.",
   "version": "0.0.1",
   "publisher": "midadlang",
   "license": "MIT",

@@ -1,5 +1,5 @@
 ---
-title: "midad: a Markdown file that runs"
+title: "midad: the AI-native language, a Markdown file that runs"
 description: "A small language where the file that explains the program is the program: the launch post, with the first-try eval and both tables."
 ---
 

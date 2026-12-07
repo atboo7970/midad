@@ -2,7 +2,7 @@
 
 <h1 align="center">midad</h1>
 
-<p align="center">A Markdown file that runs.</p>
+<p align="center">The AI-native language: the language agents write.</p>
 
 <p align="center"><strong>Try it in the browser:</strong> <a href="https://midad.dev/docs/playground/">midad.dev/docs/playground</a>. Nothing to install.</p>
 

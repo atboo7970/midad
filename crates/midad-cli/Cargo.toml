@@ -9,7 +9,7 @@ authors.workspace = true
 keywords.workspace = true
 categories.workspace = true
 readme = "README.md"
-description = "The midad command line: check, run, build, fmt, vendor"
+description = "The command line for midad, the AI-native language: check, run, build, fmt, vendor"
 
 [dependencies]
 midad-core = { path = "../midad-core", version = "0.5.1" }

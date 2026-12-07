@@ -1,10 +1,10 @@
 ---
 title: midad documentation
-description: The documentation for midad, a programming language whose source files are Markdown. Install it, learn the language, and read the reference generated from the compiler.
+description: The documentation for midad, the AI-native language, the language agents write. Its source files are Markdown. Install it, learn the language, and read the reference generated from the compiler.
 ---
 
-midad is a programming language whose source files are Markdown. A `.md` file
-with a `midad:` header is a program: the prose is documentation, and the fenced
+midad is the AI-native language, the language agents write. Its source files are
+Markdown: a `.md` file with a `midad:` header is a program: the prose is documentation, and the fenced
 blocks are the code. There is no second file to keep in sync, because the
 document and the program are the same document.
 

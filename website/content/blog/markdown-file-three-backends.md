@@ -1,13 +1,13 @@
 ---
 title: "A Markdown file that runs: three backends, one output"
-description: "How midad compiles one Markdown file through three backends, what the numbers say on one machine, and what the benchmark does not prove."
+description: "midad is the AI-native language, the language agents write. How it compiles one Markdown file through three backends, what the numbers say on one machine, and what the benchmark does not prove."
 date: 2026-12-07
 tags: backends, compilation, benchmarks, markdown
 ---
 
 # A Markdown file that runs: three backends, one output
 
-midad is a language where the program is a Markdown file. The frontmatter holds the module name and the permissions the program is allowed to use. The prose is the documentation. The fenced blocks are the program, and there is no second file to keep in sync with them.
+midad is the AI-native language, the language agents write, and its program is a Markdown file. The frontmatter holds the module name and the permissions the program is allowed to use. The prose is the documentation. The fenced blocks are the program, and there is no second file to keep in sync with them.
 
 Here is a whole program, saved as `shift.md`:
 
