@@ -152,7 +152,7 @@ function argument, say) needs the wildcard `"*"` or a directory grant such as
 call. A `net` grant names a scheme and host and covers every path under it, not
 another host.
 
-    write_file("out.txt", "some text");       // boolean
+    write_file("out.txt", "some text");       // result: Ok(bytes), Err(the OS message)
     read_file("out.txt");                     // option: None on failure
     http_get("https://example.com");          // option, in-process client, 30s cap
     json_get(text, "title");                  // option, from json *text*

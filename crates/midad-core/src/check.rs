@@ -64,7 +64,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
     Some(match name {
         "len" => (vec![&[List, Str, Map]], Int),
         "read_file" => (vec![&[Str]], Opt),
-        "write_file" => (vec![&[Str], &[Str]], Bool),
+        "write_file" => (vec![&[Str], &[Str]], Res),
         // The part is a number: a handle the server issued for this request,
         // because a file part's bytes cannot be a string.
         "upload" => (vec![&[Int], &[Str]], Bool),
@@ -138,7 +138,7 @@ pub fn builtin(name: &str) -> Option<(Vec<&'static [Type]>, Type)> {
         "time.parse" => (vec![&[Str]], Opt),
         "time.add_days" => (vec![&[Int], &[Int]], Int),
         "fs.read" => (vec![&[Str]], Str),
-        "fs.write" => (vec![&[Str], &[Str]], Bool),
+        "fs.write" => (vec![&[Str], &[Str]], Res),
         "env.get" => (vec![&[Str]], Str),
         _ => return None,
     })

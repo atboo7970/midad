@@ -36,9 +36,9 @@ fn check(tag: &str, grant: &str, call: &str) -> (bool, String) {
 #[test]
 fn upload_and_fs_write_agree_on_every_grant_shape() {
     let literal_upload = r#"upload(1, "/tmp/midad-literal.bin")"#;
-    let literal_write = r#"write_file("/tmp/midad-literal.bin", "x")"#;
+    let literal_write = r#"is_ok(write_file("/tmp/midad-literal.bin", "x"))"#;
     let computed_upload = r#"upload(1, "/tmp/" + "midad-computed.bin")"#;
-    let computed_write = r#"write_file("/tmp/" + "midad-computed.bin", "x")"#;
+    let computed_write = r#"is_ok(write_file("/tmp/" + "midad-computed.bin", "x"))"#;
 
     // A literal path that the grant names exactly: both accept.
     for (tag, call) in [("lit-upload", literal_upload), ("lit-write", literal_write)] {

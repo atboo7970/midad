@@ -4318,9 +4318,8 @@ fn build_expr<'s, M: Module>(
                 None => return Err(NativeError::Backend("stdlib call produced no value".into())),
             };
             if *name == "write_file" {
-                let z = cx.builder.ins().iconst(types::I64, 0);
-                let cmp = cx.builder.ins().icmp(IntCC::NotEqual, raw, z);
-                V::plain(cmp, Ty::Bool)
+                // The shim answers a result block now: Ok(bytes), Err(message).
+                V { val: raw, ty: Ty::ResI, owned: true }
             } else {
                 V { val: raw, ty: Ty::OptS, owned: true }
             }

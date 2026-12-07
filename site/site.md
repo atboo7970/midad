@@ -68,6 +68,6 @@ const page = unwrap_or(read_file("landing.html"), "");
 if (len(page) == 0) {
   print("landing.html not found");
 } else {
-  print(str(write_file("index.html", page)));
+  print(is_ok(write_file("index.html", page)));
 }
 ```

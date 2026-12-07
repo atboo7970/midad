@@ -1588,7 +1588,8 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                     other => Ok(other.clone()),
                 }
             }
-            // stdlib v1 error model: failures return "" / false (Result<T,E> TODO)
+            // A read that cannot succeed answers None; a write answers Err with
+            // the OS message, so the reason survives as a value.
             "read_file" => {
                 need(1)?;
                 match &a[0] {
@@ -1632,7 +1633,11 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                         if c.len() as u64 > MAX_FILE_BYTES {
                             return rt(span, format!("`write_file` refused \"{p}\": {} bytes of contents is over the 16 MiB (16777216 byte) limit", c.len()));
                         }
-                        Ok(Value::Bool(std::fs::write(crate::check::anchored(&self.prog.dir, p), c.as_str()).is_ok()))
+                        let at = crate::check::anchored(&self.prog.dir, p);
+                        Ok(match std::fs::write(&at, c.as_str()) {
+                            Ok(()) => Value::Res(Ok(Box::new(Value::Int(c.len() as i64)))),
+                            Err(e) => Value::Res(Err(Box::new(Value::Str(format!("{e}: {p}"))))),
+                        })
                     }
                     _ => bad("expected (string path, string contents)"),
                 }
@@ -2309,7 +2314,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                             if c.len() as u64 > MAX_FILE_BYTES {
                                 return rt(span, format!("`fs.write` refused \"{target}\": {} bytes of contents is over the 16 MiB (16777216 byte) limit", c.len()));
                             }
-                            Ok(Value::Bool(std::fs::write(&at, c).is_ok()))
+                            Ok(match std::fs::write(&at, c) {
+                                Ok(()) => Value::Res(Ok(Box::new(Value::Int(c.len() as i64)))),
+                                Err(e) => Value::Res(Err(Box::new(Value::Str(format!("{e}: {target}"))))),
+                            })
                         }
                         _ => bad("second argument must be a string"),
                     },

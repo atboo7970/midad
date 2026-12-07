@@ -64,7 +64,7 @@ permissions:
 
 ```exec
 let book = {"title": "Dune", "pages": 412, "read": false};
-let ok = write_file("out.json", json.stringify(book));
+let ok = is_ok(write_file("out.json", json.stringify(book)));
 print(str(ok));
 ```
 ````
@@ -72,7 +72,7 @@ print(str(ok));
 true
 ```
 
-`write_file` answers a `boolean`: `true` when the write happened. `read_file`
+`write_file` answers a `result`: `Ok(bytes written)` when the write happened, `Err` with the OS message when it did not. `read_file`
 answers an `option`: `Some(text)` when it could read, `None` when it could not,
 which is why the example above uses `if let Some(text) = ...` and not a check for
 an error.
@@ -112,8 +112,8 @@ permissions:
 ---
 
 ```exec
-print(str(write_file("a.txt", "first")));
-print(str(write_file("b.txt", "second")));
+print(is_ok(write_file("a.txt", "first")));
+print(is_ok(write_file("b.txt", "second")));
 ```
 ````
 ```output

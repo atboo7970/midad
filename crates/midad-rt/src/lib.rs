@@ -751,8 +751,10 @@ pub extern "C" fn midad_rt_streq(a: i64, b: i64) -> i64 {
 }
 
 // --- stdlib: files, http, json ----------------------------------------------
-// v1 error model: failures return the empty string / 0. Result<T,E> error
-// handling is a language-level TODO.
+// A read that cannot succeed answers None, and `write_file` answers a result:
+// Ok(bytes written) or Err(the OS message). The shims below that still answer
+// the empty string / 0 on failure are the ones with no failure reason worth a
+// value.
 
 fn block_to_string(p: i64) -> String {
     String::from_utf8_lossy(unsafe { block_bytes(p) }).into_owned()
@@ -892,7 +894,7 @@ pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
     }
 }
 
-/// Write a string block to a file; 1 on success, 0 on failure.
+/// Write a string block to a file; Ok(bytes written) or Err(the OS message).
 #[no_mangle]
 pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
     let p = block_to_string(path);
@@ -902,7 +904,10 @@ pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
         ));
     }
     let c = unsafe { block_bytes(contents) };
-    i64::from(std::fs::write(&p, c).is_ok())
+    match std::fs::write(&p, c) {
+        Ok(()) => midad_rt_res_ok_i64(c.len() as i64),
+        Err(e) => midad_rt_res_err(alloc_block(format!("{e}: {p}").as_bytes())),
+    }
 }
 
 /// Check the address the URL names, and return the pin the client must use.

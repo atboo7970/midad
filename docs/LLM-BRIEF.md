@@ -174,7 +174,7 @@ is used as a number or a string.
 
 - `len(x: list|string|map) -> number` The number of elements, characters or keys.
 - `read_file(x: string) -> option` Reads a file as text; `None` when it cannot be read. Needs `fs_read`.
-- `write_file(x: string, y: string) -> boolean` Writes text to a file and answers whether it worked. Needs `fs_write`.
+- `write_file(x: string, y: string) -> result` Writes text to a file and answers `Ok(bytes written)` or `Err(the OS message)`. Needs `fs_write`.
 - `http_get(x: string) -> option` Fetches a URL and answers the body as text, or `None`. Needs `net`.
 - `http_post(x: string, body: string, content_type: string) -> option` POSTs the body with that content type and answers a 2xx body as text, or `None`. Needs `net`. A redirect answers `None` and the body is not sent twice.
 - `json_get(x: string, y: string) -> option` Reads one key out of JSON text; `None` when the text or the key is missing.
@@ -243,7 +243,7 @@ is used as a number or a string.
 - `time.parse(x: string) -> option` A timestamp string as an option of milliseconds.
 - `time.add_days(x: number, y: number) -> number` A time in milliseconds moved by a number of days.
 - `fs.read(x: string) -> string` Reads a file as text and fails with a runtime error when it cannot. Needs `fs_read`.
-- `fs.write(x: string, y: string) -> boolean` Writes text to a file. Needs `fs_write`.
+- `fs.write(x: string, y: string) -> result` Writes text to a file and answers `Ok(bytes written)` or `Err(the OS message)`. Needs `fs_write`.
 - `env.get(x: string) -> string` An environment variable as a string. Needs `env`.
 
 `get` and `json_get` return an option, so they combine with `if let Some(v) =`
