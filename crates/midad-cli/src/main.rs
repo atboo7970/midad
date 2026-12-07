@@ -947,14 +947,14 @@ fn real_main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
             let (prog, diags) = project::analyze(&sources);
-            let root = entry.parent().unwrap_or(Path::new("."));
+            let root = project::root_of(&entry);
             let mut all = diags;
-            all.extend(project::lint(&sources, root));
+            all.extend(project::lint(&sources, &root));
             let errors = all.iter().filter(|d| !d.is_warning()).count();
             // A vendored copy that no longer matches what was vendored is the
             // one thing a project with no package manager cannot see for
             // itself, so `check` says it.
-            let drift = vendor::drift(root);
+            let drift = vendor::drift(&root);
             let warnings = all.len() - errors + drift.len();
             if as_json {
                 print_check_json(&sources, &all, &drift);
@@ -1336,11 +1336,7 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
     // runs cannot be the one thing `run` leaves out: an import outside the
     // project layout means the file that executes is not the file a reader of
     // the project sees. Warnings still do not stop the program.
-    let root = sources
-        .files
-        .get(sources.entry)
-        .and_then(|f| f.path.parent().map(|p| p.to_path_buf()))
-        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    let root = sources.files.get(sources.entry).map(|f| project::root_of(&f.path)).unwrap_or_else(|| std::path::PathBuf::from("."));
     let mut diags = diags;
     diags.extend(project::lint(sources, &root));
     for d in &diags {

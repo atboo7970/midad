@@ -2,7 +2,7 @@
 //! `midad run` prints the warnings `midad check` prints.
 //!
 //! A warning that changes what code runs cannot be the one thing the run command
-//! leaves out: an import outside the project layout (W007) means the reviewer
+//! leaves out: an import that climbs out of the project (W002) means the reviewer
 //! reading the project never sees the file that executes.
 use std::process::Command;
 
@@ -34,7 +34,7 @@ fn run_prints_the_outside_import_warning() {
     assert!(out.status.success(), "run failed: {stderr}");
     assert_eq!(stdout.trim(), "ok", "the program should still run");
     assert!(
-        stderr.contains("W007"),
+        stderr.contains("W002"),
         "run did not print the outside-import warning: {stderr:?}"
     );
 }

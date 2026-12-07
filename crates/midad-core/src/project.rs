@@ -408,6 +408,30 @@ fn merge_into<'a>(into: &mut Program<'a>, from: Program<'a>, diags: &mut Vec<Dia
     }
 }
 
+/// The project directory a file belongs to.
+///
+/// `midad run tests/t.md` names one file, but the project it lives in is the
+/// nearest directory at or above it that holds `midad.toml`. Taking the file's
+/// own directory as the root instead made an import of `../lib/f.md` look like
+/// a dependency that leaves the project, when it never left (#40).
+pub fn root_of(entry: &Path) -> PathBuf {
+    let start = match entry.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let start = std::fs::canonicalize(start).unwrap_or_else(|_| start.to_path_buf());
+    let mut dir = start.clone();
+    loop {
+        if dir.join("midad.toml").is_file() {
+            return dir;
+        }
+        match dir.parent() {
+            Some(up) => dir = up.to_path_buf(),
+            None => return start,
+        }
+    }
+}
+
 /// Structural advice, printed and never fatal. These are the things a reader
 /// would call a mistake in a project's shape rather than a bug in a program:
 /// a module whose name does not match its file, and an import that reaches
