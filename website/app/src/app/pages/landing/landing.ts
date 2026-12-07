@@ -77,6 +77,7 @@ export class Landing {
       fullTitle: DATA.title,
       description: DATA.description,
       canonical: 'https://midad.dev/',
+      ogType: 'website',
       jsonld: DATA.jsonld,
     });
   }

@@ -8,6 +8,11 @@ export interface SeoPage {
   jsonld: unknown;
   /** The whole title, when the page already carries it. */
   fullTitle?: string;
+  /** "website" for a section index, "article" for a page of content. */
+  ogType?: string;
+  /** An article's own dates, as its frontmatter gives them. */
+  published?: string | null;
+  modified?: string | null;
 }
 
 /** Title, description, canonical and JSON-LD, written while the page prerenders. */
@@ -20,15 +25,26 @@ export class Seo {
     const full = page.fullTitle ?? `${page.title} - midad docs`;
     this.title.setTitle(full);
     this.set('description', page.description);
-    this.set('og:type', 'article', true);
-    this.set('og:site_name', 'midad docs', true);
+    this.set('og:type', page.ogType ?? 'article', true);
+    this.set('og:site_name', 'midad', true);
     this.set('og:title', full, true);
     this.set('og:description', page.description, true);
     this.set('og:url', page.canonical, true);
     this.set('og:image', 'https://midad.dev/assets/og-image.png', true);
-    this.set('twitter:card', 'summary', true);
-    this.set('twitter:title', full, true);
-    this.set('twitter:description', page.description, true);
+    this.set('og:image:alt', 'midad', true);
+    this.set('og:image:width', '1200', true);
+    this.set('og:image:height', '630', true);
+    this.set('twitter:card', 'summary_large_image');
+    this.set('twitter:title', full);
+    this.set('twitter:description', page.description);
+    this.set('twitter:image', 'https://midad.dev/assets/og-image.png');
+    this.set('twitter:image:alt', 'midad');
+    if (page.published) {
+      this.set('article:published_time', page.published, true);
+    }
+    if (page.modified) {
+      this.set('article:modified_time', page.modified, true);
+    }
 
     let link = this.document.querySelector<HTMLLinkElement>('link[rel="canonical"]');
     if (!link) {
@@ -47,8 +63,9 @@ export class Seo {
   }
 
   /**
-   * Written straight into the document: the Meta service moves a name="x:y"
-   * tag onto the property attribute, and twitter reads name.
+   * Written straight into the document rather than through the Meta service,
+   * which decides the attribute for a tag whose name has a colon in it. Open
+   * Graph reads property, X reads name, so each is written where it is read.
    */
   private set(name: string, content: string, property = false): void {
     const attr = property ? 'property' : 'name';
