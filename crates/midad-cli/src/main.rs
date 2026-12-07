@@ -1,7 +1,30 @@
 mod new;
+#[cfg(feature = "native-handlers")]
 mod progress;
 #[cfg(all(feature = "native-handlers", unix))]
 mod native_routes;
+
+/// A build without `native-handlers` has no long native compile to draw a line
+/// for, so the progress line is not compiled in at all. The call sites stay as
+/// they are and reach these no-ops instead: there is never anything on screen,
+/// so there is nothing to take down and nothing to draw.
+#[cfg(not(feature = "native-handlers"))]
+#[allow(dead_code)]
+mod progress {
+    /// Nothing is on screen, so there is nothing to clear.
+    pub fn clear_now() {}
+
+    /// A line that is never drawn.
+    pub struct Progress;
+
+    impl Progress {
+        pub fn start(_phase: &'static str) -> Progress {
+            Progress
+        }
+
+        pub fn finish(self) {}
+    }
+}
 mod serve;
 mod vendor;
 
@@ -1399,27 +1422,35 @@ fn run(sources: &'static Sources, flags: &[String], mut rep: Option<CmdReport>) 
     let want_native = native_handlers.unwrap_or(serving);
     if want_native {
         #[cfg(all(feature = "native-handlers", unix))]
-        let progress = progress::Progress::start("compiling route handlers");
-        let loaded = native_routes::load(prog);
-        progress.finish();
-        match loaded {
-            Ok(n) => {
-                eprintln!("midad: route handlers run as native code: {}", n.names().join(", "));
-                rt.route_backend = Some(Box::new(n));
+        {
+            let progress = progress::Progress::start("compiling route handlers");
+            let loaded = native_routes::load(prog);
+            progress.finish();
+            match loaded {
+                Ok(n) => {
+                    eprintln!("midad: route handlers run as native code: {}", n.names().join(", "));
+                    rt.route_backend = Some(Box::new(n));
+                }
+                Err(e) if native_handlers == Some(true) => {
+                    return bail(rep, format!("--native-handlers: {e}"), None, 1);
+                }
+                Err(e) => eprintln!("midad: route handlers stay interpreted: {e}"),
             }
-            Err(e) if native_handlers == Some(true) => {
-                return bail(rep, format!("--native-handlers: {e}"), None, 1);
-            }
-            Err(e) => eprintln!("midad: route handlers stay interpreted: {e}"),
         }
+        // A build without the feature, or one off Unix, has no route backend to
+        // load, so the load is empty and every route stays interpreted. Asking
+        // for the backend by name still fails loudly, because then the caller
+        // meant it.
         #[cfg(not(all(feature = "native-handlers", unix)))]
-        if native_handlers == Some(true) {
-            return bail(
-                rep,
-                "--native-handlers: this build of midad does not include it (build with the `native-handlers` feature; Unix only)".to_string(),
-                None,
-                1,
-            );
+        {
+            if native_handlers == Some(true) {
+                return bail(
+                    rep,
+                    "--native-handlers: this build of midad does not include it (build with the `native-handlers` feature; Unix only)".to_string(),
+                    None,
+                    1,
+                );
+            }
         }
     }
     let granted = &prog.front.permissions.listen;

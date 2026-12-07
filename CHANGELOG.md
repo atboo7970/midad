@@ -4,6 +4,27 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.2.6 - 2026-12-07
+
+`native-handlers` is genuinely optional now, so `--no-default-features` is a
+configuration that compiles and passes rather than one that does not build.
+Nothing changes for a default build.
+
+- `mod progress;` is behind the feature. A build without it reaches a no-op
+  `clear_now` and a `Progress` that never draws, so the call sites read the same
+  in both configurations and nothing that cannot be used is compiled in.
+- The route-handler load sits inside `#[cfg(all(feature = "native-handlers",
+  unix))]`. Without the feature, or off Unix, that load is empty and every route
+  answers with the interpreter; `--native-handlers` still fails by name, because
+  a caller who asks for it meant it.
+- Before this, `cargo check -p midad --no-default-features` stopped with two
+  errors in `main.rs`: `cannot find module or crate native_routes` at the load,
+  and `cannot find value progress` at the line after it.
+
+`cargo test --workspace --no-default-features` and the matching clippy run are
+part of the release gates now, and [docs/RELEASING.md](docs/RELEASING.md) says
+what each gate covers.
+
 ## 0.2.5 - 2026-12-07
 
 The Cranelift whole-program build now frees what a loop body allocates. 0.2.4
