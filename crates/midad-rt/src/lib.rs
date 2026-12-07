@@ -772,6 +772,54 @@ fn block_to_string(p: i64) -> String {
 static FS_GRANT_READ: std::sync::RwLock<Option<GrantTable>> = std::sync::RwLock::new(None);
 static FS_GRANT_WRITE: std::sync::RwLock<Option<GrantTable>> = std::sync::RwLock::new(None);
 
+/// The directory of the `.md` the program was compiled from.
+///
+/// A relative grant and a relative path both mean a path in that directory,
+/// which is what the interpreter does (`midad_core::check::anchored`, SPEC.md:
+/// "a relative one resolves against this file's directory"), so a compiled
+/// program and the interpreted one open the same files wherever the process was
+/// started. Empty or unset means the working directory, which is what a source
+/// that did not come from a file has always used.
+static PROGRAM_DIR: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+/// Register the program's directory from Rust, for the JIT path.
+pub fn set_program_dir(dir: &str) {
+    if let Ok(mut d) = PROGRAM_DIR.write() {
+        *d = Some(dir.to_string());
+    }
+}
+
+/// Register the program's directory for a whole-program native build. The
+/// generated entry calls this once, before the program runs.
+#[no_mangle]
+pub extern "C" fn midad_rt_program_dir_set(dir: *const u8, len: usize) {
+    if dir.is_null() || len == 0 {
+        return;
+    }
+    // SAFETY: the generated entry passes a data-section string of `len` bytes
+    // that outlives the call.
+    let bytes = unsafe { std::slice::from_raw_parts(dir, len) };
+    set_program_dir(&String::from_utf8_lossy(bytes));
+}
+
+/// A path as the program means it: an absolute path stands as written, and a
+/// relative one resolves against the program's directory. This is the same rule
+/// the interpreter applies before its own grant check, so the two agree on
+/// which file a relative path names.
+fn anchored_path(p: &str) -> String {
+    if std::path::Path::new(p).is_absolute() {
+        return p.to_string();
+    }
+    let dir = match PROGRAM_DIR.read() {
+        Ok(d) => d.clone(),
+        Err(_) => None,
+    };
+    match dir {
+        Some(d) if !d.is_empty() => std::path::Path::new(&d).join(p).to_string_lossy().into_owned(),
+        _ => p.to_string(),
+    }
+}
+
 /// A program's granted paths, and where each of them resolved when the table
 /// was registered.
 ///
@@ -790,9 +838,16 @@ struct GrantTable {
 
 impl GrantTable {
     fn new(paths: &[String]) -> Self {
+        // A relative grant means a path in the program's directory, the same
+        // rule `anchored_path` applies to a call, so the table and the call
+        // agree on the file they name.
+        let anchored: Vec<String> = paths.iter().map(|p| anchored_path(p)).collect();
         Self {
-            literal: paths.to_vec(),
-            slot: paths.iter().map(|p| slot_of(p).unwrap_or_else(|| std::path::PathBuf::from(p))).collect(),
+            slot: anchored
+                .iter()
+                .map(|p| slot_of(p).unwrap_or_else(|| std::path::PathBuf::from(p)))
+                .collect(),
+            literal: anchored,
         }
     }
 }
@@ -877,10 +932,11 @@ fn fs_denied(path: &str, write: bool) -> bool {
 /// Read an entire file into a new owned block; empty string on failure.
 #[no_mangle]
 pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
-    let p = block_to_string(path);
+    let written = block_to_string(path);
+    let p = anchored_path(&written);
     if fs_denied(&p, false) {
         runtime_fail(&format!(
-            "`read_file` on \"{p}\" denied: missing `fs_read` permission"
+            "`read_file` on \"{written}\" denied: missing `fs_read` permission"
         ));
     }
     if let Ok(meta) = std::fs::metadata(&p) {
@@ -897,16 +953,17 @@ pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
 /// Write a string block to a file; Ok(bytes written) or Err(the OS message).
 #[no_mangle]
 pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
-    let p = block_to_string(path);
+    let written = block_to_string(path);
+    let p = anchored_path(&written);
     if fs_denied(&p, true) {
         runtime_fail(&format!(
-            "`write_file` on \"{p}\" denied: missing `fs_write` permission"
+            "`write_file` on \"{written}\" denied: missing `fs_write` permission"
         ));
     }
     let c = unsafe { block_bytes(contents) };
     match std::fs::write(&p, c) {
         Ok(()) => midad_rt_res_ok_i64(c.len() as i64),
-        Err(e) => midad_rt_res_err(alloc_block(format!("{e}: {p}").as_bytes())),
+        Err(e) => midad_rt_res_err(alloc_block(format!("{e}: {written}").as_bytes())),
     }
 }
 
