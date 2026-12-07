@@ -550,3 +550,28 @@ fn mixing_number_and_float_is_refused_with_the_fix() {
         assert!(d.iter().any(|d| d.help.as_deref().is_some_and(|h| h.contains("float(a)"))), "{op}: {d:?}");
     }
 }
+
+#[test]
+fn a_misspelled_block_tag_is_named_instead_of_vanishing() {
+    let bad = "---\nmidad: \"0.1\"\nmodule: t\n---\n\n```fnx\nfunction nope(): int { return 1; }\n```\n\n```exec\nprint(\"ran\");\n```\n";
+    let (_, d) = midad_core::analyze(bad);
+    let w = d.iter().find(|x| x.code == "W010").unwrap_or_else(|| panic!("a misspelled tag must be named: {d:?}"));
+    assert!(w.message.contains("fnx"), "{:?}", w.message);
+    assert!(w.help.as_deref().is_some_and(|h| h.contains("`fn`")), "{:?}", w.help);
+
+    // The two shapes the issue named: the old command spelling and a colon in
+    // the wrong place.
+    for (tag, want) in [("cmd:hello", "command"), ("fn:x", "fn")] {
+        let src = format!("---\nmidad: \"0.1\"\nmodule: t\n---\n\n```{tag}\nprint(\"x\");\n```\n\n```exec\nprint(\"ran\");\n```\n");
+        let (_, d) = midad_core::analyze(&src);
+        let w = d.iter().find(|x| x.code == "W010").unwrap_or_else(|| panic!("{tag}: {d:?}"));
+        assert!(w.help.as_deref().is_some_and(|h| h.contains(want)), "{tag}: {:?}", w.help);
+    }
+
+    // Documentation fences are not typos, and neither is a block kind.
+    for tag in ["sh", "json", "text", "html", "python", "output", "requests", "midad"] {
+        let src = format!("---\nmidad: \"0.1\"\nmodule: t\n---\n\n```{tag}\nexample\n```\n\n```exec\nprint(\"ran\");\n```\n");
+        let (_, d) = midad_core::analyze(&src);
+        assert!(d.iter().all(|x| x.code != "W010"), "{tag}: {d:?}");
+    }
+}

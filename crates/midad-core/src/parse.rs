@@ -320,13 +320,101 @@ fn handle_block<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &m
     prog.failed.extend(failed);
 }
 
+/// A fence tag that is a typo of a block tag rather than a documentation
+/// language, and the tag it was probably meant to be. `fnx` is one character
+/// from `fn`, `cmd` is the start of `command`, and `fn:x` put the colon in the
+/// wrong place. A fence tagged with a real documentation language (`sh`, `json`,
+/// `html`, `text`, ...) is not a typo, so the languages a program's prose is
+/// likely to use are named here and win over the near-miss rules.
+fn misspelled_block_kind(kind: &str) -> Option<&'static str> {
+    const DOC_LANGS: [&str; 24] = [
+        "text", "output", "sh", "shell", "bash", "json", "midad", "midad-run", "requests", "python", "sql", "yaml",
+        "toml", "html", "css", "js", "ts", "rust", "go", "diff", "console", "plaintext", "http", "ini",
+    ];
+    const BARE: [&str; 5] = ["state", "exec", "fn", "types", "before"];
+    const PREFIXED: [&str; 4] = ["route", "command", "native", "html"];
+    if DOC_LANGS.contains(&kind) {
+        return None;
+    }
+    let head = kind.split(':').next().unwrap_or(kind);
+    if head.is_empty() {
+        return None;
+    }
+    // The right name with the wrong punctuation: `fn:name`, `state:name`.
+    if kind.contains(':') {
+        for k in BARE {
+            if k == head {
+                return Some(k);
+            }
+        }
+    }
+    // A prefixed tag written without its colon (`route`, `command`, `native`),
+    // and the old short spelling the FAQ used for a command block. `cmd` is an
+    // abbreviation rather than a prefix of `command`, so it needs naming.
+    if head == "cmd" {
+        return Some("command");
+    }
+    for k in PREFIXED {
+        if k == head && !kind.contains(':') {
+            return Some(k);
+        }
+        if head.len() >= 3 && k.len() > head.len() && k.starts_with(head) {
+            return Some(k);
+        }
+    }
+    // One character away from a bare tag: `fnx`, `exe`, `stats`.
+    BARE.iter().copied().find(|k| one_edit_apart(head, k))
+}
+
+/// True when two short tags differ by at most one insertion, deletion or
+/// substitution. Only used to spot a mistyped fence tag, so the shapes it
+/// misses are not a problem; a false positive would be.
+fn one_edit_apart(a: &str, b: &str) -> bool {
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    if a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    if a.len() == b.len() {
+        return a.iter().zip(&b).filter(|(x, y)| x != y).count() <= 1;
+    }
+    let (short, long) = if a.len() < b.len() { (&a, &b) } else { (&b, &a) };
+    let mut i = 0;
+    let mut skipped = false;
+    for c in long {
+        if i < short.len() && short[i] == *c {
+            i += 1;
+        } else if skipped {
+            return false;
+        } else {
+            skipped = true;
+        }
+    }
+    true
+}
+
 fn handle_block_inner<'a>(src: &'a str, info: &str, start: usize, end: usize, prog: &mut Program<'a>, diags: &mut Vec<Diagnostic>, failed: &mut Vec<&'a str>) {
     let _ = info;
     let fence_line = src[start..end].lines().next().unwrap_or("");
     let kind: &'a str = fence_line.trim_start().trim_start_matches(['`', '~']).split_whitespace().next().unwrap_or("");
     let known = kind == "state" || kind == "exec" || kind == "fn" || kind == "types" || kind == "ai:intent" || kind == "before" || kind.starts_with("native:") || kind.starts_with("route:") || kind.starts_with("command:") || kind.starts_with("html:");
     if !known {
-        return; // ordinary code block: documentation only
+        // Ordinary code block: documentation only. But a tag one character away
+        // from a block kind is a typo, and a typo turns code into prose while
+        // the program keeps running with a piece of itself missing, so it is
+        // named.
+        if let Some(want) = misspelled_block_kind(kind) {
+            let span = Span { start, len: fence_line.trim_end().len().max(1) };
+            diags.push(
+                Diagnostic::warn(
+                    "W010",
+                    format!("unknown block tag `{kind}`: this block is prose, so its code does not run"),
+                    span.start,
+                    span.len,
+                )
+                .help(format!("did you mean `{want}`? the block tags are `state`, `exec`, `fn`, `types`, `before`, `ai:intent`, `route:METHOD PATH`, `command:NAME`, `native:NAME` and `html:NAME`")),
+            );
+        }
+        return;
     }
     // content = after the fence line, before the closing fence line
     let block = &src[start..end];
@@ -570,3 +658,4 @@ fn parse_params(s: &str, off: usize) -> Result<Vec<(&str, Type)>, Diagnostic> {
     }
     Ok(v)
 }
+
