@@ -13,22 +13,22 @@ class Midad < Formula
   on_macos do
     on_arm do
       url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-aarch64-apple-darwin.tar.gz"
-      sha256 "5f53d4ad2080d4ecd6e68393744df2ccb238e9e466b7f5459f3230a7d4159bfd"
+      sha256 "fdb7c650ce1f6df39587eccd654d657b08669ddfcd104db0371b90019865f061"
     end
     on_intel do
       url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-x86_64-apple-darwin.tar.gz"
-      sha256 "1a45b3d746360d5d29a4f6cb93e4898d551ec036aeab2bd04f00a0c3652c66f8"
+      sha256 "b7f6932439d2c0a7f0eb2477f7929bf9fd6638ca9f00400f8ebb336b1db4a79b"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "58a950a86a0f93ac0ebe0e4c52c3586e73f5d892e468ed57f589b085de1a0cab"
+      sha256 "6cfc7205ab2c12b0afa3643bf4cefdf2df20545177251d2a28ebc4de120c5f53"
     end
     on_intel do
       url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "f50bc62102a6234ba2c2440e056a6f16e6fe42bb65c61a9af10a6c44fb13143c"
+      sha256 "1c57550369ab6fb74e44411b37bf20a4951fe350012bd9518a8e126ecc64e54a"
     end
   end
 
