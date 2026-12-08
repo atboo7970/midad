@@ -3223,6 +3223,12 @@ def check_site(builder, pages):
                 if not (SITE_ROOT / "index.html").exists():
                     problems.append("sitemap.xml: the site root has no index.html")
                 continue
+            if loc == SITE_URL + "/ar/":
+                # /ar/ is committed as well, and the determinism rebuild runs
+                # against an empty root, so check the committed tree for it
+                if not (SITE_ROOT / "ar" / "index.html").exists():
+                    problems.append("sitemap.xml: the site root has no ar/index.html")
+                continue
             path = url_to_file(root, out, loc)
             if path is None:
                 problems.append(f"sitemap.xml: {loc} is not a URL this site serves")
