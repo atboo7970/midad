@@ -86,7 +86,7 @@ print(gone);
 print(str(xs));
 
 let m = {"pages": 412};
-put(m, "read", true);
+m = put(m, "read", true);
 print(str(keys(m)));
 \`\`\`
 `,

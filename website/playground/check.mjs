@@ -111,7 +111,7 @@ check(
 
 check(
   'the lists example from the tutorial',
-  '---\nmidad: "0.1"\nmodule: mutate\n---\n\n```exec\nlet xs = ["b", "a"];\nsort(xs);\nprint(str(xs));\n\nlet gone = remove_at(xs, 0);\nprint(gone);\nprint(str(xs));\n\nlet m = {"pages": 412};\nput(m, "read", true);\nprint(str(keys(m)));\n```\n',
+  '---\nmidad: "0.1"\nmodule: mutate\n---\n\n```exec\nlet xs = ["b", "a"];\nsort(xs);\nprint(str(xs));\n\nlet gone = remove_at(xs, 0);\nprint(gone);\nprint(str(xs));\n\nlet m = {"pages": 412};\nm = put(m, "read", true);\nprint(str(keys(m)));\n```\n',
   { ok: true, output: '["a","b"]\na\n["b"]\n["pages","read"]\n' },
 );
 
