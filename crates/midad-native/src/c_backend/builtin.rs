@@ -424,8 +424,10 @@ impl<'a> Emitter<'a> {
                     Cty::Int => format!("mx_of_long({v})"),
                     Cty::Bool => format!("mx_of_bool({v})"),
                     Cty::Float => format!("mx_of_json_double({v})"),
-                    _ => {
-                        return Err(refuse("json.stringify of a list or a map in the native subset"))
+                    Cty::List => format!("mx_of_json_list({v})"),
+                    Cty::Map => format!("mx_of_json_map({v})"),
+                    Cty::Val => {
+                        return Err(refuse("json.stringify of a value whose type the C backend was not told"))
                     }
                 }
             }

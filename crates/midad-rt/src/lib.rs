@@ -677,12 +677,19 @@ pub extern "C" fn midad_rt_html_escape(p: i64) -> i64 {
 /// form and drops the `.0`, so the two cannot share a function.
 #[no_mangle]
 pub extern "C" fn midad_rt_json_float(v: f64) -> i64 {
-    if !v.is_finite() {
-        return alloc_block(b"null");
+    let mut out = Vec::new();
+    json_number_into(&mut out, v);
+    alloc_block(&out)
+}
+
+/// A float the way JSON writes one: Debug's shortest round-trip form, which
+/// keeps the `.0` serde_json keeps, and `null` for NaN and the infinities.
+fn json_number_into(out: &mut Vec<u8>, v: f64) {
+    if v.is_finite() {
+        out.extend_from_slice(format!("{v:?}").as_bytes());
+    } else {
+        out.extend_from_slice(b"null");
     }
-    // Debug for f64 is the shortest round-trip form and keeps the `.0`, which is
-    // what serde_json writes through ryu.
-    alloc_block(format!("{v:?}").as_bytes())
 }
 
 /// A string the way JSON writes one: quoted, with the escapes serde_json uses,
@@ -691,8 +698,13 @@ pub extern "C" fn midad_rt_json_float(v: f64) -> i64 {
 pub extern "C" fn midad_rt_json_string(p: i64) -> i64 {
     let src = str_of(p);
     let mut out = Vec::with_capacity(src.len() + 2);
+    json_escape_into(&mut out, &src);
+    alloc_block(&out)
+}
+
+fn json_escape_into(out: &mut Vec<u8>, src: &[u8]) {
     out.push(b'"');
-    for &b in &src {
+    for &b in src {
         match b {
             b'"' => out.extend_from_slice(b"\\\""),
             b'\\' => out.extend_from_slice(b"\\\\"),
@@ -708,6 +720,88 @@ pub extern "C" fn midad_rt_json_string(p: i64) -> i64 {
         }
     }
     out.push(b'"');
+}
+
+/// `[1,2,3]`: a list of numbers as JSON text, in one block.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_list_int(p: i64) -> i64 {
+    let (len, _) = unsafe { list_parts(p) };
+    let mut out = Vec::with_capacity(2 + 8 * len.max(0) as usize);
+    out.push(b'[');
+    for i in 0..len {
+        if i > 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(list_read(p, i).to_string().as_bytes());
+    }
+    out.push(b']');
+    alloc_block(&out)
+}
+
+/// `[1.5,2.0]`: a list of floats, each written as json writes a number.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_list_float(p: i64) -> i64 {
+    let (len, _) = unsafe { list_parts(p) };
+    let mut out = Vec::with_capacity(2 + 16 * len.max(0) as usize);
+    out.push(b'[');
+    for i in 0..len {
+        if i > 0 {
+            out.push(b',');
+        }
+        json_number_into(&mut out, f64::from_bits(list_read(p, i) as u64));
+    }
+    out.push(b']');
+    alloc_block(&out)
+}
+
+/// `["a","b"]`: a list of strings, each escaped like a bare string.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_list_str(p: i64) -> i64 {
+    let (len, _) = unsafe { list_parts(p) };
+    let mut out = Vec::new();
+    out.push(b'[');
+    for i in 0..len {
+        if i > 0 {
+            out.push(b',');
+        }
+        json_escape_into(&mut out, &str_of(list_read(p, i)));
+    }
+    out.push(b']');
+    alloc_block(&out)
+}
+
+/// `{"a":1}`: a map of string keys to numbers, keys in the order the
+/// interpreter prints them (sorted by bytes), separators a bare comma.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_map_s(p: i64) -> i64 {
+    let mut out = Vec::new();
+    out.push(b'{');
+    for (n, k) in map_sorted_keys(p).into_iter().enumerate() {
+        if n > 0 {
+            out.push(b',');
+        }
+        json_escape_into(&mut out, &str_of(k));
+        out.push(b':');
+        out.extend_from_slice(midad_rt_map_get(p, k).to_string().as_bytes());
+    }
+    out.push(b'}');
+    alloc_block(&out)
+}
+
+/// `{"x":"y"}`: a map of string keys to string values.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_map_str(p: i64) -> i64 {
+    let mut out = Vec::new();
+    out.push(b'{');
+    for (n, k) in map_sorted_keys(p).into_iter().enumerate() {
+        if n > 0 {
+            out.push(b',');
+        }
+        json_escape_into(&mut out, &str_of(k));
+        out.push(b':');
+        json_escape_into(&mut out, &str_of(midad_rt_map_get(p, k)));
+    }
+    out.push(b'}');
     alloc_block(&out)
 }
 
