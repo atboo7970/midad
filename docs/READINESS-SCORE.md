@@ -24,8 +24,8 @@ A check earns the share of its points its measurement supports, and a check that
 
 | check | measured, and where it came from | earned |
 | --- | --- | ---: |
-| release assets complete | 4 of 4 targets carry both the archive and its checksum on v0.2.2 (`.github/workflows/release.yml` matrix, `docs/readiness-external.json`) | 4 of 4 |
-| binary proven before it is published | a release step runs `--version`, `midad new` and `midad check` on each of the 4 targets before the upload (`.github/workflows/release.yml`) | 4 of 4 |
+| release assets complete | 3 of 3 targets carry both the archive and its checksum on v0.2.2 (`.github/workflows/release.yml` matrix, `docs/readiness-external.json`) | 4 of 4 |
+| binary proven before it is published | a release step runs `--version`, `midad new` and `midad check` on each of the 3 targets before the upload (`.github/workflows/release.yml`) | 4 of 4 |
 | install paths a workflow exercises | 1 of 4 paths: Prebuilt archives, half: the release job runs the binary it just built, not the published archive, so nothing proves the archive unpacks to a binary that runs; With cargo, none: no workflow runs `cargo install midad`; With Homebrew, none: no workflow runs `brew install`; From a checkout, half: CI runs `cargo build --release` on Linux and macOS, which is what `install.sh` does, but the script itself is never run (`website/content/getting-started/install.md`, `.github/workflows/`) | 1 of 4 |
 | install page matches the binary | the page's version comes from `{{version}}`, which the site build refuses to render unless the binary agrees; a test runs the binary with no arguments and checks the usage exit code (`website/content/getting-started/install.md`, `website/build.py`, `crates/midad-cli/tests/`) | 3 of 3 |
 | **dimension** | **the rows above, added up** | **12 of 15** |
