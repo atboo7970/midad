@@ -166,7 +166,7 @@ What that means concretely, in the order the work goes:
 
 1. **Structured diagnostics.** Every refusal carries a stable code, a place, the
    two sides of the mismatch and the fix, in a shape a program reads.
-   *Built:* `midad check --json`, `docs/DIAGNOSTICS.md` for all 93 codes, and a
+   *Built:* `midad check --json`, `docs/DIAGNOSTICS.md` for all 103 codes, and a
    test that fails if a code is emitted and not documented. *Next:* the same for
    `build` and `run`, and `expected`/`actual` filled at the rest of the
    type-level codes.
