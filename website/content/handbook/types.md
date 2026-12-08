@@ -241,6 +241,10 @@ no stock
 `None` early; inside a function that returns `result` it does the same with
 `Ok` and `Err`. A `?` on the wrong kind is a compile error.
 
+A result that is genuinely not needed is discarded with `let _ = ...`. A bare
+`Ok(1);` statement is E0244 instead, because a result thrown away on its own
+line is almost always a mistake; `let _ = ...` says the discard was meant.
+
 The payload types are not tracked. `option` is `option`, whatever it holds, so
 a hole that expects a number and gets a string is a runtime error rather than a
 check-time one. This is one of the limits the language admits to.
