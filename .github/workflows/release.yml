@@ -39,7 +39,11 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             asset: midad-aarch64-unknown-linux-gnu
-          - os: macos-latest
+          # `macos-14` rather than `macos-latest`: the latest label asked for a
+          # runner that was never assigned, three runs in a row, and the job was
+          # cancelled after about fifteen minutes with no steps and no log. This is
+          # the same arm64 hardware on a pool that does hand out machines.
+          - os: macos-14
             target: aarch64-apple-darwin
             asset: midad-aarch64-apple-darwin
           - os: macos-15-intel
