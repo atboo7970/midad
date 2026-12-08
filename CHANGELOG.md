@@ -4,6 +4,19 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## 0.7.0 - 2026-12-08
+
+Two changes to what a string means, and one new builtin behind them.
+
+### Changed
+
+- **A `{` in a string now starts a value hole.** `"price {p:.2f}"` prints the price with two decimals, `"n {n}"` prints the value the way `str(n)` does, and `{{` / `}}` write a literal brace. That is the whole format language: no width, no padding, no alignment, and `{name:>8}` is refused rather than half-honoured. A hole holds a name, not an expression, so `{a + b}` is `E0100`. What to do: a string that printed a brace on purpose now needs `{{` for each one. The corpus here is migrated: the two inventory examples, `if_let.md`, `json_config.md`, the JSON programs inside the core tests, the `json` bench workload and the LLM reference program. Everything else is unchanged: `"a" + "b"`, `str(x)` and a string with no brace in it print exactly what they printed before.
+- **A hole over an `option` or a `result` is `E0262`, not a warning.** `"v {o}"` with `o = Some(1)` used to print `Some(1)`, and a result printed `None`; both are now a static error with the fix in the message. An explicit `str(o)` keeps the `W011` warning, because a written call can be read at the call site. What to do: bind the text first, `let t = unwrap_or(o, "");`, then `{t}`.
+
+### Added
+
+- **`float.fixed(x, n)`**, the builtin behind `{x:.Nf}`: a fixed number of decimals, 0 to 20, answering a string. It runs on the interpreter, the C backend and Cranelift, and all three print the same text, including the way NaN and the infinities are spelled. Callable directly as well as through a hole.
+
 ## 0.6.0 - 2026-12-07
 
 Two builtins stop losing the reason a write failed, and the checker stops letting a result be thrown away.
