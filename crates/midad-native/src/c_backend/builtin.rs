@@ -13,6 +13,7 @@ impl<'a> Emitter<'a> {
             ("int", 1) => Cty::Int,
             ("int.parse", 1) | ("float.parse", 1) => Cty::Val,
             ("read_file", 1) => Cty::Val,
+            ("write_file", 2) => Cty::Val,
             ("db.open", 1) | ("db.exec", 3) => Cty::Int,
             ("db.query", 3) => Cty::List,
             ("db.close", 1) | ("db.begin", 1) | ("db.commit", 1) | ("db.rollback", 1) => Cty::Val,
@@ -178,6 +179,11 @@ impl<'a> Emitter<'a> {
             "read_file" => {
                 self.require(args, 0, Cty::Str, "read_file")?;
                 format!("mx_read_file({})", self.expr(&args[0])?)
+            }
+            "write_file" => {
+                self.require(args, 0, Cty::Str, "write_file")?;
+                self.require(args, 1, Cty::Str, "write_file")?;
+                format!("mx_write_file({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
             }
             // `db.*` is the same fifteen SQLite calls the interpreter binds,
             // loaded with dlopen at run time (see c_runtime.h). Values are only

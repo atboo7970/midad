@@ -841,6 +841,14 @@ struct GrantTable {
     /// Each path with its parent canonicalized and its last component kept as
     /// written, so a symlink standing at the granted name is not followed.
     slot: Vec<std::path::PathBuf>,
+    /// The grants that name a directory (`data/` or `data/**`): the anchored
+    /// text, and the directory it resolved to when the table was registered.
+    /// Resolving once, here, is what keeps a directory grant off the hot path:
+    /// the call compares the target's slot against these, the rule
+    /// `midad_core::check::fs_ok_runtime_inner` applies in the interpreter.
+    /// That crate carries the parser and cannot be linked into every program,
+    /// so the rule lives twice, and this comment is the link between them.
+    dirs: Vec<(String, Option<std::path::PathBuf>)>,
 }
 
 impl GrantTable {
@@ -853,6 +861,15 @@ impl GrantTable {
             slot: anchored
                 .iter()
                 .map(|p| slot_of(p).unwrap_or_else(|| std::path::PathBuf::from(p)))
+                .collect(),
+            dirs: anchored
+                .iter()
+                .filter(|p| is_dir_grant(p))
+                .map(|g| {
+                    let dir = dir_of_grant(g);
+                    let dir = if dir.is_empty() { "/" } else { dir };
+                    (g.clone(), std::fs::canonicalize(dir).ok())
+                })
                 .collect(),
             literal: anchored,
         }
@@ -910,30 +927,150 @@ pub extern "C" fn midad_rt_grants_set(
     set_fs_grants(&read, &write);
 }
 
+/// The grant decision for one call: three states, so a compiled program can
+/// answer the way the interpreter does instead of with a single bit.
+///
+/// `Refused` and `Unresolvable` are both refusals and print the same sentence.
+/// If they could be told apart by their text, a program holding a narrow grant
+/// could ask whether any path exists by reading the error, and the grant table
+/// would be a listing oracle. The decision is made before the target itself is
+/// touched: only the parent directory is resolved, which is the comparison the
+/// table is made of, and a granted target that is not there goes on to the
+/// filesystem and reports the OS error, the way the interpreter does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Grant {
+    /// The target is the slot a granted path resolved to, or the granted name
+    /// itself where nothing resolves yet (a write that creates the file).
+    Allowed,
+    /// The target resolved to something no grant covers.
+    Refused,
+    /// The target resolved to nothing at all.
+    Unresolvable,
+}
+
 /// The one rule both native file builtins use: the path must resolve to the
-/// place a granted path resolved to, and no symlink may stand at the path
-/// itself.
+/// place a granted path resolved to.
 ///
 /// Comparing resolved locations rather than strings is what makes a grant work
 /// on a system whose own directories are links: macOS keeps the temporary
 /// directory under `/var`, and `/var` is a symlink to `/private/var`, so a
 /// literal comparison denied every granted read of a temp file while the
-/// interpreter read it. A link standing at the path being opened is still
-/// refused before anything is compared, and the grant's location was fixed when
-/// the table was registered, so a link swapped afterwards no longer matches.
-fn fs_denied(path: &str, write: bool) -> bool {
-    if std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
-        return true;
-    }
+/// interpreter read it. The grant's location was fixed when the table was
+/// registered, so a link swapped afterwards no longer matches.
+fn grant_decision(path: &str, write: bool) -> Grant {
     let table = if write { &FS_GRANT_WRITE } else { &FS_GRANT_READ };
-    let Ok(table) = table.read() else { return true };
-    let Some(table) = table.as_ref() else { return true };
-    match slot_of(path) {
-        Some(target) => !table.slot.iter().any(|granted| granted == &target),
+    let Ok(table) = table.read() else { return Grant::Refused };
+    let Some(table) = table.as_ref() else { return Grant::Refused };
+    if path.contains('\0') {
+        return Grant::Refused;
+    }
+    let resolved = slot_of(path);
+    if resolved.as_ref().is_some_and(|p| p.file_name().is_some_and(|n| n == "..")) {
+        return Grant::Refused;
+    }
+    if resolved.as_ref().is_some_and(|target| table.slot.iter().any(|g| g == target)) {
+        return Grant::Allowed;
+    }
+    // A directory grant covers what is under it, compared on resolved
+    // locations: a target whose parent resolves inside the granted directory is
+    // inside the grant. A link standing at the granted directory name, or at
+    // the target's own name, is refused, so a grant cannot be rewritten to cover
+    // whatever a link points at.
+    for (grant, granted) in &table.dirs {
+        let dir = dir_of_grant(grant);
+        let dir = if dir.is_empty() { "/" } else { dir };
+        if symlink_at(dir) || symlink_at(path) {
+            continue;
+        }
+        if let (Some(target), Some(granted)) = (resolved.as_ref(), granted.as_ref()) {
+            if target.starts_with(granted) && target != granted {
+                return Grant::Allowed;
+            }
+        }
+    }
+    match resolved {
+        Some(_) => Grant::Refused,
         // Nothing resolves, so there is no file there to open: the text is all
         // there is, and a write that would create the file compares the name.
-        None => !table.literal.iter().any(|granted| granted == path),
+        None => {
+            if table.literal.iter().any(|granted| granted == path) {
+                Grant::Allowed
+            } else {
+                Grant::Unresolvable
+            }
+        }
     }
+}
+
+/// Whether a grant covers the target by text, the way the checker does it
+/// (`midad_core::check::fs_ok_lexical_inner`): the exact path, or a directory
+/// grant whose components prefix the target's. `..` never matches by text.
+fn grant_covers_textually(path: &str, write: bool) -> bool {
+    let table = if write { &FS_GRANT_WRITE } else { &FS_GRANT_READ };
+    let Ok(table) = table.read() else { return false };
+    let Some(table) = table.as_ref() else { return false };
+    if table.literal.iter().any(|g| g == path) {
+        return true;
+    }
+    let Some(target) = plain_components(path) else { return false };
+    table.dirs.iter().any(|(grant, _)| {
+        let dir = dir_of_grant(grant);
+        if dir.starts_with('/') != path.starts_with('/') {
+            return false;
+        }
+        match plain_components(dir) {
+            Some(d) => target.len() > d.len() && target[..d.len()] == d[..],
+            None => false,
+        }
+    })
+}
+
+/// The directory a refused path names that is not there, as the program wrote
+/// it, or `None`. This is `midad_core::check::missing_parent`: only a target the
+/// grant covers by text can be a missing directory, so the sentence that names
+/// the directory can never fire for a path outside the grant and cannot tell a
+/// program whether such a path's directory exists.
+fn missing_parent(written: &str, anchored: &str, write: bool) -> Option<String> {
+    let raw = std::path::Path::new(written).parent()?;
+    if raw.as_os_str().is_empty() {
+        return None;
+    }
+    if !grant_covers_textually(anchored, write) {
+        return None;
+    }
+    if std::path::Path::new(anchored).parent().map(|p| p.exists()).unwrap_or(true) {
+        return None;
+    }
+    Some(raw.to_string_lossy().into_owned())
+}
+
+fn is_dir_grant(grant: &str) -> bool {
+    grant.ends_with('/') || grant.ends_with("/**")
+}
+
+fn dir_of_grant(grant: &str) -> &str {
+    grant.strip_suffix("/**").unwrap_or(grant)
+}
+
+/// Path components with `.` dropped; `None` when a `..` appears.
+fn plain_components(p: &str) -> Option<Vec<&str>> {
+    let mut out = Vec::new();
+    for c in p.split('/') {
+        match c {
+            "" | "." => {}
+            ".." => return None,
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// A link standing at the target itself is refused: the grant names a slot, not
+/// whatever a link points at. Checked after the grant decision, and only on a
+/// target the program was granted, so it can never say anything about a path
+/// outside the table.
+fn symlink_at(path: &str) -> bool {
+    std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false)
 }
 
 /// Read an entire file into a new owned block; empty string on failure.
@@ -941,10 +1078,11 @@ fn fs_denied(path: &str, write: bool) -> bool {
 pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
     let written = block_to_string(path);
     let p = anchored_path(&written);
-    if fs_denied(&p, false) {
-        runtime_fail(&format!(
-            "`read_file` on \"{written}\" denied: missing `fs_read` permission"
-        ));
+    if grant_decision(&p, false) != Grant::Allowed || symlink_at(&p) {
+        runtime_fail(&match missing_parent(&written, &p, false) {
+            Some(d) => format!("`read_file` refused \"{written}\": the directory \"{d}\" does not exist"),
+            None => format!("`read_file` on \"{written}\" denied: missing `fs_read` permission"),
+        });
     }
     if let Ok(meta) = std::fs::metadata(&p) {
         if meta.len() > 16 * 1024 * 1024 {
@@ -962,10 +1100,11 @@ pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
 pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
     let written = block_to_string(path);
     let p = anchored_path(&written);
-    if fs_denied(&p, true) {
-        runtime_fail(&format!(
-            "`write_file` on \"{written}\" denied: missing `fs_write` permission"
-        ));
+    if grant_decision(&p, true) != Grant::Allowed || symlink_at(&p) {
+        runtime_fail(&match missing_parent(&written, &p, true) {
+            Some(d) => format!("`write_file` refused \"{written}\": the directory \"{d}\" does not exist"),
+            None => format!("`write_file` on \"{written}\" denied: missing `fs_write` permission"),
+        });
     }
     let c = unsafe { block_bytes(contents) };
     match std::fs::write(&p, c) {
@@ -1619,6 +1758,28 @@ mod tests {
 
     fn text(p: i64) -> String {
         String::from_utf8(str_of(p)).expect("utf8")
+    }
+
+    #[test]
+    fn the_grant_decision_has_three_states() {
+        // No grants at all: a target whose directory is not there and one that
+        // exists are the same refusal, so the sentence they print cannot tell
+        // a program whether a path it was not granted exists.
+        set_fs_grants(&[], &[]);
+        let missing = "midad-no-such-dir-grant/x.txt";
+        assert_eq!(grant_decision(missing, true), Grant::Unresolvable);
+        assert_eq!(grant_decision("Cargo.toml", true), Grant::Refused);
+        assert_ne!(grant_decision(missing, true), grant_decision("Cargo.toml", true));
+        // A granted name whose directory is not there is allowed: the write
+        // would create it, and a failure is the OS's to report.
+        set_fs_grants(&[], &[missing.to_string()]);
+        assert_eq!(grant_decision(missing, true), Grant::Allowed);
+        // A granted path that is there resolves to its slot.
+        set_fs_grants(&[], &["Cargo.toml".to_string()]);
+        assert_eq!(grant_decision("Cargo.toml", true), Grant::Allowed);
+        // The read table is separate: a write grant does not open a read.
+        assert_ne!(grant_decision("Cargo.toml", false), Grant::Allowed);
+        set_fs_grants(&[], &[]);
     }
 
     #[test]

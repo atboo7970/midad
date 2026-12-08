@@ -174,8 +174,9 @@ run the program interpreted
 ```
 
 The same rule reaches a level up: a computed target needs `"*"` or a directory
-grant to pass the checker, and a directory grant is refused by a native build
-too. A program that reads a path chosen at run time runs interpreted only.
+grant to pass the checker. A directory grant compiles: the native runtime
+resolves the target the way the interpreter does, so a path chosen at run time
+is checked when the program runs. `"*"` still does not compile.
 
 ## Network
 
