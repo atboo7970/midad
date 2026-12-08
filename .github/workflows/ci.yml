@@ -30,6 +30,11 @@ jobs:
         run: cargo build --release
       - name: test
         run: cargo test --workspace
+      - name: the units library tests
+        # A library with no routes: its tests are a midad program, run through
+        # the binary this job already built. The suite prints "failures: N" and
+        # the script is what turns that into an exit code.
+        run: MIDAD=target/release/midad sh lib/midad-units/tests/run.sh
       - name: native route handlers
         # The feature is off by default, so the default test run does not build
         # it. This runs the same requests through the interpreted and the
@@ -117,6 +122,11 @@ jobs:
         run: cargo build --release
       - name: test
         run: cargo test --workspace
+      - name: the units library tests
+        # A library with no routes: its tests are a midad program, run through
+        # the binary this job already built. The suite prints "failures: N" and
+        # the script is what turns that into an exit code.
+        run: MIDAD=target/release/midad sh lib/midad-units/tests/run.sh
 
   # The release profile is a different optimisation level, which is where a
   # release-only path shows up. It is its own job because it is slow: the whole
