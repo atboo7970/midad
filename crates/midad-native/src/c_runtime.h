@@ -1163,6 +1163,17 @@ static char *mx_grant_read_slots[MX_GRANTS_MAX];
 static size_t mx_grant_read_slots_n = 0;
 static char *mx_grant_write_slots[MX_GRANTS_MAX];
 static size_t mx_grant_write_slots_n = 0;
+/* The grants that name a directory (`data/` or `data/**`): the text as the
+   program wrote it, anchored, and the directory it resolved to when the table
+   was registered. A target whose parent resolves inside one of these is inside
+   the grant. The rule is `midad_core::check::fs_ok_runtime_inner`'s, written
+   again for the C runtime. */
+static char *mx_grant_read_dirs[MX_GRANTS_MAX];
+static char *mx_grant_read_dir_slots[MX_GRANTS_MAX];
+static size_t mx_grant_read_dirs_n = 0;
+static char *mx_grant_write_dirs[MX_GRANTS_MAX];
+static char *mx_grant_write_dir_slots[MX_GRANTS_MAX];
+static size_t mx_grant_write_dirs_n = 0;
 static int mx_grants_resolved = 0;
 
 /* Where `path` points: the directory resolved with realpath(3), the last
@@ -1189,6 +1200,49 @@ static char *mx_slot_of(const char *path) {
   return out;
 }
 
+/* A grant that names a directory: `data/` or `data/**`. */
+static int mx_is_dir_grant(const char *g) {
+  size_t n = strlen(g);
+  if (n && g[n - 1] == '/') return 1;
+  return n >= 3 && strcmp(g + n - 3, "/**") == 0;
+}
+
+/* The granted directory without its trailing `/` or `/**`. */
+static char *mx_dir_of_grant(const char *g) {
+  size_t n = strlen(g);
+  if (n >= 3 && strcmp(g + n - 3, "/**") == 0) n -= 3;
+  if (n && g[n - 1] == '/') n -= 1;
+  if (n == 0) return strdup("/");
+  char *out = (char *)malloc(n + 1);
+  if (!out) return NULL;
+  memcpy(out, g, n);
+  out[n] = '\0';
+  return out;
+}
+
+/* Collect the directory grants of one table, anchored, with the directory each
+   resolved to. A directory that is not there resolves to NULL and covers
+   nothing, the way a failed `canonicalize` does in the interpreter. */
+static void mx_resolve_dirs(const char *const *grants, size_t n, char **texts, char **slots,
+                            size_t *count) {
+  *count = 0;
+  if (n > MX_GRANTS_MAX) return;
+  for (size_t i = 0; i < n; i++) {
+    if (!grants[i]) continue;
+    char gbuf[4200];
+    const char *g = mx_anchor(grants[i], gbuf, sizeof gbuf);
+    if (!mx_is_dir_grant(g)) continue;
+    char *dir = mx_dir_of_grant(g);
+    if (!dir) continue;
+    if (*count < MX_GRANTS_MAX) {
+      texts[*count] = strdup(g);
+      slots[*count] = realpath(dir, NULL);
+      (*count)++;
+    }
+    free(dir);
+  }
+}
+
 /* Resolve the granted paths once, at startup. More grants than the table holds
    leaves it empty, so every read is denied: fail closed. */
 static void mx_resolve_grants(void) {
@@ -1210,6 +1264,10 @@ static void mx_resolve_grants(void) {
           mx_grant_write[i] ? mx_slot_of(mx_anchor(mx_grant_write[i], gbuf, sizeof gbuf)) : NULL;
     }
   }
+  mx_resolve_dirs(mx_grant_read, mx_grant_read_n, mx_grant_read_dirs, mx_grant_read_dir_slots,
+                  &mx_grant_read_dirs_n);
+  mx_resolve_dirs(mx_grant_write, mx_grant_write_n, mx_grant_write_dirs, mx_grant_write_dir_slots,
+                  &mx_grant_write_dirs_n);
 }
 
 /* Run it when the program is loaded, not when main starts: a handler compiled
@@ -1235,7 +1293,8 @@ static int mx_last_is_symlink(const char *path) {
    table is made of. Nothing here looks at the target, so a refusal can never
    say whether the file is there. */
 static int mx_granted_in(const char *path_raw, const char *const *grants, size_t grants_n,
-                         char **slots, size_t slots_n) {
+                         char **slots, size_t slots_n, char **dirs, char **dir_slots,
+                         size_t dirs_n) {
   char buf[4200];
   const char *path = mx_anchor(path_raw, buf, sizeof buf);
   mx_resolve_grants();
@@ -1254,18 +1313,101 @@ static int mx_granted_in(const char *path_raw, const char *const *grants, size_t
   for (size_t i = 0; i < slots_n; i++) {
     if (slots[i] && strcmp(slots[i], slot) == 0) { ok = 1; break; }
   }
+  for (size_t i = 0; !ok && i < dirs_n; i++) {
+    if (!dirs[i] || !dir_slots[i]) continue;
+    /* A link standing at the granted directory, or at the target's own name,
+       is refused: a grant names a slot, not whatever a link points at. */
+    char dbuf[4200];
+    char *dir = mx_dir_of_grant(dirs[i]);
+    if (!dir) continue;
+    snprintf(dbuf, sizeof dbuf, "%s", dir);
+    free(dir);
+    if (mx_last_is_symlink(dbuf) || mx_last_is_symlink(path)) continue;
+    size_t rl = strlen(dir_slots[i]);
+    if (strncmp(slot, dir_slots[i], rl) == 0 && slot[rl] == '/' &&
+        strcmp(slot, dir_slots[i]) != 0) {
+      ok = 1;
+    }
+  }
   free(slot);
   return ok;
 }
 
 static int mx_granted(const char *path_raw) {
   return mx_granted_in(path_raw, mx_grant_read, mx_grant_read_n, mx_grant_read_slots,
-                       mx_grant_read_slots_n);
+                       mx_grant_read_slots_n, mx_grant_read_dirs, mx_grant_read_dir_slots,
+                       mx_grant_read_dirs_n);
 }
 
 static int mx_granted_write(const char *path_raw) {
   return mx_granted_in(path_raw, mx_grant_write, mx_grant_write_n, mx_grant_write_slots,
-                       mx_grant_write_slots_n);
+                       mx_grant_write_slots_n, mx_grant_write_dirs, mx_grant_write_dir_slots,
+                       mx_grant_write_dirs_n);
+}
+
+/* Whether `p` carries a `..` component. A path that climbs is never matched by
+   text: the runtime decides with resolved locations instead. */
+static int mx_has_dotdot(const char *p) {
+  const char *c = p;
+  while (*c) {
+    while (*c == '/') c++;
+    const char *start = c;
+    while (*c && *c != '/') c++;
+    if (c - start == 2 && start[0] == '.' && start[1] == '.') return 1;
+  }
+  return 0;
+}
+
+/* Whether a grant covers the target by text, the way the checker does it: the
+   exact path, or a directory grant whose components prefix the target's. */
+static int mx_text_covers(const char *grant, const char *target) {
+  if (strcmp(grant, target) == 0) return 1;
+  if (!mx_is_dir_grant(grant)) return 0;
+  if (mx_has_dotdot(target)) return 0;
+  char *dir = mx_dir_of_grant(grant);
+  if (!dir) return 0;
+  size_t dl = strlen(dir);
+  int ok = 0;
+  if (strncmp(target, dir, dl) == 0 && target[dl] == '/' && target[dl + 1] != '\0') ok = 1;
+  free(dir);
+  return ok;
+}
+
+/* The directory a refused path names that is not there, as the program wrote
+   it, or NULL. Only a target the grant covers by text can be a missing
+   directory, so this sentence can never say whether a path outside the grant
+   has a directory. This is `midad_core::check::missing_parent`. */
+static char *mx_missing_parent(const char *written, const char *at, int write_side) {
+  const char *slash = strrchr(written, '/');
+  if (!slash || slash == written) return NULL;
+  int covered = 0;
+  if (write_side) {
+    for (size_t i = 0; i < mx_grant_write_n && !covered; i++) {
+      char gbuf[4200];
+      const char *g = mx_grant_write[i] ? mx_anchor(mx_grant_write[i], gbuf, sizeof gbuf) : NULL;
+      if (g && mx_text_covers(g, at)) covered = 1;
+    }
+  } else {
+    for (size_t i = 0; i < mx_grant_read_n && !covered; i++) {
+      char gbuf[4200];
+      const char *g = mx_grant_read[i] ? mx_anchor(mx_grant_read[i], gbuf, sizeof gbuf) : NULL;
+      if (g && mx_text_covers(g, at)) covered = 1;
+    }
+  }
+  if (!covered) return NULL;
+  char pbuf[4200];
+  snprintf(pbuf, sizeof pbuf, "%s", at);
+  char *sl2 = strrchr(pbuf, '/');
+  if (!sl2 || sl2 == pbuf) return NULL;
+  *sl2 = '\0';
+  struct stat st;
+  if (stat(pbuf, &st) == 0) return NULL;
+  size_t n = (size_t)(slash - written);
+  char *out = (char *)malloc(n + 1);
+  if (!out) return NULL;
+  memcpy(out, written, n);
+  out[n] = '\0';
+  return out;
 }
 
 static void mx_deny(const char *what, const char *path, const char *perm) {
@@ -1278,6 +1420,14 @@ static MxVal mx_read_file(MxStr *p) {
   char abuf[4200];
   const char *at = mx_anchor(p->p, abuf, sizeof abuf);
   if (!mx_granted(p->p) || mx_last_is_symlink(at)) {
+    char *d = mx_missing_parent(p->p, at, 0);
+    if (d) {
+      char msg[4400];
+      snprintf(msg, sizeof msg, "`read_file` refused \"%s\": the directory \"%s\" does not exist",
+               p->p, d);
+      free(d);
+      mx_trap(msg);
+    }
     mx_deny("read_file", p->p, "fs_read");
   }
   FILE *f = fopen(at, "rb");
@@ -1306,6 +1456,14 @@ static MxVal mx_write_file(MxStr *p, MxStr *c) {
   char abuf[4200];
   const char *at = mx_anchor(p->p, abuf, sizeof abuf);
   if (!mx_granted_write(p->p) || mx_last_is_symlink(at)) {
+    char *d = mx_missing_parent(p->p, at, 1);
+    if (d) {
+      char msg[4400];
+      snprintf(msg, sizeof msg, "`write_file` refused \"%s\": the directory \"%s\" does not exist",
+               p->p, d);
+      free(d);
+      mx_trap(msg);
+    }
     mx_deny("write_file", p->p, "fs_write");
   }
   FILE *f = fopen(at, "wb");

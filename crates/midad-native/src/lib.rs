@@ -1701,10 +1701,13 @@ pub(crate) fn reject_wildcard_grants(program: &Program<'_>) -> Result<(), Native
                 "a native build cannot enforce `{name}: [\"*\"]`: grant exact paths or hosts, or run the program interpreted"
             )));
         }
-        if name != "net" && list.iter().any(|g| midad_core::check::is_dir_grant(g)) {
-            return Err(NativeError::Unsupported(format!(
-                "a native build cannot enforce a directory grant in `{name}`: the native runtime has no path check of its own, so grant exact paths, or run the program interpreted"
-            )));
+        // `fs_read` and `fs_write` resolve a directory grant in the runtime, the
+        // way the interpreter does. The `db` runtime has no such resolution, so
+        // a directory grant there is still refused by name rather than widened.
+        if name == "db" && list.iter().any(|g| midad_core::check::is_dir_grant(g)) {
+            return Err(NativeError::Unsupported(
+                "a native build cannot enforce a directory grant in `db`: the database runtime opens one path, so grant the database file itself, or run the program interpreted".to_string(),
+            ));
         }
     }
     Ok(())
