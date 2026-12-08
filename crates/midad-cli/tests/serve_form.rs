@@ -266,6 +266,10 @@ fn a_static_file_is_served_without_the_page_policy() {
     assert!(r.contains("x-content-type-options: nosniff"), "{r}");
     assert!(!r.contains("content-security-policy"), "a served file keeps its own policy: {r}");
     assert!(!r.contains("x-midad-static"), "the marker must not reach a client: {r}");
+    // #52: no cache header and no validator are added, so an edit is visible on
+    // the next request; a program that wants caching sets the header itself.
+    assert!(!r.contains("cache-control"), "#52: a served file carries no cache header: {r}");
+    assert!(!r.contains("etag"), "#52: a served file carries no validator: {r}");
     drop(guard);
 }
 

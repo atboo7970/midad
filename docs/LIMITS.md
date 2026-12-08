@@ -209,6 +209,19 @@ here.
   PATCH and DELETE, and `route:HEAD` is `E0170`. Header size and count are
   hyper's defaults.
 
+## Static files and caching
+
+`static:` serves a file with its content type and no cache header: no
+`Cache-Control`, no `ETag`, no `Last-Modified`. That is the decision for 1.0,
+not a gap. A language whose promise is that a grant is checked before a file is
+touched should not quietly serve a cached copy the program did not ask for, and
+`midad run` is the same command in development and in production, so a
+`max-age` would make an edit invisible for as long as it was set. A program that
+wants caching answers the file from a route and sets the header itself, and a
+program that serves fingerprinted filenames is doing the same thing by hand.
+`serve_form.rs` pins it: a served file carries `X-Content-Type-Options: nosniff`
+and no cache header.
+
 ## Native builds and `persist:`
 
 A native build refuses a program with `persist:` by name. The interpreter loads
