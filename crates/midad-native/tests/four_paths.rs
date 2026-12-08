@@ -680,3 +680,15 @@ fn json_stringify_of_the_shapes_only_c_can_hold_agrees() {
         "let xs = [[1], [2]];\nprint(json.stringify(xs));\nprint(json.stringify(Some(3)));\nprint(json.stringify(None));\nprint(json.stringify(Ok(1)));\nprint(json.stringify(Err(\"bad\")));",
     );
 }
+
+#[test]
+fn json_stringify_of_an_option_or_a_result_agrees_on_every_path() {
+    // The interpreter writes an option or a result as its payload, `null` for
+    // None: `Some(3)` is `3`, `None` is `null`, `Ok(1)` is `1`, `Err("bad")` is
+    // `"bad"`. The typed path reads the sentinel or the result tag in the
+    // runtime, so both halves are the interpreter's own text.
+    agree(
+        "json-option-result",
+        "let a = Some(3);\nprint(json.stringify(a));\nlet b: option = None;\nprint(json.stringify(b));\nlet c = Some(\"x\");\nprint(json.stringify(c));\nlet d = Some(1.5);\nprint(json.stringify(d));\nlet e = Ok(1);\nprint(json.stringify(e));\nlet f = Err(\"bad\");\nprint(json.stringify(f));",
+    );
+}

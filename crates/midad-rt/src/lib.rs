@@ -805,6 +805,85 @@ pub extern "C" fn midad_rt_json_map_str(p: i64) -> i64 {
     alloc_block(&out)
 }
 
+/// An option as JSON: `null` for None, the payload written as JSON for Some.
+/// One helper per payload type, because the typed backend knows the type and a
+/// shared writer would have to read a tag it does not have.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_option_str(p: i64) -> i64 {
+    if midad_rt_opt_is_some(p) == 0 {
+        return alloc_block(b"null");
+    }
+    midad_rt_json_string(p)
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_json_option_int(p: i64) -> i64 {
+    if midad_rt_opt_is_some(p) == 0 {
+        return alloc_block(b"null");
+    }
+    alloc_block(midad_rt_box_value(p).to_string().as_bytes())
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_json_option_float(p: i64) -> i64 {
+    if midad_rt_opt_is_some(p) == 0 {
+        return alloc_block(b"null");
+    }
+    let mut out = Vec::new();
+    json_number_into(&mut out, f64::from_bits(midad_rt_box_value(p) as u64));
+    alloc_block(&out)
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_json_option_bool(p: i64) -> i64 {
+    if midad_rt_opt_is_some(p) == 0 {
+        return alloc_block(b"null");
+    }
+    alloc_block(if midad_rt_box_value(p) != 0 {
+        b"true".as_slice()
+    } else {
+        b"false".as_slice()
+    })
+}
+
+/// A result as JSON: its payload, Ok or Err, written the way a bare value is.
+/// The error payload is always a string, so the string case needs one helper
+/// for both halves.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_result_str(r: i64) -> i64 {
+    midad_rt_json_string(midad_rt_res_payload(r))
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_json_result_int(r: i64) -> i64 {
+    if midad_rt_res_is_err(r) != 0 {
+        return midad_rt_json_string(midad_rt_res_payload(r));
+    }
+    alloc_block(midad_rt_res_payload(r).to_string().as_bytes())
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_json_result_float(r: i64) -> i64 {
+    if midad_rt_res_is_err(r) != 0 {
+        return midad_rt_json_string(midad_rt_res_payload(r));
+    }
+    let mut out = Vec::new();
+    json_number_into(&mut out, f64::from_bits(midad_rt_res_payload(r) as u64));
+    alloc_block(&out)
+}
+
+#[no_mangle]
+pub extern "C" fn midad_rt_json_result_bool(r: i64) -> i64 {
+    if midad_rt_res_is_err(r) != 0 {
+        return midad_rt_json_string(midad_rt_res_payload(r));
+    }
+    alloc_block(if midad_rt_res_payload(r) != 0 {
+        b"true".as_slice()
+    } else {
+        b"false".as_slice()
+    })
+}
+
 /// Pointer to the shared empty string block.
 #[no_mangle]
 pub extern "C" fn midad_rt_empty() -> i64 {
