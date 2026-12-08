@@ -1,3 +1,4 @@
+mod lockfile;
 mod new;
 #[cfg(feature = "native-handlers")]
 mod progress;
@@ -177,8 +178,64 @@ fn diag_json(sources: &Sources, d: &Diagnostic) -> serde_json::Value {
     })
 }
 
-fn print_check_json(sources: &Sources, diags: &[Diagnostic], drift: &[String]) {
+/// The value of `--flag value` in `args`.
+fn flag_value(args: &[String], flag: &str) -> Option<String> {
+    let i = args.iter().position(|a| a == flag)?;
+    args.get(i + 1).cloned()
+}
+
+/// The first argument that is neither a flag nor the value of one. `midad vendor`
+/// takes a library there and `--update` takes the dependency to refresh there,
+/// so the two forms share the reader.
+fn positional(args: &[String], value_flags: &[&str]) -> Option<String> {
+    let mut skip = false;
+    for a in args {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if value_flags.contains(&a.as_str()) {
+            skip = true;
+            continue;
+        }
+        if a.starts_with('-') {
+            continue;
+        }
+        return Some(a.clone());
+    }
+    None
+}
+
+/// What `midad vendor` did goes to stdout; what it wants to warn about goes to
+/// stderr, where a script that reads the answer does not have to parse it.
+fn report_vendor(report: vendor::Report) {
+    outln!("{}", report.message);
+    for w in report.warnings {
+        eprintln!("warning: {w}");
+    }
+}
+
+fn print_check_json(sources: &Sources, diags: &[Diagnostic], lock: &[vendor::Problem], drift: &[String]) {
     let mut items: Vec<serde_json::Value> = diags.iter().map(|d| diag_json(sources, d)).collect();
+    // A vendored copy that disagrees with `midad.lock` is `E0405`, a
+    // project-level error with no place in a program: the code says what class
+    // of problem it is, and the file it names and the command in `fix` are what
+    // a reader acts on.
+    for p in lock {
+        items.push(serde_json::json!({
+            "code": "E0405",
+            "severity": "error",
+            "message": p.message.clone(),
+            "file": p.file.clone(),
+            "line": serde_json::Value::Null,
+            "column": serde_json::Value::Null,
+            "end_line": serde_json::Value::Null,
+            "end_column": serde_json::Value::Null,
+            "expected": serde_json::Value::Null,
+            "actual": serde_json::Value::Null,
+            "fix": p.help.clone(),
+        }));
+    }
     for msg in drift {
         items.push(serde_json::json!({
             "code": "W003",
@@ -730,8 +787,12 @@ const USAGE: &str = "usage:
   midad spec [--json]                   the language: types, every builtin with
                                         its types, the operators, the layout
   midad ast   <file.md>                 dump the AST
-  midad vendor <dir> [--into DIR]       copy a library's .md files into a project
-                                        and record what was copied (default lib/<name>)
+  midad vendor <src> [--into DIR] [--version V]
+                                        copy a library's .md files in, and record
+                                        it in midad.lock (default lib/<name>)
+  midad vendor --update [DIR] [--version V]
+                                        refresh what midad.lock records, from the
+                                        source each dependency came from
   midad new   <dir>                     write a project that runs, into a new directory";
 
 /// Returns the embedded program if this executable carries one.
@@ -898,17 +959,29 @@ fn real_main() -> ExitCode {
     // `vendor` takes a library directory, not a program, so it runs before the
     // entry file is resolved: there is no entry file to resolve.
     if cmd == "vendor" {
-        let src = match rest.first() {
-            Some(s) => s.as_str(),
-            None => {
-                eprintln!("{USAGE}");
-                return ExitCode::from(2);
-            }
+        let update = rest.iter().any(|a| a == "--update");
+        let version = flag_value(rest, "--version");
+        if update {
+            let target = positional(rest, &["--version"]);
+            return match vendor::update(target.as_deref(), version.as_deref()) {
+                Ok(report) => {
+                    report_vendor(report);
+                    ExitCode::SUCCESS
+                }
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        let Some(src) = positional(rest, &["--into", "--version"]) else {
+            eprintln!("{USAGE}");
+            return ExitCode::from(2);
         };
-        let into = rest.iter().position(|a| a == "--into").and_then(|i| rest.get(i + 1)).map(String::as_str);
-        return match vendor::vendor(src, into) {
-            Ok(msg) => {
-                outln!("{msg}");
+        let into = flag_value(rest, "--into");
+        return match vendor::vendor(&src, into.as_deref(), version.as_deref()) {
+            Ok(report) => {
+                report_vendor(report);
                 ExitCode::SUCCESS
             }
             Err(e) => {
@@ -940,7 +1013,7 @@ fn real_main() -> ExitCode {
             let (sources, import_diags) = project::load(&entry);
             if !import_diags.is_empty() {
                 if as_json {
-                    print_check_json(&sources, &import_diags, &[]);
+                    print_check_json(&sources, &import_diags, &[], &[]);
                 } else {
                     for d in &import_diags {
                         report_diag(&sources, d);
@@ -953,17 +1026,23 @@ fn real_main() -> ExitCode {
             let root = project::root_of(&entry);
             let mut all = diags;
             all.extend(project::lint(&sources, &root));
-            let errors = all.iter().filter(|d| !d.is_warning()).count();
+            let diag_errors = all.iter().filter(|d| !d.is_warning()).count();
             // A vendored copy that no longer matches what was vendored is the
             // one thing a project with no package manager cannot see for
-            // itself, so `check` says it.
-            let drift = vendor::drift(&root);
-            let warnings = all.len() - errors + drift.len();
+            // itself, so `check` says it: a warning for a copy nothing records,
+            // and a refusal for a copy `midad.lock` records and disagrees with.
+            let (lock_problems, drift) = vendor::audit(&root);
+            let errors = diag_errors + lock_problems.len();
+            let warnings = all.len() - diag_errors + drift.len();
             if as_json {
-                print_check_json(&sources, &all, &drift);
+                print_check_json(&sources, &all, &lock_problems, &drift);
             } else {
                 for d in &all {
                     report_diag(&sources, d);
+                }
+                for p in &lock_problems {
+                    eprintln!("error: E0405: {}", p.message);
+                    eprintln!("  help: {}", p.help);
                 }
                 for msg in &drift {
                     eprintln!("W003: {msg}");

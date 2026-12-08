@@ -1,8 +1,9 @@
 # Diagnostics, and the machine-readable form of them
 
-Every refusal midad makes carries a code, a place in the file, a message, and
-where the checker knows it, the two sides of the mismatch and the fix. A person
-reads that as the text report `midad check` prints. A program reads it as JSON:
+Every refusal midad makes about a program carries a code, a place in the file, a
+message, and where the checker knows it, the two sides of the mismatch and the
+fix. A person reads that as the text report `midad check` prints. A program reads
+it as JSON:
 
     midad check app.md --json
 
@@ -54,6 +55,12 @@ what a person reads here.
   accept.
 - A whole-project warning with no single place in a file (a vendored copy that
   changed, `W003`) carries `null` for the position fields.
+- A vendored copy that does not match `midad.lock` is `E0405`, an error with no
+  place in a program: `line`, `column`, `end_line`, `end_column`, `expected` and
+  `actual` are `null`, `file` names the copy, `fix` carries the command that
+  repairs it, and it counts toward `summary.errors` like any other error. The
+  code is project-level because what it compares is a whole copy, not a token in
+  a file; [DEPENDENCIES.md](DEPENDENCIES.md) has the rules.
 
 Exit codes: `0` when there are no errors, `1` when there is at least one, and
 `2` when the command itself was wrong (a path that does not exist, an unknown
@@ -203,6 +210,7 @@ at the call site and carries its own advice.
 | `E0402` | error | `{}` mounts a route but is not under `routes/` | move it to `routes/{}.md`, or move its `route:` blocks into the entry file if it is meant to be the entry's own handler |
 | `E0403` | error | `{}` is under `routes/` but mounts no route and no route names one of its handlers | move it to `lib/` if it is code the handlers call, or add a `route:METHOD /path name` block in the entry file if it is a handler |
 | `E0404` | error | two files declare the module `{}` | rename this one's `module:` to something else and update the imports that name it; `{}` already uses that name |
+| `E0405` | error | `{}` does not match midad.lock: recorded {}, found {} (one code for both shapes: a vendored copy whose bytes changed, and a `midad.lock` whose own `hash` line disagrees with its `file` lines) | run `midad vendor --update NAME` to record the copy as it is now, or put the file back the way it was |
 | `W001` | warning | `{}` has no `midad.toml`; using `{}` as the entry | add a `midad.toml` with `[project]` and `entry = "main.md"`, or pass the entry file explicitly |
 | `W002` | warning | import `{imp}` reaches outside the project directory | keep a project's files inside its own directory; an import that climbs out is a dependency that will not travel with the project |
 | `W003` | warning | {} has changed since it was vendored from {}: run `midad vendor {}` to refresh it, or delete {}/.vendor if you meant to fork it | run `midad vendor` to copy the current files, or change the program to match the vendored ones |

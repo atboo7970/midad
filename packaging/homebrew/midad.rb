@@ -16,18 +16,18 @@ class Midad < Formula
     # Apple-silicon machine, so the block is absent rather than pointing at nothing.
     on_intel do
       url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-x86_64-apple-darwin.tar.gz"
-      sha256 "8eea0b3e80959fe8f3000bbf7f5cf5359e691ae3070fc8b5df0747d458fe640f"
+      sha256 "db6356d6be93f5a621a7d661c2a784cb83e578a46f39ed735e926e756c91667c"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "dd7f5823a84dfd3d1479e9b6cd56e32f3b4f486c131eed932406f4fe7444391f"
+      sha256 "23c8b15290053dafcf0be814e9d2bcc8a4c9e7263bd8770c5ea42015765dad35"
     end
     on_intel do
       url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "27953e2486d6876f293a23e588514857e7ef412dbb86c353d1c3b7c82b02fb10"
+      sha256 "a542b9dcce55b2604713cffbc2dd4f12640174aacabefa9e0a42e41771736ca8"
     end
   end
 

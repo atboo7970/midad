@@ -22,8 +22,12 @@ project owner sent after it.
 4. **Function values and closures**, for `map`/`filter` helpers and middleware.
 5. **Error values with a payload type** (`result<number, string>`); today
    `option` and `result` carry no payload type.
-6. **Package versioning**: a lockfile with source URL, version and hash, and
-   `midad vendor --update`. Today `midad vendor` records fingerprints only.
+6. **A package manager above the lockfile**: publishing, package names and
+   version resolution. [DEPENDENCIES.md](DEPENDENCIES.md) now records what a
+   project vendored: `midad.lock` holds the source, the version, the commit and
+   the sha256 of every file, `midad vendor --update` refreshes a dependency from
+   its source, and `midad check` refuses a copy that does not match. There is
+   still no registry, no publishing and nothing that resolves versions.
 7. Formatting control (`pad`, precision), time zones, decimals for money.
 8. A debugger story: `--trace` with spans, a step-limit flag.
 
@@ -173,7 +177,7 @@ What that means concretely, in the order the work goes:
 
 1. **Structured diagnostics.** Every refusal carries a stable code, a place, the
    two sides of the mismatch and the fix, in a shape a program reads.
-   *Built:* `midad check --json`, `docs/DIAGNOSTICS.md` for all 103 codes, and a
+   *Built:* `midad check --json`, `docs/DIAGNOSTICS.md` for all 104 codes, and a
    test that fails if a code is emitted and not documented. *Next:* the same for
    `build` and `run`, and `expected`/`actual` filled at the rest of the
    type-level codes.

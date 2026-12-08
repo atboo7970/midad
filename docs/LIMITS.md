@@ -7,11 +7,14 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
 
 - **Imports exist, a package manager does not.** `imports:` in the frontmatter
   joins files into one program and each file's declarations are reached through
-  its `module:` name (or an `as` alias). What is missing is everything above
-  that: no versioning, no registry, no dependency resolution. `midad vendor`
-  copies a library in and records a fingerprint of each file, so a copy that has
-  drifted is a `W003` warning from `midad check`; that is drift detection, not
-  dependency management. An import may name any `.md` file, including one
+  its `module:` name (or an `as` alias). A dependency is a directory of `.md`
+  files copied in with `midad vendor`; it is recorded in `midad.lock` with its
+  source, version, commit and the sha256 of every file, `midad vendor --update`
+  refreshes it from that source, and `midad check` refuses a copy that no longer
+  matches the lockfile ([DEPENDENCIES.md](DEPENDENCIES.md)). What is still
+  missing is everything above that: no registry, no publishing, no package
+  names, no version resolution, no transitive graph. An import may name any
+  `.md` file, including one
   outside the project directory: that file loads and `W007` warns, and the entry
   file's `permissions:` is still the only grant, so neither the imported file's
   own grants nor where it sits on disk gives it anything the entry did not
@@ -329,6 +332,11 @@ instead of only where its data happens to be in scope. What they do not have:
 - **Blocking builtins block a runtime thread.**
 - **`ai:intent` blocks only run their `fallback:`**; there is no LLM provider in
   this build.
+- **Every time value is UTC.** `time.now()` is epoch milliseconds and `time.iso`
+  prints a `Z` timestamp, and no builtin takes a zone: there is no zone
+  argument, no zone database in the binary and no local time anywhere in the
+  five `time.*` builtins. A program that has to show a local date adds the
+  offset itself before formatting.
 
 ## Integer safety
 
@@ -373,6 +381,12 @@ instead of only where its data happens to be in scope. What they do not have:
   [copy that folder](../editors/vscode/README.md) into VS Code's extensions
   directory to use it, and the same grammar is what Sublime Text, TextMate, Zed
   and anything built on `syntect` read. It is not published to the marketplace.
+- **Nothing carries a diagnostic into an editor.** `midad check --json` answers
+  one object per diagnostic with its code, file, line, column, end position,
+  severity, message and fix, so the shape an editor needs is already there; what
+  is missing is the way to get it into one. There is no server to subscribe to
+  and no LSP endpoint, so an integration has to run `midad check` and read
+  stdout.
 - A formatter beyond `midad fmt`.
 - Incremental builds; every `--native-all` build calls `cc` on the whole program.
 

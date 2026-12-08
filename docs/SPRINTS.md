@@ -978,3 +978,34 @@ its code.
 - Also not built: setup and teardown, `--filter`, a parallel run, and treating a
   `test` block as an entry point. `midad test` drops `E0222` for that reason,
   because it does not run the program, and `midad check` still reports it.
+## Sprint: a lockfile, and `vendor --update` (Dec 9)
+
+What was missing: `midad vendor` recorded fingerprints only, so a project could
+not say which version of a library it had, could not refresh one from its source,
+and could not refuse a copy that had been changed under the version it claimed.
+
+What is built, all through the binary in `crates/midad-cli/tests/vendor_lock.rs`
+and the unit tests beside the two modules:
+
+1. `midad.lock` at the project root, one block per dependency: `into`, `source`,
+   `version`, `commit`, a `hash` over the file list and a `file` line per file
+   (`crates/midad-cli/src/lockfile.rs`).
+2. `midad vendor` writes that block when the copy lands inside a project; a
+   copy outside one keeps only `.vendor`, and the command says so.
+3. `midad vendor --update [DIR] [--version V]` re-reads from the recorded source,
+   copies what changed, deletes what the source deleted, puts back a copy edited
+   by hand and names the file, and rewrites the lockfile only when something
+   changed.
+4. `midad check` refuses a copy that does not match the lockfile: changed file,
+   missing file, extra `.md` file, missing directory, or a lockfile whose `hash`
+   line disagrees with its own `file` lines. A copy no lockfile covers keeps the
+   `W003` warning it had.
+
+No performance number belongs to this change: it is a file format and two
+commands, and the evidence is the ten tests above, including a git source whose
+tag moves under the same version, which is the case the lockfile exists for.
+
+The refusal carries `E0405`, error severity, with its row in the table. It is
+the next free code in the project family (`E0402`-`E0404` are the other
+project-shape errors), so `midad explain E0405` prints it, `check --json` reports
+the code with a null position, and the table has one more row than it did.
