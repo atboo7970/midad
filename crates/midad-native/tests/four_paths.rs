@@ -655,3 +655,28 @@ fn json_stringify_of_scalars_agrees_on_every_path() {
         "print(json.stringify(7));\nprint(json.stringify(-2));\nprint(json.stringify(1.5));\nprint(json.stringify(2.0));\nprint(json.stringify(true));\nprint(json.stringify(false));\nprint(json.stringify(\"a\\\"b\"));\nprint(json.stringify(\"line\\nnext\\ttab\"));\nprint(json.stringify(\"مداد\"));\nprint(json.stringify(0.1 + 0.2));",
     );
 }
+
+#[test]
+fn json_stringify_of_containers_agrees_on_every_path() {
+    // The interpreter's writer is serde_json, and for a container it says: no
+    // space after a separator, map keys sorted by bytes, a whole float keeps
+    // its `.0`, and every element written exactly as a bare value is. The C
+    // backend walks the tagged value and can nest; the typed path writes the
+    // container it was told the type of.
+    agree(
+        "json-containers",
+        "let xs = [1, 2, 3];\nprint(json.stringify(xs));\nlet fs = [1.5, 2.0];\nprint(json.stringify(fs));\nlet ss = [\"a\", \"b\\\"c\"];\nprint(json.stringify(ss));\nlet m = {\"b\": 2, \"a\": 1};\nprint(json.stringify(m));\nlet t = {\"x\": \"y\"};\nprint(json.stringify(t));",
+    );
+}
+
+#[test]
+fn json_stringify_of_the_shapes_only_c_can_hold_agrees() {
+    // The C values carry their tag, so the C writer nests and unwraps an option
+    // or a result. The typed Cranelift path has no tag to read: it refuses
+    // those by name, which `agree_where_supported` allows because a refusal is
+    // not a wrong answer.
+    agree_where_supported(
+        "json-tagged",
+        "let xs = [[1], [2]];\nprint(json.stringify(xs));\nprint(json.stringify(Some(3)));\nprint(json.stringify(None));\nprint(json.stringify(Ok(1)));\nprint(json.stringify(Err(\"bad\")));",
+    );
+}

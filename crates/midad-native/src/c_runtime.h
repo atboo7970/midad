@@ -929,6 +929,156 @@ static MxStr *mx_of_json_str(MxStr *s) {
   { MxStr *out = mx_str_new(buf, k); mx_free(buf); return out; }
 }
 
+/* The same escape table as mx_of_json_str, straight into a buffer, so a list
+   element and a bare string cannot drift apart. */
+static void mx_buf_put_json_str(MxBuf *b, MxStr *s) {
+  mx_buf_put(b, "\"", 1);
+  for (long i = 0; i < s->len; i++) {
+    unsigned char c = (unsigned char)s->p[i];
+    switch (c) {
+      case '"': mx_buf_put(b, "\\\"", 2); break;
+      case '\\': mx_buf_put(b, "\\\\", 2); break;
+      case '\n': mx_buf_put(b, "\\n", 2); break;
+      case '\r': mx_buf_put(b, "\\r", 2); break;
+      case '\t': mx_buf_put(b, "\\t", 2); break;
+      case 8: mx_buf_put(b, "\\b", 2); break;
+      case 12: mx_buf_put(b, "\\f", 2); break;
+      default:
+        if (c < 0x20) {
+          char t[8];
+          int n = snprintf(t, sizeof t, "\\u%04x", c);
+          mx_buf_put(b, t, n);
+        } else {
+          mx_buf_put(b, (const char *)&s->p[i], 1);
+        }
+    }
+  }
+  mx_buf_put(b, "\"", 1);
+}
+
+/* A float the way JSON writes one: `null` for NaN and the infinities, and the
+   fraction kept on a whole number. The same rule as mx_of_json_double. */
+static void mx_buf_put_json_double(MxBuf *b, double v) {
+  char buf[400];
+  int n, i, frac = 0;
+  if (v != v || v - v != 0) { mx_buf_put(b, "null", 4); return; }
+  n = mx_fmt_f64_into(v, buf);
+  for (i = 0; i < n; i++) {
+    if (buf[i] == '.' || buf[i] == 'e' || buf[i] == 'E') { frac = 1; break; }
+  }
+  if (!frac) { buf[n++] = '.'; buf[n++] = '0'; }
+  mx_buf_put(b, buf, n);
+}
+
+static void mx_buf_put_json_long(MxBuf *b, long v) {
+  char t[32];
+  int n = mx_fmt_long(t, v);
+  mx_buf_put(b, t, n);
+}
+
+static MxStr *mx_buf_finish_json(MxBuf *b) {
+  MxStr *out = mx_str_new(b->p, b->len);
+  mx_free(b->p);
+  return out;
+}
+
+/* Map entries sorted by key bytes: the order the interpreter prints, so a
+   native program writes the same JSON text for the same map. */
+typedef struct MxJsonKV { MxStr *k; MxVal v; } MxJsonKV;
+
+static int mx_json_kv_cmp(const void *a, const void *b) {
+  const MxStr *x = ((const MxJsonKV *)a)->k, *y = ((const MxJsonKV *)b)->k;
+  long n = x->len < y->len ? x->len : y->len;
+  int c = n > 0 ? memcmp(x->p, y->p, (size_t)n) : 0;
+  if (c) return c;
+  return (x->len > y->len) - (x->len < y->len);
+}
+
+static MxJsonKV *mx_json_sorted_kv(MxMap *m, long *out_n) {
+  MxJsonKV *kv = mx_alloc_raw((size_t)(m->len > 0 ? m->len : 1) * sizeof(MxJsonKV));
+  long n = 0;
+  for (long i = 0; i < m->cap; i++) {
+    if (!m->state[i]) continue;
+    kv[n].k = m->keys[i];
+    kv[n].v = m->vals[i];
+    n++;
+  }
+  if (n > 1) qsort(kv, (size_t)n, sizeof(MxJsonKV), mx_json_kv_cmp);
+  *out_n = n;
+  return kv;
+}
+
+/* One value as JSON text, the way the interpreter writes it: a list and a map
+   walk their elements, a whole float keeps its `.0`, `None` and a non-finite
+   float are `null`, and an option or a result is its payload. The C values
+   carry their tag, so this one walk covers every shape a C build can hold,
+   nesting included. The depth is bounded because serde_json's is: past 128
+   levels the interpreter refuses, and so does this. */
+#define MX_JSON_MAX_DEPTH 128
+
+static MxVal mx_some_payload(MxVal v);
+static MxVal mx_err_payload(MxVal v);
+
+static void mx_json_val_into(MxBuf *b, MxVal v, int depth) {
+  if (depth > MX_JSON_MAX_DEPTH) {
+    mx_trap("json.stringify: nesting deeper than 128 levels");
+  }
+  switch (v.tag) {
+    case MX_INT: mx_buf_put_json_long(b, v.i); break;
+    case MX_FLOAT: mx_buf_put_json_double(b, v.f); break;
+    case MX_BOOL: mx_buf_put_str(b, mx_of_bool(v.i)); break;
+    case MX_STR: mx_buf_put_json_str(b, v.s); break;
+    case MX_NONE:
+    case MX_NULL: mx_buf_put(b, "null", 4); break;
+    case MX_SOME: mx_json_val_into(b, mx_some_payload(v), depth + 1); break;
+    case MX_ERR: mx_json_val_into(b, mx_err_payload(v), depth + 1); break;
+    case MX_LIST:
+      mx_buf_put(b, "[", 1);
+      for (long i = 0; i < v.l->len; i++) {
+        if (i) mx_buf_put(b, ",", 1);
+        mx_json_val_into(b, v.l->items[i], depth + 1);
+      }
+      mx_buf_put(b, "]", 1);
+      break;
+    case MX_MAP: {
+      long n = 0;
+      MxJsonKV *kv = mx_json_sorted_kv(v.m, &n);
+      mx_buf_put(b, "{", 1);
+      for (long i = 0; i < n; i++) {
+        if (i) mx_buf_put(b, ",", 1);
+        mx_buf_put_json_str(b, kv[i].k);
+        mx_buf_put(b, ":", 1);
+        mx_json_val_into(b, kv[i].v, depth + 1);
+      }
+      mx_buf_put(b, "}", 1);
+      mx_free(kv);
+      break;
+    }
+  }
+}
+
+static MxStr *mx_of_json_list(MxList *l) {
+  MxBuf b;
+  mx_buf_init(&b, 16 + l->len * 8);
+  MxVal v;
+  memset(&v, 0, sizeof v);
+  v.tag = MX_LIST;
+  v.l = l;
+  mx_json_val_into(&b, v, 0);
+  return mx_buf_finish_json(&b);
+}
+
+static MxStr *mx_of_json_map(MxMap *m) {
+  MxBuf b;
+  mx_buf_init(&b, 16 + m->len * 16);
+  MxVal v;
+  memset(&v, 0, sizeof v);
+  v.tag = MX_MAP;
+  v.m = m;
+  mx_json_val_into(&b, v, 0);
+  return mx_buf_finish_json(&b);
+}
+
 static MxStr *mx_of_long(long v) {
   char buf[32];
   int n = mx_fmt_long(buf, v);

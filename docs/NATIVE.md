@@ -97,10 +97,18 @@ still refuses, by family: the number parsers (`int.parse` `float.parse`
 `time.*`.
 
 The C backend refuses a different and smaller set: `sort` `upper` `lower`
-`json.parse` `json.at` `json.stringify` `crypto.pbkdf2_sha256` and `time.iso`
+`json.parse` `json.at` `crypto.pbkdf2_sha256` and `time.iso`
 `time.date` `time.parse` `time.add_days`. Two of those are principled rather than missing: `upper` and
 `lower` need a Unicode case table the C runtime does not carry, and a refusal
 is better than a wrong answer. The rest are gaps to close.
+
+`json.stringify` is in both native paths: a scalar, a list of numbers, floats or
+strings, and a map of string keys to numbers or to strings, written with the
+interpreter's own rules (no space after a separator, keys sorted by bytes, a
+whole float keeps its `.0`). The C values carry their tag, so the C writer also
+nests and unwraps an option or a result; the typed Cranelift path refuses those
+by name rather than guessing, and `four_paths` compares the text both of them
+print with the interpreter's.
 
 `Err` on that list is a shape, not a gap: the script builds a program that
 returns nothing, and `Err` needs a function returning a result. The C backend
