@@ -8,6 +8,10 @@
 # $MIDAD_PREFIX/bin). Nothing else is touched, and nothing is downloaded from
 # anywhere but the release page.
 #
+# `libmidad_rt.a` lands next to the binary on purpose, not in a library
+# directory: the compiler looks for it beside the running `midad` first, and a
+# `--native-all --backend cranelift` build links it from there.
+#
 # Windows is not supported: the releases carry Linux (glibc x86-64 and arm64)
 # and macOS (Apple silicon and Intel) archives only. On Windows, run this
 # inside WSL.
@@ -70,11 +74,22 @@ mkdir -p "$dir"
 install -m 0755 "$tmp/midad" "$dir/midad" 2>/dev/null || {
   cp "$tmp/midad" "$dir/midad" && chmod 0755 "$dir/midad"
 }
-[ -f "$tmp/libmidad_rt.a" ] && cp "$tmp/libmidad_rt.a" "$dir/libmidad_rt.a"
+# Not an `&&` list: under `set -e` a missing file would end the script here with
+# the install already done, which reads as a failure.
+if [ -f "$tmp/libmidad_rt.a" ]; then
+  cp "$tmp/libmidad_rt.a" "$dir/libmidad_rt.a"
+fi
 
 printf 'install: %s/midad\n' "$dir"
 case ":$PATH:" in
   *":$dir:"*) ;;
   *) printf 'install: add %s to PATH to run it, or move the binary somewhere already on PATH\n' "$dir" ;;
 esac
-"$dir/midad" --version
+# The version the binary reports is the last check: an archive that carries the
+# wrong build would otherwise install quietly and answer `--version` with
+# something the person did not ask for.
+installed="$("$dir/midad" --version 2>&1)" || fail "installed binary does not run: $installed"
+case "$installed" in
+  *"$version"*) printf 'install: %s\n' "$installed" ;;
+  *) fail "installed binary reports '$installed', expected version $version" ;;
+esac
