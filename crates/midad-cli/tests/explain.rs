@@ -43,6 +43,28 @@ fn explain_is_case_insensitive_and_speaks_json() {
     assert!(v["fix"].as_str().is_some_and(|f| !f.is_empty()), "fix: {}", v["fix"]);
 }
 
+/// #74: the fix for E0230 said "write the literal with a decimal point", which
+/// is only right when the mismatch is a literal. A variable on one side needs a
+/// conversion, and the fix has to name it.
+#[test]
+fn explain_e0230_covers_a_variable_and_not_only_a_literal() {
+    let (code, out, err) = run(&["explain", "E0230"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("1.0"), "the literal case must stay: {out}");
+    assert!(out.contains("float("), "a variable needs a conversion: {out}");
+}
+
+/// #73: two different errors carry E0243 - a pattern that does not match the
+/// value after `if let`, and a call with the wrong number of arguments - and the
+/// fix described only the first.
+#[test]
+fn explain_e0243_covers_both_errors_that_carry_it() {
+    let (code, out, err) = run(&["explain", "E0243"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("if let"), "the pattern case must stay: {out}");
+    assert!(out.contains("number of arguments"), "the arity case must be named: {out}");
+}
+
 #[test]
 fn an_unknown_code_is_a_usage_error() {
     let (code, _out, err) = run(&["explain", "NOPE"]);

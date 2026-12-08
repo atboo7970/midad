@@ -148,7 +148,7 @@ at the call site and carries its own advice.
 | `E0220` | error | entry point `{e}` is not defined by any fn block | define the function named in `entry:`, or remove `entry:` and use a route, a command or an `exec` block |
 | `E0221` | error | entry point `{e}` must take no parameters | declare it with no parameters: `function main(): number {` |
 | `E0222` | error | no entry point: set `entry:` in the frontmatter, define fn:main, a route, a command, or an exec block | add `entry:`, a `fn:main` block, a `route:` block, a `command:` block or an `exec` block |
-| `E0230` | error | type mismatch: expected {}, found {} | write the literal with a decimal point, e.g. `1.0` |
+| `E0230` | error | type mismatch: expected {}, found {} | the two sides must be the same type: numbers and floats never mix implicitly, so write a float literal with a decimal point (`1.0`), or convert the variable or value with `float(...)` or `int(...)` |
 | `E0231` | error | cannot bind a void value | the right-hand side returns nothing: call it as a statement, or call a function that returns a value |
 | `E0232` | error | `return` needs a {} value | `return` needs a value of the declared type; a function that returns nothing uses a bare `return;` |
 | `E0233` | error | this block returns no value | the block is used where a value is needed: return one, or use the block as a statement |
@@ -157,7 +157,7 @@ at the call site and carries its own advice.
 | `E0240` | error | assignment to undeclared variable `{name}` | declare it first with `let {name} = ...` |
 | `E0241` | error | unknown variable `{n}`; `none` is not a value | state `{n}` is declared in module `{module}`: write `{module}.{n}`; for `none`, use `is_none(x)` to ask whether an option is empty, or `None` for the empty option itself |
 | `E0242` | error | unknown function `{name}` | `{name}` is declared in module `{module}`: call it as `{module}.{name}` |
-| `E0243` | error | `if let {}` needs {}, found {} | the value after `if let` is not the shape the pattern needs: `Some(...)` matches an option, `Ok(...)` and `Err(...)` match a result |
+| `E0243` | error | `if let {}` needs {}, found {}; or `{name}` takes N argument(s), got M | two different errors carry this code: the value after `if let` is not the shape the pattern needs (`Some(...)` matches an option, `Ok(...)` and `Err(...)` match a result), or a call passes the wrong number of arguments. The message says which one this is |
 | `E0260` | error | `{name}(...)` changes its first argument in place and answers nothing, so it has no value to use here | write `{name}(...)` as a statement of its own instead of `x = {name}(...)` |
 | `E0261` | error | the new map `{name}(...)` answers is thrown away, so this statement changes nothing | `{name}(...)` copies the map and answers the copy: assign it, as in `m = {name}(m, ...)` |
 | `E0244` | error | the result of this call is unused | test it with `is_ok(...)`, handle both sides with `if let Err(e) = ...`, or discard it deliberately with `let _ = ...` |

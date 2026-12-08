@@ -140,6 +140,11 @@ function the server can call.
 A path that escapes the directory with `..`, a symlink out of the tree or a
 missing file all fall through to the 404.
 
+Nothing is added to the response for caching: no `Cache-Control`, no `ETag`, no
+`Last-Modified`. The file is served as it is on disk on every request, so an
+edit shows up on the next one. A program that wants caching answers the file
+from a route and sets the header itself.
+
 ## A whole server, checked
 
 The program below is the one this page was built with: state, a template,
