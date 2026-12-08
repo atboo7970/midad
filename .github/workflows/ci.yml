@@ -35,6 +35,12 @@ jobs:
         # the binary this job already built. The suite prints "failures: N" and
         # the script is what turns that into an exit code.
         run: MIDAD=target/release/midad sh lib/midad-units/tests/run.sh
+      - name: the web client tests
+        # The client module talks to a real server, so the script starts the
+        # framework's own demo app on 127.0.0.1:8796, runs the tests against it
+        # and stops it. Same contract as the units library: the program prints
+        # "failures: N" and the script is what turns that into an exit code.
+        run: MIDAD=target/release/midad sh lib/midad-web/tests/run.sh
       - name: native route handlers
         # The feature is off by default, so the default test run does not build
         # it. This runs the same requests through the interpreted and the
@@ -131,6 +137,12 @@ jobs:
         # the binary this job already built. The suite prints "failures: N" and
         # the script is what turns that into an exit code.
         run: MIDAD=target/release/midad sh lib/midad-units/tests/run.sh
+      - name: the web client tests
+        # The client module talks to a real server, so the script starts the
+        # framework's own demo app on 127.0.0.1:8796, runs the tests against it
+        # and stops it. Same contract as the units library: the program prints
+        # "failures: N" and the script is what turns that into an exit code.
+        run: MIDAD=target/release/midad sh lib/midad-web/tests/run.sh
 
   # The required macOS check. A hosted macOS job can be cancelled before a
   # single step runs: GitHub fails to assign a runner and cancels the job after

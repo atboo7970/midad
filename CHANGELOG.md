@@ -4,6 +4,26 @@ midad is pre-1.0 and breaking changes are cheapest now, so they are made
 deliberately and written down here rather than smoothed over. Each entry says
 what changed and what to do about it.
 
+## Unreleased
+
+### Added
+
+- **`lib/midad-web` can call another service.** `client.get(url)` and
+  `client.post(url, body, content_type)` answer a typed `result` where `http_get`
+  answers an option: `Ok({"url": ..., "body": ...})`, or
+  `Err({"code": ..., "url": ..., "message": ...})` with a code out of
+  `empty-url`, `not-http`, `no-answer` and `not-json`. `client.get_json` parses
+  the body, `client.post_json` builds one from a map, and the new `answer` module
+  reads either answer with `answer.text_at(r, "user.name")` instead of a cast at
+  every step. What it cannot do is name a status or a header: the builtin under
+  it answers the body of a 2xx and nothing else, so a `404`, a `500` and a host
+  that does not answer are the same `no-answer` here, and the page says so.
+  What to do: nothing, unless you were writing `if let Some(body) = http_get(...)`
+  by hand. A program that imports `client` needs `net: ["*"]`, because the URL is
+  an argument and the checker cannot see the host, and a native build refuses
+  that grant by name, so such a program runs interpreted. `sh
+  lib/midad-web/tests/run.sh` runs its tests against the demo app.
+
 ## 0.7.0 - 2026-12-08
 
 Two changes to what a string means, and one new builtin behind them.

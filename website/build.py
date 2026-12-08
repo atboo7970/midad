@@ -379,6 +379,8 @@ NAV = [
         ("web/passwords.md", "Passwords"),
         ("web/view.md", "Views and escaping"),
         ("web/uploads.md", "Uploads"),
+        ("web/client.md", "Calling another service"),
+        ("web/answer.md", "Reading an answer"),
         ("web/demo.md", "A demo app"),
     ]),
     ("Reference", [
