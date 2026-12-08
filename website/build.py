@@ -660,6 +660,7 @@ class Builder:
             fm, body = split_frontmatter(text)
             # the version is written once, in the workspace Cargo.toml
             body = body.replace("{{version}}", VERSION)
+            body = fill_archives(body)
             body = fill_wasm_size(body)
             page.title = fm.get("title", src)
             page.description = fm.get("description", "")
@@ -1071,6 +1072,7 @@ class Builder:
         self.search = search
         self.write_app_content(pages)
         self.write_landing_updates()
+        self.write_landing_archives()
         self.write_app_landing()
         (self.out / "404.html").write_text(self.not_found())
         self.search = search
@@ -1209,6 +1211,10 @@ class Builder:
     def write_landing_updates(self):
         """The closing note on the landing page: the last three releases."""
         write_landing_updates()
+
+    def write_landing_archives(self):
+        """The landing page's archive line, filled from the release workflow."""
+        write_landing_archives()
 
     def write_app_landing(self):
         """The landing page, cut into the pieces the Angular landing renders."""
@@ -2178,6 +2184,160 @@ def first_line_of(body, limit=150):
     return ""
 
 
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+
+# Which archives a release attaches is decided by the matrix in
+# .github/workflows/release.yml, so that file is the only list that cannot drift
+# from the release: a target commented out there is not offered on a page, and a
+# target added there appears without anyone editing prose. This table only says
+# what a reader needs for a target the matrix builds; a target with no line here
+# stops the build instead of shipping undescribed.
+ARCHIVE_NEEDS = {
+    "x86_64-unknown-linux-gnu": "glibc 2.34 or newer (Ubuntu 22.04+, Debian 12+)",
+    "aarch64-unknown-linux-gnu": "glibc 2.39 or newer (Ubuntu 24.04+)",
+    "x86_64-apple-darwin": "macOS on Intel",
+    "aarch64-apple-darwin": "macOS on Apple silicon",
+}
+
+# What the project means to ship, from docs/RELEASING.md. A target named here
+# that the matrix does not build is stated on the page as missing, which is how
+# the Apple silicon gap reaches a reader as a sentence and not as a silence.
+INTENDED_TARGETS = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
+
+FAMILY_ARCH = [
+    ("unknown-linux-gnu", "Linux", {"x86_64": "x86-64", "aarch64": "arm64"}),
+    ("apple-darwin", "macOS", {"x86_64": "Intel", "aarch64": "Apple silicon"}),
+]
+
+COUNT_WORDS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six"}
+
+
+def release_archives():
+    """The target triples the release workflow builds, in the order it builds them."""
+    if not RELEASE_WORKFLOW.is_file():
+        sys.exit(f"no release workflow at {RELEASE_WORKFLOW}")
+    targets = []
+    for line in RELEASE_WORKFLOW.read_text().splitlines():
+        # a commented-out entry is a target this release does not build
+        if line.lstrip().startswith("#"):
+            continue
+        found = re.match(r"\s*target:\s*([A-Za-z0-9_.\-]+)\s*$", line)
+        if found:
+            targets.append(found.group(1))
+    if not targets:
+        sys.exit("release.yml: no matrix targets, so the archive list cannot be derived")
+    for target in targets:
+        if target not in ARCHIVE_NEEDS:
+            sys.exit(f"release.yml builds {target} and ARCHIVE_NEEDS has no line for it: "
+                     "say what a reader needs for that target")
+    return targets
+
+
+def archive_gap_targets(targets):
+    """The targets the project means to ship that this release does not carry."""
+    return [t for t in INTENDED_TARGETS if t not in targets]
+
+
+def archive_gap(targets):
+    """Those same missing targets, as the words a reader needs."""
+    return [ARCHIVE_NEEDS[t] for t in archive_gap_targets(targets)]
+
+
+def archive_platform_ar(target):
+    """A target as the Arabic line names it: macOS (Apple silicon)."""
+    for suffix, name, arches in FAMILY_ARCH:
+        if target.endswith(suffix) and target.split("-")[0] in arches:
+            return f"{name} ({arches[target.split('-')[0]]})"
+    return target
+
+
+def archive_families(targets, sep=", ", join=" and "):
+    """'Linux (x86-64, arm64) and macOS (Intel)', from the targets that exist."""
+    groups = []
+    for suffix, name, arches in FAMILY_ARCH:
+        present = [arches[t.split("-")[0]] for t in targets
+                   if t.endswith(suffix) and t.split("-")[0] in arches]
+        if present:
+            groups.append(f"{name} ({sep.join(present)})")
+    return join.join(groups)
+
+
+def archives_markdown(targets):
+    """The archive table a page prints, and the gap under it when there is one."""
+    count = COUNT_WORDS.get(len(targets), str(len(targets)))
+    rows = "\n".join(f"| `midad-{t}.tar.gz` | {ARCHIVE_NEEDS[t]} |" for t in targets)
+    text = (f"This release attaches {count} archives, each with a `.sha256` next to it:\n\n"
+            "| archive | needs |\n| --- | --- |\n" + rows)
+    gap = archive_gap(targets)
+    if gap:
+        verb = "has" if len(gap) == 1 else "have"
+        text += f"\n\n{', '.join(gap)} {verb} no archive in this release. Build from a checkout, below."
+    return text
+
+
+def fill_archives(body):
+    """Put the release's own archive list into the pages that print one."""
+    targets = release_archives()
+    gap = archive_gap(targets)
+    body = body.replace("{{archives}}", archives_markdown(targets))
+    body = body.replace("{{platforms}}", archive_families(targets))
+    body = body.replace("{{platforms_gap}}",
+                        f" {', '.join(gap)} has no archive in this release." if gap else "")
+    return body
+
+
+def landing_archives_html(targets):
+    """The landing page's archive line, in both languages, from the same list."""
+    href = f"{REPO}/releases/tag/v{VERSION}"
+    en = (f"Archives for {archive_families(targets)} on the "
+          f"<a href=\"{href}\">v{VERSION} release</a>, each with a <code>.sha256</code>.")
+    ar = (f"أرشيفات {archive_families(targets, sep=' و', join=' و')} على "
+          f"<a href=\"{href}\">إصدار v{VERSION}</a>، ومع كل أرشيف <code dir=\"ltr\">.sha256</code>.")
+    gap = archive_gap(targets)
+    if gap:
+        en += f" {', '.join(gap)} has no archive in this release."
+        ar += (" لا يوجد أرشيف لـ" + " و".join(archive_platform_ar(t)
+                                                 for t in archive_gap_targets(targets))
+               + " في هذا الإصدار.")
+    return ('<!-- archives:begin: written by build.py from .github/workflows/release.yml, '
+            'do not edit -->\n'
+            f'      <li class="prose"><span class="en">{en}</span>'
+            f'<span class="ar" lang="ar">{ar}</span></li>\n'
+            '      <!-- archives:end -->')
+
+
+def write_landing_archives():
+    """Fill the landing page's archive line, between markers, the way updates are."""
+    path = SITE_ROOT / "landing.html"
+    source = path.read_text()
+    pattern = re.compile(r"<!-- archives:begin.*?<!-- archives:end -->", re.S)
+    if not pattern.search(source):
+        sys.exit("landing.html has no archives markers for build.py to fill")
+    block = landing_archives_html(release_archives())
+    path.write_text(pattern.sub(lambda _: block, source))
+
+
+def release_macos_note(version):
+    """What a release page can say about macOS without guessing."""
+    if version != VERSION:
+        return ("The macOS archives, where a release has them, sit next to the Linux one on "
+                "that release's page.")
+    targets = release_archives()
+    macos = [f"<code>midad-{t}.tar.gz</code>" for t in targets if t.endswith("apple-darwin")]
+    if not macos:
+        return "This release attaches no macOS archive; the Linux archives are the only ones in it."
+    note = "This release also attaches " + " and ".join(macos) + "."
+    gap = archive_gap(targets)
+    if gap:
+        note += f" There is no {', '.join(gap)} archive in it."
+    return note
+
+
 def release_install_html(version):
     """The install command for one version, taken from the install page.
 
@@ -2213,8 +2373,7 @@ it is at build time. It is {standing}.</div>
 <p>Download the archive for your machine from this release, check it, and put the binary on
 your path:</p>
 {release_install_html(version)}
-<p>The two macOS archives are in the same release, <code>midad-aarch64-apple-darwin.tar.gz</code>
-and <code>midad-x86_64-apple-darwin.tar.gz</code>. With cargo, <code>cargo install midad
+<p>{release_macos_note(version)} With cargo, <code>cargo install midad
 --locked</code> builds the latest published crate; add <code>--version {version}</code> to pin this
 one. <a href="../getting-started/install.html">Every install path</a> is on the install page.</p>
 <h2>What changed</h2>
