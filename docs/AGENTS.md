@@ -90,7 +90,7 @@ gives the *program* a capability set that the runtime refuses to exceed.
 | Diagnostics a program can act on | Every refusal carries a code, a position, and where the checker knows it the expected type, the actual type and the fix; `midad check --json` is the same data, and `midad explain` prints the table of 103 codes | [DIAGNOSTICS.md](DIAGNOSTICS.md) |
 | Three execution paths | Interpreter, C backend (whole-program AOT, needs `cc`), Cranelift (AOT and JIT, no external toolchain); a backend that cannot do something exactly refuses it by name | [SPEC.md](../SPEC.md) section 8, [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md) |
 | One binary, nothing to install | The `v0.5.0` `x86_64-unknown-linux-gnu` archive is 11,941,736 bytes and starts in 8.0 ms (median of 15 runs, measured here) | release page, this page |
-| `ai:intent`, the typed model call | Syntax, a declared output type (`number`, `float`, `string`, `boolean`) and a `fallback:` | [SPEC.md](../SPEC.md) section 3 |
+| `ai:intent`, the block for a model call | Its syntax, a declared output type (`number`, `float`, `string`, `boolean`) and a `fallback:`; today a call answers the fallback and no model is called | [SPEC.md](../SPEC.md) section 3 |
 
 That last row is where the comparison stops being favourable, and the next
 section says why.

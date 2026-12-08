@@ -199,7 +199,7 @@ suffixes run.
 | ` ```route:METHOD /path ` | An HTTP route; `:name` captures a segment, a trailing `*` matches the rest |
 | ` ```command:name ` | A CLI subcommand |
 | ` ```native:name ` | A foreign function bound to a shared library, behind the `ffi` permission |
-| ` ```ai:intent ` | An intent with a declared fallback (no model provider in this build) |
+| ` ```ai:intent ` | An intent block. Today a call answers its declared `fallback:` and no model is called: there is no provider in this build |
 
 Errors are values. `option` and `result` carry `Some`/`None` and `Ok`/`Err`,
 with `if let`, `?` propagation and `unwrap_or`. Parsing user input never aborts
@@ -372,8 +372,9 @@ rebuilds the suite through it and checks the values.
 
 What those numbers do **not** say: the C backend needs a C compiler at build
 time, there is no collector (so programs that build many short-lived values pay
-in peak memory), and `state` blocks, `ai` blocks, routes, commands and FFI are
-still refused by name rather than compiled. Those, plus the Cranelift path for the
+in peak memory), and routes, commands and FFI are still refused by name rather
+than compiled. A `state` block and an `ai:intent` that declares a `fallback:` do
+compile; an intent with no fallback is refused by name. Those, plus the Cranelift path for the
 rest, are the honest boundary of "1.8x faster than Go on a sustained numeric
 loop" — 1.8x in the session above and 1.7x when re-run after the rename; an
 earlier session measured 2.0x for the same workload, and the spread is the
