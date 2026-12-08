@@ -26,8 +26,11 @@ project owner sent after it.
 ## Diagnostics
 
 - **Structured diagnostics.** Errors have stable codes (`E0100`, `R0001`, ...)
-  and spans and print as text. A machine-readable form (JSON with code, span,
-  message, help) for editors and for the LLM loop is not built.
+  and spans, and print as text. `midad check --json` answers the same
+  diagnostics as JSON, with the code, the span, the message, the two sides of a
+  mismatch where the checker knows them, and the fix, and `midad explain CODE
+  --json` answers one code the same way. What is not built is an editor
+  protocol on top of them: there is no LSP server.
 
 ## Safety and resource limits
 
@@ -176,8 +179,10 @@ What that means concretely, in the order the work goes:
    for functions, one import form, one entry point. Where the language has two
    spellings today, the checker warns and names the one to keep.
 3. **A machine-readable language spec**, generated from the parser and checker
-   tables, so it cannot drift from the implementation. The code table in
-   `docs/DIAGNOSTICS.md` is the first slice of it.
+   tables, so it cannot drift from the implementation. *Built:* `midad spec
+   --json` answers the language version, the nine types, the operators, the 74
+   builtins, the diagnostics table and the project layout. *Next:* the grammar,
+   the permission model and the limits, which the spec still prints as prose.
 4. **An AI-eval harness.** A frozen set of small tasks (a route that reads JSON,
    a file that sums a column, a CLI with two commands), each with a pass test,
    run by a model against midad and against Python, Go and TypeScript. The number
