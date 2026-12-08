@@ -10,6 +10,21 @@ what changed and what to do about it.
 
 - **`midad vendor` records what it copied in `midad.lock`.** The lockfile at the project root holds one block per dependency: `into` (where the copy lives, relative to the project), `source` (the directory or URL it came from), `version` (`--version` if you gave one, else `git describe --tags --always --dirty` when the source is a git work tree, else the commit for a URL, else `unversioned`), `commit` when the source is a git repository, a `hash` over the file list, and a `file` line with the sha256 of every file. `midad check` now refuses a copy that does not match it: a changed file, a missing file, a `.md` file the lockfile does not list, a directory that is gone, or a lockfile whose `hash` line disagrees with its own `file` lines. That refusal is `E0405`: it prints with the copy's path and the command that repairs it, `check --json` reports `"code": "E0405"` with a `null` position, and it counts in `summary.errors`. A copy that does not land inside a project still gets only `.vendor` and the `W003` warning it always had. What to do: existing projects need nothing; run `midad vendor <src> --into <dir>` once to start recording, and see [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for the format.
 - **`midad vendor --update [DIR] [--version V]`** re-reads a dependency from the source the lockfile records, at the version it records, and copies what is there now: changed files are rewritten, files the source no longer has are deleted from the copy, and a copy edited by hand is put back with the file named in the output. The lockfile is rewritten only when something changed, and `--version` is the only way a version changes. With no directory it refreshes every dependency. When the source's content changed under the same version the command takes the new bytes and says that the version no longer names one content; the `commit` line in the lockfile shows what moved. A URL source (`http://`, `https://`, `ssh://`, `git://`, `file://` or `git@`) is fetched with `git` at the ref `--version` names.
+- **`lib/midad-web` can call another service.** `client.get(url)` and
+  `client.post(url, body, content_type)` answer a typed `result` where `http_get`
+  answers an option: `Ok({"url": ..., "body": ...})`, or
+  `Err({"code": ..., "url": ..., "message": ...})` with a code out of
+  `empty-url`, `not-http`, `no-answer` and `not-json`. `client.get_json` parses
+  the body, `client.post_json` builds one from a map, and the new `answer` module
+  reads either answer with `answer.text_at(r, "user.name")` instead of a cast at
+  every step. What it cannot do is name a status or a header: the builtin under
+  it answers the body of a 2xx and nothing else, so a `404`, a `500` and a host
+  that does not answer are the same `no-answer` here, and the page says so.
+  What to do: nothing, unless you were writing `if let Some(body) = http_get(...)`
+  by hand. A program that imports `client` needs `net: ["*"]`, because the URL is
+  an argument and the checker cannot see the host, and a native build refuses
+  that grant by name, so such a program runs interpreted. `sh
+  lib/midad-web/tests/run.sh` runs its tests against the demo app.
 
 ## 0.7.0 - 2026-12-08
 

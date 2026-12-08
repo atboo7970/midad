@@ -9,6 +9,45 @@ on:
   pull_request:
 
 jobs:
+  # Whether this change can affect a compiled artifact. The hosted macOS
+  # runners are scarce: a job can sit queued for fifteen minutes and then be
+  # cancelled before a step runs (actions/runner#4833). A pull request that only
+  # touches documentation, the changelog or the formula cannot break a macOS
+  # build, so it does not ask for one. Anything that could is `code`, which is
+  # everything except a short allowlist of docs-shaped paths, so a new kind of
+  # file runs the macOS job by default rather than skipping it.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: filter
+        name: does this change touch code
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          if [ -z "$BASE" ]; then
+            echo "Not a pull request, so there is no diff to weigh: running the macOS job."
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch -q --no-tags origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+          files=$(git diff --name-only "origin/$BASE...HEAD")
+          echo "changed files:"; printf '%s\n' "$files"
+          code=false
+          while IFS= read -r f; do
+            [ -n "$f" ] || continue
+            case "$f" in
+              docs/*|*.md|CHANGELOG*|Formula/*|packaging/*|site/index.html) ;;
+              *) code=true ;;
+            esac
+          done <<< "$files"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+
   test:
     runs-on: ubuntu-latest
     steps:
@@ -35,6 +74,12 @@ jobs:
         # the binary this job already built. The suite prints "failures: N" and
         # the script is what turns that into an exit code.
         run: MIDAD=target/release/midad sh lib/midad-units/tests/run.sh
+      - name: the web client tests
+        # The client module talks to a real server, so the script starts the
+        # framework's own demo app on 127.0.0.1:8796, runs the tests against it
+        # and stops it. Same contract as the units library: the program prints
+        # "failures: N" and the script is what turns that into an exit code.
+        run: MIDAD=target/release/midad sh lib/midad-web/tests/run.sh
       - name: native route handlers
         # The feature is off by default, so the default test run does not build
         # it. This runs the same requests through the interpreted and the
@@ -109,6 +154,8 @@ jobs:
   # This job gates the merge: a macOS-only failure blocks the pull request
   # rather than being reported and ignored.
   test-macos:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: macos-latest
     steps:
       # Full history for the same reason as the Linux job: the scoreboard check
@@ -131,6 +178,12 @@ jobs:
         # the binary this job already built. The suite prints "failures: N" and
         # the script is what turns that into an exit code.
         run: MIDAD=target/release/midad sh lib/midad-units/tests/run.sh
+      - name: the web client tests
+        # The client module talks to a real server, so the script starts the
+        # framework's own demo app on 127.0.0.1:8796, runs the tests against it
+        # and stops it. Same contract as the units library: the program prints
+        # "failures: N" and the script is what turns that into an exit code.
+        run: MIDAD=target/release/midad sh lib/midad-web/tests/run.sh
 
   # The required macOS check. A hosted macOS job can be cancelled before a
   # single step runs: GitHub fails to assign a runner and cancels the job after
@@ -157,6 +210,10 @@ jobs:
           set -euo pipefail
           echo "test-macos concluded: $RESULT"
           case "$RESULT" in
+            skipped)
+              echo "No compiled artifact changed, so test-macos did not run."
+              exit 0
+              ;;
             success)
               echo "macOS ran and passed."
               exit 0

@@ -39,14 +39,14 @@ A check earns the share of its points its measurement supports, and a check that
 | check | measured, and where it came from | earned |
 | --- | --- | ---: |
 | page validation | every page is checked for one H1, a description, a canonical URL, a table header, a language on every code block and a link target that exists, and the site workflow builds twice and compares the bytes (`website/build.py`, `.github/workflows/pages.yml`) | 3 of 3 |
-| examples executed | 112 examples across the site's pages, each run at build time with its output compared against the text printed next to it (`website/content/`, `website/build.py`) | 3 of 3 |
+| examples executed | 113 examples across the site's pages, each run at build time with its output compared against the text printed next to it (`website/content/`, `website/build.py`) | 3 of 3 |
 | reference generated from the compiler | 5 reference pages from `midad spec` and `midad explain`, one page per diagnostic code (95 codes), and the CLI page from the binary's own usage text (`website/build.py` (`build_generated`), `midad spec --json`, `midad explain --json`) | 3 of 3 |
 | surface and gaps covered | 18 of 18 capabilities have a page; 8 of 10 gaps are named in docs/LIMITS.md (not named there: time zones and local time, structured diagnostics in JSON for editors) (`website/content/`, `docs/LIMITS.md`) | 1.86 of 2 |
 | claims tested | 10 claim tests in `docs_claims.rs` (permissions, sentences, links), and 4 test files that hold a document to the thing that generates it (`crates/midad-cli/tests/`) | 2 of 2 |
-| shipped library documented | `lib/midad-web` holds 8 pages (README.md, demo.md, passwords.md, request.md, responses.md, session.md, validate.md, view.md); 8 of them have a page on the site, linked from its navigation (`lib/midad-web/`, `website/content/web/`, `website/build.py` (`NAV`)) | 2 of 2 |
+| shipped library documented | `lib/midad-web` holds 10 pages (README.md, answer.md, client.md, demo.md, passwords.md, request.md, responses.md, session.md, validate.md, view.md); 10 of them have a page on the site, linked from its navigation (`lib/midad-web/`, `website/content/web/`, `website/build.py` (`NAV`)) | 2 of 2 |
 | **dimension** | **the rows above, added up** | **14.86 of 15** |
 
-**How to move it.** The library is on the site: all 8 pages of `lib/midad-web` are reachable from it, so the two points that were sitting at zero are back. What is left is small: name structured diagnostics and time zones on the published limits page, where neither appears today.
+**How to move it.** The library is on the site: all 10 pages of `lib/midad-web` are reachable from it, so the two points that were sitting at zero are back. What is left is small: name structured diagnostics and time zones on the published limits page, where neither appears today.
 
 ## 3. Tests and CI - 12 of 15
 
