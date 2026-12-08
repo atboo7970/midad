@@ -1,0 +1,68 @@
+name: macos-retry
+
+# Why this exists, and why it must not be simplified away.
+#
+# A hosted macOS runner can be cancelled before a single step runs: GitHub fails
+# to assign the machine and cancels the job after about fifteen minutes, with no
+# log archive at all (actions/runner#4833). `macos-gate` in ci.yml already reads
+# that correctly at the gate, but the ci run itself still concludes `cancelled`,
+# so main looks red for an infrastructure fault and a reader cannot tell it from
+# a broken build.
+#
+# `continue-on-error` is not the lever: a probe on 2026-12-08 (runs 48100911448
+# and 48101349450 on a throwaway branch) put a cancelled job with
+# `continue-on-error: true` beside a job that succeeded, and the run still
+# concluded `cancelled`. GitHub aggregates a cancelled job into a cancelled run.
+#
+# So this re-runs the failed jobs of a ci run, exactly once, and only when the
+# cancellation is the provisioning shape. All four conditions must hold:
+#   * the only non-success job is `test-macos`,
+#   * its conclusion is `cancelled`,
+#   * it executed zero steps (a cancelled runner never starts one),
+#   * the run is still on attempt 1, so nothing is retried twice.
+# A real macOS failure never matches: it concludes `failure`, not `cancelled`,
+# and it has executed steps. If the retry is cancelled the same way, the run
+# stays red and a person reads it; there is deliberately no second retry.
+
+on:
+  workflow_run:
+    workflows: ["ci"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry-cancelled-macos:
+    if: github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: re-run once when the macOS runner never showed up
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/jobs?per_page=100")
+          shape=$(echo "$jobs" | jq -r '
+            [.jobs[] | select(.conclusion != "success" and .conclusion != "skipped")]
+            | {count: length,
+               names: ([.[].name] | join(",")),
+               macos: ([.[] | select(.name == "test-macos")][0] // {})
+              }
+            | "\(.count) \(.names) \(.macos.conclusion // "absent") \((.macos.steps // []) | length)"')
+          read -r count names conclusion steps <<<"$shape"
+          echo "non-success jobs: $count ($names); test-macos: $conclusion with $steps executed steps"
+          if [ "$count" != "1" ] || [ "$names" != "test-macos" ] || [ "$conclusion" != "cancelled" ] || [ "$steps" != "0" ]; then
+            echo "not the provisioning shape; leaving the run as it is"
+            exit 0
+          fi
+          attempt=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .run_attempt)
+          if [ "$attempt" != "1" ]; then
+            echo "this run is on attempt $attempt; a retry already happened, so it stays red"
+            exit 0
+          fi
+          echo "test-macos was cancelled before its first step on attempt 1: re-running the failed jobs once"
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
