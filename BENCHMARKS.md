@@ -396,7 +396,12 @@ Against Go the compiled backend now wins six of eight (loops 1.14x, strcat
 11.4x, lists 1.7x, json 29.6x, fib 1.55x, heavy 1.77x), ties on maps (1.03x
 slower) and loses on splitjoin (1.7x slower). Against Node it wins all eight,
 by 2.7x to 43x. The interpreter is a different story: it beats Go on strcat and
-json, and loses badly on loops (379x) and fib (63x).
+json, and loses badly on loops and fib: the ratios are in the CPU workloads
+table above, against that table's Go column (6.2 ms on `loops`, where the Go
+column here, from the earlier session, says 6.5 ms). Two ratios used to be
+quoted in this paragraph as 379x and 63x. They matched no table on this page and
+were left over from the 3,438 ms `loops` figure this file records further down as
+an earlier measurement, so they are gone.
 
 The interpreter column was re-measured on Dec 3 after the scope change described
 below; the native column is from the earlier run. Measured before and after on
