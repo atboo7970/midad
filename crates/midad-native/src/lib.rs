@@ -1132,6 +1132,16 @@ struct Helpers {
     json_map_s: FuncId,
     /// A map of string keys to strings as JSON text: `{"x":"y"}`.
     json_map_str: FuncId,
+    /// An option as JSON text: `null` or the payload, one helper per payload type.
+    json_opt_str: FuncId,
+    json_opt_int: FuncId,
+    json_opt_float: FuncId,
+    json_opt_bool: FuncId,
+    /// A result as JSON text: its Ok or Err payload, one helper per payload type.
+    json_res_str: FuncId,
+    json_res_int: FuncId,
+    json_res_float: FuncId,
+    json_res_bool: FuncId,
     bool_to_str: FuncId,
     incref: FuncId,
     decref: FuncId,
@@ -1828,6 +1838,20 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_json_list_str", midad_rt::midad_rt_json_list_str as *const u8);
     jb.symbol("midad_rt_json_map_s", midad_rt::midad_rt_json_map_s as *const u8);
     jb.symbol("midad_rt_json_map_str", midad_rt::midad_rt_json_map_str as *const u8);
+    jb.symbol("midad_rt_json_option_str", midad_rt::midad_rt_json_option_str as *const u8);
+    jb.symbol("midad_rt_json_option_int", midad_rt::midad_rt_json_option_int as *const u8);
+    jb.symbol(
+        "midad_rt_json_option_float",
+        midad_rt::midad_rt_json_option_float as *const u8,
+    );
+    jb.symbol("midad_rt_json_option_bool", midad_rt::midad_rt_json_option_bool as *const u8);
+    jb.symbol("midad_rt_json_result_str", midad_rt::midad_rt_json_result_str as *const u8);
+    jb.symbol("midad_rt_json_result_int", midad_rt::midad_rt_json_result_int as *const u8);
+    jb.symbol(
+        "midad_rt_json_result_float",
+        midad_rt::midad_rt_json_result_float as *const u8,
+    );
+    jb.symbol("midad_rt_json_result_bool", midad_rt::midad_rt_json_result_bool as *const u8);
     jb.symbol("midad_rt_buf_new", midad_rt::midad_rt_buf_new as *const u8);
     jb.symbol("midad_rt_buf_put", midad_rt::midad_rt_buf_put as *const u8);
     jb.symbol(
@@ -2301,6 +2325,30 @@ fn compile_into<M: Module>(
         let json_map_str = module
             .declare_function("midad_rt_json_map_str", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_opt_str = module
+            .declare_function("midad_rt_json_option_str", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_opt_int = module
+            .declare_function("midad_rt_json_option_int", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_opt_float = module
+            .declare_function("midad_rt_json_option_float", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_opt_bool = module
+            .declare_function("midad_rt_json_option_bool", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_res_str = module
+            .declare_function("midad_rt_json_result_str", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_res_int = module
+            .declare_function("midad_rt_json_result_int", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_res_float = module
+            .declare_function("midad_rt_json_result_float", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_res_bool = module
+            .declare_function("midad_rt_json_result_bool", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let bool_to_str = module
             .declare_function("midad_rt_bool_to_str", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -2319,7 +2367,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, json_float, json_string, json_list_int, json_list_float, json_list_str, json_map_s, json_map_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, hmac_sha256_hex, str_list_decref, map_keys, map_new, map_put, map_del, map_get, map_get_opt, map_has, map_len, map_decref, map_decref_str, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, json_float, json_string, json_list_int, json_list_float, json_list_str, json_map_s, json_map_str, json_opt_str, json_opt_int, json_opt_float, json_opt_bool, json_res_str, json_res_int, json_res_float, json_res_bool, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, hmac_sha256_hex, str_list_decref, map_keys, map_new, map_put, map_del, map_get, map_get_opt, map_has, map_len, map_decref, map_decref_str, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
@@ -4421,11 +4469,20 @@ fn build_expr<'s, M: Module>(
                 Ty::ListS => (helpers.json_list_str, v.val),
                 Ty::MapS => (helpers.json_map_s, v.val),
                 Ty::MapStr => (helpers.json_map_str, v.val),
-                other => {
-                    return Err(NativeError::Unsupported(format!(
-                        "json.stringify of a {other:?} is not in the native subset yet"
-                    )))
-                }
+                Ty::OptS => (helpers.json_opt_str, v.val),
+                Ty::OptI => (helpers.json_opt_int, v.val),
+                Ty::OptF => (helpers.json_opt_float, v.val),
+                Ty::OptB => (helpers.json_opt_bool, v.val),
+                Ty::ResS => (helpers.json_res_str, v.val),
+                Ty::ResI => (helpers.json_res_int, v.val),
+                Ty::ResF => (helpers.json_res_float, v.val),
+                Ty::ResB => (helpers.json_res_bool, v.val),
+                // Every value of this type comes from `Err`, whose payload is the
+                // error string, so the string writer is the whole answer.
+                Ty::ResAny => (helpers.json_res_str, v.val),
+                // Every type the typed backend can hold is written above, on
+                // purpose: a new one has to be given a writer here, not fall
+                // through to a message.
             };
             let callee = module.declare_func_in_func(fid, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[arg]);

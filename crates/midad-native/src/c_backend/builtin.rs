@@ -426,9 +426,7 @@ impl<'a> Emitter<'a> {
                     Cty::Float => format!("mx_of_json_double({v})"),
                     Cty::List => format!("mx_of_json_list({v})"),
                     Cty::Map => format!("mx_of_json_map({v})"),
-                    Cty::Val => {
-                        return Err(refuse("json.stringify of a value whose type the C backend was not told"))
-                    }
+                    Cty::Val => format!("mx_of_json_val({v})"),
                 }
             }
             "json_get" => {

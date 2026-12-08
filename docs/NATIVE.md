@@ -103,12 +103,14 @@ The C backend refuses a different and smaller set: `sort` `upper` `lower`
 is better than a wrong answer. The rest are gaps to close.
 
 `json.stringify` is in both native paths: a scalar, a list of numbers, floats or
-strings, and a map of string keys to numbers or to strings, written with the
-interpreter's own rules (no space after a separator, keys sorted by bytes, a
-whole float keeps its `.0`). The C values carry their tag, so the C writer also
-nests and unwraps an option or a result; the typed Cranelift path refuses those
-by name rather than guessing, and `four_paths` compares the text both of them
-print with the interpreter's.
+strings, a map of string keys to numbers or to strings, and an option or a
+result, which both paths write as its payload (`Some(3)` is `3`, `None` is
+`null`, `Ok(1)` is `1`, `Err("bad")` is `"bad"`). Every one of them is written
+with the interpreter's own rules: no space after a separator, map keys sorted by
+bytes, a whole float keeps its `.0`. The C values carry their tag, so the C
+writer also nests a container inside a container; the typed path has no tag to
+read, so it refuses a nested one by name rather than guessing, and `four_paths`
+compares the text each of them prints with the interpreter's.
 
 `Err` on that list is a shape, not a gap: the script builds a program that
 returns nothing, and `Err` needs a function returning a result. The C backend

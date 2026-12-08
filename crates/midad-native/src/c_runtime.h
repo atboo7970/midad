@@ -1068,6 +1068,15 @@ static MxStr *mx_of_json_list(MxList *l) {
   return mx_buf_finish_json(&b);
 }
 
+/* Any tagged value as JSON text: the C backend's expressions are `MxVal`, so
+   this is the entry point for a value whose type the backend was not told. */
+static MxStr *mx_of_json_val(MxVal v) {
+  MxBuf b;
+  mx_buf_init(&b, 32);
+  mx_json_val_into(&b, v, 0);
+  return mx_buf_finish_json(&b);
+}
+
 static MxStr *mx_of_json_map(MxMap *m) {
   MxBuf b;
   mx_buf_init(&b, 16 + m->len * 16);
