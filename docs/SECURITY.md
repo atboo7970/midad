@@ -34,6 +34,17 @@ cancellation with zero executed steps passes with a warning that names the run,
 and `.github/workflows/macos-nightly.yml` runs the same macOS work daily so a
 break that provisioning hid at merge time still surfaces within a day.
 
+The run still reads red for that fault, which is why
+`.github/workflows/macos-retry.yml` re-runs the failed jobs once, and only when
+all four hold: the only non-success job is `test-macos`, its conclusion is
+`cancelled`, it executed zero steps, and the run is still on attempt 1.
+`continue-on-error` was measured first and is not the lever: a cancelled job
+carrying it, beside a job that succeeded, still left the run concluding
+`cancelled` (probe runs 48100911448 and 48101349450, 2026-12-08, on a throwaway
+branch that was deleted afterwards). A real macOS failure concludes `failure`
+with steps executed, so it never matches and stays red, and a retry that is
+cancelled again also stays red for a person to read.
+
 The one check that is not settled before the program runs, named rather than
 hidden: a `net` grant is re-read at the `http_get`/`http_post` call
 (`crates/midad-core/src/runtime.rs`), because the URL can be built at run time
