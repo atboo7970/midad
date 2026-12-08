@@ -23,6 +23,16 @@ fn explain_gives_the_message_and_the_fix() {
     assert!(out.contains("routes/"), "the fix must say where the file belongs: {out}");
 }
 
+/// #75: `let _ = ...` is the deliberate-discard escape hatch, and it was
+/// documented nowhere. The explain page is where a person meets E0244, so the
+/// fix has to name it there.
+#[test]
+fn explain_e0244_names_the_deliberate_discard() {
+    let (code, out, err) = run(&["explain", "E0244"]);
+    assert_eq!(code, 0, "stderr: {err}");
+    assert!(out.contains("let _ ="), "the fix must name `let _ = ...`: {out}");
+}
+
 #[test]
 fn explain_is_case_insensitive_and_speaks_json() {
     let (code, out, err) = run(&["explain", "e0230", "--json"]);
