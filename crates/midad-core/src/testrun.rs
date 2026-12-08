@@ -17,7 +17,12 @@
 use crate::ast::{Program, Type};
 use crate::project::Sources;
 use crate::runtime::Runtime;
-use std::time::{Duration, Instant};
+// The deadline is the runtime's clock, which is `std::time::Instant` on a
+// platform with an operating system and a millisecond counter on wasm32. Taking
+// std's type here broke the playground's WebAssembly build, which is the only
+// build that compiles this module for wasm.
+use crate::clock::Instant;
+use std::time::Duration;
 
 /// What running one `test` block answered.
 #[derive(Debug, Clone, PartialEq)]
