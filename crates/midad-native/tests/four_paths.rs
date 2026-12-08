@@ -181,6 +181,28 @@ fn strings_compare_in_byte_order() {
 }
 
 #[test]
+fn a_map_of_strings_agrees_on_every_path() {
+    // get answers an option, including for a key that is not there; put and del
+    // answer a new map and leave the one they were given alone.
+    agree(
+        "map-of-strings",
+        "let m = {\"a\": \"one\", \"b\": \"two\"};\n\
+         print(unwrap_or(get(m, \"a\"), \"none\"));\n\
+         print(unwrap_or(get(m, \"zz\"), \"none\"));\n\
+         print(str(has(m, \"b\")));\n\
+         print(str(len(m)));\n\
+         print(join(keys(m), \",\"));\n\
+         let m2 = put(m, \"c\", \"three\");\n\
+         print(str(len(m2)));\n\
+         print(unwrap_or(get(m2, \"c\"), \"none\"));\n\
+         print(str(len(m)));\n\
+         let m3 = del(m, \"a\");\n\
+         print(str(len(m3)));\n\
+         print(str(has(m, \"a\")));",
+    );
+}
+
+#[test]
 fn integer_overflow_is_refused_everywhere() {
     agree("add", "let x = 9223372036854775807;\nlet y = x + 1;\nprint(str(y));");
     agree("mul", "let x = 4611686018427387904;\nprint(str(x * 2));");

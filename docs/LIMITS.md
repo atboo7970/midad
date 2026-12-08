@@ -63,11 +63,14 @@ interpreter.
 `db.*` is not on that list: the C backend covers it, loading the system's
 SQLite at run time. Cranelift and `midad-rt` refuse it by name.
 
-- **Cranelift cannot hold a map of strings.** A map literal whose values are
-  strings is refused by the Cranelift backend, in its own words: a compiled
-  program cannot hold a map of strings yet, though the interpreter can. The
-  interpreter runs the same program, and so does the C backend; this is a gap in
-  one backend, not a rule of the language (#39).
+- **A map of strings runs on all three paths.** A map literal whose values are
+  strings builds under Cranelift as well as under the C backend and the
+  interpreter, and `get`, `has`, `len`, `keys`, `put` and `del` print the same
+  text on all three. `get` answers an option, including for a key that is not
+  there, which answers `none` rather than trapping. `put` and `del` answer a new
+  map and leave the one they were given alone on every path; the bare statement
+  form is refused by the checker (E0261), because the map it answers would be
+  thrown away (#39).
 Anything on that list runs in the interpreter and needs `--backend cranelift`
 or plain `midad run`. Cranelift in turn refuses `par` ("`par` is only supported
 by the C backend"); it builds `state` blocks and an `ai:intent` that has a
