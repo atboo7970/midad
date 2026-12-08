@@ -11,6 +11,8 @@
   never see each other's changes; only an assignment makes a change visible.
 - `put(...)` or `del(...)` written as a statement is E0261: the new map is
   thrown away, so the statement would change nothing.
+- A `put` or `del` assigned back to the same name updates in place, because
+  the old value cannot be reached afterwards.
 
 ## Why
 

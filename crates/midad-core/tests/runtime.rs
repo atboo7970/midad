@@ -556,3 +556,14 @@ fn a_bare_put_statement_is_refused() {
     let (_prog, d) = analyze(src);
     assert!(d.iter().any(|x| x.code == "E0261"), "expected E0261, got {d:?}");
 }
+
+/// The copy rule holds for every shape except the assignment back to the same
+/// name: a map passed to a function, a map inside a list, and `let n = put(m, ...)`
+/// all leave the map the program still holds as it was. `m = put(m, ...)` is the
+/// one shape that changes it, because the old map cannot be reached afterwards.
+#[test]
+fn the_copy_rule_holds_for_every_shape_but_the_assignment() {
+    let body = "```fn\nfunction bump(m: map): map {\n  return put(m, \"from_function\", true);\n}\n```\n```exec\nlet m = {\"a\": 1};\nlet n = put(m, \"b\", 2);\nprint(str(len(m)) + \" \" + str(len(n)));\nlet after = bump(m);\nprint(str(len(m)) + \" \" + str(len(after)));\nlet box = [m];\nlet through = put(at(box, 0), \"c\", 3);\nprint(str(len(at(box, 0))) + \" \" + str(len(through)));\nm = put(m, \"d\", 4);\nprint(str(len(m)));\n```\n";
+    let out = run(body, "");
+    assert_eq!(out, Ok("1 2\n1 2\n1 2\n2\n".to_string()));
+}
