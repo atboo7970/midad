@@ -1026,3 +1026,15 @@ fn commands_dispatch_like_the_interpreter_on_cranelift() {
     assert_eq!(out_text, "");
     assert!(err.contains("unknown command `nope`"), "stderr was {err:?}");
 }
+
+#[test]
+fn result_payload_from_a_conversion_expression() {
+    // `Ok(variable)` inferred, `Ok(int(text))` did not: the payload's type came
+    // from scalar_ty, which knew `str` but not `int`/`float`/`len`, so a helper
+    // that builds its answer from a conversion refused to compile.
+    let p = prog("```fn\nfunction ok_int(text: string): result {\n  let n = int(text);\n  return Ok(n);\n}\nfunction ok_expr(text: string): result {\n  return Ok(int(text) * 2);\n}\nfunction half(n: number): result {\n  return Ok(float(n) / 2.0);\n}\n```\n");
+    let mut j = compile(&p).expect("compile");
+    assert_eq!(j.call("ok_int", &[Ret::Str("7".into())]), Ok(Ret::ResInt(Ok(7))));
+    assert_eq!(j.call("ok_expr", &[Ret::Str("7".into())]), Ok(Ret::ResInt(Ok(14))));
+    assert_eq!(j.call("half", &[Ret::Int(7)]), Ok(Ret::ResFloat(Ok(3.5))));
+}
