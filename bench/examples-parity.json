@@ -359,15 +359,15 @@
       "interpreter": {
         "exit": 1,
         "stdout": "",
-        "stderr": "midad: route handlers stay interpreted: unsupported in native subset: a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact path"
+        "stderr": "midad: route handlers stay interpreted: unsupported in native subset: the C backend does not cover this yet: a native handler library does not carry `state` yet: its cells are set up in the program's "
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the progr"
+        "error": "native build failed: unsupported in native subset: a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)"
       },
       "c": {
         "built": false,
-        "error": "the C backend does not cover this program (a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the program inter"
+        "error": "the C backend does not cover this program (route:POST /photos: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body); `--native-all` witho"
       },
       "match": false,
       "agree": true
@@ -401,11 +401,11 @@
       },
       "cranelift": {
         "built": false,
-        "error": "native build failed: unsupported in native subset: a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the progr"
+        "error": "native build failed: unsupported in native subset: a whole-program native build runs `exec`, its functions and its commands, and cannot serve HTTP (routes)"
       },
       "c": {
         "built": false,
-        "error": "the C backend does not cover this program (a native build cannot enforce a directory grant in `fs_read`: the native runtime has no path check of its own, so grant exact paths, or run the program inter"
+        "error": "the C backend does not cover this program (route:GET /health: a native build serves a route only when it is answered by a named handler (`handler: name`), not by an inline body); `--native-all` withou"
       },
       "match": false,
       "agree": true
