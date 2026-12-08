@@ -1210,7 +1210,12 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 if let (Some(first), Some(fname)) = (args.first(), Some(*name)) {
                     if let ExprKind::Ident(vn) = first.kind {
                         let want_list = matches!(fname, "push" | "set_at" | "remove_at" | "sort");
-                        let want_map = matches!(fname, "put" | "del");
+                        // `put` and `del` used to take this path too, mutating the
+                        // map in its slot. Since 2026-12-08 a map value is copied
+                        // on put and on del, so the answer is a new map and the
+                        // caller's map has to stay as it was: they go through the
+                        // builtin below, which clones.
+                        let want_map = false;
                         let kind_ok = |v: &Value| {
                             matches!((want_list, want_map, v), (true, _, Value::List(_)) | (_, true, Value::Map(_)))
                         };
@@ -1935,9 +1940,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 let v = a.pop().unwrap_or(Value::Null);
                 let k = a.pop();
                 match (a.pop(), k) {
-                    (Some(Value::Map(mut m)), Some(Value::Str(k))) => {
-                        Arc::make_mut(&mut m).insert(Key::from(k), v);
-                        Ok(Value::Map(m))
+                    (Some(Value::Map(m)), Some(Value::Str(k))) => {
+                        let mut next = (*m).clone();
+                        next.insert(Key::from(k), v);
+                        Ok(Value::Map(Arc::new(next)))
                     }
                     _ => bad("expected (map, string, any)"),
                 }
@@ -1946,9 +1952,10 @@ fn pop_value(stack: &mut Vec<Value>, span: Span) -> R<Value> {
                 need(2)?;
                 let k = a.pop();
                 match (a.pop(), k) {
-                    (Some(Value::Map(mut m)), Some(Value::Str(k))) => {
-                        Arc::make_mut(&mut m).remove(k.as_str());
-                        Ok(Value::Map(m))
+                    (Some(Value::Map(m)), Some(Value::Str(k))) => {
+                        let mut next = (*m).clone();
+                        next.remove(k.as_str());
+                        Ok(Value::Map(Arc::new(next)))
                     }
                     _ => bad("expected (map, string)"),
                 }

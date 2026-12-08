@@ -1259,3 +1259,12 @@ fn print_of_a_list_is_refused_by_name() {
     let msg = err.to_string();
     assert!(msg.contains("print of this type is not in the native subset yet"), "got: {msg}");
 }
+
+/// A map value is copied on put and on del, so the map the program passed keeps
+/// what it had. The C runtime grew the map in place before this, so the same
+/// program answered differently here and in the interpreter.
+#[test]
+fn put_and_del_copy_the_map_on_the_c_path() {
+    let Some(out) = run_c("```exec\nlet m = {\"a\": 1};\nlet n = put(m, \"b\", 2);\nprint(str(len(m)) + \" \" + str(len(n)));\nlet gone = del(n, \"a\");\nprint(str(len(n)) + \" \" + str(len(gone)));\n```\n") else { return };
+    assert_eq!(out.trim(), "1 2\n2 1");
+}

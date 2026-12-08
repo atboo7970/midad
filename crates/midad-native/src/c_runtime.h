@@ -1504,6 +1504,19 @@ static MxMap *mx_put(MxMap *m, MxStr *k, MxVal v) {
   return m;
 }
 
+/* A copy of `m` with slots of its own. A map value is copied on put and on
+   del, so the compiled path copies first and changes the copy, leaving the map
+   the program passed as it was. */
+static MxMap *mx_map_copy(MxMap *m) {
+  MxMap *c = mx_map_new();
+  if (!m) return c;
+  for (long i = 0; i < m->cap; i++) {
+    if (!m->state[i]) continue;
+    mx_put(c, m->keys[i], m->vals[i]);
+  }
+  return c;
+}
+
 static MxVal mx_get(MxMap *m, MxStr *k) {
   if (!m || m->cap == 0) return mx_none();
   unsigned long mask = (unsigned long)m->cap - 1;

@@ -139,8 +139,11 @@ const BUILTINS: &[&str] = &[
 /// (true: a list, false: a map).
 fn in_place_kind(name: &str) -> Option<bool> {
     match name {
+        // Only the list calls change their first argument in place. `put` and
+        // `del` answer a new map and leave the one they were handed alone, since
+        // a map value is copied on put and on del (2026-12-08), so they compile
+        // to an ordinary call.
         "push" | "set_at" | "remove_at" | "sort" => Some(true),
-        "put" | "del" => Some(false),
         _ => None,
     }
 }
@@ -515,11 +518,10 @@ impl<'a> Compiler<'a> {
                 // user function, or a call the tree walker treats specially
                 // (`html`, `push`/`put` in-place mutation), sends the block back
                 // to the tree walker rather than risk a different meaning.
-                if let (Some(want_list), Some(first)) = (in_place_kind(name), args.first()) {
+                if let (Some(_), Some(first)) = (in_place_kind(name), args.first()) {
                     // `push(xs, v)` with a variable first: the tree walker changes the
                     // variable's collection in place. Only a slot of this block can
                     // be one; anything else goes back to the tree walker.
-                    let _ = want_list;
                     let ExprKind::Ident(vn) = &first.kind else { return Err(No) };
                     let slot = self.slot(vn).ok_or(No)?;
                     for a in &args[1..] {

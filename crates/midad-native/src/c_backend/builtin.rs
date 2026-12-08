@@ -246,7 +246,10 @@ impl<'a> Emitter<'a> {
             "del" => {
                 self.require(args, 0, Cty::Map, "del")?;
                 self.require(args, 1, Cty::Str, "del")?;
-                format!("mx_del({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+                // A map value is copied on del: mx_del changes the map it is
+                // handed, so the copy is made first and the argument is left as
+                // the program had it.
+                format!("mx_del(mx_map_copy({}), {})", self.expr(&args[0])?, self.expr(&args[1])?)
             }
             "substr" => {
                 self.require(args, 0, Cty::Str, "substr")?;
@@ -259,7 +262,9 @@ impl<'a> Emitter<'a> {
                 self.require(args, 1, Cty::Str, "put")?;
                 let vt = self.ty(&args[2])?;
                 let v = self.expr(&args[2])?;
-                format!("mx_put({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
+                // Same as del: mx_put grows the map it is given, so the copy is
+                // made first and the argument keeps the map it had.
+                format!("mx_put(mx_map_copy({}), {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
             }
             "get" => {
                 self.require(args, 1, Cty::Str, "get")?;

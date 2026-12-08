@@ -537,3 +537,22 @@ fn par_refuses_a_state_accumulator_by_name() {
         "the refusal must name the accumulator: {err}"
     );
 }
+
+/// A map value is copied on put and on del: the map the program passed keeps
+/// what it had, and the answer is a new map. Before 2026-12-08 the interpreter
+/// changed the map in place, so `let n = put(m, ...)` also changed `m`.
+#[test]
+fn put_and_del_copy_the_map() {
+    let out = run("```exec\nlet m = {\"a\": 1};\nlet n = put(m, \"b\", 2);\nprint(str(len(m)) + \" \" + str(len(n)));\nlet gone = del(n, \"a\");\nprint(str(len(n)) + \" \" + str(len(gone)));\n```\n", "");
+    assert_eq!(out, Ok("1 2\n2 1\n".to_string()));
+}
+
+/// A bare `put(...)` statement throws the new map away, so it changes nothing:
+/// an error on every path rather than a silent no-op on one and a mutation on
+/// another.
+#[test]
+fn a_bare_put_statement_is_refused() {
+    let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```exec\nlet m = {\"a\": 1};\nput(m, \"b\", 2);\n```\n";
+    let (_prog, d) = analyze(src);
+    assert!(d.iter().any(|x| x.code == "E0261"), "expected E0261, got {d:?}");
+}
