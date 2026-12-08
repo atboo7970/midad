@@ -62,7 +62,10 @@ measurements run against the published `v0.5.0` binary, named where they appear.
 The only footprint numbers measured for this page are language floors on one
 x86_64 Linux machine, each a hello-world, median of 15 runs: `java` 34.6 ms from
 a JDK 21 that takes 346 MB on disk, `node` 24.6 ms, `python3` 10.3 ms, and
-`midad` 8.0 ms from an 11.9 MB binary. A Spring Boot, NestJS or Pydantic AI
+`midad` 8.0 ms from an 11.9 MB binary. That binary is the linux x86_64 release
+build as it stood on 2026-12-07, the day of these runs: it is not the musl
+static binary of [READINESS.md](READINESS.md), which is 3.5 MB, and not the
+engine figure in [IDENTITY.md](IDENTITY.md). A Spring Boot, NestJS or Pydantic AI
 application adds framework startup on top of those floors. None of the five was
 started here, so no framework startup time is claimed.
 
@@ -84,7 +87,7 @@ gives the *program* a capability set that the runtime refuses to exceed.
 | A contract in the file | YAML frontmatter: `permissions`, `imports`, `static`, `persist`, `module`, `entry`. A Markdown file without it never executes | [SPEC.md](../SPEC.md) section 5, [getting-started.md](getting-started.md) |
 | Permissions enforced by the runtime | `fs_read`, `fs_write`, `net`, `env`, `ffi`, `ai`, `listen`, `db` are checked statically against a literal argument and again at run time; a relative grant resolves against the program's own directory; a native build bakes the paths in and refuses a wildcard by name | [SECURITY.md](SECURITY.md), [SPEC.md](../SPEC.md) section 5 |
 | SQLite in the language | `db.open`, `db.exec`, `db.query`, `db.begin`, `db.commit`, `db.rollback`, parameters bound and never interpolated, a `db:` grant decided on real paths | [DATABASE.md](DATABASE.md), [SQLITE.md](SQLITE.md) |
-| Diagnostics a program can act on | Every refusal carries a code, a position, and where the checker knows it the expected type, the actual type and the fix; `midad check --json` is the same data, and `midad explain` prints the table of 102 codes | [DIAGNOSTICS.md](DIAGNOSTICS.md) |
+| Diagnostics a program can act on | Every refusal carries a code, a position, and where the checker knows it the expected type, the actual type and the fix; `midad check --json` is the same data, and `midad explain` prints the table of 103 codes | [DIAGNOSTICS.md](DIAGNOSTICS.md) |
 | Three execution paths | Interpreter, C backend (whole-program AOT, needs `cc`), Cranelift (AOT and JIT, no external toolchain); a backend that cannot do something exactly refuses it by name | [SPEC.md](../SPEC.md) section 8, [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md) |
 | One binary, nothing to install | The `v0.5.0` `x86_64-unknown-linux-gnu` archive is 11,941,736 bytes and starts in 8.0 ms (median of 15 runs, measured here) | release page, this page |
 | `ai:intent`, the typed model call | Syntax, a declared output type (`number`, `float`, `string`, `boolean`) and a `fallback:` | [SPEC.md](../SPEC.md) section 3 |

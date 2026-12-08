@@ -396,14 +396,21 @@ Against Go the compiled backend now wins six of eight (loops 1.14x, strcat
 11.4x, lists 1.7x, json 29.6x, fib 1.55x, heavy 1.77x), ties on maps (1.03x
 slower) and loses on splitjoin (1.7x slower). Against Node it wins all eight,
 by 2.7x to 43x. The interpreter is a different story: it beats Go on strcat and
-json, and loses badly on loops (379x) and fib (63x).
+json, and loses badly on loops and fib: the ratios are in the CPU workloads
+table above, against that table's Go column (6.2 ms on `loops`, where the Go
+column here, from the earlier session, says 6.5 ms). Two ratios used to be
+quoted in this paragraph as 379x and 63x. They matched no table on this page and
+were left over from the 3,438 ms `loops` figure this file records further down as
+an earlier measurement, so they are gone.
 
-The interpreter column was re-measured on Dec 3 after the scope change described
-below; the native column is from the earlier run. Measured before and after on
-the same one-vCPU box, min of 3, the change is worth: loops 4465 -> 2934 ms
-(1.52x), fib 225 -> 157 ms (1.43x), lists 24 -> 19 ms (1.25x), maps 23 -> 20 ms
-(1.15x), strcat 8 -> 7 ms, splitjoin 9 -> 9 ms, json 19 -> 18 ms. The
-interpreter is still 60x to 390x off Go, so this is a first step, not a fix.
+An earlier session, on Dec 3, measured the interpreter before and after the scope
+change described below; the interpreter column in the table above is the later
+2026-12-06 session, not that one. On the same one-vCPU box, min of 3, the Dec 3
+change was worth: loops 4465 -> 2934 ms (1.52x), fib 225 -> 157 ms (1.43x), lists
+24 -> 19 ms (1.25x), maps 23 -> 20 ms (1.15x), strcat 8 -> 7 ms, splitjoin 9 -> 9
+ms, json 19 -> 18 ms. At that point the interpreter was still 60x to 390x off Go,
+so that was a first step, not a fix; the bytecode fast path described below has
+since taken `loops` to the 356 ms in the table above.
 | heavy (2,000,000,000 iterations) | 2292 ms | not run in that session | 1586 ms | 2364 ms |
 
 The first seven rows are milliseconds, so a large part of each Go time there is

@@ -40,7 +40,9 @@ Verified in the tree at the time of writing.
   startup and written back after every request with write-then-rename.
 - **Integer safety.** Checked arithmetic in every backend; overflow is a clean
   error, never a wrong number.
-- **Deployment.** One static binary (3.5 MB musl), no runtime to install. Plain
+- **Deployment.** One static binary: the musl target, 3.5 MB, which is smaller
+  than the 11.4 MB linux x86_64 release binary because musl links statically and
+  strips what the gnu build keeps. No runtime to install. Plain
   HTTP on the socket; put a proxy in front for TLS. [vps-deploy.md](vps-deploy.md)
   has the steps.
 - **Concurrency.** `MIDAD_WORKERS` runs that many interpreter instances, each
