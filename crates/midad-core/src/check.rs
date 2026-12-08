@@ -49,10 +49,12 @@ pub const BUILTIN_NAMES: &[&str] = &[
 /// `sort` answer nothing, so using their result is a compile error (E0260);
 /// `remove_at` answers the element it took out.
 pub fn mutates(name: &str) -> bool {
-    // `put` and `del` change the map they are given and answer that same map, so
-    // they are not `mutates_only` (their result is a value you may use), but
-    // they do mutate, and `midad spec` says so.
-    matches!(name, "push" | "set_at" | "remove_at" | "sort" | "put" | "del")
+    // `put` and `del` are not here: since 2026-12-08 a map value is copied on
+    // put and on del, so the map you pass is left alone and the answer is a new
+    // map. `midad spec` used to say they changed their first argument in place,
+    // which was true of the interpreter until that day and of the C backend
+    // until the copy landed there.
+    matches!(name, "push" | "set_at" | "remove_at" | "sort")
 }
 
 /// The three whose result is not a value at all.
@@ -898,6 +900,23 @@ impl<'p, 'a> Ctx<'p, 'a> {
                     self.stmt_pos = true;
                     let ty = self.expr(expr, scope);
                     self.stmt_pos = was;
+                    // `put` and `del` answer the new map and copy, so their result
+                    // is the only place the change lives: dropping it does nothing
+                    // at all. Say that here, on every path, instead of letting one
+                    // backend mutate the caller's map and another not.
+                    if let ExprKind::Call(name, _) = &expr.kind {
+                        if matches!(*name, "put" | "del") {
+                            self.diags.push(
+                                Diagnostic::new(
+                                    "E0261",
+                                    format!("the new map `{name}(...)` answers is thrown away, so this statement changes nothing"),
+                                    expr.span.start,
+                                    expr.span.len,
+                                )
+                                .help(format!("`{name}(...)` copies the map and answers the copy: assign it, as in `m = {name}(m, ...)`")),
+                            );
+                        }
+                    }
                     // A result thrown away is a failure thrown away: `?`, `if let`
                     // and `is_ok` are the three ways to spend one. An option is
                     // not held to this rule; ignoring a missing file is a choice
@@ -1107,6 +1126,7 @@ impl<'p, 'a> Ctx<'p, 'a> {
         };
         self.stmt_pos = stmt_pos;
         if mutates_only(name) && !stmt_pos {
+            // push/set_at/sort change the list in place and answer nothing.
             self.diags.push(
                 Diagnostic::new(
                     "E0260",

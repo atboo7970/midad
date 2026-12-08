@@ -75,9 +75,16 @@ fn the_spec_marks_every_builtin_that_changes_its_first_argument() {
     let (_code, out, _err) = run(&["spec", "--json"]);
     let v: serde_json::Value = serde_json::from_str(&out).expect("one JSON object");
     let b = v["builtins"].as_array().expect("builtins");
-    for name in ["push", "set_at", "remove_at", "sort", "put", "del"] {
+    for name in ["push", "set_at", "remove_at", "sort"] {
         let e = b.iter().find(|x| x["name"] == serde_json::json!(name)).expect("the builtin is in the spec");
         assert_eq!(e["mutates"], serde_json::json!(true), "{name} changes the value it is given");
+    }
+    // `put` and `del` are not in that list since 2026-12-08: a map value is
+    // copied on put and on del, so they answer a new map and leave the one they
+    // were given alone. The spec and the interpreter used to disagree here.
+    for name in ["put", "del"] {
+        let e = b.iter().find(|x| x["name"] == serde_json::json!(name)).expect("the builtin is in the spec");
+        assert_eq!(e["mutates"], serde_json::json!(false), "{name} copies the map and answers it");
     }
     // `respond` carries the third argument the runtime accepts, so a reader of
     // the spec sees the shape the language actually has.

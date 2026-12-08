@@ -244,9 +244,21 @@ impl<'a> Emitter<'a> {
                 format!("mx_remove_at({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
             }
             "del" => {
-                self.require(args, 0, Cty::Map, "del")?;
+                // A map taken out of a list or another map is a dynamic value, and
+                // `mx_as_map` is the same runtime check the interpreter makes, as
+                // `get` does above.
+                let t = self.ty(&args[0])?;
+                let m = self.expr(&args[0])?;
+                let m = match t {
+                    Cty::Map => m,
+                    Cty::Val => format!("mx_as_map({m})"),
+                    _ => return Err(refuse("del() of something that is not a map")),
+                };
                 self.require(args, 1, Cty::Str, "del")?;
-                format!("mx_del({}, {})", self.expr(&args[0])?, self.expr(&args[1])?)
+                // A map value is copied on del: mx_del changes the map it is
+                // handed, so the copy is made first and the argument is left as
+                // the program had it.
+                format!("mx_del(mx_map_copy({m}), {})", self.expr(&args[1])?)
             }
             "substr" => {
                 self.require(args, 0, Cty::Str, "substr")?;
@@ -255,11 +267,19 @@ impl<'a> Emitter<'a> {
                 format!("mx_substr({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, self.expr(&args[2])?)
             }
             "put" => {
-                self.require(args, 0, Cty::Map, "put")?;
+                let t = self.ty(&args[0])?;
+                let m = self.expr(&args[0])?;
+                let m = match t {
+                    Cty::Map => m,
+                    Cty::Val => format!("mx_as_map({m})"),
+                    _ => return Err(refuse("put() of something that is not a map")),
+                };
                 self.require(args, 1, Cty::Str, "put")?;
                 let vt = self.ty(&args[2])?;
                 let v = self.expr(&args[2])?;
-                format!("mx_put({}, {}, {})", self.expr(&args[0])?, self.expr(&args[1])?, to_val(vt, &v))
+                // Same as del: mx_put grows the map it is given, so the copy is
+                // made first and the argument keeps the map it had.
+                format!("mx_put(mx_map_copy({m}), {}, {})", self.expr(&args[1])?, to_val(vt, &v))
             }
             "get" => {
                 self.require(args, 1, Cty::Str, "get")?;

@@ -61,7 +61,7 @@ call site. `none` means no grant is needed in any backend.
 | `db.open` | ok | no, refused | yes | `db` plus the run-time path check |
 | `db.query` | ok | no, refused | yes | none |
 | `db.rollback` | ok | no, refused | yes | none |
-| `del` | ok | yes | yes | none |
+| `del` | ok | yes | yes | C copies on every call, so `m = del(m, ...)` stays quadratic there (see [SPEC.md](SPEC.md)) |
 | `env.get` | ok | no, refused | no, refused | `env` |
 | `eval_source` | ok | no, refused | no, refused | `eval` |
 | `float` | ok | no, refused | yes | none |
@@ -95,7 +95,7 @@ call site. `none` means no grant is needed in any backend.
 | `lower` | ok | yes | no in C, Cranelift yes | none |
 | `print` | ok | yes | yes | none |
 | `push` | ok | yes | yes | none |
-| `put` | ok | yes | yes | none |
+| `put` | ok | yes | yes | C copies on every call, so `m = put(m, ...)` stays quadratic there (see [SPEC.md](SPEC.md)) |
 | `random.hex` | ok | no, refused | yes | none |
 | `read_file` | ok | yes | yes | `fs_read`, run-time path check |
 | `remove_at` | ok | no, refused | yes | none |

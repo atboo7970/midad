@@ -1259,3 +1259,25 @@ fn print_of_a_list_is_refused_by_name() {
     let msg = err.to_string();
     assert!(msg.contains("print of this type is not in the native subset yet"), "got: {msg}");
 }
+
+/// A map value is copied on put and on del, so the map the program passed keeps
+/// what it had. The C runtime grew the map in place before this, so the same
+/// program answered differently here and in the interpreter.
+#[test]
+fn put_and_del_copy_the_map_on_the_c_path() {
+    let Some(out) = run_c("```exec\nlet m = {\"a\": 1};\nlet n = put(m, \"b\", 2);\nprint(str(len(m)) + \" \" + str(len(n)));\nlet gone = del(n, \"a\");\nprint(str(len(n)) + \" \" + str(len(gone)));\n```\n") else { return };
+    assert_eq!(out.trim(), "1 2\n2 1");
+}
+
+/// The copy rule holds on the C path for every shape: the map a program still
+/// holds is left as it was by `put`, whether it is passed to a function, taken
+/// out of a list, or the answer of a previous put. The C runtime copies on every
+/// put and del, so `m = put(m, ...)` copies there too and stays quadratic in a
+/// loop: that is the documented asymmetry with the interpreter, which changes the
+/// map in place only in the assignment shape.
+#[test]
+fn the_copy_rule_holds_on_the_c_path() {
+    let body = "```fn\nfunction bump(m: map): map {\n  return put(m, \"from_function\", true);\n}\n```\n```exec\nlet m = {\"a\": 1};\nlet n = put(m, \"b\", 2);\nprint(str(len(m)) + \" \" + str(len(n)));\nlet after = bump(m);\nprint(str(len(m)) + \" \" + str(len(after)));\nlet box = [m];\nlet through = put(at(box, 0), \"c\", 3);\nprint(str(len(at(box, 0))) + \" \" + str(len(through)));\nm = put(m, \"d\", 4);\nprint(str(len(m)));\n```\n";
+    let Some(out) = run_c(body) else { return };
+    assert_eq!(out.trim(), "1 2\n1 2\n1 2\n2");
+}

@@ -31,8 +31,8 @@ and none of them returns a new collection:
 | `set_at(xs, i, v)` | replaces the element at `i` | nothing |
 | `sort(xs)` | orders the list | nothing |
 | `remove_at(xs, i)` | takes the element at `i` out | the element it removed |
-| `put(m, k, v)` | adds or replaces one key | the map |
-| `del(m, k)` | removes one key | the map |
+| `put(m, k, v)` | nothing: it answers a new map with that key added or replaced | the new map |
+| `del(m, k)` | nothing: it answers a new map without that key | the new map |
 
 The first three answer nothing, so using the answer is a diagnostic rather than
 a value:
@@ -70,7 +70,7 @@ print(gone);
 print(str(xs));
 
 let m = {"pages": 412};
-put(m, "read", true);
+m = put(m, "read", true);
 print(str(keys(m)));
 ```
 ````

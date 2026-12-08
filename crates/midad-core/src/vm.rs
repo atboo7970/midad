@@ -139,6 +139,10 @@ const BUILTINS: &[&str] = &[
 /// (true: a list, false: a map).
 fn in_place_kind(name: &str) -> Option<bool> {
     match name {
+        // `true`: the call changes its first argument in place and answers
+        // nothing. `false`: it answers a new collection and leaves the argument
+        // alone, so it takes the in-place path only when the answer is stored
+        // straight back into that same slot (`m = put(m, ...)`).
         "push" | "set_at" | "remove_at" | "sort" => Some(true),
         "put" | "del" => Some(false),
         _ => None,
@@ -155,6 +159,10 @@ struct Compiler<'a> {
     /// A function body: its frame is dropped when it returns, so a `return` needs
     /// no write-back of the block's slots into an enclosing scope.
     fn_body: bool,
+    /// The target of the assignment being compiled, when its answer is stored
+    /// straight back into the same slot (`m = put(m, ...)`). Only that shape may
+    /// change a map slot in place: the old map cannot be reached afterwards.
+    set_target: Option<&'a str>,
 }
 
 /// Refusal: the block is not in the subset, so the tree walker should run it.
@@ -207,7 +215,22 @@ impl<'a> Compiler<'a> {
                         self.code.push(idx);
                         continue;
                     }
-                    self.expr(expr)?;
+                    // Tell the call compiler when the answer lands in this same
+                    // slot: `m = put(m, k, v)` is the one shape where the map can
+                    // change in place, because nothing can reach the old one
+                    // afterwards.
+                    let same = match &expr.kind {
+                        ExprKind::Call(fname, args) if matches!(*fname, "put" | "del") => {
+                            matches!(args.first().map(|a| &a.kind), Some(ExprKind::Ident(n)) if *n == *name)
+                        }
+                        _ => false,
+                    };
+                    if same {
+                        self.set_target = Some(name);
+                    }
+                    let compiled = self.expr(expr);
+                    self.set_target = None;
+                    compiled?;
                     let idx = self.slot(name).ok_or(No)?;
                     self.code.push(Instr::Store(idx));
                 }
@@ -517,18 +540,26 @@ impl<'a> Compiler<'a> {
                 // to the tree walker rather than risk a different meaning.
                 if let (Some(want_list), Some(first)) = (in_place_kind(name), args.first()) {
                     // `push(xs, v)` with a variable first: the tree walker changes the
-                    // variable's collection in place. Only a slot of this block can
-                    // be one; anything else goes back to the tree walker.
-                    let _ = want_list;
-                    let ExprKind::Ident(vn) = &first.kind else { return Err(No) };
-                    let slot = self.slot(vn).ok_or(No)?;
-                    for a in &args[1..] {
-                        self.expr(a)?;
+                    // variable's collection in place. A map call (`put`, `del`) takes
+                    // that path only when the answer is stored straight back into the
+                    // same slot, so the old map is unreachable afterwards. Only a slot
+                    // of this block can be one; anything else goes back to the tree
+                    // walker.
+                    if let ExprKind::Ident(vn) = &first.kind {
+                        let same_slot = self.set_target == Some(*vn);
+                        if want_list || same_slot {
+                            let slot = self.slot(vn).ok_or(No)?;
+                            let target = self.set_target.take();
+                            for a in &args[1..] {
+                                self.expr(a)?;
+                            }
+                            self.set_target = target;
+                            self.calls.push(name);
+                            let call = (self.calls.len() - 1) as u32;
+                            self.code.push(Instr::CallInPlace { call, argc: u8::try_from(args.len()).map_err(|_| No)?, slot });
+                            return Ok(());
+                        }
                     }
-                    self.calls.push(name);
-                    let call = (self.calls.len() - 1) as u32;
-                    self.code.push(Instr::CallInPlace { call, argc: u8::try_from(args.len()).map_err(|_| No)?, slot });
-                    return Ok(());
                 }
                 if !BUILTINS.contains(name) {
                     return Err(No);
@@ -612,7 +643,7 @@ pub fn compile_fn<'a>(params: &[&'a str], body: &'a [Stmt<'a>]) -> Option<Progra
 }
 
 fn compile_with<'a>(body: &'a [Stmt<'a>], params: &[&'a str], fn_body: bool) -> Option<Program<'a>> {
-    let mut c = Compiler { code: Vec::new(), consts: Vec::new(), calls: Vec::new(), spans: Vec::new(), slots: params.to_vec(), keysets: Vec::new(), fn_body };
+    let mut c = Compiler { code: Vec::new(), consts: Vec::new(), calls: Vec::new(), spans: Vec::new(), slots: params.to_vec(), keysets: Vec::new(), fn_body, set_target: None };
     c.block(body, true).ok()?;
     Some(Program { code: c.code, consts: c.consts, calls: c.calls, spans: c.spans, slots: c.slots, keysets: c.keysets })
 }
