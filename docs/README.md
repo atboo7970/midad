@@ -21,6 +21,7 @@ do yet. When a page and the code disagree, the code wins and the page is a bug.
 | [DIAGNOSTICS.md](DIAGNOSTICS.md) | Every diagnostic code and the machine-readable form |
 | [NATIVE.md](NATIVE.md) | How a native binary is built and what it needs |
 | [DATABASE.md](DATABASE.md), [SQLITE.md](SQLITE.md) | The database layer: what exists and the design behind it |
+| [DEPENDENCIES.md](DEPENDENCIES.md) | What a dependency is without a registry, what `midad.lock` records, what `vendor --update` does and what `check` refuses |
 | [RESOURCES.md](RESOURCES.md) | `resource`, `par` and the gaps around them |
 
 `midad spec` prints the same language surface from the binary, and
