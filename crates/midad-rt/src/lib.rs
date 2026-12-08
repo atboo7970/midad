@@ -476,6 +476,20 @@ pub extern "C" fn midad_rt_map_get(m: i64, key: i64) -> i64 {
     }
 }
 
+/// `get` without the trap: the value, or 0 when the key is absent.
+///
+/// The interpreter answers `none` for a missing key, and the compiled paths
+/// build the same option from this: 0 is not a value a map of strings can
+/// hold, so it stands for "nothing here" and the caller turns it into the
+/// none sentinel.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_get_opt(m: i64, key: i64) -> i64 {
+    match map_find(m, key) {
+        Some(i) => map_slot(m, i).1,
+        None => 0,
+    }
+}
+
 /// Trap: a map lookup for a key that is not there.
 #[no_mangle]
 pub extern "C" fn midad_rt_missing_key() -> ! {

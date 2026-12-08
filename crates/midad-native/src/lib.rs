@@ -1155,6 +1155,7 @@ struct Helpers {
     map_put: FuncId,
     map_del: FuncId,
     map_get: FuncId,
+    map_get_opt: FuncId,
     map_has: FuncId,
     map_len: FuncId,
     map_decref: FuncId,
@@ -1780,6 +1781,7 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_map_put", midad_rt::midad_rt_map_put as *const u8);
     jb.symbol("midad_rt_map_del", midad_rt::midad_rt_map_del as *const u8);
     jb.symbol("midad_rt_map_get", midad_rt::midad_rt_map_get as *const u8);
+    jb.symbol("midad_rt_map_get_opt", midad_rt::midad_rt_map_get_opt as *const u8);
     jb.symbol("midad_rt_map_has", midad_rt::midad_rt_map_has as *const u8);
     jb.symbol("midad_rt_map_decref", midad_rt::midad_rt_map_decref as *const u8);
     jb.symbol("midad_rt_map_decref_str", midad_rt::midad_rt_map_decref_str as *const u8);
@@ -2186,6 +2188,9 @@ fn compile_into<M: Module>(
         let map_get = module
             .declare_function("midad_rt_map_get", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let map_get_opt = module
+            .declare_function("midad_rt_map_get_opt", Linkage::Import, &two)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let map_has = module
             .declare_function("midad_rt_map_has", Linkage::Import, &two)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -2261,7 +2266,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, hmac_sha256_hex, str_list_decref, map_keys, map_new, map_put, map_del, map_get, map_has, map_len, map_decref, map_decref_str, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, hmac_sha256_hex, str_list_decref, map_keys, map_new, map_put, map_del, map_get, map_get_opt, map_has, map_len, map_decref, map_decref_str, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
@@ -5088,10 +5093,15 @@ fn build_expr<'s, M: Module>(
                 // numbers
                 let k_owned = own(cx, k, helpers, module);
                 let v_owned = own(cx, v, helpers, module);
+                // put answers a new map and leaves its argument as it was, the
+                // way the interpreter's put does. The runtime copies only a map
+                // that is shared, so hand it a second reference: the builder
+                // call releases the one it is given.
+                let m_owned = V { val: own(cx, m, helpers, module), ty: Ty::MapStr, owned: true };
                 return emit_builder_call(
                     cx,
                     helpers.map_put,
-                    m,
+                    m_owned,
                     &[k_owned, v_owned],
                     Ty::MapStr,
                     helpers,
@@ -5104,7 +5114,10 @@ fn build_expr<'s, M: Module>(
                 ));
             }
             let k_owned = own(cx, k, helpers, module);
-            emit_builder_call(cx, helpers.map_put, m, &[k_owned, v.val], Ty::MapS, helpers, module)?
+            // same as the map of strings above: a second reference, so a shared
+            // map is copied rather than changed in place
+            let m_owned = V { val: own(cx, m, helpers, module), ty: Ty::MapS, owned: true };
+            emit_builder_call(cx, helpers.map_put, m_owned, &[k_owned, v.val], Ty::MapS, helpers, module)?
         }
         ExprKind::Call("del", args) if args.len() == 2 => {
             let m = build_expr(cx, &args[0], funcs, helpers, module)?;
@@ -5115,15 +5128,20 @@ fn build_expr<'s, M: Module>(
                     "native del() needs (map, string key)".into(),
                 ));
             }
+            // del answers a new map too: the second reference makes a shared map
+            // copy instead of losing the key from the caller's map
+            let m_owned = own(cx, m, helpers, module);
             let callee = module.declare_func_in_func(helpers.map_del, cx.builder.func);
-            let call = cx.builder.ins().call(callee, &[m.val, k.val]);
+            let call = cx.builder.ins().call(callee, &[m_owned, k.val]);
             drop_temp(cx, k, helpers, module);
             let results = cx.builder.inst_results(call);
             let raw = match results.first() {
                 Some(r) => *r,
                 None => return Err(NativeError::Backend("map_del produced no value".into())),
             };
-            drop_temp(cx, m, helpers, module);
+            // release the reference taken above (for an owned temporary that is
+            // the one it already had, so nothing leaks and nothing is freed twice)
+            emit_decref_ty(cx, m_owned, out_ty, helpers, module);
             V { val: raw, ty: out_ty, owned: true }
         }
         ExprKind::Call("get", args) if args.len() == 2 => {
@@ -5135,7 +5153,10 @@ fn build_expr<'s, M: Module>(
                 ));
             }
             let map_ty = m.ty;
-            let callee = module.declare_func_in_func(helpers.map_get, cx.builder.func);
+            // a map of strings answers an option, so it asks for the lookup that
+            // answers 0 on a miss instead of trapping
+            let helper = if map_ty == Ty::MapStr { helpers.map_get_opt } else { helpers.map_get };
+            let callee = module.declare_func_in_func(helper, cx.builder.func);
             let call = cx.builder.ins().call(callee, &[m.val, k.val]);
             drop_temp(cx, m, helpers, module);
             drop_temp(cx, k, helpers, module);
@@ -5143,12 +5164,17 @@ fn build_expr<'s, M: Module>(
             match results.first() {
                 Some(r) if map_ty == Ty::MapStr => {
                     // get answers an option: Some is the block pointer itself,
-                    // and the map keeps its own reference to that value, so
-                    // the answer needs a reference of its own. A missing key
-                    // traps in the runtime, the way it does on the C path.
+                    // and the map keeps its own reference to that value, so the
+                    // answer needs a reference of its own. A missing key is the
+                    // none sentinel, a static block, so the incref is a no-op on
+                    // it and one path serves both answers.
                     let raw = *r;
-                    emit_incref(cx, raw, helpers, module);
-                    V { val: raw, ty: Ty::OptS, owned: true }
+                    let zero = cx.builder.ins().iconst(types::I64, 0);
+                    let hit = cx.builder.ins().icmp(IntCC::NotEqual, raw, zero);
+                    let none = emit_opt_none(cx, helpers, module)?;
+                    let val = cx.builder.ins().select(hit, raw, none);
+                    emit_incref(cx, val, helpers, module);
+                    V { val, ty: Ty::OptS, owned: true }
                 }
                 Some(r) => V::plain(*r, Ty::Int),
                 None => return Err(NativeError::Backend("map_get produced no value".into())),
