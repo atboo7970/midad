@@ -1244,3 +1244,18 @@ fn a_grant_under_a_symlinked_parent_reads() {
     assert!(run.status.success(), "a granted read through a symlinked parent must work: {err}");
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "through the link");
 }
+
+/// A list has no printer on this path. The refusal has to come from the
+/// backend by name: the arm that emitted `mx_print_val` on a `MxList *` wrote C
+/// that `cc` rejected, so the build died inside the C compiler and read as a
+/// broken backend instead of a shape outside the subset. Cranelift refuses the
+/// same program with these words, and the two paths should say the same thing.
+#[test]
+fn print_of_a_list_is_refused_by_name() {
+    let program = analyze(src_of("```exec\nlet xs = [1, 2];\nprint(xs);\n```\n"));
+    let out = unique_dir("c-list-print").join("prog");
+    let err = midad_native::c_backend::build_program_c(&program, out.to_str().expect("utf-8 path"))
+        .expect_err("print of a list must be refused");
+    let msg = err.to_string();
+    assert!(msg.contains("print of this type is not in the native subset yet"), "got: {msg}");
+}

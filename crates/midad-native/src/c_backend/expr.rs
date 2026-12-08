@@ -291,7 +291,17 @@ impl<'a> Emitter<'a> {
                 Cty::Bool => format!("printf(\"%s\\n\", {v} ? \"true\" : \"false\")"),
                 Cty::Float => format!("printf(\"%s\\n\", mx_fmt_f64({v}))"),
                 Cty::Str => format!("(mx_print_str({v}), putchar('\\n'))"),
-                _ => format!("(mx_print_val({v}), putchar('\\n'))"),
+                Cty::Val => format!("(mx_print_val({v}), putchar('\\n'))"),
+                // A list or a map has no printer here, and `mx_print_val` takes a
+                // value, not a pointer: emitting it on one produced C that did
+                // not compile, so the build failed inside the C compiler instead
+                // of saying the shape is outside the subset. Refuse by name, with
+                // the words the Cranelift path uses for the same gap.
+                Cty::List | Cty::Map => {
+                    return Err(NativeError::Unsupported(
+                        "print of this type is not in the native subset yet".into(),
+                    ))
+                }
             });
         }
         if let Some(t) = self.builtin_ty(name, args)? {
