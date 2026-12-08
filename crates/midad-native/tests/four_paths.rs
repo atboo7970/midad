@@ -357,9 +357,15 @@ fn a_push_or_put_as_a_statement_refuses_rather_than_mutating() {
         "push-statement",
         "let xs = [1];\npush(xs, 2);\nprint(str(len(xs)));",
     );
-    agree_where_supported(
-        "put-statement",
-        "let m = {\"a\": \"1\"};\nput(m, \"b\", \"2\");\nprint(str(len(keys(m))));",
+    // A bare `put` statement is E0261 at check time now that `put` answers a
+    // new map, so the checker stops it before any backend sees it: there is no
+    // path that runs it, which is a stronger guarantee than three paths
+    // agreeing on a runtime refusal.
+    let src: &'static str = "---\nmidad: \"0.1\"\nmodule: t\n---\n```exec\nlet m = {\"a\": \"1\"};\nput(m, \"b\", \"2\");\nprint(str(len(keys(m))));\n```\n";
+    let (_prog, d) = midad_core::analyze(src);
+    assert!(
+        d.iter().any(|x| x.code == "E0261" && !x.is_warning()),
+        "expected E0261 as an error, got {d:?}"
     );
 }
 

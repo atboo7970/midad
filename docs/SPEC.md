@@ -34,5 +34,10 @@ before that date that relied on a bare `put(m, key, value)` statement changing
 `let n = put(m, ...)` also changing `m` now sees `m` unchanged: the fix in both
 cases is `m = put(m, key, value)`.
 
-The C backend does not copy yet, so `put` and `del` are refused there by name
-and the program runs on the interpreter until the copy lands.
+The C backend copies on every `put` and `del`. Its runtime has no refcount, so
+it cannot tell whether a map is still reachable, and a wrong answer is worse
+than a slow one: the copy rule holds there for every shape, including `m =
+put(m, key, value)`. The cost is that a loop that builds a map that way stays
+quadratic in C while it is linear on the interpreter. That is a known
+asymmetry, recorded in [BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md), not a bug to
+be discovered later.
