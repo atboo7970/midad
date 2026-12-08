@@ -201,6 +201,16 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
             if *name == "str" && args.len() == 1 {
                 return Some(Ty::Str);
             }
+            // The conversions an `Ok(...)` payload is usually built from: without
+            // them a result whose payload is an expression rather than a bare
+            // variable was not in the native subset, so `Ok(int(text))` refused
+            // while `let n = int(text); Ok(n)` compiled.
+            if (*name == "int" || *name == "len") && args.len() == 1 {
+                return Some(Ty::Int);
+            }
+            if *name == "float" && args.len() == 1 {
+                return Some(Ty::Float);
+            }
             if *name == "split" && args.len() == 2 {
                 return Some(Ty::ListS);
             }
