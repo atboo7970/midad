@@ -82,5 +82,8 @@ and only the semicolon's dot breathing while a build runs.
 - `assets/og-image.png`, 1200x630 — mark, wordmark and tagline on navy.
 - the terminal is not an asset. There is no block-art mark and no generator for
   one: at seven rows of characters the stem and the dot merge and the mark reads
-  as an exclamation mark. The CLI prints `M;` in the terminal's own font, one
-  line above `usage:`, where the semicolon is a real semicolon at every width.
+  as an exclamation mark. The terminal mark lives in one place, the progress
+  line a build draws while it runs: `M;` in the terminal's own font, with only
+  the semicolon's dot breathing. `--help` does not print it. A bare `M;` line
+  above `usage:` reads as stray output to someone who has never seen the mark,
+  and on a freshly downloaded binary it was the first line they saw.

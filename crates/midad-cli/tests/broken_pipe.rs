@@ -66,7 +66,7 @@ fn help_survives_a_reader_that_exits() {
     let mut out = BufReader::new(child.stdout.take().expect("stdout"));
     let mut line = String::new();
     out.read_line(&mut line).expect("first line");
-    assert_eq!(line.trim_end(), "M;", "the first line of --help is the mark");
+    assert!(line.starts_with("usage:"), "the first line of --help is the usage block: {line:?}");
     drop(out);
 
     let status = child.wait().expect("wait");

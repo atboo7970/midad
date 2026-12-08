@@ -700,13 +700,15 @@ fn manifest_entry(text: &str) -> Option<String> {
     None
 }
 
-/// The mark above `usage:`. Two characters of the terminal's own font, so the
+/// The terminal mark: two characters of the terminal's own font, so the
 /// semicolon is a real semicolon at every width and every font size. Block art
 /// cannot hold this mark at seven rows: the stem and the dot merge and it reads
 /// as an exclamation mark, which is the one thing it must never be.
 ///
-/// `--version` stays one plain line, so a script can parse it. The progress
-/// line reads this same constant, so the CLI holds one copy of the mark.
+/// Only the progress line draws it. `--help` starts at `usage:`: a bare `M;`
+/// line above the usage block reads as stray output to someone meeting the CLI
+/// for the first time, and it was the first thing a downloaded binary printed.
+/// `--version` stays one plain line, so a script can parse it.
 pub(crate) const MARK: &str = "M;";
 
 const USAGE: &str = "usage:
@@ -847,7 +849,6 @@ fn real_main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some("--help" | "-h" | "help") => {
-            outln!("{MARK}");
             outln!("{USAGE}");
             return ExitCode::SUCCESS;
         }
