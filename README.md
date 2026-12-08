@@ -184,9 +184,9 @@ $ midad run examples/todo_api.md                      # REST API on 127.0.0.1:87
 $ midad run examples/html_page.md                     # an HTML page from an `html:` template
 $ midad run app.md --native-handlers                  # route handlers as compiled code (cargo install midad --features native-handlers)
 $ midad fmt examples/greeter.md                       # format in place
-$ midad vendor lib/midad-web --into examples/notes-app/lib/web
+$ midad vendor lib/midad-web --into examples/notes-app/lib/web --version v0.7.0
                                                       # copy a library in, and
-                                                      # record what was copied
+                                                      # record it in midad.lock
 $ midad build hello.md -o hello                       # bundle interpreter + source
 $ midad build hello.md --native-all -o hello-native   # C backend when cc is available
 $ cargo test
@@ -279,8 +279,11 @@ can be ported to another language without reading the midad.
 (`lib/web/`), because midad has no package manager and an import that climbs out
 of a project directory does not travel (`W002`). That is three copies of the same
 files today. `python3 bench/framework_copies.py` runs in CI and fails if they
-drift apart, so they cannot silently disagree. A package manager, with a lock
-file and a way to vendor from it, is on the roadmap.
+drift apart, so they cannot silently disagree. Each copy is recorded in its app's
+`midad.lock` (source, version and a sha256 per file), `midad check` refuses a copy
+that no longer matches it, and `midad vendor --update` refreshes one from where it
+came from. A registry, package names and version resolution are still on the
+roadmap: [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md).
 
 Full guide: [docs/getting-started.md](docs/getting-started.md).
 

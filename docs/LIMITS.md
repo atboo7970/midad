@@ -7,11 +7,14 @@ A plain list, so you find the wall before you hit it. Nothing here is a plan;
 
 - **Imports exist, a package manager does not.** `imports:` in the frontmatter
   joins files into one program and each file's declarations are reached through
-  its `module:` name (or an `as` alias). What is missing is everything above
-  that: no versioning, no registry, no dependency resolution. `midad vendor`
-  copies a library in and records a fingerprint of each file, so a copy that has
-  drifted is a `W003` warning from `midad check`; that is drift detection, not
-  dependency management. An import may name any `.md` file, including one
+  its `module:` name (or an `as` alias). A dependency is a directory of `.md`
+  files copied in with `midad vendor`; it is recorded in `midad.lock` with its
+  source, version, commit and the sha256 of every file, `midad vendor --update`
+  refreshes it from that source, and `midad check` refuses a copy that no longer
+  matches the lockfile ([DEPENDENCIES.md](DEPENDENCIES.md)). What is still
+  missing is everything above that: no registry, no publishing, no package
+  names, no version resolution, no transitive graph. An import may name any
+  `.md` file, including one
   outside the project directory: that file loads and `W007` warns, and the entry
   file's `permissions:` is still the only grant, so neither the imported file's
   own grants nor where it sits on disk gives it anything the entry did not
