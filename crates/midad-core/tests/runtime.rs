@@ -249,14 +249,14 @@ fn result_values_display_as_ok_and_err() {
 fn json_null_is_the_null_value() {
     // JSON null is the null value, not the empty option: `is_null` answers
     // true for it, it round-trips as `null`, and `is_none` refuses it.
-    let src = "```exec\nlet v = json.parse(\"null\");\nprint(str(is_null(v)));\nprint(json.stringify(v));\nlet m = json.parse(\"{\\\"a\\\": null, \\\"b\\\": 2}\");\nprint(str(is_null(get(m, \"a\"))));\nprint(get(m, \"b\"));\nlet bad = json.parse(\"not json\");\nprint(str(is_none(bad)));\n```\n";
+    let src = "```exec\nlet v = json.parse(\"null\");\nprint(str(is_null(v)));\nprint(json.stringify(v));\nlet m = json.parse(\"{{\\\"a\\\": null, \\\"b\\\": 2}}\");\nprint(str(is_null(get(m, \"a\"))));\nprint(get(m, \"b\"));\nlet bad = json.parse(\"not json\");\nprint(str(is_none(bad)));\n```\n";
     let out = run(src, "");
     assert_eq!(out, Ok("true\nnull\ntrue\n2\ntrue\n".to_string()));
 }
 
 #[test]
 fn json_roundtrip_writes_none_back_as_null() {
-    let src = "```exec\nlet m = json.parse(\"{\\\"a\\\": null}\");\nprint(json.stringify(m));\n```\n";
+    let src = "```exec\nlet m = json.parse(\"{{\\\"a\\\": null}}\");\nprint(json.stringify(m));\n```\n";
     let out = run(src, "");
     assert_eq!(out, Ok("{\"a\":null}\n".to_string()));
 }
@@ -352,7 +352,7 @@ fn parsing_never_aborts_the_program() {
 #[test]
 fn json_is_parsed_once_then_walked() {
     let out = run(
-        "```exec\nconst doc = json.parse(\"{\\\"a\\\": {\\\"b\\\": [10, 20, {\\\"c\\\": \\\"deep\\\"}]}}\");\nprint(json.stringify(json.at(doc, \"a.b.1\")));\nprint(json.stringify(json.at(doc, \"a.b.2.c\")));\nprint(json.stringify(json.at(doc, \"a.missing\")));\nprint(json.stringify(json.at(doc, \"a.b.9\")));\n```\n",
+        "```exec\nconst doc = json.parse(\"{{\\\"a\\\": {{\\\"b\\\": [10, 20, {{\\\"c\\\": \\\"deep\\\"}}]}}}}\");\nprint(json.stringify(json.at(doc, \"a.b.1\")));\nprint(json.stringify(json.at(doc, \"a.b.2.c\")));\nprint(json.stringify(json.at(doc, \"a.missing\")));\nprint(json.stringify(json.at(doc, \"a.b.9\")));\n```\n",
         "",
     );
     assert_eq!(out, Ok("20\n\"deep\"\nnull\nnull\n".to_string()));
@@ -566,4 +566,35 @@ fn the_copy_rule_holds_for_every_shape_but_the_assignment() {
     let body = "```fn\nfunction bump(m: map): map {\n  return put(m, \"from_function\", true);\n}\n```\n```exec\nlet m = {\"a\": 1};\nlet n = put(m, \"b\", 2);\nprint(str(len(m)) + \" \" + str(len(n)));\nlet after = bump(m);\nprint(str(len(m)) + \" \" + str(len(after)));\nlet box = [m];\nlet through = put(at(box, 0), \"c\", 3);\nprint(str(len(at(box, 0))) + \" \" + str(len(through)));\nm = put(m, \"d\", 4);\nprint(str(len(m)));\n```\n";
     let out = run(body, "");
     assert_eq!(out, Ok("1 2\n1 2\n1 2\n2\n".to_string()));
+}
+
+// Interpolation, option A: `{name}` is a hole and a literal brace is written
+// `{{`. These two tests are the repro: they fail until the string literal is
+// split into parts, and they are what proves the rule the checker enforces.
+#[test]
+fn a_hole_in_a_string_prints_the_value() {
+    let out = run("```exec\nlet x = 7;\nprint(\"value {x} end\");\n```\n", "");
+    assert_eq!(out, Ok("value 7 end\n".to_string()));
+}
+
+#[test]
+fn a_doubled_brace_prints_one_brace() {
+    let out = run(
+        "```exec\nlet x = 7;\nprint(\"{{x}}\");\nlet doc = \"{{\\\"port\\\": 8080}}\";\nprint(doc);\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("{x}\n{\"port\": 8080}\n".to_string()));
+}
+
+#[test]
+fn float_fixed_is_the_one_format_control() {
+    // The only format spec in the language: a fixed number of decimals, which
+    // is what money and percentages need. It takes an int or a float and
+    // answers a string, so `{p:.2f}` is a hole with a spec rather than a
+    // second kind of value.
+    let out = run(
+        "```exec\nlet p = 12.345;\nprint(\"price {p:.2f} end\");\nprint(float.fixed(7, 2));\nprint(float.fixed(2.4, 0));\n```\n",
+        "",
+    );
+    assert_eq!(out, Ok("price 12.35 end\n7.00\n2\n".to_string()));
 }

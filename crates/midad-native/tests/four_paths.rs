@@ -692,3 +692,24 @@ fn json_stringify_of_an_option_or_a_result_agrees_on_every_path() {
         "let a = Some(3);\nprint(json.stringify(a));\nlet b: option = None;\nprint(json.stringify(b));\nlet c = Some(\"x\");\nprint(json.stringify(c));\nlet d = Some(1.5);\nprint(json.stringify(d));\nlet e = Ok(1);\nprint(json.stringify(e));\nlet f = Err(\"bad\");\nprint(json.stringify(f));",
     );
 }
+
+#[test]
+fn interpolation_of_a_hole_agrees_on_every_path() {
+    // `{x}` is a concatenation and `str(x)` after parsing, so every path that
+    // already adds strings gets it: there is nothing new to lower.
+    agree(
+        "interpolation-hole",
+        "let x = 7;\nprint(\"value {x} end\");\nprint(\"{{x}}\");\nlet doc = \"{{\\\"port\\\": 8080}}\";\nprint(doc);",
+    );
+}
+
+#[test]
+fn interpolation_with_a_decimal_count_agrees_on_every_path() {
+    // `float.fixed` is the one builtin behind format control. Every path now
+    // prints the same string: the interpreter and the C backend round the same
+    // way, and the Cranelift path calls the Rust formatting code itself.
+    agree(
+        "interpolation-fixed",
+        "let p = 12.345;\nprint(\"price {p:.2f} end\");\nlet n = 7;\nprint(\"count {n:.2f}\");\nlet neg = -2.005;\nprint(\"neg {neg:.2f}\");\nlet whole = 3.0;\nprint(\"whole {whole:.0f}\");",
+    );
+}
