@@ -88,7 +88,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: build midad
-        run: cargo build --release -p midad
+        # midad-rt too: the coverage numbers below build every builtin with the
+        # Cranelift backend, and a native build needs libmidad_rt.a next to the
+        # binary. Without it every row reads "native build failed" and the job
+        # still passes, so the coverage record was empty.
+        run: cargo build --release -p midad -p midad-rt
       - name: reference solutions pass on both languages
         run: python3 eval/run.py --refs --lang midad python --out "$RUNNER_TEMP/results.json"
       - name: what each backend covers
