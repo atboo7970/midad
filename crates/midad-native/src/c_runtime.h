@@ -1161,6 +1161,8 @@ static const char *mx_anchor(const char *path, char *buf, size_t n) {
 #define MX_GRANTS_MAX 64
 static char *mx_grant_read_slots[MX_GRANTS_MAX];
 static size_t mx_grant_read_slots_n = 0;
+static char *mx_grant_write_slots[MX_GRANTS_MAX];
+static size_t mx_grant_write_slots_n = 0;
 static int mx_grants_resolved = 0;
 
 /* Where `path` points: the directory resolved with realpath(3), the last
@@ -1192,12 +1194,21 @@ static char *mx_slot_of(const char *path) {
 static void mx_resolve_grants(void) {
   if (mx_grants_resolved) return;
   mx_grants_resolved = 1;
-  if (mx_grant_read_n > MX_GRANTS_MAX) return;
-  mx_grant_read_slots_n = mx_grant_read_n;
-  for (size_t i = 0; i < mx_grant_read_n; i++) {
-    char gbuf[4200];
-    mx_grant_read_slots[i] =
-        mx_grant_read[i] ? mx_slot_of(mx_anchor(mx_grant_read[i], gbuf, sizeof gbuf)) : NULL;
+  if (mx_grant_read_n <= MX_GRANTS_MAX) {
+    mx_grant_read_slots_n = mx_grant_read_n;
+    for (size_t i = 0; i < mx_grant_read_n; i++) {
+      char gbuf[4200];
+      mx_grant_read_slots[i] =
+          mx_grant_read[i] ? mx_slot_of(mx_anchor(mx_grant_read[i], gbuf, sizeof gbuf)) : NULL;
+    }
+  }
+  if (mx_grant_write_n <= MX_GRANTS_MAX) {
+    mx_grant_write_slots_n = mx_grant_write_n;
+    for (size_t i = 0; i < mx_grant_write_n; i++) {
+      char gbuf[4200];
+      mx_grant_write_slots[i] =
+          mx_grant_write[i] ? mx_slot_of(mx_anchor(mx_grant_write[i], gbuf, sizeof gbuf)) : NULL;
+    }
   }
 }
 
@@ -1217,28 +1228,44 @@ static int mx_last_is_symlink(const char *path) {
   return lstat(path, &st) == 0 && S_ISLNK(st.st_mode);
 }
 
-static int mx_granted(const char *path_raw) {
+/* The grant decision for one call: the target must resolve to a slot a grant
+   resolved to, or, where nothing resolves at all, be the granted name itself (a
+   write that creates the file). The decision is made before the target is
+   touched: only the parent directory is resolved, which is the comparison the
+   table is made of. Nothing here looks at the target, so a refusal can never
+   say whether the file is there. */
+static int mx_granted_in(const char *path_raw, const char *const *grants, size_t grants_n,
+                         char **slots, size_t slots_n) {
   char buf[4200];
   const char *path = mx_anchor(path_raw, buf, sizeof buf);
   mx_resolve_grants();
-  if (mx_last_is_symlink(path)) return 0;
   char *slot = mx_slot_of(path);
   if (!slot) {
     /* Nothing resolves, so there is no file there to open: the text is all
        there is, and the name has to be one the program was granted. */
-    for (size_t i = 0; i < mx_grant_read_n; i++) {
+    for (size_t i = 0; i < grants_n; i++) {
       char gbuf[4200];
-      const char *g = mx_grant_read[i] ? mx_anchor(mx_grant_read[i], gbuf, sizeof gbuf) : NULL;
+      const char *g = grants[i] ? mx_anchor(grants[i], gbuf, sizeof gbuf) : NULL;
       if (g && strcmp(g, path) == 0) return 1;
     }
     return 0;
   }
   int ok = 0;
-  for (size_t i = 0; i < mx_grant_read_slots_n; i++) {
-    if (mx_grant_read_slots[i] && strcmp(mx_grant_read_slots[i], slot) == 0) { ok = 1; break; }
+  for (size_t i = 0; i < slots_n; i++) {
+    if (slots[i] && strcmp(slots[i], slot) == 0) { ok = 1; break; }
   }
   free(slot);
   return ok;
+}
+
+static int mx_granted(const char *path_raw) {
+  return mx_granted_in(path_raw, mx_grant_read, mx_grant_read_n, mx_grant_read_slots,
+                       mx_grant_read_slots_n);
+}
+
+static int mx_granted_write(const char *path_raw) {
+  return mx_granted_in(path_raw, mx_grant_write, mx_grant_write_n, mx_grant_write_slots,
+                       mx_grant_write_slots_n);
 }
 
 static void mx_deny(const char *what, const char *path, const char *perm) {
@@ -1248,11 +1275,11 @@ static void mx_deny(const char *what, const char *path, const char *perm) {
 }
 
 static MxVal mx_read_file(MxStr *p) {
-  if (!mx_granted(p->p)) {
-    mx_deny("read_file", p->p, "fs_read");
-  }
   char abuf[4200];
   const char *at = mx_anchor(p->p, abuf, sizeof abuf);
+  if (!mx_granted(p->p) || mx_last_is_symlink(at)) {
+    mx_deny("read_file", p->p, "fs_read");
+  }
   FILE *f = fopen(at, "rb");
   if (!f) return mx_none();
   if (fseek(f, 0, SEEK_END) != 0) { fclose(f); return mx_none(); }
@@ -1270,6 +1297,35 @@ static MxVal mx_read_file(MxStr *p) {
   MxStr *out = mx_str_new(buf, (long)got);
   mx_free(buf);
   return mx_some(mx_str(out));
+}
+
+/* Write a string to a granted path: the byte count on success, the OS message
+   on failure, the way the interpreter answers. The grant decision comes first,
+   so a refusal names the permission and never the file's existence. */
+static MxVal mx_write_file(MxStr *p, MxStr *c) {
+  char abuf[4200];
+  const char *at = mx_anchor(p->p, abuf, sizeof abuf);
+  if (!mx_granted_write(p->p) || mx_last_is_symlink(at)) {
+    mx_deny("write_file", p->p, "fs_write");
+  }
+  FILE *f = fopen(at, "wb");
+  if (!f) {
+    int e = errno;
+    char msg[4400];
+    snprintf(msg, sizeof msg, "%s (os error %d): %s", strerror(e), e, p->p);
+    return mx_err(mx_str(mx_str_new(msg, (long)strlen(msg))));
+  }
+  size_t want = (size_t)c->len;
+  size_t wrote = want ? fwrite(c->p, 1, want, f) : 0;
+  int bad = ferror(f) || wrote != want;
+  int e = errno;
+  if (fclose(f) != 0 && !bad) { bad = 1; e = errno; }
+  if (bad) {
+    char msg[4400];
+    snprintf(msg, sizeof msg, "%s (os error %d): %s", strerror(e), e, p->p);
+    return mx_err(mx_str(mx_str_new(msg, (long)strlen(msg))));
+  }
+  return mx_int((long)want);
 }
 
 static MxVal mx_list_val(MxList *l) { MxVal v; memset(&v, 0, sizeof v); v.tag = MX_LIST; v.l = l; return v; }

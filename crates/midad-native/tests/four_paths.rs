@@ -249,6 +249,21 @@ fn a_write_into_a_missing_directory_names_the_directory() {
     }
 }
 
+/// The same program under an exact-path grant: the target's directory is not
+/// there, so the write is granted and fails, and the answer is the same `false`
+/// on all three paths. The interpreter answers an err result for this case (the
+/// refusal is only for a granted *directory* that is missing), so parity here
+/// means the C backend and Cranelift answer the same err result instead of
+/// refusing, and the C backend gains `write_file`, which it did not cover.
+#[test]
+fn an_exact_grant_write_into_a_missing_directory_answers_false_everywhere() {
+    let dir = format!("midad-no-such-dir-exact-{}", std::process::id());
+    let src = format!(
+        "---\nmidad: \"0.1\"\nmodule: t\npermissions:\n  fs_write: [\"./{dir}/x.txt\"]\n---\n\n```exec\nprint(is_ok(write_file(\"./{dir}/x.txt\", \"hi\")));\n```\n"
+    );
+    agree_source("missing-dir-exact", src, false);
+}
+
 #[test]
 fn lists_agree() {
     agree_where_supported("push-len", "let xs = [];\npush(xs, 3);\npush(xs, 1);\npush(xs, 2);\nprint(str(len(xs)));\nprint(str(int(at(xs, 0)) + int(at(xs, 2))));");

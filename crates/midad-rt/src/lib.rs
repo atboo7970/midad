@@ -910,30 +910,66 @@ pub extern "C" fn midad_rt_grants_set(
     set_fs_grants(&read, &write);
 }
 
+/// The grant decision for one call: three states, so a compiled program can
+/// answer the way the interpreter does instead of with a single bit.
+///
+/// `Refused` and `Unresolvable` are both refusals and print the same sentence.
+/// If they could be told apart by their text, a program holding a narrow grant
+/// could ask whether any path exists by reading the error, and the grant table
+/// would be a listing oracle. The decision is made before the target itself is
+/// touched: only the parent directory is resolved, which is the comparison the
+/// table is made of, and a granted target that is not there goes on to the
+/// filesystem and reports the OS error, the way the interpreter does.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Grant {
+    /// The target is the slot a granted path resolved to, or the granted name
+    /// itself where nothing resolves yet (a write that creates the file).
+    Allowed,
+    /// The target resolved to something no grant covers.
+    Refused,
+    /// The target resolved to nothing at all.
+    Unresolvable,
+}
+
 /// The one rule both native file builtins use: the path must resolve to the
-/// place a granted path resolved to, and no symlink may stand at the path
-/// itself.
+/// place a granted path resolved to.
 ///
 /// Comparing resolved locations rather than strings is what makes a grant work
 /// on a system whose own directories are links: macOS keeps the temporary
 /// directory under `/var`, and `/var` is a symlink to `/private/var`, so a
 /// literal comparison denied every granted read of a temp file while the
-/// interpreter read it. A link standing at the path being opened is still
-/// refused before anything is compared, and the grant's location was fixed when
-/// the table was registered, so a link swapped afterwards no longer matches.
-fn fs_denied(path: &str, write: bool) -> bool {
-    if std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false) {
-        return true;
-    }
+/// interpreter read it. The grant's location was fixed when the table was
+/// registered, so a link swapped afterwards no longer matches.
+fn grant_decision(path: &str, write: bool) -> Grant {
     let table = if write { &FS_GRANT_WRITE } else { &FS_GRANT_READ };
-    let Ok(table) = table.read() else { return true };
-    let Some(table) = table.as_ref() else { return true };
+    let Ok(table) = table.read() else { return Grant::Refused };
+    let Some(table) = table.as_ref() else { return Grant::Refused };
     match slot_of(path) {
-        Some(target) => !table.slot.iter().any(|granted| granted == &target),
+        Some(target) => {
+            if table.slot.iter().any(|granted| granted == &target) {
+                Grant::Allowed
+            } else {
+                Grant::Refused
+            }
+        }
         // Nothing resolves, so there is no file there to open: the text is all
         // there is, and a write that would create the file compares the name.
-        None => !table.literal.iter().any(|granted| granted == path),
+        None => {
+            if table.literal.iter().any(|granted| granted == path) {
+                Grant::Allowed
+            } else {
+                Grant::Unresolvable
+            }
+        }
     }
+}
+
+/// A link standing at the target itself is refused: the grant names a slot, not
+/// whatever a link points at. Checked after the grant decision, and only on a
+/// target the program was granted, so it can never say anything about a path
+/// outside the table.
+fn symlink_at(path: &str) -> bool {
+    std::fs::symlink_metadata(path).map(|m| m.file_type().is_symlink()).unwrap_or(false)
 }
 
 /// Read an entire file into a new owned block; empty string on failure.
@@ -941,7 +977,7 @@ fn fs_denied(path: &str, write: bool) -> bool {
 pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
     let written = block_to_string(path);
     let p = anchored_path(&written);
-    if fs_denied(&p, false) {
+    if grant_decision(&p, false) != Grant::Allowed || symlink_at(&p) {
         runtime_fail(&format!(
             "`read_file` on \"{written}\" denied: missing `fs_read` permission"
         ));
@@ -962,7 +998,7 @@ pub extern "C" fn midad_rt_read_file(path: i64) -> i64 {
 pub extern "C" fn midad_rt_write_file(path: i64, contents: i64) -> i64 {
     let written = block_to_string(path);
     let p = anchored_path(&written);
-    if fs_denied(&p, true) {
+    if grant_decision(&p, true) != Grant::Allowed || symlink_at(&p) {
         runtime_fail(&format!(
             "`write_file` on \"{written}\" denied: missing `fs_write` permission"
         ));
@@ -1619,6 +1655,28 @@ mod tests {
 
     fn text(p: i64) -> String {
         String::from_utf8(str_of(p)).expect("utf8")
+    }
+
+    #[test]
+    fn the_grant_decision_has_three_states() {
+        // No grants at all: a target whose directory is not there and one that
+        // exists are the same refusal, so the sentence they print cannot tell
+        // a program whether a path it was not granted exists.
+        set_fs_grants(&[], &[]);
+        let missing = "midad-no-such-dir-grant/x.txt";
+        assert_eq!(grant_decision(missing, true), Grant::Unresolvable);
+        assert_eq!(grant_decision("Cargo.toml", true), Grant::Refused);
+        assert_ne!(grant_decision(missing, true), grant_decision("Cargo.toml", true));
+        // A granted name whose directory is not there is allowed: the write
+        // would create it, and a failure is the OS's to report.
+        set_fs_grants(&[], &[missing.to_string()]);
+        assert_eq!(grant_decision(missing, true), Grant::Allowed);
+        // A granted path that is there resolves to its slot.
+        set_fs_grants(&[], &["Cargo.toml".to_string()]);
+        assert_eq!(grant_decision("Cargo.toml", true), Grant::Allowed);
+        // The read table is separate: a write grant does not open a read.
+        assert_ne!(grant_decision("Cargo.toml", false), Grant::Allowed);
+        set_fs_grants(&[], &[]);
     }
 
     #[test]
