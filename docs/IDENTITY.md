@@ -59,16 +59,19 @@ about generated code is usually what it is allowed to touch, and here that is a
 short list a human can read in the header.
 
 **Two execution modes from one source.** `midad run` interprets, which is slow
-but never refuses; `midad build --native-all` compiles the typed subset through
-Cranelift to a real binary, which is fast. A program outside the subset is
-refused with the call that is not supported, never silently downgraded. The
-measured gap, on the same seven workloads: interpreter 3,438 ms vs native 8.8 ms
-on 20M additions, 173 ms vs 1.4 ms on `fib(27)`, 18 ms vs 1 ms on 20k list
-pushes ([BENCHMARKS.md](../BENCHMARKS.md)).
+but never refuses; `midad build --native-all` compiles the typed subset with the
+C backend (`cc -O2`), falling back to Cranelift when there is no C compiler;
+both are fast. A program outside the subset is refused with the call that is not
+supported, never silently downgraded. The measured gap between the paths, and
+the ratios to Go and Node, are in [BENCHMARKS.md](../BENCHMARKS.md), which is
+regenerated from the harness; this page does not restate them, because a number
+quoted here is a number nobody regenerates.
 
-**It is small.** The whole engine is ~9.4 MB, a native binary 1.2 MB, an idle
-HTTP server 4.8 MB of RSS at 0.033 ms of CPU per request. Those are measured
-numbers on one vCPU, not aspirations.
+**It is small.** The engine is one 11.4 MB binary (the v0.6.0 linux x86_64
+release). A compiled program is small too: the C backend emits 17 KB for the
+whole-program example, Cranelift about 1.2 MB. An idle HTTP server sits at
+4.8 MB of RSS at 0.033 ms of CPU per request. Those are measured numbers on one
+vCPU, not aspirations.
 
 ## 3. What midad does not address
 
@@ -77,9 +80,10 @@ numbers on one vCPU, not aspirations.
   `unsafe` Rust with tests under Miri, not a proof. We cannot claim the memory
   safety of Rust, and the engine's own unsafe code has had an authors-only
   review, not an external audit.
-- **It is not faster than Go overall.** Native wins 3 of 7 benchmark rows and
-  loses 2, and at these sizes much of each Go time is process startup. The
-  interpreter is far behind everything.
+- **It is not faster than Go overall.** Against Go the compiled backend now
+  wins six of eight (loops 1.14x, strcat 11.4x, lists 1.7x, json 29.6x, fib
+  1.55x, heavy 1.77x), ties on maps (1.03x slower) and loses on splitjoin
+  (1.7x slower). The interpreter is far behind everything.
 - **There is no ecosystem.** No registry, no third-party packages, and
   therefore no library for JSON schemas, HTTP clients beyond the built-in one,
   database drivers, or anything else. For now that is the price of having no

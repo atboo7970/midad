@@ -159,9 +159,8 @@ What "own backend" honestly means, in stages that each stand on their own:
 
 Because the measured limit is not the backend. On the routes measured so far,
 the compiled path's cost is in the JSON parse, the response build, and the
-request plumbing, not in instruction selection: the 300 KB POST route went
-from 2.41 ms to 1.39 ms by changing a string scan and a key cache in the
-runtime, with the code generator untouched (BENCHMARKS.md). Cranelift already
+request plumbing, not in instruction selection: the runtime work moved the
+numbers and the code generator did not (BENCHMARKS.md). Cranelift already
 gives us a cc-free build for the subset it covers. An own backend would move
 neither of those numbers for a long time, and would take the effort away from
 the things that do.
