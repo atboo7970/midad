@@ -510,6 +510,32 @@ pub extern "C" fn midad_rt_map_decref(m: i64) {
     drop(unsafe { Vec::from_raw_parts(m as *mut u8, total, total) });
 }
 
+/// Decrement a map whose values are strings: release the values it owns, then
+/// the keys and the block, the way `midad_rt_map_decref` does for a map of
+/// numbers. A map of strings needs its own release path because the plain one
+/// would leak every value.
+#[no_mangle]
+pub extern "C" fn midad_rt_map_decref_str(m: i64) {
+    let rc = refcount(m);
+    if rc == -1 {
+        return;
+    }
+    if rc > 1 {
+        unsafe { std::ptr::write_unaligned(m as *mut i64, rc - 1) };
+        return;
+    }
+    let (_, slots) = unsafe { map_parts(m) };
+    for i in 0..slots {
+        let (k, v) = map_slot(m, i);
+        if k != 0 {
+            midad_rt_str_decref(k);
+            midad_rt_str_decref(v);
+        }
+    }
+    let total = MAP_HDR + 16 * slots as usize;
+    drop(unsafe { Vec::from_raw_parts(m as *mut u8, total, total) });
+}
+
 /// Lexicographic byte-order comparison of two string blocks: -1, 0 or 1.
 #[no_mangle]
 pub extern "C" fn midad_rt_str_cmp(a: i64, b: i64) -> i64 {
