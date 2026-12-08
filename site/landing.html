@@ -353,14 +353,14 @@ whole units per order: 120
   <section id="install">
     <h2><span class="en">install</span><span class="ar" lang="ar">التثبيت</span></h2>
     <ul class="inst">
-      <li><pre><code>cargo install midad</code></pre><span class="note"><span class="en">from crates.io</span><span class="ar" lang="ar">من crates.io</span></span></li>
+      <li><pre><code>cargo install midad</code></pre><span class="note"><span class="en">from crates.io: 0.5.1, the release before this one</span><span class="ar" lang="ar">من crates.io: الإصدار 0.5.1، السابق لهذا الإصدار</span></span></li>
       <li><pre><code>brew install midadlang/tap/midad</code></pre></li>
       <li class="prose"><span class="en">Archives for Linux (x86-64, arm64) and macOS (Apple silicon, Intel) on the <a href="https://github.com/midadlang/midad/releases/tag/v0.6.0">v0.6.0 release</a>, each with a <code>.sha256</code>.</span><span class="ar" lang="ar">أرشيفات Linux (x86-64 وarm64) وmacOS (Apple silicon وIntel) على <a href="https://github.com/midadlang/midad/releases/tag/v0.6.0">إصدار v0.6.0</a>، ومع كل أرشيف <code dir="ltr">.sha256</code>.</span></li>
       <li><pre><code>git clone https://github.com/midadlang/midad \
   &amp;&amp; cd midad \
   &amp;&amp; cargo build --release</code></pre><span class="note"><span class="en">or from source</span><span class="ar" lang="ar">أو من المصدر</span></span></li>
       <li class="prose"><span class="en">The C backend needs <code>cc</code>; the interpreter needs nothing.</span><span class="ar" lang="ar">واجهة C تحتاج <code dir="ltr">cc</code>؛ والمفسِّر لا يحتاج شيئاً.</span></li>
-      <li class="prose"><span class="en">Cranelift links <code>libmidad_rt.a</code>. The 0.2.2 archives and <code>cargo install</code> carry the binary without it: build one with <code>cargo build -p midad-rt --release</code> and point <code>MIDAD_RT_A</code> at it.</span><span class="ar" lang="ar">تربط واجهة Cranelift الملف <code dir="ltr">libmidad_rt.a</code>. ولا يأتي هذا الملف مع أرشيفات الإصدار 0.2.2 ولا مع <code dir="ltr">cargo install</code>: ابنِه بالأمر <code dir="ltr">cargo build -p midad-rt --release</code> ثم اضبط <code dir="ltr">MIDAD_RT_A</code> على مساره.</span></li>
+      <li class="prose"><span class="en">Cranelift links <code>libmidad_rt.a</code>. Every archive from 0.6.0 on ships it next to the binary, so keep the two together; <code>cargo install</code> puts it nowhere, so build one with <code>cargo build -p midad-rt --release</code> and point <code>MIDAD_RT_A</code> at it.</span><span class="ar" lang="ar">تربط واجهة Cranelift الملف <code dir="ltr">libmidad_rt.a</code>. كل أرشيف من 0.6.0 فصاعداً يأتي به بجوار الملف التنفيذي، فأبقِ الاثنين معاً؛ أما <code dir="ltr">cargo install</code> فلا يضعه في أي مكان، فابنِه بالأمر <code dir="ltr">cargo build -p midad-rt --release</code> ثم اضبط <code dir="ltr">MIDAD_RT_A</code> على مساره.</span></li>
     </ul>
   </section>
 </div>

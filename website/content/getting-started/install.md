@@ -32,14 +32,34 @@ Every release has four archives, each with a `.sha256` next to it:
 | `midad-x86_64-apple-darwin.tar.gz` | macOS on Intel |
 
 Download one from the [releases page](https://github.com/midadlang/midad/releases),
-unpack it, and put the binary on your `PATH`:
+unpack it, and put both files it holds on your `PATH`:
 
 ```console
 $ curl -LO https://github.com/midadlang/midad/releases/download/v{{version}}/midad-x86_64-unknown-linux-gnu.tar.gz
 $ curl -LO https://github.com/midadlang/midad/releases/download/v{{version}}/midad-x86_64-unknown-linux-gnu.tar.gz.sha256
 $ sha256sum -c midad-x86_64-unknown-linux-gnu.tar.gz.sha256
 $ tar xzf midad-x86_64-unknown-linux-gnu.tar.gz
-$ install -m 0755 midad ~/.local/bin/midad
+$ mkdir -p ~/.local/bin
+$ install -m 0755 midad libmidad_rt.a ~/.local/bin/
+$ export PATH="$HOME/.local/bin:$PATH"
+```
+
+The archive holds two files: `midad`, and `libmidad_rt.a`, the runtime archive a
+whole-program Cranelift build links into the executable it writes. Keep them in
+the same directory. The compiler looks for the archive next to the running
+binary first, then where the build tree was, and `MIDAD_RT_A` overrides both;
+without it `midad build --native-all --backend cranelift` stops and prints the
+paths it tried. The C backend does not need it.
+
+The `mkdir` is there because `~/.local/bin` does not exist on a machine that has
+never installed a per-user program, and `install` will not create it: it fails
+with `No such file or directory`. The `export` lasts for that shell, and most
+systems do not have `~/.local/bin` on `PATH` already, so add the same line to
+`~/.bashrc` or `~/.zshrc`. If you would rather not touch `PATH`, install to
+`/usr/local/bin` instead, which is already on it:
+
+```console
+$ sudo install -m 0755 midad libmidad_rt.a /usr/local/bin/
 ```
 
 ## With cargo
@@ -47,8 +67,13 @@ $ install -m 0755 midad ~/.local/bin/midad
 ```console
 $ cargo install midad --locked
 $ midad --version
-midad {{version}}
+midad 0.5.1
 ```
+
+crates.io has **0.5.1**, published 2026-12-07, so this path installs the release
+before this one. {{version}} is on the [releases page](https://github.com/midadlang/midad/releases)
+and in the Homebrew tap; it is not in the crate registry yet. Use the archive
+above if you want what the rest of this documentation describes.
 
 This builds the command line from the published crate. One thing it does not
 put next to the binary is `libmidad_rt.a`, the runtime archive the Cranelift
