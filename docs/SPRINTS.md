@@ -1,5 +1,10 @@
 # Sprints
 
+The numbers in this log are the numbers as of the sprint that measured them, and
+they are left as written. The current values live in the generated pages:
+[../BENCHMARKS.md](../BENCHMARKS.md), [SCOREBOARD.md](SCOREBOARD.md),
+[BUILTIN-SUPPORT.md](BUILTIN-SUPPORT.md) and [DIAGNOSTICS.md](DIAGNOSTICS.md).
+
 ## Checklist for every change
 
 Before a change is called done, in this order:
