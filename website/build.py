@@ -1290,6 +1290,13 @@ class Builder:
             if source.exists():
                 (public / name).write_text(app_shape(source.read_text()))
 
+        # The Arabic page is committed beside the landing, and the app is what
+        # GitHub Pages serves, so it has to ship through public/ as well.
+        arabic = SITE_ROOT / "ar" / "index.html"
+        if arabic.exists():
+            (public / "ar").mkdir(parents=True, exist_ok=True)
+            shutil.copy2(arabic, public / "ar" / "index.html")
+
     def audit(self, page, html):
         """The gate: a page that is missing its crawler pieces fails the build."""
         for problem in audit_page(page, html):
@@ -3215,12 +3222,6 @@ def check_site(builder, pages):
                 # write: it is committed, so check the committed tree for it
                 if not (SITE_ROOT / "index.html").exists():
                     problems.append("sitemap.xml: the site root has no index.html")
-                continue
-            if loc == SITE_URL + "/ar/":
-                # /ar/ is committed as well, and the determinism rebuild runs
-                # against an empty root, so check the committed tree for it
-                if not (SITE_ROOT / "ar" / "index.html").exists():
-                    problems.append("sitemap.xml: the site root has no ar/index.html")
                 continue
             path = url_to_file(root, out, loc)
             if path is None:
