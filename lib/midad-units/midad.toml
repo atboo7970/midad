@@ -1,0 +1,5 @@
+# The library is its own project so its tests run the way a program does:
+# `midad run .` from this directory runs tests.md.
+[project]
+name = "midad-units"
+entry = "tests.md"

@@ -733,23 +733,26 @@ fn wildcard_grants_are_refused_by_native_builds() {
 }
 
 #[test]
-fn directory_grants_are_refused_by_native_builds() {
-    // a directory grant is checked against real paths at run time, which the
-    // native runtime cannot do, so it would compile into unchecked access
+fn a_directory_grant_compiles_and_db_still_refuses_one() {
+    // A directory grant in fs_read/fs_write is resolved by the runtime now, so
+    // it compiles; `db` keeps the old refusal because its runtime opens one
+    // path and has no directory rule of its own.
     for list in ["\"data/\"", "\"data/**\""] {
         let src = format!("---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  fs_read: [{list}]\n---\n```fn\nfunction f(): string {{\n  return unwrap_or(read_file(\"data/x.txt\"), \"\");\n}}\n```\n```exec\nprint(\"x\");\n```\n");
         let leaked: &'static str = Box::leak(src.into_boxed_str());
         let (p, d) = midad_core::analyze(leaked);
         assert!(d.is_empty(), "{d:?}");
         let p = p.expect("program");
-        let err = format!("{:?}", compile(&p).err().expect("a directory grant must be refused"));
-        assert!(err.contains("directory grant"), "{err}");
+        assert!(compile(&p).is_ok(), "a directory grant in fs_read must compile: {list}");
     }
+    let leaked: &'static str = "---\nmdx: \"0.1\"\nmodule: t\npermissions:\n  db: [\"data/\"]\n---\n```exec\nprint(\"x\");\n```\n";
+    let (p, d) = midad_core::analyze(leaked);
+    assert!(d.is_empty(), "{d:?}");
+    let p = p.expect("program");
+    let err = format!("{:?}", compile(&p).err().expect("a directory grant in db must be refused"));
+    assert!(err.contains("directory grant"), "{err}");
 }
 
-/// Whole-program AOT: the `exec` block plus every function it calls compiles to
-/// one executable, and it prints exactly what the interpreter prints. Skipped
-/// when the runtime archive has not been built (it needs `cargo build --release`).
 #[test]
 fn whole_program_compiles_and_matches_the_interpreter() {
     let src = "---\nmdx: \"0.1\"\nmodule: t\n---\n```fn\nfunction fib(n: number): number {\n  if (n < 2) {\n    return n;\n  }\n  return fib(n - 1) + fib(n - 2);\n}\n```\n```exec\nlet i = 0;\nlet sum = 0;\nwhile (i < 50) {\n  sum = sum + i;\n  i = i + 1;\n}\nprint(sum);\nprint(fib(15));\nprint(\"done\");\nprint(true);\n```\n";

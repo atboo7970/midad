@@ -237,6 +237,11 @@ the parity gate: all three paths print the same output.
 a project without a package manager vendors anything.
 [examples/links-app](examples/links-app) is the second app on the same framework,
 with a different shape: it redirects, it generates codes, and it counts visits.
+[lib/midad-units](lib/midad-units) is the other shape a library takes: no routes,
+one rule. It turns «طبق ملوخية»، «plate molokhia»، «٤ حبات محشي» and «نص كيلو»
+into grams against a dish's own unit and serving weight, and
+[its DOCS.md](lib/midad-units/DOCS.md) writes that rule out table by table so it
+can be ported to another language without reading the midad.
 
 **Known limit:** each app carries its own copy of the four framework files
 (`lib/web/`), because midad has no package manager and an import that climbs out
