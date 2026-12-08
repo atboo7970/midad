@@ -118,8 +118,20 @@ somewhere else without handing it your whole machine.
 
 ## Install
 
+One line, on Linux or macOS:
+
+```sh
+curl -fsSL https://midad.dev/install.sh | sh
+```
+
+It picks the archive for this machine, checks the published sha256, and unpacks
+`midad` and `libmidad_rt.a` into `~/.local/bin` (`MIDAD_PREFIX` and
+`MIDAD_VERSION` override where and which). **Windows is not supported**: the
+releases carry Linux and macOS archives only; on Windows, run the same line
+inside WSL.
+
 Prebuilt binaries are attached to
-[v0.6.0](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
+[v0.7.0](https://github.com/midadlang/midad/releases/latest), each with a `.sha256`
 next to it:
 
 | archive | what it needs |
@@ -407,7 +419,7 @@ it is not an audit. Treat this as pre-1.0 software.
 
 ## Status and roadmap
 
-Status: **early, not production-ready.** The tree is at 0.6.0, and 0.6.0 is the
+Status: **early, not production-ready.** The tree is at 0.7.0, and 0.7.0 is the
 last release. The language is settled enough to write real programs; the tooling
 and the native backend are still filling in.
 

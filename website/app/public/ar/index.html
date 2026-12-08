@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>مداد — لغة البرمجة التي يكتبها الذكاء الاصطناعي</title>
+<meta name="description" content="مداد لغة برمجة: البرنامج ملف Markdown واحد، والصلاحيات مكتوبة في أوله ويقرأها المترجم قبل التشغيل. تعمل بالمفسّر أو تُبنى إلى برنامج أصلي.">
+<link rel="canonical" href="https://midad.dev/ar/">
+<link rel="alternate" hreflang="ar" href="https://midad.dev/ar/">
+<link rel="alternate" hreflang="en" href="https://midad.dev/">
+<link rel="alternate" hreflang="x-default" href="https://midad.dev/">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#fbfaf7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c0e0d" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="midad">
+<meta property="og:title" content="مداد — لغة البرمجة التي يكتبها الذكاء الاصطناعي">
+<meta property="og:description" content="مداد لغة برمجة: البرنامج ملف Markdown واحد، والصلاحيات مكتوبة في أوله ويقرأها المترجم قبل التشغيل.">
+<meta property="og:url" content="https://midad.dev/ar/">
+<meta property="og:image" content="https://midad.dev/assets/og-image.png">
+<meta property="og:image:alt" content="midad">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="مداد — لغة البرمجة التي يكتبها الذكاء الاصطناعي">
+<meta name="twitter:description" content="مداد لغة برمجة: البرنامج ملف Markdown واحد، والصلاحيات مكتوبة في أوله ويقرأها المترجم قبل التشغيل.">
+<meta name="twitter:image" content="https://midad.dev/assets/og-image.png">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png">
+<script type="application/ld+json">
+{
+ "@context": "https://schema.org",
+ "@type": "SoftwareApplication",
+ "@id": "https://midad.dev/ar/#application",
+ "name": "midad",
+ "alternateName": ["مداد"],
+ "description": "مداد لغة برمجة: البرنامج ملف Markdown واحد، والصلاحيات مكتوبة في أوله ويقرأها المترجم قبل التشغيل.",
+ "url": "https://midad.dev/ar/",
+ "inLanguage": "ar",
+ "applicationCategory": "DeveloperApplication",
+ "operatingSystem": "Linux, macOS, Windows",
+ "license": "https://github.com/midadlang/midad/blob/main/LICENSE",
+ "sameAs": [
+  "https://github.com/midadlang/midad",
+  "https://crates.io/crates/midad",
+  "https://midad.dev/"
+ ]
+}
+</script>
+<style>
+:root{
+  --bg:#fbfaf7; --fg:#141715; --muted:#5c6560; --rule:#e2ded6; --accent:#0f6b4f;
+  --font:"Segoe UI",Tahoma,"Noto Sans Arabic",Arial,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme: dark){
+  :root{--bg:#0c0e0d; --fg:#e8e6e1; --muted:#a2aaa5; --rule:#232826; --accent:#5fd0a4}
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{
+  margin:0; background:var(--bg); color:var(--fg); font-family:var(--font);
+  font-size:1.0625rem; line-height:1.85;
+}
+main{max-width:44rem; margin:0 auto; padding:3rem 1.25rem 5rem}
+.mark{font-size:.95rem; letter-spacing:.02em; color:var(--muted); margin:0 0 1.75rem}
+.mark a{color:inherit; text-decoration:none}
+h1{font-size:1.9rem; line-height:1.45; margin:0 0 1.25rem; font-weight:650}
+h2{font-size:1.2rem; line-height:1.5; margin:2.5rem 0 .75rem; font-weight:650}
+p{margin:0 0 1rem}
+ol,ul{margin:0 0 1rem; padding-inline-start:1.4rem}
+li{margin:0 0 .6rem}
+code{font-family:var(--mono); font-size:.92em; direction:ltr; unicode-bidi:isolate;
+  background:color-mix(in srgb, var(--fg) 7%, transparent); padding:.1em .35em; border-radius:4px}
+a{color:var(--accent); text-underline-offset:.15em}
+.more{margin-top:2.5rem; padding-top:1.25rem; border-top:1px solid var(--rule); color:var(--muted)}
+@media (max-width:32rem){ h1{font-size:1.55rem} main{padding-top:2rem} }
+</style>
+</head>
+<body>
+<main>
+<p class="mark"><a href="/">midad</a> · العربية</p>
+<h1>مداد — لغة البرمجة التي يكتبها الذكاء الاصطناعي</h1>
+
+<p>مِداد (باللاتينية: midad) لغة برمجة. البرنامج فيها ملف Markdown واحد: النص توثيق، والكتل المسوّرة شيفرة. في أول الملف سطر يعلن ما يجوز للبرنامج أن يلمسه: ملفات يقرأها، ملفات يكتبها، شبكة، بيئة، عمليات خارجية. المترجم يقرأ الإعلان قبل أن يعمل أي شيء، ويرفض البرنامج الذي يلمس ما لم يعلنه.</p>
+
+<h2>لماذا لغة أخرى</h2>
+<p>حين يكتب الإنسان البرنامج، السؤال المهم هو: هل يستطيع فريق أن يقرأه ويصونه؟ وحين يكتبه نموذج، السؤال المهم هو: هل تستطيع آلة أن تفحصه قبل تشغيله، وهل الخطأ الذي يعود به محدد بما يكفي ليُصلَح دون إنسان في الحلقة؟ مداد مبنية على السؤال الثاني، ولا تدّعي أنها تلغي الأول.</p>
+
+<h2>أربعة شروط تضعها مداد على نفسها</h2>
+<ol>
+<li>تشخيص يمكن التصرف به. ليس جملة يفسّرها إنسان، بل سجل فيه رمز ثابت، وموضع في الملف، وحيث أمكن التعديل الذي يصلح الخطأ. الأمر <code>midad check --json</code> يعيد كل تشخيص بهذا الشكل.</li>
+<li>سلطة مكتوبة في الملف ومفحوصة قبل التنفيذ. ما لم يُعلن في أول الملف لا يعمل، والرفض يذكر السطر الناقص.</li>
+<li>مرجع يتسع لسياق واحد. الأمر <code>midad spec --json</code> يعيد الأنواع والعمليات والدوال المدمجة كلها ورموز التشخيص كلها، مولّدة من المترجم نفسه لا مكتوبة بيد.</li>
+<li>برنامج واحد، معنى واحد. المفسّر ومسارا البناء الأصليان يعطون الخرج نفسه، والخطأ قيمة لها موضع، لا توقف مفاجئ.</li>
+</ol>
+
+<h2>ما لا تفعله مداد بعد</h2>
+<ul>
+<li>النسخة قبل 1.0.</li>
+<li>لا مدير حزم ولا سجل حزم.</li>
+<li>المفسّر أبطأ من المسار المترجم بمرتبتين إلى ثلاث.</li>
+<li>لا خادم لغة، فالمحرر يعرض خرج التشغيل لا التشخيص الحي.</li>
+</ul>
+
+<h2>صياغتها ليست عربية</h2>
+<p>صياغة مداد قريبة من TypeScript عن قصد، لأنها الشكل الذي تكتبه النماذج جيدًا. الكلمات المفتاحية إنجليزية، والاسم عربي. من يبحث عن لغة برمجة بكلمات مفتاحية عربية لن يجدها هنا، وهذا مكتوب صراحة حتى لا يضيع وقت أحد.</p>
+
+<p class="more">اقرأ أيضًا: <a href="/docs/">التوثيق الكامل</a>، و<a href="/blog/language-comparison/">المقارنة الصادقة مع MoonBit وZero وNanoLang وMojo</a>، و<a href="https://github.com/midadlang/midad">المصدر على GitHub</a>.</p>
+</main>
+</body>
+</html>
