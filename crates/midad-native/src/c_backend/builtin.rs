@@ -32,6 +32,7 @@ impl<'a> Emitter<'a> {
             ("get", 2) => Cty::Val,
             ("keys", 1) => Cty::List,
             ("json_get", 2) => Cty::Val,
+            ("json.stringify", 1) => Cty::Str,
             ("has", 2) => Cty::Bool,
             ("respond", 2) | ("respond", 3) | ("respond_html", 2) => Cty::Map,
             ("type_of", 1) => Cty::Str,
@@ -414,6 +415,19 @@ impl<'a> Emitter<'a> {
             "random.hex" => {
                 self.require(args, 0, Cty::Int, "random.hex")?;
                 format!("mx_random_hex({})", self.expr(&args[0])?)
+            }
+            "json.stringify" => {
+                let t = self.ty(&args[0])?;
+                let v = self.expr(&args[0])?;
+                match t {
+                    Cty::Str => format!("mx_of_json_str({v})"),
+                    Cty::Int => format!("mx_of_long({v})"),
+                    Cty::Bool => format!("mx_of_bool({v})"),
+                    Cty::Float => format!("mx_of_json_double({v})"),
+                    _ => {
+                        return Err(refuse("json.stringify of a list or a map in the native subset"))
+                    }
+                }
             }
             "json_get" => {
                 self.require(args, 0, Cty::Str, "json_get")?;

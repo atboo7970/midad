@@ -671,6 +671,46 @@ pub extern "C" fn midad_rt_html_escape(p: i64) -> i64 {
     alloc_block(&out)
 }
 
+/// A float the way JSON writes one: the shortest text that reads back to the
+/// same bits, with the fraction kept on a whole number (2 -> `2.0`), and `null`
+/// for a value JSON has no number for. `midad_rt_float_to_str` is the `print`
+/// form and drops the `.0`, so the two cannot share a function.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_float(v: f64) -> i64 {
+    if !v.is_finite() {
+        return alloc_block(b"null");
+    }
+    // Debug for f64 is the shortest round-trip form and keeps the `.0`, which is
+    // what serde_json writes through ryu.
+    alloc_block(format!("{v:?}").as_bytes())
+}
+
+/// A string the way JSON writes one: quoted, with the escapes serde_json uses,
+/// and every other byte (non-ASCII included) passed through unchanged.
+#[no_mangle]
+pub extern "C" fn midad_rt_json_string(p: i64) -> i64 {
+    let src = str_of(p);
+    let mut out = Vec::with_capacity(src.len() + 2);
+    out.push(b'"');
+    for &b in &src {
+        match b {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            0x0c => out.extend_from_slice(b"\\f"),
+            other if other < 0x20 => {
+                out.extend_from_slice(format!("\\u{other:04x}").as_bytes());
+            }
+            other => out.push(other),
+        }
+    }
+    out.push(b'"');
+    alloc_block(&out)
+}
+
 /// Pointer to the shared empty string block.
 #[no_mangle]
 pub extern "C" fn midad_rt_empty() -> i64 {

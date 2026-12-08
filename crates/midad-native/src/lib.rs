@@ -223,6 +223,11 @@ fn scalar_ty(e: &Expr<'_>, env: &HashMap<&str, Ty>, rets: &RetMap<'_>) -> Option
             if *name == "keys" && args.len() == 1 {
                 return Some(Ty::ListS);
             }
+            // A JSON string, whatever the argument's type: the formatting is the
+            // runtime's, the choice of which formatter is the static type's.
+            if *name == "json.stringify" && args.len() == 1 {
+                return Some(Ty::Str);
+            }
             if *name == "join" && args.len() == 2 {
                 return Some(Ty::Str);
             }
@@ -1113,6 +1118,10 @@ struct Helpers {
     buf_put: FuncId,
     buf_put_escaped: FuncId,
     buf_done: FuncId,
+    /// A float as JSON writes one (the fraction kept, `null` for a non-finite).
+    json_float: FuncId,
+    /// A string as JSON writes one: quoted and escaped, one block.
+    json_string: FuncId,
     bool_to_str: FuncId,
     incref: FuncId,
     decref: FuncId,
@@ -1799,6 +1808,8 @@ pub fn compile(program: &Program<'_>) -> Result<Jit, NativeError> {
     jb.symbol("midad_rt_str_cmp", midad_rt::midad_rt_str_cmp as *const u8);
     jb.symbol("midad_rt_int_to_str", midad_rt::midad_rt_int_to_str as *const u8);
     jb.symbol("midad_rt_float_to_str", midad_rt::midad_rt_float_to_str as *const u8);
+    jb.symbol("midad_rt_json_float", midad_rt::midad_rt_json_float as *const u8);
+    jb.symbol("midad_rt_json_string", midad_rt::midad_rt_json_string as *const u8);
     jb.symbol("midad_rt_buf_new", midad_rt::midad_rt_buf_new as *const u8);
     jb.symbol("midad_rt_buf_put", midad_rt::midad_rt_buf_put as *const u8);
     jb.symbol(
@@ -2251,6 +2262,12 @@ fn compile_into<M: Module>(
         let buf_done = module
             .declare_function("midad_rt_buf_done", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_float = module
+            .declare_function("midad_rt_json_float", Linkage::Import, &f64_one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
+        let json_string = module
+            .declare_function("midad_rt_json_string", Linkage::Import, &one)
+            .map_err(|e| NativeError::Backend(e.to_string()))?;
         let bool_to_str = module
             .declare_function("midad_rt_bool_to_str", Linkage::Import, &one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
@@ -2269,7 +2286,7 @@ fn compile_into<M: Module>(
         let res_decref = module
             .declare_function("midad_rt_res_decref", Linkage::Import, &void_one)
             .map_err(|e| NativeError::Backend(e.to_string()))?;
-        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, hmac_sha256_hex, str_list_decref, map_keys, map_new, map_put, map_del, map_get, map_get_opt, map_has, map_len, map_decref, map_decref_str, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
+        Helpers { concat, strlen, streq, str_cmp, int_to_str, float_to_str, buf_new, buf_put, buf_put_escaped, buf_done, bool_to_str, json_float, json_string, incref, decref, empty, read_file, write_file, http_get, http_post, json_get, div_zero, depth_enter, depth_leave, overflow, opt_none, opt_is_some, opt_unwrap_or, box_i64, box_value, opt_unwrap_or_i64, list_new, list_push, list_set, list_len, list_at, split, join, starts_with, contains, trim, upper, lower, replace, substr, chars, sha256_hex, hmac_sha256_hex, str_list_decref, map_keys, map_new, map_put, map_del, map_get, map_get_opt, map_has, map_len, map_decref, map_decref_str, res_ok_i64, res_ok_str, res_err, res_err_scalar, res_err_list, res_err_map, res_err_opt, res_is_err, res_payload, res_unwrap_or_i64, res_unwrap_or_str, res_decref, print_i64, print_f64, print_bool, print_str, print_list, print_f64_list, print_map, parse_int, float_to_int }
     };
 
     let (rets, mut param_map, err_map, param_err_map) = resolve_all(program);
@@ -4355,6 +4372,32 @@ fn build_expr<'s, M: Module>(
                 None => return Err(NativeError::Backend("stdlib call produced no value".into())),
             };
             V { val: raw, ty: Ty::OptS, owned: true }
+        }
+        ExprKind::Call("json.stringify", args) => {
+            if args.len() != 1 {
+                return Err(NativeError::Unsupported("json.stringify takes one value".into()));
+            }
+            let v = build_expr(cx, &args[0], funcs, helpers, module)?;
+            let (fid, arg) = match v.ty {
+                Ty::Str => (helpers.json_string, v.val),
+                Ty::Int => (helpers.int_to_str, v.val),
+                Ty::Bool => (helpers.bool_to_str, cx.builder.ins().uextend(types::I64, v.val)),
+                Ty::Float => (helpers.json_float, v.val),
+                other => {
+                    return Err(NativeError::Unsupported(format!(
+                        "json.stringify of a {other:?} is not in the native subset yet"
+                    )))
+                }
+            };
+            let callee = module.declare_func_in_func(fid, cx.builder.func);
+            let call = cx.builder.ins().call(callee, &[arg]);
+            drop_temp(cx, v, helpers, module);
+            match cx.builder.inst_results(call).first().copied() {
+                Some(r) => V { val: r, ty: Ty::Str, owned: true },
+                None => {
+                    return Err(NativeError::Backend("json.stringify produced no value".into()))
+                }
+            }
         }
         ExprKind::Call(name @ ("read_file" | "write_file" | "http_get" | "json_get"), args) => {
             let want = if matches!(*name, "write_file" | "json_get") { 2 } else { 1 };
