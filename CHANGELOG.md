@@ -17,6 +17,17 @@ Two changes to what a string means, and one new builtin behind them.
 
 - **`float.fixed(x, n)`**, the builtin behind `{x:.Nf}`: a fixed number of decimals, 0 to 20, answering a string. It runs on the interpreter, the C backend and Cranelift, and all three print the same text, including the way NaN and the infinities are spelled. Callable directly as well as through a hole.
 
+### Not in this release
+
+- **The macOS arm64 archive is missing.** `midad-aarch64-apple-darwin.tar.gz` is not
+  attached to 0.7.0, and the Homebrew formula has no macOS arm block, so Apple-silicon
+  machines have no archive and no formula install for this version. Four attempts
+  asked GitHub for an Apple-silicon runner and none was assigned: the `macos-latest`
+  job was cancelled after about fifteen minutes with no steps run, three times, and
+  `macos-14` eleven seconds after it started. Nothing in the source is at fault; the
+  other three targets build and pass. `cargo install midad --version 0.7.0` and the
+  curl installer work on the three published targets.
+
 ## 0.6.0 - 2026-12-07
 
 Two builtins stop losing the reason a write failed, and the checker stops letting a result be thrown away.

@@ -39,13 +39,14 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             asset: midad-aarch64-unknown-linux-gnu
-          # `macos-14` rather than `macos-latest`: the latest label asked for a
-          # runner that was never assigned, three runs in a row, and the job was
-          # cancelled after about fifteen minutes with no steps and no log. This is
-          # the same arm64 hardware on a pool that does hand out machines.
-          - os: macos-14
-            target: aarch64-apple-darwin
-            asset: midad-aarch64-apple-darwin
+          # The arm64 macOS archive is not built for 0.7.0. Four attempts asked for
+          # an Apple-silicon runner and none got one: `macos-latest` cancelled the job
+          # after about fifteen minutes with no steps and no log, three times, and
+          # `macos-14` cancelled it eleven seconds after it started. With this entry
+          # present the attach job waits for a build that never happens and the
+          # release goes out with no archives at all. The target is listed in
+          # docs/RELEASING.md as one of the four; put it back here, and the macOS arm
+          # block back in the formula, when a runner is being assigned again.
           - os: macos-15-intel
             target: x86_64-apple-darwin
             asset: midad-x86_64-apple-darwin

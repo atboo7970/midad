@@ -11,10 +11,9 @@ class Midad < Formula
   license "MIT"
 
   on_macos do
-    on_arm do
-      url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-aarch64-apple-darwin.tar.gz"
-      sha256 "4c096c1005d1e76e0a7822a4075ba5944976e545a802757980fdc66ae1486d11"
-    end
+    # No arm64 archive in this release: no Apple-silicon runner was ever assigned
+    # (see the note in .github/workflows/release.yml). A url here would 404 on every
+    # Apple-silicon machine, so the block is absent rather than pointing at nothing.
     on_intel do
       url "https://github.com/midadlang/midad/releases/download/v#{version}/midad-x86_64-apple-darwin.tar.gz"
       sha256 "8eea0b3e80959fe8f3000bbf7f5cf5359e691ae3070fc8b5df0747d458fe640f"
