@@ -8,6 +8,7 @@ do yet. When a page and the code disagree, the code wins and the page is a bug.
 | Page | The question it answers |
 | --- | --- |
 | [IDENTITY.md](IDENTITY.md) | What is midad for, and what is it not |
+| [PHILOSOPHY.md](PHILOSOPHY.md) | The four rules this project holds itself to, and how to check each one |
 | [getting-started.md](getting-started.md) | Install it and run something |
 | [tutorial.md](tutorial.md) | A reading list from the first line to a running server |
 | [cookbook.md](cookbook.md) | Recipes for the things programs do |
