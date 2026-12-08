@@ -391,7 +391,15 @@ the target's own name, is refused, and a write into a granted directory that is
 not there is refused with the interpreter's sentence, naming the directory. A
 refusal never says whether a path outside the grant exists: the permission
 sentence is the same whether the target is there or not. `db` is the exception:
-its runtime opens one path, so a directory grant there is still refused by name. Not covered: a file that is replaced by a
+its runtime opens one path, so a directory grant there is still refused by name.
+
+The directory rule and the refusal rule arrived in the same change, though the
+design had put directory grants in a later step: a directory grant is the only
+way a compiled program can reach a target the checker could not decide, so it is
+also the only way the run-time "refused" and "does not resolve" answers can be
+told apart. Measured cost, one granted file read 20,000 times on this machine:
++0.28 us per read on the interpreter and +0.87 us per read on a compiled path
+against an exact grant. Not covered: a file that is replaced by a
 symlink between the check and the open (a race), which needs `openat`-style
 handling and is not built.
 

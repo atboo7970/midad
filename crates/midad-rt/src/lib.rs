@@ -841,13 +841,14 @@ struct GrantTable {
     /// Each path with its parent canonicalized and its last component kept as
     /// written, so a symlink standing at the granted name is not followed.
     slot: Vec<std::path::PathBuf>,
-    /// The grants that name a directory (`data/` or `data/**`), anchored. The
-    /// runtime resolves each of them when the table is registered and compares
-    /// a target's resolved parent against them, the rule
+    /// The grants that name a directory (`data/` or `data/**`): the anchored
+    /// text, and the directory it resolved to when the table was registered.
+    /// Resolving once, here, is what keeps a directory grant off the hot path:
+    /// the call compares the target's slot against these, the rule
     /// `midad_core::check::fs_ok_runtime_inner` applies in the interpreter.
     /// That crate carries the parser and cannot be linked into every program,
     /// so the rule lives twice, and this comment is the link between them.
-    dirs: Vec<String>,
+    dirs: Vec<(String, Option<std::path::PathBuf>)>,
 }
 
 impl GrantTable {
@@ -861,7 +862,15 @@ impl GrantTable {
                 .iter()
                 .map(|p| slot_of(p).unwrap_or_else(|| std::path::PathBuf::from(p)))
                 .collect(),
-            dirs: anchored.iter().filter(|p| is_dir_grant(p)).cloned().collect(),
+            dirs: anchored
+                .iter()
+                .filter(|p| is_dir_grant(p))
+                .map(|g| {
+                    let dir = dir_of_grant(g);
+                    let dir = if dir.is_empty() { "/" } else { dir };
+                    (g.clone(), std::fs::canonicalize(dir).ok())
+                })
+                .collect(),
             literal: anchored,
         }
     }
@@ -967,14 +976,14 @@ fn grant_decision(path: &str, write: bool) -> Grant {
     // inside the grant. A link standing at the granted directory name, or at
     // the target's own name, is refused, so a grant cannot be rewritten to cover
     // whatever a link points at.
-    for grant in &table.dirs {
+    for (grant, granted) in &table.dirs {
         let dir = dir_of_grant(grant);
         let dir = if dir.is_empty() { "/" } else { dir };
         if symlink_at(dir) || symlink_at(path) {
             continue;
         }
-        if let (Some(target), Ok(granted)) = (resolved.as_ref(), std::fs::canonicalize(dir)) {
-            if target.starts_with(&granted) && target != &granted {
+        if let (Some(target), Some(granted)) = (resolved.as_ref(), granted.as_ref()) {
+            if target.starts_with(granted) && target != granted {
                 return Grant::Allowed;
             }
         }
@@ -1004,7 +1013,7 @@ fn grant_covers_textually(path: &str, write: bool) -> bool {
         return true;
     }
     let Some(target) = plain_components(path) else { return false };
-    table.dirs.iter().any(|grant| {
+    table.dirs.iter().any(|(grant, _)| {
         let dir = dir_of_grant(grant);
         if dir.starts_with('/') != path.starts_with('/') {
             return false;
