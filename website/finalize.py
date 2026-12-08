@@ -228,7 +228,12 @@ def main() -> int:
     if len(styles) != 1:
         sys.exit(f"expected one styles bundle in {root}, found {styles or 'none'}")
     groups = nav_groups()
-    wordmark, theme = shell_parts(pages[0].read_text())
+    shell_page = pages[0]
+    for page in pages:
+        if 'class="wordmark"' in page.read_text():
+            shell_page = page
+            break
+    wordmark, theme = shell_parts(shell_page.read_text())
     (root / NOT_FOUND).write_text(not_found_page(groups, wordmark, theme, styles[0]))
     print(f"{len(pages)} pages, {changed} rewritten to the trailing-slash shape")
     print(f"{NOT_FOUND} written from nav.json: {sum(len(g['items']) for g in groups)} links back into the docs")

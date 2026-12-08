@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DOCUMENT,
   ElementRef,
   afterNextRender,
   inject,
@@ -50,6 +51,7 @@ const DATA = landing as unknown as {
 export class Landing {
   private readonly sanitizer = inject(DomSanitizer);
   private readonly seo = inject(Seo);
+  private readonly document = inject(DOCUMENT);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly version = DATA.version;
@@ -80,6 +82,23 @@ export class Landing {
       ogType: 'website',
       jsonld: DATA.jsonld,
     });
+    // The Arabic page is this same landing with lang=ar, so the two point at
+    // each other: a crawler reads /ar/ as this page in Arabic, not as a copy of
+    // it. Written here rather than in index.html so that only / carries them.
+    const alternates: { lang: string; href: string }[] = [
+      { lang: 'ar', href: 'https://midad.dev/ar/' },
+      { lang: 'en', href: 'https://midad.dev/' },
+      { lang: 'x-default', href: 'https://midad.dev/' },
+    ];
+    if (!this.document.querySelector('link[rel="alternate"][hreflang="ar"]')) {
+      for (const alternate of alternates) {
+        const link = this.document.createElement('link');
+        link.rel = 'alternate';
+        link.hreflang = alternate.lang;
+        link.href = alternate.href;
+        this.document.head.appendChild(link);
+      }
+    }
   }
 
   /**
