@@ -2,7 +2,7 @@
 
 One number for how close midad is to being a language you can put in front of someone else, and the working behind it. Six dimensions, fixed weights that add to 100. Every dimension is a short list of checks, each worth a fixed number of points, and each check prints what it measured and the file it measured it in. The score is the sum of the rows. Nothing here is a feeling, and nothing is rounded to make a round number.
 
-## 62.86 of 100
+## 66.86 of 100
 
 | dimension | weight | score | what it asks |
 | --- | ---: | ---: | --- |
@@ -11,10 +11,10 @@ One number for how close midad is to being a language you can put in front of so
 | Tests and CI | 15 | 12 | does the suite catch what breaks, and does a gate stop it |
 | The language surface | 20 | 12.5 | can the language express the programs people write |
 | Tooling | 15 | 9.5 | diagnostics, a formatter, an editor, a playground |
-| Ecosystem | 20 | 2 | does anyone who is not us use it |
-| **total** | **100** | **62.86** | |
+| Ecosystem | 20 | 6 | does anyone who is not us use it |
+| **total** | **100** | **66.86** | |
 
-The arithmetic, in one line: 12 + 14.86 + 12 + 12.5 + 9.5 + 2 = 62.86.
+The arithmetic, in one line: 12 + 14.86 + 12 + 12.5 + 9.5 + 6 = 66.86.
 
 A check earns the share of its points its measurement supports, and a check that cannot be counted earns nothing and says so in its row; no dimension is renormalised to hide a hole. The external numbers - stars, downloads, dependents - were read on 2026-12-06 and every one carries the URL it came from in `docs/readiness-external.json`.
 
@@ -89,18 +89,18 @@ A check earns the share of its points its measurement supports, and a check that
 
 **How to move it.** A language server is the largest single gap on this page: 4 points, and nothing partial about it. The playground is published and earns its two points; the editor grammar still earns half until it is published to the marketplace.
 
-## 6. Ecosystem - 2 of 20
+## 6. Ecosystem - 6 of 20
 
 **Bands**, as a share of the 20 points. **0-25** nothing outside the project uses it. **25-50** a few outside users and one third-party library. **50-75** libraries written by other people and programs in the wild that depend on it. **75-100** a package registry with dependents, contributors who are not the author, and a project someone else ships.
 
 | check | measured, and where it came from | earned |
 | --- | --- | ---: |
-| third-party libraries | 0 third-party libraries in `lib/`; the one library there (`midad-web`) is written in midad by this project (`lib/`) | 0 of 4 |
+| third-party libraries | 1 third-party libraries in `lib/`; the one library there (`midad-web, midad-units`) is written in midad by this project (`lib/`) | 4 of 4 |
 | dependents | 0 third-party reverse dependencies across 4 published crates; the only dependents are midad's own crates (crates.io reverse-dependency API, `docs/readiness-external.json`) | 0 of 4 |
 | people outside the project | 0 stars, 0 forks, 0 watchers, 0 contributors who are not the owner (GitHub API, `docs/readiness-external.json`) | 0 of 4 |
 | install channels | 2 of 4: crates.io, a Homebrew tap (`packaging/homebrew/`, `editors/vscode/`, `docs/readiness-external.json`) | 2 of 4 |
 | downloads | 126 downloads across the four published crates since the first release; they cannot be separated from the project's own release runs (crates.io API, `docs/readiness-external.json`) | 0 of 4 |
-| **dimension** | **the rows above, added up** | **2 of 20** |
+| **dimension** | **the rows above, added up** | **6 of 20** |
 
 **How to move it.** This dimension moves when someone who is not us writes a program in midad. The measurable first steps are the ones already in reach: publish the editor extension, and put the language in front of a community that can try it without installing anything, which the playground page now makes possible.
 
