@@ -643,3 +643,15 @@ print(str(is_err(Ok(\"fine\"))));\n\
         }
     }
 }
+
+#[test]
+fn json_stringify_of_scalars_agrees_on_every_path() {
+    // The interpreter is the reference, and its `json.stringify` is
+    // `Value::write_json`, which goes through serde_json. Two things that are
+    // easy to get wrong on the native paths: a whole float keeps its `.0`, and a
+    // string is quoted with serde's escape table while non-ASCII passes raw.
+    agree(
+        "json-scalars",
+        "print(json.stringify(7));\nprint(json.stringify(-2));\nprint(json.stringify(1.5));\nprint(json.stringify(2.0));\nprint(json.stringify(true));\nprint(json.stringify(false));\nprint(json.stringify(\"a\\\"b\"));\nprint(json.stringify(\"line\\nnext\\ttab\"));\nprint(json.stringify(\"مداد\"));\nprint(json.stringify(0.1 + 0.2));",
+    );
+}

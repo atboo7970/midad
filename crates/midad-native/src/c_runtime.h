@@ -890,6 +890,45 @@ static int mx_fmt_long(char *buf, long v) {
   return k;
 }
 
+/* A float the way JSON writes one: `null` for NaN and the infinities, and the
+   fraction kept on a whole number, which mx_of_double drops for `print`. */
+static MxStr *mx_of_json_double(double v) {
+  char buf[400];
+  int n, i, frac = 0;
+  if (v != v || v - v != 0) return mx_str_new("null", 4);
+  n = mx_fmt_f64_into(v, buf);
+  for (i = 0; i < n; i++) {
+    if (buf[i] == '.' || buf[i] == 'e' || buf[i] == 'E') { frac = 1; break; }
+  }
+  if (!frac) { buf[n++] = '.'; buf[n++] = '0'; }
+  return mx_str_new(buf, n);
+}
+
+/* A string the way JSON writes one: quoted, serde_json's escape table, and
+   every other byte (non-ASCII included) passed through unchanged. */
+static MxStr *mx_of_json_str(MxStr *s) {
+  char *buf = mx_alloc((size_t)s->len * 6 + 3);
+  long k = 0, i;
+  buf[k++] = '"';
+  for (i = 0; i < s->len; i++) {
+    unsigned char c = (unsigned char)s->p[i];
+    switch (c) {
+      case '"': buf[k++] = '\\'; buf[k++] = '"'; break;
+      case '\\': buf[k++] = '\\'; buf[k++] = '\\'; break;
+      case '\n': buf[k++] = '\\'; buf[k++] = 'n'; break;
+      case '\r': buf[k++] = '\\'; buf[k++] = 'r'; break;
+      case '\t': buf[k++] = '\\'; buf[k++] = 't'; break;
+      case 8: buf[k++] = '\\'; buf[k++] = 'b'; break;
+      case 12: buf[k++] = '\\'; buf[k++] = 'f'; break;
+      default:
+        if (c < 0x20) { k += snprintf(buf + k, 8, "\\u%04x", c); }
+        else buf[k++] = (char)c;
+    }
+  }
+  buf[k++] = '"';
+  { MxStr *out = mx_str_new(buf, k); mx_free(buf); return out; }
+}
+
 static MxStr *mx_of_long(long v) {
   char buf[32];
   int n = mx_fmt_long(buf, v);

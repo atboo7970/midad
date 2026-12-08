@@ -16,11 +16,11 @@ if these rows disagree with it.
 | measured | count |
 | --- | ---: |
 | builtins in the table | 74 |
-| C builds | 55 |
-| C refuses by name | 15 |
+| C builds | 56 |
+| C refuses by name | 14 |
 | C refuses, Cranelift builds (the documented fallback) | 4 |
-| Cranelift builds | 39 |
-| Cranelift refuses by name | 35 |
+| Cranelift builds | 40 |
+| Cranelift refuses by name | 34 |
 | cells that are a probe error rather than an answer | 0 |
 
 How to read a cell:
@@ -88,7 +88,7 @@ call site. `none` means no grant is needed in any backend.
 | `join` | ok | yes | yes | none |
 | `json.at` | ok | no, refused | no, refused | none |
 | `json.parse` | ok | no, refused | no, refused | none |
-| `json.stringify` | ok | no, refused | no, refused | none |
+| `json.stringify` | ok | yes | yes | none |
 | `json_get` | ok | yes | yes | none |
 | `keys` | ok | yes | yes | none |
 | `len` | ok | yes | yes | none |
