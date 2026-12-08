@@ -143,15 +143,25 @@ binary from [midadlang/homebrew-tap](https://github.com/midadlang/homebrew-tap);
 was last updated for, and that file is the source of truth for which one. `packaging/homebrew/midad.rb` in this repo is the
 template that update is made from.
 
+Unpack it, put `midad` on your `PATH`, and you have a project running in two
+commands. Nothing in this block needs a checkout or a network:
+
+```console
+$ tar xzf midad-x86_64-unknown-linux-gnu.tar.gz
+$ export PATH="$PWD:$PATH"
+$ midad --version
+midad 0.6.0
+
+$ midad new notes                  # a project that runs offline
+$ cd notes && midad run .          # prints hello world, serves 127.0.0.1:8787
+```
+
 Or build from source: Rust (stable) and `cc`, about a minute. Go and Node are
 only needed for the benchmark suite.
 
 ```console
 $ cargo build --release
 $ export PATH="$PWD/target/release:$PATH"
-
-$ midad new notes                                     # a project that runs
-$ cd notes && midad run .                             # prints a line, serves 127.0.0.1:8787
 
 $ midad check examples/todo_api.md                    # type-check, lint, audit permissions
 examples/todo_api.md: ok
@@ -169,6 +179,10 @@ $ midad build hello.md -o hello                       # bundle interpreter + sou
 $ midad build hello.md --native-all -o hello-native   # C backend when cc is available
 $ cargo test
 ```
+
+The `examples/` paths in that block come from a checkout; the release archive
+holds the binary and `libmidad_rt.a` only. What a downloaded binary can make for
+itself is the project `midad new` writes.
 
 Any `.md` file whose frontmatter starts with `midad: "0.1"` is a program. The
 editor extension associates `.midad.md`, which lets a program sit next to plain
