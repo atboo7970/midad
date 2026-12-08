@@ -36,7 +36,10 @@ jobs:
           node-version: "22"
       - uses: Swatinem/rust-cache@v2
       - name: build midad
-        run: cargo build --release -p midad
+        # midad-rt is named on purpose: the CLI does not depend on it, so
+        # `-p midad` alone leaves no libmidad_rt.a, and every native build the
+        # suite makes then refuses with "libmidad_rt.a not found".
+        run: cargo build --release -p midad -p midad-rt
       - name: the suite, with the range behind every median
         env:
           REPS: ${{ inputs.reps || '7' }}
